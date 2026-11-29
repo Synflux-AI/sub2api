@@ -73,7 +73,7 @@ func TestAppendJSONStringMatchesEncodingJSON(t *testing.T) {
 	for i := 0; i < 2000; i++ {
 		var sb strings.Builder
 		for j, n := 0, rng.Intn(40); j < n; j++ {
-			sb.WriteRune(pool[rng.Intn(len(pool))])
+			_, _ = sb.WriteRune(pool[rng.Intn(len(pool))])
 		}
 		in := sb.String()
 		var buf bytes.Buffer
@@ -94,7 +94,7 @@ func TestAppendJSONStringBoundedByEscapedLen(t *testing.T) {
 	rng := rand.New(rand.NewSource(2))
 	for i := 0; i < 2000; i++ {
 		in := make([]byte, rng.Intn(64))
-		rng.Read(in)
+		_, _ = rng.Read(in)
 		out := appendJSONString(nil, in)
 		if len(out)-2 > EscapedLen(in) {
 			t.Fatalf("in=%x len=%d escaped=%d", in, len(out)-2, EscapedLen(in))
@@ -120,7 +120,10 @@ func TestRecordOversizedIdentifiersBounded(t *testing.T) {
 	if err := json.Unmarshal(line, &m); err != nil {
 		t.Fatal(err)
 	}
-	if len(m["trace_id"].(string)) != maxTraceIDBytes || len(m["path"].(string)) != maxPathBytes || len(m["method"].(string)) != maxMethodBytes {
+	traceID, _ := m["trace_id"].(string)
+	path, _ := m["path"].(string)
+	method, _ := m["method"].(string)
+	if len(traceID) != maxTraceIDBytes || len(path) != maxPathBytes || len(method) != maxMethodBytes {
 		t.Fatal("caps not applied")
 	}
 }
@@ -138,7 +141,8 @@ func TestCapStringRuneBoundary(t *testing.T) {
 	if err := json.Unmarshal(r.AppendNDJSON(nil), &m); err != nil {
 		t.Fatal(err)
 	}
-	if !utf8.ValidString(m["trace_id"].(string)) || strings.ContainsRune(m["trace_id"].(string), utf8.RuneError) {
+	traceID, ok := m["trace_id"].(string)
+	if !ok || !utf8.ValidString(traceID) || strings.ContainsRune(traceID, utf8.RuneError) {
 		t.Fatal("capped trace_id invalid")
 	}
 }

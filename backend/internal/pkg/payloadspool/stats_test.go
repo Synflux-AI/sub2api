@@ -16,9 +16,9 @@ type captureHandler struct {
 func (h *captureHandler) Enabled(context.Context, slog.Level) bool { return true }
 func (h *captureHandler) Handle(_ context.Context, r slog.Record) error {
 	var sb strings.Builder
-	sb.WriteString(r.Message)
+	_, _ = sb.WriteString(r.Message)
 	r.Attrs(func(a slog.Attr) bool {
-		sb.WriteString(" " + a.Key + "=" + a.Value.String())
+		_, _ = sb.WriteString(" " + a.Key + "=" + a.Value.String())
 		return true
 	})
 	h.mu.Lock()

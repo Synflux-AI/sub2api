@@ -134,12 +134,12 @@ func TestPayloadCaptureSettingsPutPersistsAndAudits(t *testing.T) {
 
 	body := service.DefaultPayloadCaptureSettings()
 	body.Enabled = true
-	body.RetentionDays = 7
+	body.RetentionDays = 14
 
 	rec := doPayloadCaptureRequest(t, h, http.MethodPut, body)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Equal(t, "true", repo.values[service.SettingKeyPayloadCaptureEnabled])
-	require.Equal(t, "7", repo.values[service.SettingKeyPayloadCaptureRetentionDays])
+	require.Equal(t, "14", repo.values[service.SettingKeyPayloadCaptureRetentionDays])
 
 	changed, n := logs.auditChanged()
 	require.Equal(t, 1, n)
@@ -154,5 +154,5 @@ func TestPayloadCaptureSettingsPutPersistsAndAudits(t *testing.T) {
 
 	// GET 回显新值。
 	rec = doPayloadCaptureRequest(t, h, http.MethodGet, nil)
-	require.True(t, strings.Contains(rec.Body.String(), `"retention_days":7`))
+	require.True(t, strings.Contains(rec.Body.String(), `"retention_days":14`))
 }

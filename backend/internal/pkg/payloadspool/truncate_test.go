@@ -52,7 +52,7 @@ func TestTruncateEscapedBoundAdversarial(t *testing.T) {
 		n := 1 + r.Intn(64*1024)
 		var sb strings.Builder
 		for sb.Len() < n {
-			sb.WriteString(alpha[r.Intn(len(alpha))])
+			_, _ = sb.WriteString(alpha[r.Intn(len(alpha))])
 		}
 		in := []byte(sb.String())
 		for _, max := range []int{1024, 4097, 65536} {
@@ -203,7 +203,7 @@ func TestTruncateHeadTailRedactedRandomBound(t *testing.T) {
 	for iter := 0; iter < 500; iter++ {
 		var sb strings.Builder
 		for n := rng.Intn(20000); sb.Len() < n; {
-			sb.WriteString(parts[rng.Intn(len(parts))])
+			_, _ = sb.WriteString(parts[rng.Intn(len(parts))])
 		}
 		b := []byte(sb.String())
 		limit := 1024 + rng.Intn(4096)
