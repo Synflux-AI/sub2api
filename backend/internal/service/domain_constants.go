@@ -292,6 +292,17 @@ const (
 	// 面板 API 限流设置（JSON：PanelRateLimitSettings）
 	SettingKeyPanelRateLimitSettings = "panel_rate_limit_settings"
 
+	// 请求体/响应体异步留存设置（Issue #352），每项一行；字节数为十进制整数字符串，开关为 "true"/"false"
+	SettingKeyPayloadCaptureEnabled              = "payload_capture_enabled"
+	SettingKeyPayloadCaptureSamplePercent        = "payload_capture_sample_percent"
+	SettingKeyPayloadCaptureMaxRequestBodyBytes  = "payload_capture_max_request_body_bytes"
+	SettingKeyPayloadCaptureMaxResponseBodyBytes = "payload_capture_max_response_body_bytes"
+	SettingKeyPayloadCaptureMemoryMaxBytes       = "payload_capture_memory_max_bytes"
+	SettingKeyPayloadCaptureSpoolMaxTotalBytes   = "payload_capture_spool_max_total_bytes"
+	SettingKeyPayloadCaptureSpoolMaxAgeHours     = "payload_capture_spool_max_age_hours"
+	SettingKeyPayloadCaptureSpoolRotateBytes     = "payload_capture_spool_rotate_bytes"
+	SettingKeyPayloadCaptureRetentionDays        = "payload_capture_retention_days"
+
 	// 操作审计日志设置
 	SettingKeyAuditLogRetentionDays = "audit_log_retention_days" // 审计日志保留天数（<=0 永久保留），默认 180
 

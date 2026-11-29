@@ -37,6 +37,11 @@ services:
       # gateway.forced_codex_instructions_template_file at /app/data/codex-instructions.md.tmpl
       # in config.yaml.
       # - ./codex-instructions.md.tmpl:/app/data/codex-instructions.md.tmpl:ro
+      # Optional: request/response body capture spool (Issue #352). The app
+      # never creates this directory; without the mount every captured record
+      # is dropped as write_error. Vector reads it via the same volume, see
+      # deploy/vector/payload-capture.yaml and DOCKER.md.
+      # - payload_spool:/app/payload-spool
     environment:
       # =======================================================================
       # Auto Setup (REQUIRED for Docker deployment)
@@ -324,6 +329,9 @@ volumes:
     driver: local
   redis_data:
     driver: local
+  # Optional: uncomment together with the payload_spool mount above.
+  # payload_spool:
+  #   driver: local
 
 # =============================================================================
 # Networks

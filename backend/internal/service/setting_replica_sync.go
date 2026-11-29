@@ -81,6 +81,7 @@ func (s *SettingService) ReloadCachedSettingsFromStore(ctx context.Context) erro
 		return err
 	}
 	s.refreshCachedSettings(stored)
+	s.reloadPayloadCaptureSettings(ctx)
 	return nil
 }
 

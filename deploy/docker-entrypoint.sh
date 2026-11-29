@@ -8,6 +8,12 @@ if [ "$(id -u)" = "0" ]; then
     mkdir -p /app/data
     # Use || true to avoid failure on read-only mounted files (e.g. config.yaml:ro)
     chown -R sub2api:sub2api /app/data 2>/dev/null || true
+    # Payload capture spool (optional volume). Only fix ownership when it is
+    # mounted; never create it, so an unmounted spool is reported by the app
+    # (write_error) instead of silently filling the container layer.
+    if [ -d /app/payload-spool ]; then
+        chown sub2api:sub2api /app/payload-spool 2>/dev/null || true
+    fi
     # Re-invoke this script as sub2api so the flag-detection below
     # also runs under the correct user.
     exec su-exec sub2api "$0" "$@"

@@ -195,3 +195,149 @@ P50/P95/P99、每日 ingest bytes、retention 后总存储，以及 256MB disk b
 
 注意 Vector 的 buffer 与重试只保护**已经被 Vector 接收**的事件。应用侧的写入是同步的
 stdout 写，与请求日志同一类，不设队列也不做关闭时 flush。
+
+## 请求/响应体留存：`payload-capture.yaml`（Issue #352）
+
+与上面的 OO 管道无关的第二条管道：应用把网关请求/响应体异步追加到 spool 目录
+`/app/payload-spool/payloads-<identity>-<yyyymmddTHH>-<seq>.ndjson`（文件 `0600`，属主是镜像内
+`sub2api` 用户 uid 1000），Vector 读取后写入 ClickHouse `request_payloads` 表。应用不持有
+ClickHouse 凭据，也不连 ClickHouse。
+
+```
+app writer ──> /app/payload-spool/*.ndjson（独立 volume）
+                 → Vector file source（max_line_bytes 25182208，首行 checksum 指纹）
+                   → remap（校验 v == 1，只保留 14 列）
+                     → clickhouse sink（gzip，ack 后才推进 checkpoint）
+                       → <db>.request_payloads（行级 TTL）
+```
+
+`payload-capture.yaml` 是独立文件，组件名都带 `payload_` 前缀：
+
+- **推荐**单独起一个 Vector 进程：`vector --config /etc/vector/payload-capture.yaml`。本文件依赖环境
+  变量替换开关（见下），合并进同一进程时，开关漏配或任一变量出错会让整个进程起不来，现有 OO 管道
+  也一起停掉；分开运行则两条管道互不影响，也可以各自重启、各自设置 `data_dir`。
+- 技术上也能与 `vector.yaml` 合并进同一进程：`vector --config vector.yaml --config payload-capture.yaml`。
+
+### 环境变量
+
+不入仓库，写在各机 Vector 的 `.env`：
+
+| 变量 | 说明 |
+|---|---|
+| `CH_ENDPOINT` | ClickHouse HTTP(S) 地址，形如 `https://clickhouse.example.com:8443`，不带末尾 `/` |
+| `CH_PAYLOAD_DB` | `request_payloads` 所在库 |
+| `CH_PAYLOAD_WRITER_USER` / `CH_PAYLOAD_WRITER_PASSWORD` | 只有该表 `INSERT` 权限的独立账号 |
+
+**必须开启环境变量替换。** 自 Vector 0.57.0 起配置文件里的 `${VAR}` 默认**不替换**（上游文档
+`docs/reference/environment_variables`：“the default changed in v0.57.0”），要设
+`VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION=true` 或加 `--dangerously-allow-env-var-interpolation`。
+0.57.0 实测（变量本身都已在容器环境里）：
+
+- 不开时，本文件在 `vector validate` 与启动阶段都失败：
+  `Configuration error. error=invalid uri character in sinks.payload_clickhouse`；
+- 开启后 validate 通过、可正常写入；
+- 对照：`http` sink 的 `uri: "${X}/..."` 不开时 `vector validate` **照样通过**，启动后每个请求报
+  `Failed to build request. error=invalid uri character` 并直接丢弃（不重试）。
+
+> 上文 OO 管道一节写的「变量缺失时替换成空串、validate 发现不了」与此实测不符（不开替换时字面量
+> `${OO_ENDPOINT}` 原样保留），运维请确认各机 Vector 的启动参数是否带了上述开关。
+
+开启替换后，变量缺失会被替换成空串，部署前仍要显式检查。
+
+### 运行要求
+
+- **读权限**：spool 文件是 `0600`，Vector 必须以 uid 1000（`user: "1000:1000"`）或 root 运行。
+- **写权限**：spool volume 必须**读写**挂给 Vector（`remove_after_secs` 要删文件），目录属主
+  uid 1000（应用容器的 entrypoint 以 root 启动时会 chown 已挂载的 `/app/payload-spool`）。
+- **checkpoint**：写在 Vector 全局 `data_dir`（默认 `/var/lib/vector`）的 `payload_spool/` 下。
+  该目录必须持久化且对运行 uid 可写；以 uid 1000 运行时需要单独 volume 并 chown 给 1000，
+  否则 `vector validate`（不带 `--no-environment`）也会因无法创建 `validate_tmp` 失败。
+  checkpoint 丢失会把尚未删除的文件从头重读，产生重复行（按 `request_id` 去重即可）。
+- **`max_line_bytes: 25182208`**：必须 ≥ `payloadspool.MaxLineBytes`（16 MiB 请求 + 8 MiB 响应 + 16 KiB）。
+  Vector 默认 100 KiB，超长行会被直接丢弃；放宽应用侧上限时两边同步改。
+- **指纹 `strategy: checksum`（`lines: 1`、`ignored_header_bytes: 0`）**，不用 `device_and_inode`。
+  以 v0.57.0 源码为准：文件被删除后 checkpoint 只是标记删除时间，60 s 后才清理
+  （`lib/file-source-common/src/checkpointer.rs` 的 `remove_expired`）；而开启 ack 时，删除后才到的
+  ack 会调用 `update` 清掉这个删除标记，该 checkpoint 就永久留下。之后新建的 spool 文件若复用同一
+  `(dev, inode)`，Vector 会从旧 offset 读起，开头的行被静默跳过。首行校验和不受 inode 复用影响：
+  应用写的每行都以 `{"v":1,"trace_id":"…","request_id":"…","created_at":"…"` 开头，不同文件的首行
+  实际上不会相同；应用从不重命名 spool 文件，checksum 也不需要跟踪改名。代价是每次扫描都要读首行
+  （最多 `max_line_bytes`）计算校验和，文件少且首行在页缓存里，开销可忽略。
+- **磁盘 buffer 单条记录上限**：0.57 固定为 128 MiB（`lib/vector-buffers/src/variants/disk_v2/common.rs`
+  的 `DEFAULT_MAX_RECORD_SIZE`，配置里没有对应选项），单行上限约 16.8 MB，冒烟实测最大行与 8 条最大行
+  连续写入（共 134 MB）都能在 ClickHouse 停机、Vector 重启后从磁盘 buffer 完整重放。
+- **sink buffer**：`type: disk`、`max_size: 536870912`（约 512 MiB 磁盘，位于 `data_dir/buffer/`）、
+  `when_full: block`；buffer 写满后才反压 file source。它不是 Vector 的整体内存上限：内存里仍有
+  攒批中的 batch（最多 `batch.max_bytes` 32 MiB）以及解析时的副本（单条事件最大约 16 MiB，
+  `.message` 原文与 parse_json 结果同时存在）。
+- **行版本**：`v != 1` 的行被 remap 丢弃并打限频 warn 日志
+  （`payload-capture: unsupported line version, dropped`）；行格式升级时先改 Vector 再发应用。
+
+### 读完即删：`remove_after_secs: 3600`
+
+默认开启。应用每逢 UTC 整点换新文件，同一小时内单文件超过轮转大小也换新文件；任何两次写入
+间隔 ≥ 3600s 必然跨过整点，下一次写入一定落到新文件，所以空闲 ≥ 1h 的文件不会再被追加，
+删除它不会丢写入。应用自身的 `payload_capture_spool_max_age_hours`（默认 24）与
+`payload_capture_spool_max_total_bytes` 仍作为 Vector 从没读到的文件的兜底清理。
+
+**删除不等 ClickHouse 确认。** 以 Vector v0.57.0 源码为准（`lib/file-source/src/file_server.rs`）：
+读到 EOF 且 `last_read_success().elapsed() >= remove_after` 即 `remove_file`，与
+`acknowledgements` 无关；ack 只决定 checkpoint 是否推进（`src/sources/file.rs`，
+`BatchStatus::Delivered` 才 `checkpoints.update`）。因此：
+
+**文件一旦被删除，从中读出但 ClickHouse 尚未确认的事件只存在于 Vector 的 sink buffer 里。**
+流量低时这很常见：几条事件读完后文件空闲 1h 被删，事件可能仍在 buffer 中等待重试。因此 sink 用磁盘
+buffer（见上），并要求 `data_dir` 持久化、对运行 uid 可写：
+
+- ClickHouse 不可用期间文件被删、随后 Vector 重启：事件从磁盘 buffer 重放，恢复后照常写入
+  （冒烟实测；改用内存 buffer 时同一场景的行会丢失，也实测过）；
+- **仍会丢的情况**：ClickHouse 以不可重试的错误拒绝写入（库表/权限/schema 不对），或磁盘 buffer
+  所在的 `data_dir` 丢失/未持久化。
+
+要进一步用磁盘换可靠性，就调大 `remove_after_secs` 或删掉该项，完全交给应用侧按年龄/总量清理。
+
+### ClickHouse 建表与授权
+
+Schema 由分析服务仓库维护，下面仅供对齐（与 Issue #352 一致）：
+
+```sql
+CREATE TABLE IF NOT EXISTS <db>.request_payloads (
+  trace_id            String,
+  request_id          String,
+  created_at          DateTime64(3, 'UTC') CODEC(Delta, ZSTD(1)),
+  method              LowCardinality(String),
+  path                LowCardinality(String),
+  status              UInt16,
+  stream              Bool,
+  request_body        String CODEC(ZSTD(6)),
+  request_body_bytes  UInt32,
+  request_truncated   Bool,
+  response_body       String CODEC(ZSTD(6)),
+  response_body_bytes UInt32,
+  response_truncated  Bool,
+  retention_days      UInt16
+) ENGINE = MergeTree
+PARTITION BY toDate(created_at)
+ORDER BY (trace_id, created_at)
+TTL toDateTime(created_at) + toIntervalDay(retention_days)
+SETTINGS ttl_only_drop_parts = 1, index_granularity = 256;
+
+CREATE USER IF NOT EXISTS <writer_user> IDENTIFIED BY '<password>';
+GRANT INSERT ON <db>.request_payloads TO <writer_user>;
+```
+
+- 留存是**行级** TTL：每行带写入时的 `payload_capture_retention_days` 快照（默认 7，可配 1~90）。
+  修改配置只影响之后写入的行，缩短不回溯，旧行需在分析库手动清理。
+- 只读查询账号单独授权；现有分析查询账号不授予该表读权限。
+- sink 用 `date_time_best_effort: true` 写入 `created_at`（RFC3339 带毫秒与 `Z`）。
+
+### 校验
+
+```bash
+docker run --rm -v "$PWD/deploy/vector/payload-capture.yaml:/etc/vector/p.yaml:ro" \
+  --env-file /opt/vector/.env -e VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION=true \
+  timberio/vector:0.57.0-alpine validate --no-environment /etc/vector/p.yaml
+```
+
+验收：`SELECT count() FROM <db>.request_payloads WHERE trace_id = '<trace>'` 能按 trace 点查；
+同一 `trace_id` 的重试各自成行，用 `request_id` 区分。

@@ -1438,6 +1438,67 @@ export async function updatePanelRateLimitSettings(
   return data;
 }
 
+// ==================== Payload Capture Settings ====================
+
+export interface PayloadCaptureSettings {
+  enabled: boolean;
+  sample_percent: number;
+  max_request_body_bytes: number;
+  max_response_body_bytes: number;
+  memory_max_bytes: number;
+  spool_max_total_bytes: number;
+  spool_max_age_hours: number;
+  spool_rotate_bytes: number;
+  retention_days: number;
+}
+
+export interface PayloadCaptureBound {
+  min: number;
+  max: number;
+}
+
+export type PayloadCaptureBounds = Record<
+  Exclude<keyof PayloadCaptureSettings, "enabled">,
+  PayloadCaptureBound
+>;
+
+export interface PayloadCaptureStats {
+  captured: number;
+  request_truncated: number;
+  response_truncated: number;
+  dropped: Record<string, number>;
+  spool_evicted_files: number;
+  spool_expired_files: number;
+  memory_used_bytes: number;
+  spool_bytes: number;
+  spool_dir_ok: boolean;
+}
+
+export interface PayloadCaptureResponse {
+  settings: PayloadCaptureSettings;
+  bounds: PayloadCaptureBounds;
+  stats: PayloadCaptureStats;
+  spool_dir: string;
+  max_line_bytes: number;
+}
+
+export async function getPayloadCaptureSettings(): Promise<PayloadCaptureResponse> {
+  const { data } = await apiClient.get<PayloadCaptureResponse>(
+    "/admin/settings/payload-capture",
+  );
+  return data;
+}
+
+export async function updatePayloadCaptureSettings(
+  settings: PayloadCaptureSettings,
+): Promise<PayloadCaptureResponse> {
+  const { data } = await apiClient.put<PayloadCaptureResponse>(
+    "/admin/settings/payload-capture",
+    settings,
+  );
+  return data;
+}
+
 // ==================== Stream Timeout Settings ====================
 
 /**
@@ -1770,6 +1831,8 @@ export const settingsAPI = {
   updateRegistrationEmailBlacklist,
   getPanelRateLimitSettings,
   updatePanelRateLimitSettings,
+  getPayloadCaptureSettings,
+  updatePayloadCaptureSettings,
   getStreamTimeoutSettings,
   updateStreamTimeoutSettings,
   getDisableTempUnschedSettings,
