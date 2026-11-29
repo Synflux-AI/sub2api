@@ -120,6 +120,7 @@ func newKeyBillingRouteTestRouter(runMode string, groups service.GroupRepository
 		nil,
 		nil,
 		cfg,
+		nil,
 	)
 	return router, rateRepo, apiKey.Key
 }
