@@ -62,12 +62,18 @@ func mediaType(contentType string) string {
 	return strings.ToLower(strings.TrimSpace(mt))
 }
 
-// OmitBinary 生成二进制省略占位文本。
+// maxOmitMediaTypeBytes 是二进制占位文本中媒体类型的长度上限（Content-Type 由客户端/上游控制）。
+const maxOmitMediaTypeBytes = 128
+
+// OmitBinary 生成二进制省略占位文本；媒体类型按 rune 边界截到 maxOmitMediaTypeBytes。
 func OmitBinary(n int, contentType string) string {
-	return "…<omitted binary " + strconv.Itoa(n) + " bytes: " + mediaType(contentType) + ">…"
+	return "…<omitted binary " + strconv.Itoa(n) + " bytes: " + capString(mediaType(contentType), maxOmitMediaTypeBytes) + ">…"
 }
 
 const base64MinLen = 1024
+
+// base64FragmentMinLen 是截断后串内片段按整串判定省略的最小长度（大于占位符长度）。
+const base64FragmentMinLen = 64
 
 func isB64Byte(c byte) bool {
 	return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' ||
@@ -285,7 +291,8 @@ func redactBase64From(b []byte, from int) []byte {
 	c = min(c, len(b))
 	leading := b[from:c]
 	var out []byte
-	if len(leading) >= base64MinLen && isBase64Content(b[strStart+1:c]) {
+	// 判定依据整串（原文）；片段只需比占位符长，保证省略后只会变短。
+	if len(leading) >= base64FragmentMinLen && isBase64Content(b[strStart+1:c]) {
 		out = append(out, `…<omitted base64 `...)
 		out = strconv.AppendInt(out, int64(len(leading)), 10)
 		out = append(out, ` bytes>…`...)
@@ -297,4 +304,61 @@ func redactBase64From(b []byte, from int) []byte {
 	}
 	out = append(out, '"')
 	return append(out, RedactBase64(b[c+1:])...)
+}
+
+// RedactBase64From 对 b[from:] 做 base64 省略，字符串状态依据完整原文 b[:from] 推断。
+// 用于截断后的尾段：尾段开头可能落在 base64 字符串字面量内部。
+func RedactBase64From(b []byte, from int) []byte {
+	from = max(0, min(from, len(b)))
+	return redactBase64From(b, from)
+}
+
+// RedactBase64NoContext 用于没有连续原文可推断字符串状态的片段（环形缓冲回绕后的尾段、
+// SSE 被裁掉开头的事件）：先按引号配对省略，再把残留的、长度 >= base64MinLen 的
+// base64 字母表连续段（允许 \n 转义）替换为占位符，覆盖「片段开头落在字符串内部」
+// 以及引号奇偶被切错的情况。只会变短，且不会切断多字节 rune。
+func RedactBase64NoContext(b []byte) []byte {
+	return redactBase64Runs(RedactBase64(b))
+}
+
+// redactBase64Runs 把长度 >= base64MinLen 的 base64 字母表连续段替换为占位符；无命中时返回原切片。
+func redactBase64Runs(b []byte) []byte {
+	var out []byte
+	last := 0
+	for i := 0; i < len(b); {
+		if !isB64Byte(b[i]) && (b[i] != '\\' || i+1 >= len(b) || b[i+1] != 'n') {
+			if b[i] == '\\' {
+				i++ // 其他转义：跳过被转义的字节
+			}
+			i++
+			continue
+		}
+		start := i
+		for i < len(b) {
+			if isB64Byte(b[i]) {
+				i++
+				continue
+			}
+			if b[i] == '\\' && i+1 < len(b) && b[i+1] == 'n' {
+				i += 2
+				continue
+			}
+			break
+		}
+		if i-start < base64MinLen {
+			continue
+		}
+		if out == nil {
+			out = make([]byte, 0, len(b))
+		}
+		out = append(out, b[last:start]...)
+		out = append(out, `…<omitted base64 `...)
+		out = strconv.AppendInt(out, int64(i-start), 10)
+		out = append(out, ` bytes>…`...)
+		last = i
+	}
+	if out == nil {
+		return b
+	}
+	return append(out, b[last:]...)
 }

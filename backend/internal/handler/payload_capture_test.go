@@ -934,3 +934,134 @@ func TestPayloadCaptureLargeBase64RequestBounded(t *testing.T) {
 	require.True(t, strings.HasSuffix(got, `","prompt":"p"}`))
 	require.Equal(t, int64(0), env.svc.Writer().Budget().Used())
 }
+
+// payloadCaptureLongestB64Run 返回 s 中最长的 base64 字母表连续段长度。
+func payloadCaptureLongestB64Run(s string) int {
+	longest, cur := 0, 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '+' || c == '/' || c == '=' || c == '-' || c == '_' {
+			cur++
+			longest = max(longest, cur)
+			continue
+		}
+		cur = 0
+	}
+	return longest
+}
+
+func payloadCaptureB64(n int) string {
+	return strings.Repeat("QUJDRA", n/6+1)[:n]
+}
+
+func TestPayloadCaptureTruncatedImageResponseRedactsBase64Tail(t *testing.T) {
+	const maxBody = 64 << 10
+	env := newPayloadCaptureEnv(t, func(p *service.PayloadCaptureSettings) { p.MaxResponseBodyBytes = maxBody })
+	r := newPayloadCaptureRouter(env)
+	respBody := `{"created":1,"data":[{"b64_json":"` + payloadCaptureB64(2<<20) + `"}]}`
+	r.POST("/v1/images/generations", func(c *gin.Context) {
+		c.Header("Content-Type", "application/json")
+		for off := 0; off < len(respBody); off += 32 << 10 { // 分块写入，环形缓冲回绕
+			_, _ = c.Writer.WriteString(respBody[off:min(off+32<<10, len(respBody))])
+		}
+	})
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(`{}`)))
+	rows := env.rows(t)
+	require.Len(t, rows, 1)
+	body := rowString(t, rows[0], "response_body")
+	require.True(t, rowBool(t, rows[0], "response_truncated"))
+	require.Less(t, payloadCaptureLongestB64Run(body), 1024, "body: %.300q", body)
+	require.Contains(t, body, "…<omitted base64 ")
+	require.True(t, strings.HasSuffix(body, `"}]}`), "tail keeps closing structure: %.200q", body[max(0, len(body)-200):])
+	require.LessOrEqual(t, payloadspool.EscapedLen([]byte(body)), maxBody)
+	require.True(t, utf8.ValidString(body))
+}
+
+func TestPayloadCaptureTruncatedContiguousResponseRedactsBase64Tail(t *testing.T) {
+	// 原始字节 <= max（未回绕、有连续原文）但转义后超限：尾段从 base64 串中间开始。
+	const maxBody = 64 << 10
+	var budget payloadspool.Budget
+	header := http.Header{"Content-Type": []string{"application/json"}}
+	st := acquirePayloadCaptureState(&budget, func() int64 { return 1 << 30 }, maxBody)
+	respBody := `{"pad":"` + strings.Repeat(`\"`, 8<<10) + `","b64_json":"` + payloadCaptureB64(40<<10) + `"}`
+	require.Less(t, len(respBody), maxBody)
+	st.tee([]byte(respBody), header)
+	res := st.result("application/json")
+	releasePayloadCaptureState(st)
+	body := string(res.body)
+	require.True(t, res.truncated)
+	require.Less(t, payloadCaptureLongestB64Run(body), 1024, "body tail: %.300q", body[max(0, len(body)-300):])
+	require.True(t, strings.HasSuffix(body, `bytes>…"}`), "tail: %q", body[max(0, len(body)-80):])
+	require.LessOrEqual(t, payloadspool.EscapedLen(res.body), maxBody)
+	require.True(t, utf8.ValidString(body))
+	require.Equal(t, int64(0), budget.Used())
+}
+
+func TestPayloadCaptureTruncatedSSERedactsBase64InCutEvent(t *testing.T) {
+	const maxBody = 64 << 10
+	env := newPayloadCaptureEnv(t, func(p *service.PayloadCaptureSettings) { p.MaxResponseBodyBytes = maxBody })
+	r := newPayloadCaptureRouter(env)
+	bigEvent := "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"image_generation_call\",\"result\":\"" +
+		payloadCaptureB64(2<<20) + "\"}}\n\n"
+	r.POST("/v1/responses", func(c *gin.Context) {
+		c.Header("Content-Type", "text/event-stream")
+		for i := 0; i < 5; i++ {
+			_, _ = c.Writer.WriteString(payloadCaptureSSEEvent(i))
+		}
+		for off := 0; off < len(bigEvent); off += 16 << 10 {
+			_, _ = c.Writer.WriteString(bigEvent[off:min(off+16<<10, len(bigEvent))])
+		}
+		// 超长事件是最后一个事件：tail 只剩它被裁掉开头的后半段，从 base64 中间开始。
+	})
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{}`)))
+	rows := env.rows(t)
+	require.Len(t, rows, 1)
+	body := rowString(t, rows[0], "response_body")
+	require.True(t, rowBool(t, rows[0], "response_truncated"))
+	require.Less(t, payloadCaptureLongestB64Run(body), 1024)
+	require.Contains(t, body, "…<omitted base64 ")
+	require.True(t, strings.HasSuffix(body, "bytes>…\"}}\n\n"), "tail: %q", body[max(0, len(body)-80):])
+	require.LessOrEqual(t, payloadspool.EscapedLen([]byte(body)), maxBody)
+	require.True(t, utf8.ValidString(body))
+}
+
+func TestPayloadCaptureSSEPinnedFrameRedactsBase64(t *testing.T) {
+	// 超过 pinned 上限的错误帧被裁掉开头，保留部分从 base64 中间开始。
+	const maxBody = 1 << 20
+	var budget payloadspool.Budget
+	header := http.Header{"Content-Type": []string{"text/event-stream"}}
+	st := acquirePayloadCaptureState(&budget, func() int64 { return 1 << 30 }, maxBody)
+	st.tee([]byte("data: "+strings.Repeat(".", maxBody/2)+"\n\n"), header) // 填满 head
+	bigErr := "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"echo\":\"" +
+		payloadCaptureB64(200<<10) + "\"}}\n\n"
+	st.tee([]byte(bigErr), header)
+	filler := "data: " + strings.Repeat(".", 4<<10) + "\n\n"
+	for i := 0; i < 200; i++ { // 把错误帧挤出 tail
+		st.tee([]byte(filler), header)
+	}
+	res := st.result("text/event-stream")
+	releasePayloadCaptureState(st)
+	body := string(res.body)
+	require.True(t, res.truncated)
+	require.Contains(t, body, "\"}}\n\n", "pinned error frame suffix kept")
+	require.Less(t, payloadCaptureLongestB64Run(body), 1024)
+	require.LessOrEqual(t, payloadspool.EscapedLen(res.body), maxBody)
+	require.True(t, utf8.ValidString(body))
+	require.Equal(t, int64(0), budget.Used())
+}
+
+func TestPayloadCaptureLargeStateNotPooled(t *testing.T) {
+	var budget payloadspool.Budget
+	header := http.Header{"Content-Type": []string{"application/json"}}
+	st := acquirePayloadCaptureState(&budget, func() int64 { return 1 << 30 }, 4<<20)
+	st.tee(bytes.Repeat([]byte("a"), 2<<20), header)
+	require.Greater(t, cap(st.head), payloadCapturePoolMaxCap)
+	releasePayloadCaptureState(st)
+	require.Equal(t, 1<<20, payloadCapturePoolMaxCap)
+	for i := 0; i < 4; i++ {
+		got := acquirePayloadCaptureState(&budget, nil, 0)
+		require.LessOrEqual(t, cap(got.head), payloadCapturePoolMaxCap, "oversized buffers must not return to the pool")
+		releasePayloadCaptureState(got)
+	}
+	require.Equal(t, int64(0), budget.Used())
+}

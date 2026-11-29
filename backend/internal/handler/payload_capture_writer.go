@@ -20,8 +20,9 @@ const (
 	payloadCaptureReserveChunk = 64 << 10
 	// payloadCapturePinnedCap 是被挤出 tail 的终止/错误帧的保留上限。
 	payloadCapturePinnedCap = 64 << 10
-	// payloadCapturePoolMaxCap 以上的缓冲不回池，避免池里长期滞留大块内存。
-	payloadCapturePoolMaxCap = 2 * payloadspool.MaxBodyBytesCap
+	// payloadCapturePoolMaxCap 以上的缓冲不回池，避免池里长期滞留大块内存
+	// （池中缓冲不计入内存预算）。
+	payloadCapturePoolMaxCap = 1 << 20
 	// payloadCapturePoolMaxEvents 以上的事件队列不回池。
 	payloadCapturePoolMaxEvents = 1 << 16
 )
@@ -452,8 +453,16 @@ func (st *payloadCaptureState) resultRaw(contentType string) payloadCaptureRespo
 		tailSrc = all[hn:]
 	}
 	tn := payloadCaptureFitSuffix(tailSrc, budget-payloadspool.EscapedLen(headSrc[:hn]))
+	var tail []byte
+	if all != nil {
+		// 有连续原文：依据原文判断尾段开头是否落在字符串内部。
+		tail = payloadspool.RedactBase64From(all, len(all)-tn)
+	} else {
+		// 环形缓冲已回绕：尾段开头的字符串状态未知。
+		tail = payloadspool.RedactBase64NoContext(tailSrc[len(tailSrc)-tn:])
+	}
 	return payloadCaptureResponse{
-		body:      payloadCaptureJoin(total-hn-tn, headSrc[:hn], nil, tailSrc[len(tailSrc)-tn:]),
+		body:      payloadCaptureJoin(total-hn-tn, payloadspool.RedactBase64(headSrc[:hn]), nil, tail),
 		truncated: true,
 	}
 }
@@ -493,7 +502,9 @@ func (st *payloadCaptureState) resultSSE(contentType string) payloadCaptureRespo
 	budget -= payloadspool.EscapedLen(tail[len(tail)-tn:])
 	hn := payloadCaptureFitPrefix(head, budget)
 	return payloadCaptureResponse{
-		body:      payloadCaptureJoin(total-hn-len(pinned)-tn, head[:hn], pinned, tail[len(tail)-tn:]),
+		// pinned 帧与 tail 可能从事件中间开始（超长被裁），按无上下文片段省略 base64。
+		body: payloadCaptureJoin(total-hn-len(pinned)-tn, payloadspool.RedactBase64(head[:hn]),
+			payloadspool.RedactBase64NoContext(pinned), payloadspool.RedactBase64NoContext(tail[len(tail)-tn:])),
 		truncated: true,
 	}
 }
@@ -532,11 +543,8 @@ func (st *payloadCaptureState) selectPinned(budget int) ([]byte, int) {
 	return out, used
 }
 
-// payloadCaptureJoin 组装 head + marker + mid + tail，各段分别做 base64 省略（只会变短）。
+// payloadCaptureJoin 组装 head + marker + mid + tail；各段须已由调用方做过 base64 省略（只会变短）。
 func payloadCaptureJoin(omitted int, head, mid, tail []byte) []byte {
-	head = payloadspool.RedactBase64(head)
-	mid = payloadspool.RedactBase64(mid)
-	tail = payloadspool.RedactBase64(tail)
 	marker := payloadCaptureTruncMarker(max(omitted, 0))
 	out := make([]byte, 0, len(head)+len(marker)+len(mid)+len(tail))
 	out = append(out, head...)

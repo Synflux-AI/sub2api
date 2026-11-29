@@ -233,3 +233,59 @@ func TestRedactBase64FromEscapePending(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestRedactBase64NoContextLeadingInStringRun(t *testing.T) {
+	b64 := strings.Repeat("QUJD", 1024)
+	in := []byte(b64 + `"}],"note":"short"}`)
+	out := string(RedactBase64NoContext(in))
+	if out != "…<omitted base64 4096 bytes>…\"}],\"note\":\"short\"}" {
+		t.Fatalf("got %q", out)
+	}
+	// 引号奇偶被切错：片段从普通短字符串中间开始，后面的 base64 值仍被省略。
+	in = []byte(`abc","b64_json":"` + b64 + `"}`)
+	out = string(RedactBase64NoContext(in))
+	if strings.Contains(out, "QUJDQUJD") || !strings.HasPrefix(out, `abc","b64_json":"`) {
+		t.Fatalf("got %q", out)
+	}
+	// 短段与带其他转义的段保持原样；\n 转义计入连续段。
+	short := []byte(strings.Repeat("A", base64MinLen-1) + `\"x`)
+	if got := RedactBase64NoContext(short); string(got) != string(short) {
+		t.Fatalf("short run changed: %q", got)
+	}
+	withNL := []byte(strings.Repeat(`QUJD\n`, 300))
+	if got := string(RedactBase64NoContext(withNL)); got != "…<omitted base64 1800 bytes>…" {
+		t.Fatalf("got %q", got)
+	}
+	if got := RedactBase64NoContext([]byte(`\`)); string(got) != `\` {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestRedactBase64FromShortFragmentOfLargeString(t *testing.T) {
+	b := []byte(`{"b64_json":"` + strings.Repeat("QUJD", 1024) + `"}`)
+	from := len(b) - 2 - 100 // 尾段只含 base64 串的最后 100 字节
+	got := string(RedactBase64From(b, from))
+	if got != "…<omitted base64 100 bytes>…\"}" {
+		t.Fatalf("got %q", got)
+	}
+	from = len(b) - 2 - 10 // 片段短于占位符：保留原文，保证只会变短
+	if got := string(RedactBase64From(b, from)); got != strings.Repeat("QUJD", 4)[6:]+`"}` {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestOmitBinaryCapsMediaType(t *testing.T) {
+	if got := OmitBinary(3, "image/png; charset=x"); got != "…<omitted binary 3 bytes: image/png>…" {
+		t.Fatalf("got %q", got)
+	}
+	long := "application/" + strings.Repeat("中", 100) // 解析失败时回退为原始文本
+	got := OmitBinary(7, long)
+	mt := strings.TrimSuffix(strings.TrimPrefix(got, "…<omitted binary 7 bytes: "), ">…")
+	if len(mt) > maxOmitMediaTypeBytes || !utf8.ValidString(got) || !strings.HasPrefix(mt, "application/") {
+		t.Fatalf("len=%d valid=%v got=%q", len(mt), utf8.ValidString(got), got)
+	}
+	got = OmitBinary(1, "x/"+strings.Repeat("a", 1<<20))
+	if len(got) > maxOmitMediaTypeBytes+64 {
+		t.Fatalf("placeholder len=%d", len(got))
+	}
+}
