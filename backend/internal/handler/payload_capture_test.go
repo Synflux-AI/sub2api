@@ -819,6 +819,7 @@ func TestPayloadCaptureStateRandomizedBound(t *testing.T) {
 		res := st.result(header.Get("Content-Type"))
 		body := string(res.body)
 		require.LessOrEqual(t, payloadspool.EscapedLen(res.body), maxBody, "iter %d", iter)
+		require.True(t, utf8.Valid(res.body), "iter %d: output must stay valid UTF-8", iter)
 		if !res.truncated {
 			require.Equal(t, string(original), body, "iter %d", iter)
 		} else {
@@ -835,4 +836,101 @@ func TestPayloadCaptureStateRandomizedBound(t *testing.T) {
 		releasePayloadCaptureState(st)
 		require.Equal(t, int64(0), budget.Used(), "iter %d", iter)
 	}
+}
+
+func TestPayloadCaptureSSECutKeepsValidUTF8(t *testing.T) {
+	var budget payloadspool.Budget
+	header := http.Header{"Content-Type": []string{"text/event-stream"}}
+	st := acquirePayloadCaptureState(&budget, func() int64 { return 1 << 30 }, 1001)
+	st.tee([]byte("data: a"+strings.Repeat("中", 200)+"\n\n"), header)
+	st.tee([]byte("data: "+strings.Repeat("x", 300)+"\n\n"), header)
+	st.tee([]byte("data: "+strings.Repeat("y", 300)+"\n\n"), header)
+	res := st.result("text/event-stream")
+	releasePayloadCaptureState(st)
+	require.True(t, res.truncated)
+	require.True(t, utf8.Valid(res.body), "body: %q", res.body)
+	require.LessOrEqual(t, payloadspool.EscapedLen(res.body), 1001)
+	require.Equal(t, int64(0), budget.Used())
+}
+
+func TestPayloadCaptureRawCutKeepsValidUTF8(t *testing.T) {
+	var budget payloadspool.Budget
+	header := http.Header{"Content-Type": []string{"application/json"}}
+	for shift := 0; shift < 3; shift++ {
+		st := acquirePayloadCaptureState(&budget, func() int64 { return 1 << 30 }, 1024)
+		st.tee([]byte(strings.Repeat("a", shift)+strings.Repeat("中", 2000)), header)
+		res := st.result("application/json")
+		releasePayloadCaptureState(st)
+		require.True(t, res.truncated)
+		require.True(t, utf8.Valid(res.body), "shift %d", shift)
+		require.False(t, strings.HasPrefix(string(res.body), "…<omitted binary"), "shift %d", shift)
+	}
+	require.Equal(t, int64(0), budget.Used())
+}
+
+func TestPayloadCaptureSSEPinnedErrorBeatsEscapedTail(t *testing.T) {
+	env := newPayloadCaptureEnv(t, func(p *service.PayloadCaptureSettings) { p.MaxResponseBodyBytes = 1 << 10 })
+	r := newPayloadCaptureRouter(env)
+	errFrame := "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\"}}\n\n"
+	stopFrame := "event: message_stop\ndata: {}\n\n"
+	r.GET("/v1/stream", func(c *gin.Context) {
+		c.Header("Content-Type", "text/event-stream")
+		for i := 0; i < 10; i++ { // 先填满 head
+			_, _ = c.Writer.WriteString(payloadCaptureSSEEvent(i))
+		}
+		_, _ = c.Writer.WriteString(errFrame)
+		for i := 0; i < 30; i++ { // 控制字节转义 6 倍，tail 原始字节在 max/2 内但转义后远超预算
+			_, _ = c.Writer.WriteString("data: " + strings.Repeat("\x01", 100) + "\n\n")
+		}
+		_, _ = c.Writer.WriteString(stopFrame)
+	})
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/v1/stream", nil))
+	rows := env.rows(t)
+	require.Len(t, rows, 1)
+	body := rowString(t, rows[0], "response_body")
+	require.True(t, rowBool(t, rows[0], "response_truncated"))
+	require.Contains(t, body, errFrame)
+	require.True(t, strings.HasSuffix(body, stopFrame))
+	require.LessOrEqual(t, payloadspool.EscapedLen([]byte(body)), 1<<10)
+	require.Equal(t, int64(0), env.svc.Writer().Budget().Used())
+}
+
+func TestPayloadCaptureSSEPinnedOversizedFrameKeepsSuffix(t *testing.T) {
+	var budget payloadspool.Budget
+	header := http.Header{"Content-Type": []string{"text/event-stream"}}
+	const maxBody = 4 << 10
+	st := acquirePayloadCaptureState(&budget, func() int64 { return 1 << 30 }, maxBody)
+	st.tee([]byte("data: "+strings.Repeat("h", maxBody)+"\n\n"), header) // 填满 head
+	bigErr := "event: error\ndata: {\"type\":\"error\",\"message\":\"" + strings.Repeat("中", 600) + "END\"}\n\n"
+	st.tee([]byte(bigErr), header)
+	for i := 0; i < 40; i++ {
+		st.tee([]byte(payloadCaptureSSEEvent(i)), header)
+	}
+	res := st.result("text/event-stream")
+	releasePayloadCaptureState(st)
+	body := string(res.body)
+	require.True(t, utf8.ValidString(body))
+	require.LessOrEqual(t, payloadspool.EscapedLen(res.body), maxBody)
+	require.Contains(t, body, "END\"}\n\n", "oversized pinned frame keeps its last max/4 bytes")
+	require.True(t, strings.HasSuffix(body, payloadCaptureSSEEvent(39)))
+	require.Equal(t, int64(0), budget.Used())
+}
+
+func TestPayloadCaptureLargeBase64RequestBounded(t *testing.T) {
+	env := newPayloadCaptureEnv(t, func(p *service.PayloadCaptureSettings) { p.MaxRequestBodyBytes = 1 << 10 })
+	r := newPayloadCaptureRouter(env, payloadCapturePreread())
+	r.POST("/v1/images/edits", func(c *gin.Context) { c.String(http.StatusOK, "ok") })
+	reqBody := `{"image":"data:image/png;base64,` + strings.Repeat("QUJD", 1<<20) + `","prompt":"p"}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/images/edits", strings.NewReader(reqBody))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(httptest.NewRecorder(), req)
+	rows := env.rows(t)
+	require.Len(t, rows, 1)
+	got := rowString(t, rows[0], "request_body")
+	require.True(t, rowBool(t, rows[0], "request_truncated"))
+	require.Equal(t, len(reqBody), rowInt(t, rows[0], "request_body_bytes"))
+	require.LessOrEqual(t, payloadspool.EscapedLen([]byte(got)), 1<<10)
+	require.True(t, strings.Contains(got, "…<truncated ") || strings.Contains(got, "…<omitted base64 "))
+	require.True(t, strings.HasSuffix(got, `","prompt":"p"}`))
+	require.Equal(t, int64(0), env.svc.Writer().Budget().Used())
 }

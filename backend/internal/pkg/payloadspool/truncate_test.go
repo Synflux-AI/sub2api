@@ -136,3 +136,100 @@ func TestRedactBase64(t *testing.T) {
 		t.Fatal("text replaced")
 	}
 }
+
+func TestTruncateHeadTailRedactedUnderLimit(t *testing.T) {
+	b := []byte(`{"img":"` + strings.Repeat("QUJD", 400) + `","t":"x"}`)
+	out, truncated := TruncateHeadTailRedacted(b, EscapedLen(b), 3, 4)
+	if truncated || !bytes.Equal(out, RedactBase64(b)) {
+		t.Fatalf("got %q truncated=%v", out, truncated)
+	}
+}
+
+func TestTruncateHeadTailRedactedBase64AcrossSeam(t *testing.T) {
+	const limit = 8 << 10
+	b := []byte(`{"image":"data:image/png;base64,` + strings.Repeat("QUJD", 1<<20) + `","x":"tail-end"}`)
+	out, truncated := TruncateHeadTailRedacted(b, limit, 3, 4)
+	if !truncated {
+		t.Fatalf("expected truncated")
+	}
+	if EscapedLen(out) > limit {
+		t.Fatalf("escaped %d > %d", EscapedLen(out), limit)
+	}
+	s := string(out)
+	if !strings.HasPrefix(s, `{"image":"…<omitted base64 `) {
+		t.Fatalf("head not redacted: %.80q", s)
+	}
+	if !strings.HasSuffix(s, `…","x":"tail-end"}`) {
+		t.Fatalf("tail not redacted or wrong pairing: %q", s[len(s)-80:])
+	}
+	if strings.Contains(s, strings.Repeat("QUJD", 64)) {
+		t.Fatalf("base64 run survived: %d bytes", len(s))
+	}
+	if !strings.Contains(s, "…<truncated ") {
+		t.Fatalf("missing truncation marker")
+	}
+}
+
+func TestTruncateHeadTailRedactedSeamInPlainStringKeepsPairing(t *testing.T) {
+	const limit = 12 << 10
+	b64 := strings.Repeat("QUJD", 500)
+	b := []byte(`{"text":"` + strings.Repeat("hello world ", 2000) + `","img":"` + b64 + `"}`)
+	out, truncated := TruncateHeadTailRedacted(b, limit, 3, 4)
+	if !truncated || EscapedLen(out) > limit {
+		t.Fatalf("truncated=%v escaped=%d", truncated, EscapedLen(out))
+	}
+	if !strings.HasSuffix(string(out), `","img":"…<omitted base64 2000 bytes>…"}`) {
+		t.Fatalf("tail string not redacted: %q", out[len(out)-80:])
+	}
+}
+
+func TestTruncateHeadTailRedactedEscapeAtSeam(t *testing.T) {
+	// 截断点落在转义序列中间也不能把配对弄反。
+	for pad := 0; pad < 8; pad++ {
+		b := []byte(`{"a":"` + strings.Repeat(`x\"`, 3000+pad) + `","img":"` + strings.Repeat("QUJD", 300) + `"}`)
+		out, _ := TruncateHeadTailRedacted(b, 8<<10, 3, 4)
+		if EscapedLen(out) > 8<<10 {
+			t.Fatalf("pad %d escaped %d", pad, EscapedLen(out))
+		}
+		if !strings.HasSuffix(string(out), `"img":"…<omitted base64 1200 bytes>…"}`) {
+			t.Fatalf("pad %d: %q", pad, out[len(out)-60:])
+		}
+	}
+}
+
+func TestTruncateHeadTailRedactedRandomBound(t *testing.T) {
+	rng := rand.New(rand.NewSource(7))
+	parts := []string{`"`, `\`, `\"`, "QUJD", strings.Repeat("QUJD", 300), "中", "\x01", " ", "data:image/png;base64,"}
+	for iter := 0; iter < 500; iter++ {
+		var sb strings.Builder
+		for n := rng.Intn(20000); sb.Len() < n; {
+			sb.WriteString(parts[rng.Intn(len(parts))])
+		}
+		b := []byte(sb.String())
+		limit := 1024 + rng.Intn(4096)
+		out, _ := TruncateHeadTailRedacted(b, limit, 3, 4)
+		if EscapedLen(out) > limit {
+			t.Fatalf("iter %d escaped %d > %d", iter, EscapedLen(out), limit)
+		}
+		if !utf8.Valid(out) {
+			t.Fatalf("iter %d invalid utf8", iter)
+		}
+	}
+}
+
+func TestRedactBase64FromEscapePending(t *testing.T) {
+	b64 := strings.Repeat("QUJD", 300)
+	b := []byte(`{"a":"x\"y","img":"` + b64 + `"}`)
+	from := bytes.IndexByte(b, '\\') + 1 // 落在被转义的引号上
+	got := string(redactBase64From(b, from))
+	want := `"y","img":"…<omitted base64 1200 bytes>…"}`
+	if got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+	// 落在 base64 串内部：按原文整串判定。
+	from = bytes.Index(b, []byte(b64)) + 10
+	got = string(redactBase64From(b, from))
+	if got != `…<omitted base64 1190 bytes>…"}` {
+		t.Fatalf("got %q", got)
+	}
+}

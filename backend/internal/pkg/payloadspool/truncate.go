@@ -179,6 +179,31 @@ func fitSuffix(b []byte, budget int) int {
 	return len(b) - i
 }
 
+// truncateCuts 计算 TruncateHeadTail 的切点：保留 b[:headN] 与 b[len(b)-tailN:]。
+// markerOnly 表示上限小于标记长度，只能输出截短的标记。
+func truncateCuts(b []byte, maxEscaped, headRatioNum, headRatioDen int) (headN, tailN int, markerOnly bool) {
+	// 标记长度上界：N 不超过 len(b)，位数只会更少。
+	markerMax := EscapedLen([]byte(truncMarker(len(b))))
+	budget := maxEscaped - markerMax
+	if budget < 0 {
+		return 0, 0, true
+	}
+	headBudget := 0
+	if headRatioDen > 0 {
+		headBudget = maxEscaped * headRatioNum / headRatioDen
+	}
+	headBudget = max(0, min(headBudget, budget))
+	headN = fitPrefix(b, headBudget)
+	headUsed := EscapedLen(b[:headN])
+	tailN = fitSuffix(b[headN:], budget-headUsed)
+	return headN, tailN, false
+}
+
+func markerOnly(n, maxEscaped int) []byte {
+	m := []byte(truncMarker(n))
+	return m[:fitPrefix(m, maxEscaped)]
+}
+
 // TruncateHeadTail 按转义字节上限保留头尾并插入截断标记；未超限返回原切片。
 func TruncateHeadTail(b []byte, maxEscaped, headRatioNum, headRatioDen int) (out []byte, truncated bool) {
 	if maxEscaped < 0 {
@@ -187,26 +212,89 @@ func TruncateHeadTail(b []byte, maxEscaped, headRatioNum, headRatioDen int) (out
 	if EscapedLen(b) <= maxEscaped {
 		return b, false
 	}
-	// 标记长度上界：N 不超过 len(b)，位数只会更少。
-	markerMax := EscapedLen([]byte(truncMarker(len(b))))
-	budget := maxEscaped - markerMax
-	if budget < 0 {
-		m := []byte(truncMarker(len(b)))
-		return m[:fitPrefix(m, maxEscaped)], true
+	headN, tailN, only := truncateCuts(b, maxEscaped, headRatioNum, headRatioDen)
+	if only {
+		return markerOnly(len(b), maxEscaped), true
 	}
-	headBudget := 0
-	if headRatioDen > 0 {
-		headBudget = maxEscaped * headRatioNum / headRatioDen
-	}
-	headBudget = max(0, min(headBudget, budget))
-	headN := fitPrefix(b, headBudget)
-	headUsed := EscapedLen(b[:headN])
-	tailN := fitSuffix(b[headN:], budget-headUsed)
-	removed := len(b) - headN - tailN
-	marker := truncMarker(removed)
+	marker := truncMarker(len(b) - headN - tailN)
 	out = make([]byte, 0, headN+len(marker)+tailN)
 	out = append(out, b[:headN]...)
 	out = append(out, marker...)
 	out = append(out, b[len(b)-tailN:]...)
 	return out, true
+}
+
+// TruncateHeadTailRedacted 先截断再省略 base64：分配量只与输出（<= maxEscaped）相关，
+// 与原始 body 大小无关；EscapedLen(out) <= maxEscaped 恒成立（省略只会变短）。
+// 截断点落在字符串字面量内部时：head 段按「字符串未闭合到结尾」处理；tail 段
+// 依据原文判断开头是否处于字符串内部，按原文整串判定是否为 base64，并保持引号配对正确。
+// 未超限时等价于 RedactBase64(b)。
+func TruncateHeadTailRedacted(b []byte, maxEscaped, headRatioNum, headRatioDen int) (out []byte, truncated bool) {
+	if maxEscaped < 0 {
+		maxEscaped = 0
+	}
+	if EscapedLen(b) <= maxEscaped {
+		return RedactBase64(b), false
+	}
+	headN, tailN, only := truncateCuts(b, maxEscaped, headRatioNum, headRatioDen)
+	if only {
+		return markerOnly(len(b), maxEscaped), true
+	}
+	head := RedactBase64(b[:headN])
+	tail := redactBase64From(b, len(b)-tailN)
+	marker := truncMarker(len(b) - headN - tailN)
+	out = make([]byte, 0, len(head)+len(marker)+len(tail))
+	out = append(out, head...)
+	out = append(out, marker...)
+	return append(out, tail...), true
+}
+
+// redactBase64From 对 b[from:] 做 base64 省略，字符串状态依据 b[:from] 推断
+// （与 RedactBase64 的扫描规则一致：引号外遇 '"' 开串，串内 '\\' 跳过下一字节）。
+func redactBase64From(b []byte, from int) []byte {
+	inStr, escPending, strStart := false, false, 0
+	for i := 0; i < from; i++ {
+		switch {
+		case !inStr:
+			if b[i] == '"' {
+				inStr, strStart = true, i
+			}
+		case b[i] == '\\':
+			if i+1 >= from {
+				escPending = true
+			}
+			i++
+		case b[i] == '"':
+			inStr = false
+		}
+	}
+	if !inStr {
+		return RedactBase64(b[from:])
+	}
+	// 找本串闭合引号。
+	c := from
+	if escPending {
+		c++
+	}
+	for c < len(b) && b[c] != '"' {
+		if b[c] == '\\' {
+			c++
+		}
+		c++
+	}
+	c = min(c, len(b))
+	leading := b[from:c]
+	var out []byte
+	if len(leading) >= base64MinLen && isBase64Content(b[strStart+1:c]) {
+		out = append(out, `…<omitted base64 `...)
+		out = strconv.AppendInt(out, int64(len(leading)), 10)
+		out = append(out, ` bytes>…`...)
+	} else {
+		out = append(out, leading...)
+	}
+	if c >= len(b) {
+		return out
+	}
+	out = append(out, '"')
+	return append(out, RedactBase64(b[c+1:])...)
 }

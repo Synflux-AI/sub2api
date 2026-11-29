@@ -164,6 +164,7 @@ func payloadCaptureRequestBody(recCtx context.Context, req *http.Request, limit 
 	if payloadspool.IsBinary(ct, body) {
 		return []byte(payloadspool.OmitBinary(n, ct)), n, true
 	}
-	out, truncated := payloadspool.TruncateHeadTail(payloadspool.RedactBase64(body), limit, 3, 4)
+	// 先截断再省略 base64：分配量受上限约束，与原始 body 大小无关。
+	out, truncated := payloadspool.TruncateHeadTailRedacted(body, limit, 3, 4)
 	return out, n, truncated
 }

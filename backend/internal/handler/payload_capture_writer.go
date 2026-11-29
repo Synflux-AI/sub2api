@@ -108,14 +108,15 @@ type payloadCaptureState struct {
 	// SSE：tail 为整事件队列。
 	tailCap     int
 	cur         []byte
-	curPartial  bool
-	curHeadPart bool
+	curCut      bool // 在途事件丢过开头字节（超长）：入队时裁掉开头残缺的 rune
+	curHeadPart bool // 在途事件开头落在 head 里（与 head 连续，未丢字节）
 	tail        []byte
 	tailStart   int
 	tailLive    int
 	events      []payloadCaptureEvent
 	eventsStart int
 	pinned      []byte
+	pinnedLens  []int // pinned 中各帧长度（按时间顺序）
 	scan        payloadCaptureSSEScan
 }
 
@@ -133,12 +134,13 @@ func acquirePayloadCaptureState(budget *payloadspool.Budget, limit func() int64,
 
 func (st *payloadCaptureState) reset() {
 	*st = payloadCaptureState{
-		head:   st.head[:0],
-		ring:   st.ring[:0],
-		cur:    st.cur[:0],
-		tail:   st.tail[:0],
-		events: st.events[:0],
-		pinned: st.pinned[:0],
+		head:       st.head[:0],
+		ring:       st.ring[:0],
+		cur:        st.cur[:0],
+		tail:       st.tail[:0],
+		events:     st.events[:0],
+		pinned:     st.pinned[:0],
+		pinnedLens: st.pinnedLens[:0],
 	}
 }
 
@@ -205,7 +207,7 @@ func (st *payloadCaptureState) ensure(usage int64) bool {
 func (st *payloadCaptureState) exceedBudget() {
 	st.budgetExceeded = true
 	st.releaseReserved()
-	st.head, st.ring, st.cur, st.tail, st.events, st.pinned = nil, nil, nil, nil, nil, nil
+	st.head, st.ring, st.cur, st.tail, st.events, st.pinned, st.pinnedLens = nil, nil, nil, nil, nil, nil, nil
 }
 
 // tee 在写下游前复制一份响应字节。
@@ -310,32 +312,35 @@ func (st *payloadCaptureState) deliverSSE(seg []byte) {
 	if len(seg) == 0 {
 		return
 	}
-	if st.curHeadPart {
-		st.curPartial = true
-	}
 	if len(seg) >= st.tailCap {
 		st.cur = append(st.cur[:0], seg[len(seg)-st.tailCap:]...)
-		st.curPartial = true
+		st.curCut = true
 		return
 	}
 	st.cur = append(st.cur, seg...)
 	if len(st.cur) > 2*st.tailCap {
 		n := copy(st.cur, st.cur[len(st.cur)-st.tailCap:])
 		st.cur = st.cur[:n]
-		st.curPartial = true
+		st.curCut = true
 	}
 }
 
 // emitSSE 把在途事件推入 tail 队列，必要时挤出最旧整事件。
 func (st *payloadCaptureState) emitSSE() {
-	ev, partial := st.cur, st.curPartial
-	st.curPartial, st.curHeadPart = false, false
-	if len(ev) == 0 {
-		return
-	}
+	ev, cut := st.cur, st.curCut
+	partial := cut || st.curHeadPart
+	st.curCut, st.curHeadPart = false, false
 	if len(ev) > st.tailCap {
 		ev = ev[len(ev)-st.tailCap:]
-		partial = true
+		cut, partial = true, true
+	}
+	if cut {
+		// 丢掉开头后可能切在 rune 中间。
+		ev = payloadCaptureTrimLeadingCont(ev)
+	}
+	if len(ev) == 0 {
+		st.cur = st.cur[:0]
+		return
 	}
 	for st.tailLive+len(ev) > st.tailCap && st.eventsStart < len(st.events) {
 		st.popTail()
@@ -353,9 +358,29 @@ func (st *payloadCaptureState) popTail() {
 	ev := st.tail[st.tailStart : st.tailStart+e.n]
 	st.tailStart += e.n
 	st.tailLive -= e.n
-	if !e.partial && len(st.pinned)+len(ev) <= payloadCapturePinnedCap && isOpsTerminalSSEFrame(ev) {
-		st.pinned = append(st.pinned, ev...)
+	if !e.partial && isOpsTerminalSSEFrame(ev) {
+		st.pin(ev)
 	}
+}
+
+// pin 保留一个被挤出 tail 的终止/错误帧；总量超过 payloadCapturePinnedCap 时丢最旧的帧。
+func (st *payloadCaptureState) pin(frame []byte) {
+	if len(frame) > payloadCapturePinnedCap {
+		frame = payloadCaptureTrimLeadingCont(frame[len(frame)-payloadCapturePinnedCap:])
+	}
+	drop, dropped := 0, 0
+	for len(st.pinned)-dropped+len(frame) > payloadCapturePinnedCap && drop < len(st.pinnedLens) {
+		dropped += st.pinnedLens[drop]
+		drop++
+	}
+	if drop > 0 {
+		n := copy(st.pinned, st.pinned[dropped:])
+		st.pinned = st.pinned[:n]
+		m := copy(st.pinnedLens, st.pinnedLens[drop:])
+		st.pinnedLens = st.pinnedLens[:m]
+	}
+	st.pinned = append(st.pinned, frame...)
+	st.pinnedLens = append(st.pinnedLens, len(frame))
 }
 
 func (st *payloadCaptureState) compactTail() {
@@ -395,26 +420,35 @@ func (st *payloadCaptureState) result(contentType string) payloadCaptureResponse
 func (st *payloadCaptureState) resultRaw(contentType string) payloadCaptureResponse {
 	ring := st.ringOrdered()
 	total := int(st.total)
-	if payloadCaptureLooksBinary(contentType, st.head, ring) {
-		return payloadCaptureResponse{body: []byte(payloadspool.OmitBinary(total, contentType)), truncated: true}
+	omit := payloadCaptureResponse{body: []byte(payloadspool.OmitBinary(total, contentType)), truncated: true}
+	if payloadspool.IsBinary(contentType, nil) {
+		return omit
 	}
-	omitted := total - len(st.head) - len(ring)
-	headSrc, tailSrc := st.head, ring
-	var all []byte
-	if omitted == 0 {
-		all = make([]byte, 0, len(st.head)+len(ring))
+	var headSrc, tailSrc, all []byte
+	if total == len(st.head)+len(ring) {
+		all = make([]byte, 0, total)
 		all = append(append(all, st.head...), ring...)
+		if !utf8.Valid(all) {
+			return omit
+		}
 		if payloadspool.EscapedLen(all) <= st.maxBody {
 			return payloadCaptureResponse{body: payloadspool.RedactBase64(all)}
 		}
 		headSrc = all
+	} else {
+		// head 末端与 ring 开头都是按字节切的，可能切在 rune 中间。
+		headSrc = payloadCaptureTrimTrailingPartial(st.head)
+		tailSrc = payloadCaptureTrimLeadingCont(ring)
+		if !utf8.Valid(headSrc) || !utf8.Valid(tailSrc) {
+			return omit
+		}
 	}
 	budget := st.maxBody - payloadspool.EscapedLen([]byte(payloadCaptureTruncMarker(total)))
 	if budget < 0 {
 		return payloadCaptureResponse{body: payloadCaptureMarkerOnly(total, st.maxBody), truncated: true}
 	}
 	hn := payloadCaptureFitPrefix(headSrc, min(st.maxBody*3/4, budget))
-	if omitted == 0 {
+	if all != nil {
 		tailSrc = all[hn:]
 	}
 	tn := payloadCaptureFitSuffix(tailSrc, budget-payloadspool.EscapedLen(headSrc[:hn]))
@@ -427,34 +461,75 @@ func (st *payloadCaptureState) resultRaw(contentType string) payloadCaptureRespo
 func (st *payloadCaptureState) resultSSE(contentType string) payloadCaptureResponse {
 	tail := st.tail[st.tailStart:]
 	total := int(st.total)
-	if payloadCaptureLooksBinary(contentType, st.head, st.pinned, tail) {
-		return payloadCaptureResponse{body: []byte(payloadspool.OmitBinary(total, contentType)), truncated: true}
+	omit := payloadCaptureResponse{body: []byte(payloadspool.OmitBinary(total, contentType)), truncated: true}
+	if payloadspool.IsBinary(contentType, nil) {
+		return omit
 	}
-	if total-len(st.head)-len(st.pinned)-len(tail) == 0 {
+	if total == len(st.head)+len(st.pinned)+len(tail) {
 		// 未丢任何字节：head + pinned + tail 即原始顺序。
 		all := make([]byte, 0, total)
 		all = append(append(append(all, st.head...), st.pinned...), tail...)
+		if !utf8.Valid(all) {
+			return omit
+		}
 		if payloadspool.EscapedLen(all) <= st.maxBody {
 			return payloadCaptureResponse{body: payloadspool.RedactBase64(all)}
 		}
+	}
+	// 截断：head 末端与 tail 开头不再相邻，裁掉切口处残缺的 rune。
+	head := payloadCaptureTrimTrailingPartial(st.head)
+	tail = payloadCaptureTrimLeadingCont(tail)
+	if !utf8.Valid(head) || !utf8.Valid(tail) || !utf8.Valid(st.pinned) {
+		return omit
 	}
 	budget := st.maxBody - payloadspool.EscapedLen([]byte(payloadCaptureTruncMarker(total)))
 	if budget < 0 {
 		return payloadCaptureResponse{body: payloadCaptureMarkerOnly(total, st.maxBody), truncated: true}
 	}
-	// tail 与 pinned 优先保留，head 从末端削减。
+	// 预算顺序：pinned（最新的帧优先）→ tail（最新字节）→ head。
+	pinned, pinnedEsc := st.selectPinned(budget)
+	budget -= pinnedEsc
 	tn := payloadCaptureFitSuffix(tail, budget)
 	budget -= payloadspool.EscapedLen(tail[len(tail)-tn:])
-	pn := 0
-	if tn == len(tail) {
-		pn = payloadCaptureFitSuffix(st.pinned, budget)
-		budget -= payloadspool.EscapedLen(st.pinned[len(st.pinned)-pn:])
-	}
-	hn := payloadCaptureFitPrefix(st.head, budget)
+	hn := payloadCaptureFitPrefix(head, budget)
 	return payloadCaptureResponse{
-		body:      payloadCaptureJoin(total-hn-pn-tn, st.head[:hn], st.pinned[len(st.pinned)-pn:], tail[len(tail)-tn:]),
+		body:      payloadCaptureJoin(total-hn-len(pinned)-tn, head[:hn], pinned, tail[len(tail)-tn:]),
 		truncated: true,
 	}
+}
+
+// selectPinned 从最新的 pinned 帧往前挑：每帧完整保留（转义后 <= max/4），
+// 否则只留其最后 max/4 转义字节；合计不超过 min(budget, max/2)，
+// 给 tail（流末尾的终止事件）至少留出一半预算。返回按时间顺序拼好的字节与其转义长度。
+func (st *payloadCaptureState) selectPinned(budget int) ([]byte, int) {
+	if len(st.pinnedLens) == 0 {
+		return nil, 0
+	}
+	room := min(budget, st.maxBody/2)
+	frameCap := st.maxBody / 4
+	pieces := make([][]byte, 0, len(st.pinnedLens))
+	used, size := 0, 0
+	end := len(st.pinned)
+	for i := len(st.pinnedLens) - 1; i >= 0; i-- {
+		frame := st.pinned[end-st.pinnedLens[i] : end]
+		end -= st.pinnedLens[i]
+		esc := payloadspool.EscapedLen(frame)
+		if esc > frameCap {
+			frame = frame[len(frame)-payloadCaptureFitSuffix(frame, frameCap):]
+			esc = payloadspool.EscapedLen(frame)
+		}
+		if used+esc > room {
+			break
+		}
+		used += esc
+		size += len(frame)
+		pieces = append(pieces, frame)
+	}
+	out := make([]byte, 0, size)
+	for i := len(pieces) - 1; i >= 0; i-- {
+		out = append(out, pieces[i]...)
+	}
+	return out, used
 }
 
 // payloadCaptureJoin 组装 head + marker + mid + tail，各段分别做 base64 省略（只会变短）。
@@ -509,23 +584,16 @@ func payloadCaptureFitSuffix(b []byte, budget int) int {
 	return len(b) - i
 }
 
-// payloadCaptureLooksBinary 判断响应是否按二进制省略；各段边缘可能切在 rune 中间，先裁掉再校验 UTF-8。
-func payloadCaptureLooksBinary(contentType string, segs ...[]byte) bool {
-	if payloadspool.IsBinary(contentType, nil) {
-		return true
-	}
-	for _, s := range segs {
-		if !utf8.Valid(payloadCaptureTrimPartialRunes(s)) {
-			return true
-		}
-	}
-	return false
-}
-
-func payloadCaptureTrimPartialRunes(b []byte) []byte {
+// payloadCaptureTrimLeadingCont 去掉开头残缺 rune 的续字节（最多 3 个）。
+func payloadCaptureTrimLeadingCont(b []byte) []byte {
 	for i := 0; i < utf8.UTFMax-1 && len(b) > 0 && !utf8.RuneStart(b[0]); i++ {
 		b = b[1:]
 	}
+	return b
+}
+
+// payloadCaptureTrimTrailingPartial 去掉末尾不完整的 rune。
+func payloadCaptureTrimTrailingPartial(b []byte) []byte {
 	for i := 1; i < utf8.UTFMax && i <= len(b); i++ {
 		if utf8.RuneStart(b[len(b)-i]) {
 			if !utf8.FullRune(b[len(b)-i:]) {
