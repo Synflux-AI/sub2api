@@ -203,7 +203,7 @@ func (s *SettingService) SetPayloadCaptureSettings(ctx context.Context, p Payloa
 	if err := s.settingRepo.SetMultiple(ctx, values); err != nil {
 		return fmt.Errorf("set payload capture settings: %w", err)
 	}
-	s.storePayloadCaptureCache(p, payloadCaptureCacheTTL)
+	s.storePayloadCaptureCacheAuthoritative(p)
 	s.publishSettingsUpdated(ctx)
 	return nil
 }
@@ -254,6 +254,7 @@ func (s *SettingService) refreshPayloadCaptureSettings(ctx context.Context) Payl
 	// 独立 context：断开请求取消链，避免客户端断连污染缓存
 	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), payloadCaptureDBTimeout)
 	defer cancel()
+	gen := s.payloadCaptureGen.Load()
 
 	settings, err := s.GetPayloadCaptureSettings(dbCtx)
 	if err != nil {
@@ -262,11 +263,9 @@ func (s *SettingService) refreshPayloadCaptureSettings(ctx context.Context) Payl
 		if prior, ok := s.payloadCaptureCache.Load().(*cachedPayloadCaptureSettings); ok && prior != nil {
 			fallback = prior.settings
 		}
-		s.storePayloadCaptureCache(fallback, payloadCaptureErrorTTL)
-		return fallback
+		return s.storePayloadCaptureCacheIfGen(gen, fallback, payloadCaptureErrorTTL)
 	}
-	s.storePayloadCaptureCache(settings, payloadCaptureCacheTTL)
-	return settings
+	return s.storePayloadCaptureCacheIfGen(gen, settings, payloadCaptureCacheTTL)
 }
 
 // reloadPayloadCaptureSettings 在收到其他副本的设置广播后重读 DB；
@@ -277,7 +276,30 @@ func (s *SettingService) reloadPayloadCaptureSettings(ctx context.Context) {
 		slog.Warn("reload payload capture settings failed", "error", err)
 		return
 	}
+	s.storePayloadCaptureCacheAuthoritative(settings)
+}
+
+// storePayloadCaptureCacheAuthoritative 写入保存/重载得到的权威值并推进代数，
+// 使此前已读库、尚未写缓存的后台刷新作废。
+func (s *SettingService) storePayloadCaptureCacheAuthoritative(settings PayloadCaptureSettings) {
+	s.payloadCaptureMu.Lock()
+	defer s.payloadCaptureMu.Unlock()
+	s.payloadCaptureGen.Add(1)
 	s.storePayloadCaptureCache(settings, payloadCaptureCacheTTL)
+}
+
+// storePayloadCaptureCacheIfGen 仅当代数仍为 gen 时写缓存；否则返回当前缓存值（无则 settings）。
+func (s *SettingService) storePayloadCaptureCacheIfGen(gen uint64, settings PayloadCaptureSettings, ttl time.Duration) PayloadCaptureSettings {
+	s.payloadCaptureMu.Lock()
+	defer s.payloadCaptureMu.Unlock()
+	if s.payloadCaptureGen.Load() != gen {
+		if c, ok := s.payloadCaptureCache.Load().(*cachedPayloadCaptureSettings); ok && c != nil {
+			return c.settings
+		}
+		return settings
+	}
+	s.storePayloadCaptureCache(settings, ttl)
+	return settings
 }
 
 func (s *SettingService) storePayloadCaptureCache(settings PayloadCaptureSettings, ttl time.Duration) {

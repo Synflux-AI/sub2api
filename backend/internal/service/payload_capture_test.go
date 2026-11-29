@@ -251,3 +251,49 @@ func TestPayloadCaptureSettingsCachedServesStaleWithoutWaiting(t *testing.T) {
 		return !svc.GetPayloadCaptureSettingsCached(context.Background()).Enabled
 	}, 2*time.Second, 10*time.Millisecond, "background refresh must publish the new value")
 }
+
+// staleReadPayloadCaptureRepo 先读出快照再阻塞，模拟「保存之前读库、保存之后才返回」的慢刷新。
+type staleReadPayloadCaptureRepo struct {
+	*sharedSettingRepo
+	block   atomic.Bool
+	gate    chan struct{}
+	entered chan struct{}
+}
+
+func (r *staleReadPayloadCaptureRepo) GetMultiple(ctx context.Context, keys []string) (map[string]string, error) {
+	values, err := r.sharedSettingRepo.GetMultiple(ctx, keys)
+	if r.block.Load() {
+		r.entered <- struct{}{}
+		<-r.gate
+	}
+	return values, err
+}
+
+func TestPayloadCaptureBackgroundRefreshDoesNotOverwriteConcurrentSave(t *testing.T) {
+	repo := &staleReadPayloadCaptureRepo{
+		sharedSettingRepo: newSharedSettingRepo(),
+		gate:              make(chan struct{}),
+		entered:           make(chan struct{}, 1),
+	}
+	require.NoError(t, repo.Set(context.Background(), SettingKeyPayloadCaptureEnabled, "false"))
+	svc := NewSettingService(repo, &config.Config{})
+	require.False(t, svc.GetPayloadCaptureSettingsCached(context.Background()).Enabled)
+
+	// 缓存过期，后台刷新读到旧值 enabled=false 后阻塞。
+	svc.storePayloadCaptureCache(DefaultPayloadCaptureSettings(), -time.Second)
+	repo.block.Store(true)
+	svc.GetPayloadCaptureSettingsCached(context.Background())
+	<-repo.entered
+
+	// 刷新在途时保存 enabled=true。
+	saved := DefaultPayloadCaptureSettings()
+	saved.Enabled = true
+	require.NoError(t, svc.SetPayloadCaptureSettings(context.Background(), saved))
+
+	repo.block.Store(false)
+	close(repo.gate)
+	// 等后台刷新结束（singleflight 释放后再读一次不会再发起刷新）。
+	time.Sleep(100 * time.Millisecond)
+	require.True(t, svc.GetPayloadCaptureSettingsCached(context.Background()).Enabled,
+		"stale background refresh must not overwrite the just-saved settings")
+}
