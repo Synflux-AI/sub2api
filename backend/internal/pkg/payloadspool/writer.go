@@ -31,6 +31,8 @@ const (
 	scratchKeepBytes = 4 << 20
 	// maxOpenAttempts 限制启动时跳过已写满的同名旧文件的次数。
 	maxOpenAttempts = 10000
+	// evictMinAge 内修改过的文件不做总量淘汰：可能是其他存活副本正在写的活动文件。
+	evictMinAge = 2 * time.Minute
 )
 
 // Limits 是 writer 每次使用时读取的当前配置，修改即时生效。
@@ -160,7 +162,8 @@ func (w *Writer) Budget() *Budget { return &w.budget }
 // Stats 返回计数器。
 func (w *Writer) Stats() *Stats { return &w.stats }
 
-// Start 启动后台 goroutine；重复调用无效果。
+// Start 启动后台 goroutine。必须在 Stop 之前调用，且最多调用一次
+// （重复调用无效果；Stop 之后再 Start 不受支持）。
 func (w *Writer) Start() {
 	w.startOnce.Do(func() {
 		w.started.Store(true)
@@ -282,6 +285,8 @@ func (w *Writer) process(r *Record) {
 	w.mu.Unlock()
 	switch {
 	case w.abandoned.Load():
+		// 刷盘超时后才完成的写入即使已落盘也计 shutdown_timeout：
+		// Stop 已向调用方宣告放弃，这里接受计数上的不精确。
 		w.drop(r, DropShutdownTimeout)
 	case err != nil:
 		w.drop(r, DropWriteError)
@@ -307,7 +312,7 @@ func (w *Writer) writeLine(line []byte) error {
 		}
 	}
 	if w.file == nil {
-		if err := w.open(hour, n, rotate); err != nil {
+		if err := w.open(hour); err != nil {
 			return err
 		}
 	}
@@ -322,8 +327,9 @@ func (w *Writer) writeLine(line []byte) error {
 	return nil
 }
 
-// open 打开当前小时/序号的文件；同名文件已存在且放不下本行时顺延序号。
-func (w *Writer) open(hour string, lineLen, rotate int64) error {
+// open 打开当前小时/序号的文件；同名文件已存在且非空时（同 identity 重启，
+// 可能残留半行）顺延序号，绝不续写旧文件。
+func (w *Writer) open(hour string) error {
 	w.fileHour = hour
 	for attempt := 0; attempt < maxOpenAttempts; attempt++ {
 		name := filepath.Join(w.dir, w.currentName(hour))
@@ -335,7 +341,7 @@ func (w *Writer) open(hour string, lineLen, rotate int64) error {
 		if st, err := f.Stat(); err == nil {
 			size = st.Size()
 		}
-		if rotate > 0 && size > 0 && size+lineLen > rotate {
+		if size > 0 {
 			_ = f.Close()
 			w.seq++
 			continue
@@ -368,26 +374,34 @@ type spoolEntry struct {
 	mtime time.Time
 }
 
-// isOwnSpoolFile 判断 name 是否为本 identity 的 spool 文件：
-// payloads-<identity>-<yyyymmddTHH>-<seq>.ndjson，seq 至少 4 位数字。
-// 精确匹配剩余部分，避免误删 identity 以本 identity 为前缀的其他副本文件。
-func (w *Writer) isOwnSpoolFile(name string) bool {
-	prefix := filePrefix + w.identity + "-"
-	if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, fileSuffix) {
+// isSpoolFile 判断 name 是否为格式正确的 spool 文件（任意 identity）：
+// payloads-<identity>-<yyyymmddTHH>-<seq>.ndjson，identity 非空，seq 至少 4 位数字。
+// 不匹配的文件一律不碰。
+func isSpoolFile(name string) bool {
+	if !strings.HasPrefix(name, filePrefix) || !strings.HasSuffix(name, fileSuffix) {
 		return false
 	}
-	rest := strings.TrimSuffix(strings.TrimPrefix(name, prefix), fileSuffix)
-	// rest = yyyymmddTHH-seq
-	if len(rest) < len(hourLayout)+1+4 || rest[len(hourLayout)] != '-' {
+	rest := strings.TrimSuffix(strings.TrimPrefix(name, filePrefix), fileSuffix)
+	// rest = <identity>-<yyyymmddTHH>-<seq>
+	dash := strings.LastIndexByte(rest, '-')
+	if dash < 0 {
 		return false
 	}
-	if _, err := time.Parse(hourLayout, rest[:len(hourLayout)]); err != nil {
+	seq := rest[dash+1:]
+	if len(seq) < 4 {
 		return false
 	}
-	for _, c := range rest[len(hourLayout)+1:] {
+	for _, c := range seq {
 		if c < '0' || c > '9' {
 			return false
 		}
+	}
+	head := rest[:dash] // <identity>-<yyyymmddTHH>
+	if len(head) < len(hourLayout)+2 || head[len(head)-len(hourLayout)-1] != '-' {
+		return false
+	}
+	if _, err := time.Parse(hourLayout, head[len(head)-len(hourLayout):]); err != nil {
+		return false
 	}
 	return true
 }
@@ -411,7 +425,10 @@ func (w *Writer) checkOnce() {
 	w.lastSnap = w.stats.LogIfChanged(w.lastSnap, w.budget.Used())
 }
 
-// cleanup 删除本 identity 过期与超量的非活动文件，返回清理后的总字节（含活动文件）。
+// cleanup 清理目录内全部格式正确的 spool 文件（任意 identity，含历史容器遗留的），
+// 本 writer 的活动文件除外：先按年龄删除，再在总量超限时按 mtime 从旧到新淘汰，
+// 但 mtime 在 evictMinAge 内的文件不淘汰（可能是其他存活副本的活动文件）。
+// 返回清理后的目录总字节（含活动文件）。
 func (w *Writer) cleanup(lim Limits) int64 {
 	entries, err := os.ReadDir(w.dir)
 	if err != nil {
@@ -429,7 +446,7 @@ func (w *Writer) cleanup(lim Limits) int64 {
 	files := make([]spoolEntry, 0, len(entries))
 	for _, e := range entries {
 		name := e.Name()
-		if !e.Type().IsRegular() || !w.isOwnSpoolFile(name) {
+		if !e.Type().IsRegular() || !isSpoolFile(name) {
 			continue
 		}
 		if w.file != nil && name == w.fileName {
@@ -449,6 +466,7 @@ func (w *Writer) cleanup(lim Limits) int64 {
 		total += info.Size()
 	}
 	if lim.SpoolMaxTotalBytes > 0 && total > lim.SpoolMaxTotalBytes {
+		recent := w.now().Add(-evictMinAge)
 		sort.Slice(files, func(i, j int) bool {
 			if !files[i].mtime.Equal(files[j].mtime) {
 				return files[i].mtime.Before(files[j].mtime)
@@ -458,6 +476,9 @@ func (w *Writer) cleanup(lim Limits) int64 {
 		for _, f := range files {
 			if total <= lim.SpoolMaxTotalBytes {
 				break
+			}
+			if f.mtime.After(recent) {
+				continue
 			}
 			if !w.remove(f.name) {
 				continue

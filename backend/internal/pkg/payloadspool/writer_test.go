@@ -218,31 +218,129 @@ func TestWriterAgeCleanupCountsExpired(t *testing.T) {
 	old := time.Now().Add(-25 * time.Hour)
 	mine1 := writeAged(t, dir, "payloads-"+testIdentity+"-20261128T09-0000.ndjson", 10, old)
 	mine2 := writeAged(t, dir, "payloads-"+testIdentity+"-20261128T09-0001.ndjson", 10, old)
-	// 其他副本的文件，即使 identity 以本 identity 为前缀也不得删除。
-	other := writeAged(t, dir, "payloads-other-node_7-20261128T09-0000.ndjson", 10, old)
-	otherPrefixed := writeAged(t, dir, "payloads-"+testIdentity+"-2-20261128T09-0000.ndjson", 10, old)
-	unrelated := writeAged(t, dir, "notes.txt", 10, old)
+	// 历史容器（hostname 每次部署都变）遗留的文件同样按年龄删除。
+	prevIdentity := writeAged(t, dir, "payloads-oldhost-1-20261128T09-0000.ndjson", 10, old)
+	freshForeign := writeAged(t, dir, "payloads-otherhost-1-20261129T09-0000.ndjson", 10, time.Now().Add(-time.Hour))
+	// 不匹配 spool 格式的文件一律不碰。
+	unrelated := []string{
+		writeAged(t, dir, "notes.txt", 10, old),
+		writeAged(t, dir, "payloads-x-20261128T09-01.ndjson", 10, old),
+		writeAged(t, dir, "payloads-20261128T09-0000.ndjson", 10, old),
+		writeAged(t, dir, "payloads-x-2026112xT09-0000.ndjson", 10, old),
+		writeAged(t, dir, "payloads-x-20261128T09-0000.ndjson.tmp", 10, old),
+	}
 
 	w := newTestWriter(t, dir, baseLimits, time.Now)
 	w.checkOnce()
 
-	if exists(mine1) || exists(mine2) {
-		t.Fatal("own expired files not deleted")
+	for _, p := range []string{mine1, mine2, prevIdentity} {
+		if exists(p) {
+			t.Fatalf("expired file %s not deleted", p)
+		}
 	}
-	for _, p := range []string{other, otherPrefixed, unrelated} {
+	for _, p := range append(unrelated, freshForeign) {
 		if !exists(p) {
 			t.Fatalf("%s wrongly deleted", p)
 		}
 	}
 	snap := w.Stats().Snapshot()
-	if snap.SpoolExpiredFiles != 2 {
+	if snap.SpoolExpiredFiles != 3 {
 		t.Fatalf("expired=%d", snap.SpoolExpiredFiles)
 	}
 	if snap.Dropped[string(DropSpoolEvicted)] != 0 || snap.SpoolEvictedFiles != 0 {
 		t.Fatalf("evicted counted: %+v", snap)
 	}
+	if snap.SpoolBytes != 10 {
+		t.Fatalf("spool bytes=%d", snap.SpoolBytes)
+	}
 	if !snap.SpoolDirOK {
 		t.Fatal("spool dir should be ok")
+	}
+}
+
+func TestWriterTotalCleanupEvictsByMtimeAcrossIdentities(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Now().Add(-3 * time.Hour)
+	ownOlder := writeAged(t, dir, "payloads-"+testIdentity+"-20261129T07-0000.ndjson", 400, base)
+	prev := writeAged(t, dir, "payloads-oldhost-1-20261129T07-0000.ndjson", 400, base.Add(time.Minute))
+	ownNewer := writeAged(t, dir, "payloads-"+testIdentity+"-20261129T08-0001.ndjson", 400, base.Add(time.Hour))
+	unrelated := writeAged(t, dir, "notes.txt", 5000, base.Add(-time.Hour))
+
+	lim := baseLimits()
+	lim.SpoolMaxTotalBytes = 500
+	w := newTestWriter(t, dir, func() Limits { return lim }, time.Now)
+	w.checkOnce()
+
+	// 纯 mtime 顺序：本 identity 更旧的先删，然后是历史 identity 的。
+	if exists(ownOlder) || exists(prev) {
+		t.Fatal("oldest files not evicted in mtime order")
+	}
+	if !exists(ownNewer) || !exists(unrelated) {
+		t.Fatal("wrong file evicted")
+	}
+	snap := w.Stats().Snapshot()
+	if snap.SpoolEvictedFiles != 2 || snap.Dropped[string(DropSpoolEvicted)] != 2 {
+		t.Fatalf("snap=%+v", snap)
+	}
+	if snap.SpoolBytes != 400 {
+		t.Fatalf("spool bytes=%d", snap.SpoolBytes)
+	}
+}
+
+func TestWriterTotalCleanupSkipsRecentForeignFile(t *testing.T) {
+	dir := t.TempDir()
+	recentForeign := writeAged(t, dir, "payloads-otherhost-1-20261129T10-0000.ndjson", 400, time.Now().Add(-30*time.Second))
+	oldForeign := writeAged(t, dir, "payloads-otherhost-1-20261129T08-0000.ndjson", 400, time.Now().Add(-2*time.Hour))
+
+	lim := baseLimits()
+	lim.SpoolMaxTotalBytes = 100
+	w := newTestWriter(t, dir, func() Limits { return lim }, time.Now)
+	w.checkOnce()
+
+	if exists(oldForeign) {
+		t.Fatal("old foreign file not evicted")
+	}
+	if !exists(recentForeign) {
+		t.Fatal("recent foreign file (possibly live replica's active file) evicted")
+	}
+	snap := w.Stats().Snapshot()
+	if snap.SpoolEvictedFiles != 1 || snap.SpoolBytes != 400 {
+		t.Fatalf("snap=%+v", snap)
+	}
+}
+
+func TestWriterOpenSkipsExistingNonEmptyFile(t *testing.T) {
+	dir := t.TempDir()
+	now := func() time.Time { return time.Date(2026, 11, 29, 10, 30, 0, 0, time.UTC) }
+	// 同 identity 崩溃重启：旧文件以半行结尾。
+	stale := filepath.Join(dir, "payloads-"+testIdentity+"-20261129T10-0000.ndjson")
+	if err := os.WriteFile(stale, []byte(`{"v":1,"trace_id":"tr`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	empty := filepath.Join(dir, "payloads-"+testIdentity+"-20261129T10-0001.ndjson")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w := newTestWriter(t, dir, baseLimits, now)
+	if !w.Enqueue(reservedRecord(t, w, "x", 10)) {
+		t.Fatal("enqueue failed")
+	}
+	processQueued(w)
+	w.Stop()
+	b, err := os.ReadFile(stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != `{"v":1,"trace_id":"tr` {
+		t.Fatalf("stale file appended: %q", b)
+	}
+	b, err = os.ReadFile(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("new line not in empty seq file: %q %v", b, err)
 	}
 }
 
