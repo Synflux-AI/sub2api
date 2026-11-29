@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestRecordAppendNDJSONShape(t *testing.T) {
@@ -102,5 +103,42 @@ func TestAppendJSONStringBoundedByEscapedLen(t *testing.T) {
 		if err := json.Unmarshal(out, &s); err != nil {
 			t.Fatalf("invalid json %s: %v", out, err)
 		}
+	}
+}
+
+func TestRecordOversizedIdentifiersBounded(t *testing.T) {
+	evil := bytes.Repeat([]byte{0xff, 0x01, '"', 0xe2, 0x80, 0xa8}, MaxBodyBytesCap)
+	body, _ := TruncateHeadTail(evil, MaxBodyBytesCap, 3, 4)
+	big := strings.Repeat(`"`, 1<<20)
+	r := &Record{TraceID: big, RequestID: big, Path: big, Method: big, CreatedAt: time.Now(),
+		RequestBody: body, ResponseBody: body}
+	line := r.AppendNDJSON(nil)
+	if len(line) > MaxLineBytes {
+		t.Fatalf("len=%d > %d", len(line), MaxLineBytes)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(line, &m); err != nil {
+		t.Fatal(err)
+	}
+	if len(m["trace_id"].(string)) != maxTraceIDBytes || len(m["path"].(string)) != maxPathBytes || len(m["method"].(string)) != maxMethodBytes {
+		t.Fatal("caps not applied")
+	}
+}
+
+func TestCapStringRuneBoundary(t *testing.T) {
+	s := strings.Repeat("中", 200) // 3 bytes each
+	for _, n := range []int{0, 1, 2, 3, 4, 256, 599} {
+		got := capString(s, n)
+		if !utf8.ValidString(got) || len(got) > n {
+			t.Fatalf("n=%d got len=%d valid=%v", n, len(got), utf8.ValidString(got))
+		}
+	}
+	r := &Record{TraceID: s, CreatedAt: time.Now()}
+	var m map[string]any
+	if err := json.Unmarshal(r.AppendNDJSON(nil), &m); err != nil {
+		t.Fatal(err)
+	}
+	if !utf8.ValidString(m["trace_id"].(string)) || strings.ContainsRune(m["trace_id"].(string), utf8.RuneError) {
+		t.Fatal("capped trace_id invalid")
 	}
 }

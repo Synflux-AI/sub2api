@@ -12,6 +12,8 @@ const (
 	// MaxBodyBytesCap 是单个 body 转义后字节数的配置上限。
 	MaxBodyBytesCap = 8 << 20
 	// MaxLineBytes 是单行字节上界：两个 body 上限之和 + 固定字段余量。
+	// 前提：每个 body 转义后长度 <= MaxBodyBytesCap（由配置层夹紧上限、
+	// 采集层用 TruncateHeadTail 截断保证，AppendNDJSON 不再重复截断 body）。
 	MaxLineBytes = 2*MaxBodyBytesCap + 16<<10
 )
 
@@ -35,6 +37,25 @@ type Record struct {
 
 	// Reserved 是该条占用的内存预算字节，writer 写完后归还；不序列化。
 	Reserved int64
+}
+
+// 标识字段的原始字节上限，保证固定字段部分有界。
+const (
+	maxTraceIDBytes   = 256
+	maxRequestIDBytes = 256
+	maxPathBytes      = 512
+	maxMethodBytes    = 16
+)
+
+// capString 将 s 截到不超过 n 字节，并在 rune 边界处切断。
+func capString(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 const hexDigits = "0123456789abcdef"
@@ -88,19 +109,21 @@ func appendJSONStr(dst []byte, s string) []byte { return appendJSONString(dst, [
 func appendBool(dst []byte, v bool) []byte { return strconv.AppendBool(dst, v) }
 
 // AppendNDJSON 将记录以 v1 格式追加为一行（含行尾换行）。
+// trace_id/request_id/path/method 在此按固定上限截断；body 不在此截断，
+// 调用方须保证其转义后长度 <= MaxBodyBytesCap，否则 MaxLineBytes 不成立。
 func (r *Record) AppendNDJSON(dst []byte) []byte {
 	dst = append(dst, `{"v":`...)
 	dst = strconv.AppendInt(dst, LineVersion, 10)
 	dst = append(dst, `,"trace_id":`...)
-	dst = appendJSONStr(dst, r.TraceID)
+	dst = appendJSONStr(dst, capString(r.TraceID, maxTraceIDBytes))
 	dst = append(dst, `,"request_id":`...)
-	dst = appendJSONStr(dst, r.RequestID)
+	dst = appendJSONStr(dst, capString(r.RequestID, maxRequestIDBytes))
 	dst = append(dst, `,"created_at":"`...)
 	dst = r.CreatedAt.UTC().AppendFormat(dst, "2006-01-02T15:04:05.000Z")
 	dst = append(dst, `","method":`...)
-	dst = appendJSONStr(dst, r.Method)
+	dst = appendJSONStr(dst, capString(r.Method, maxMethodBytes))
 	dst = append(dst, `,"path":`...)
-	dst = appendJSONStr(dst, r.Path)
+	dst = appendJSONStr(dst, capString(r.Path, maxPathBytes))
 	dst = append(dst, `,"status":`...)
 	dst = strconv.AppendInt(dst, int64(r.Status), 10)
 	dst = append(dst, `,"stream":`...)
