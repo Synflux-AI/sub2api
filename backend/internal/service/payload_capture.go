@@ -209,48 +209,64 @@ func (s *SettingService) SetPayloadCaptureSettings(ctx context.Context, p Payloa
 }
 
 // GetPayloadCaptureSettingsCached 返回留存配置（进程内缓存，60s TTL），网关热路径调用。
-// DB 错误时沿用最近一次已知值（无则默认值），并以 5s 短 TTL 重试。
+// 过期后按 stale-while-revalidate：立即返回旧值并在后台经 singleflight 刷新，
+// 热路径（含流式响应的每次写入）不会等 DB。只有进程内从未有过缓存的第一次调用
+// 才同步读库（受 5s DB 超时约束）。DB 错误时沿用最近一次已知值（无则默认值），
+// 并以 5s 短 TTL 重试。
 func (s *SettingService) GetPayloadCaptureSettingsCached(ctx context.Context) PayloadCaptureSettings {
 	if s == nil || s.settingRepo == nil {
 		return DefaultPayloadCaptureSettings()
 	}
-	if cached, ok := s.payloadCaptureCache.Load().(*cachedPayloadCaptureSettings); ok && cached != nil {
-		if time.Now().UnixNano() < cached.expiresAt {
-			return cached.settings
+	cached, _ := s.payloadCaptureCache.Load().(*cachedPayloadCaptureSettings)
+	if cached != nil {
+		if time.Now().UnixNano() >= cached.expiresAt {
+			// 结果经 atomic 缓存可见，这里故意不等返回的 channel。
+			s.payloadCaptureSF.DoChan(payloadCaptureRefreshKey, func() (any, error) {
+				return s.refreshPayloadCaptureSettings(ctx), nil
+			})
 		}
+		return cached.settings
 	}
 
-	result, _, _ := s.payloadCaptureSF.Do("payload_capture_settings", func() (any, error) {
+	result, _, _ := s.payloadCaptureSF.Do(payloadCaptureRefreshKey, func() (any, error) {
 		// 二次检查，避免排队的 goroutine 重复查询
-		if cached, ok := s.payloadCaptureCache.Load().(*cachedPayloadCaptureSettings); ok && cached != nil {
-			if time.Now().UnixNano() < cached.expiresAt {
-				return cached.settings, nil
-			}
+		if c, ok := s.payloadCaptureCache.Load().(*cachedPayloadCaptureSettings); ok && c != nil {
+			return c.settings, nil
 		}
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		// 独立 context：断开请求取消链，避免客户端断连污染缓存
-		dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), payloadCaptureDBTimeout)
-		defer cancel()
-
-		settings, err := s.GetPayloadCaptureSettings(dbCtx)
-		if err != nil {
-			slog.Warn("failed to get payload capture settings", "error", err)
-			fallback := DefaultPayloadCaptureSettings()
-			if prior, ok := s.payloadCaptureCache.Load().(*cachedPayloadCaptureSettings); ok && prior != nil {
-				fallback = prior.settings
-			}
-			s.storePayloadCaptureCache(fallback, payloadCaptureErrorTTL)
-			return fallback, nil
-		}
-		s.storePayloadCaptureCache(settings, payloadCaptureCacheTTL)
-		return settings, nil
+		return s.refreshPayloadCaptureSettings(ctx), nil
 	})
 	if settings, ok := result.(PayloadCaptureSettings); ok {
 		return settings
 	}
+	if c, ok := s.payloadCaptureCache.Load().(*cachedPayloadCaptureSettings); ok && c != nil {
+		return c.settings
+	}
 	return DefaultPayloadCaptureSettings()
+}
+
+const payloadCaptureRefreshKey = "payload_capture_settings"
+
+// refreshPayloadCaptureSettings 读库并写入缓存；失败时沿用最近一次已知值（无则默认值）并以短 TTL 重试。
+func (s *SettingService) refreshPayloadCaptureSettings(ctx context.Context) PayloadCaptureSettings {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	// 独立 context：断开请求取消链，避免客户端断连污染缓存
+	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), payloadCaptureDBTimeout)
+	defer cancel()
+
+	settings, err := s.GetPayloadCaptureSettings(dbCtx)
+	if err != nil {
+		slog.Warn("failed to get payload capture settings", "error", err)
+		fallback := DefaultPayloadCaptureSettings()
+		if prior, ok := s.payloadCaptureCache.Load().(*cachedPayloadCaptureSettings); ok && prior != nil {
+			fallback = prior.settings
+		}
+		s.storePayloadCaptureCache(fallback, payloadCaptureErrorTTL)
+		return fallback
+	}
+	s.storePayloadCaptureCache(settings, payloadCaptureCacheTTL)
+	return settings
 }
 
 // reloadPayloadCaptureSettings 在收到其他副本的设置广播后重读 DB；

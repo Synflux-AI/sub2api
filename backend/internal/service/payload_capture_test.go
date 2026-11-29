@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -199,4 +200,54 @@ func TestPayloadCaptureLimitsMapping(t *testing.T) {
 		RotateBytes:        p.SpoolRotateBytes,
 		SpoolMaxAge:        6 * time.Hour,
 	}, lim)
+}
+
+// blockingPayloadCaptureRepo 在 gate 打开前阻塞 GetMultiple，模拟慢 DB。
+type blockingPayloadCaptureRepo struct {
+	*sharedSettingRepo
+	block   atomic.Bool
+	gate    chan struct{}
+	entered chan struct{}
+}
+
+func (r *blockingPayloadCaptureRepo) GetMultiple(ctx context.Context, keys []string) (map[string]string, error) {
+	if r.block.Load() {
+		r.entered <- struct{}{}
+		<-r.gate
+	}
+	return r.sharedSettingRepo.GetMultiple(ctx, keys)
+}
+
+func TestPayloadCaptureSettingsCachedServesStaleWithoutWaiting(t *testing.T) {
+	repo := &blockingPayloadCaptureRepo{
+		sharedSettingRepo: newSharedSettingRepo(),
+		gate:              make(chan struct{}),
+		entered:           make(chan struct{}, 1),
+	}
+	require.NoError(t, repo.Set(context.Background(), SettingKeyPayloadCaptureEnabled, "true"))
+	svc := NewSettingService(repo, &config.Config{})
+	require.True(t, svc.GetPayloadCaptureSettingsCached(context.Background()).Enabled)
+
+	// 过期 + 慢库 + 库里已改成关闭：热路径必须立即返回旧值。
+	svc.storePayloadCaptureCache(svc.GetPayloadCaptureSettingsCached(context.Background()), -time.Second)
+	require.NoError(t, repo.Set(context.Background(), SettingKeyPayloadCaptureEnabled, "false"))
+	repo.block.Store(true)
+
+	done := make(chan PayloadCaptureSettings, 1)
+	go func() { done <- svc.GetPayloadCaptureSettingsCached(context.Background()) }()
+	select {
+	case got := <-done:
+		require.True(t, got.Enabled, "expired cache must serve the stale value")
+	case <-time.After(2 * time.Second):
+		t.Fatal("GetPayloadCaptureSettingsCached blocked on a slow repo")
+	}
+
+	<-repo.entered // 后台刷新已开始
+	// 刷新进行中再读一次仍不阻塞，且不重复发起刷新。
+	require.True(t, svc.GetPayloadCaptureSettingsCached(context.Background()).Enabled)
+	repo.block.Store(false)
+	close(repo.gate)
+	require.Eventually(t, func() bool {
+		return !svc.GetPayloadCaptureSettingsCached(context.Background()).Enabled
+	}, 2*time.Second, 10*time.Millisecond, "background refresh must publish the new value")
 }
