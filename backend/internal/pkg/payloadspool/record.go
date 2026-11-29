@@ -9,12 +9,15 @@ import (
 const (
 	// LineVersion 是 NDJSON 行格式版本（公开契约，Vector/ClickHouse 依赖）。
 	LineVersion = 1
-	// MaxBodyBytesCap 是单个 body 转义后字节数的配置上限。
-	MaxBodyBytesCap = 8 << 20
-	// MaxLineBytes 是单行字节上界：两个 body 上限之和 + 固定字段余量。
-	// 前提：每个 body 转义后长度 <= MaxBodyBytesCap（由配置层夹紧上限、
-	// 采集层用 TruncateHeadTail 截断保证，AppendNDJSON 不再重复截断 body）。
-	MaxLineBytes = 2*MaxBodyBytesCap + 16<<10
+	// MaxRequestBodyBytesCap 是请求 body 转义后字节数的配置上限。
+	MaxRequestBodyBytesCap = 16 << 20
+	// MaxResponseBodyBytesCap 是响应 body 转义后字节数的配置上限。
+	MaxResponseBodyBytesCap = 8 << 20
+	// MaxLineBytes 是单行字节上界：请求上限 + 响应上限 + 固定字段余量。
+	// 前提：请求 body 转义后长度 <= MaxRequestBodyBytesCap，响应 body 转义后
+	// 长度 <= MaxResponseBodyBytesCap（由配置层夹紧上限、采集层用
+	// TruncateHeadTail 截断保证，AppendNDJSON 不再重复截断 body）。
+	MaxLineBytes = MaxRequestBodyBytesCap + MaxResponseBodyBytesCap + 16<<10
 )
 
 // Record 是一条待写入 spool 的留存记录。
@@ -110,7 +113,7 @@ func appendBool(dst []byte, v bool) []byte { return strconv.AppendBool(dst, v) }
 
 // AppendNDJSON 将记录以 v1 格式追加为一行（含行尾换行）。
 // trace_id/request_id/path/method 在此按固定上限截断；body 不在此截断，
-// 调用方须保证其转义后长度 <= MaxBodyBytesCap，否则 MaxLineBytes 不成立。
+// 调用方须保证请求/响应 body 转义后长度分别 <= MaxRequestBodyBytesCap/MaxResponseBodyBytesCap，否则 MaxLineBytes 不成立。
 func (r *Record) AppendNDJSON(dst []byte) []byte {
 	dst = append(dst, `{"v":`...)
 	dst = strconv.AppendInt(dst, LineVersion, 10)

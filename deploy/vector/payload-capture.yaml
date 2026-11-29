@@ -14,9 +14,9 @@ sources:
     type: file
     include:
       - /app/payload-spool/payloads-*.ndjson
-    # 必须 >= backend/internal/pkg/payloadspool.MaxLineBytes（2*8MiB+16KiB）。
+    # 必须 >= backend/internal/pkg/payloadspool.MaxLineBytes（16MiB+8MiB+16KiB）。
     # Vector 默认 100KiB，超长行会被静默丢弃；放宽应用侧上限时必须同步改这里。
-    max_line_bytes: 16793600
+    max_line_bytes: 25182208
     read_from: beginning
     # 用首行校验和而不是 device_and_inode：Vector 0.57 删除文件后 checkpoint 仍保留至少 60s，
     # 且删除后才到的 ack 会让它永久保留（见 README）；新文件若复用同一 inode 会从旧 offset 读起、

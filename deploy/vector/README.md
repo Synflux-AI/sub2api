@@ -205,7 +205,7 @@ ClickHouse 凭据，也不连 ClickHouse。
 
 ```
 app writer ──> /app/payload-spool/*.ndjson（独立 volume）
-                 → Vector file source（max_line_bytes 16793600，首行 checksum 指纹）
+                 → Vector file source（max_line_bytes 25182208，首行 checksum 指纹）
                    → remap（校验 v == 1，只保留 14 列）
                      → clickhouse sink（gzip，ack 后才推进 checkpoint）
                        → <db>.request_payloads（行级 TTL）
@@ -253,7 +253,7 @@ app writer ──> /app/payload-spool/*.ndjson（独立 volume）
   该目录必须持久化且对运行 uid 可写；以 uid 1000 运行时需要单独 volume 并 chown 给 1000，
   否则 `vector validate`（不带 `--no-environment`）也会因无法创建 `validate_tmp` 失败。
   checkpoint 丢失会把尚未删除的文件从头重读，产生重复行（按 `request_id` 去重即可）。
-- **`max_line_bytes: 16793600`**：必须 ≥ `payloadspool.MaxLineBytes`（2 × 8 MiB + 16 KiB）。
+- **`max_line_bytes: 25182208`**：必须 ≥ `payloadspool.MaxLineBytes`（16 MiB 请求 + 8 MiB 响应 + 16 KiB）。
   Vector 默认 100 KiB，超长行会被直接丢弃；放宽应用侧上限时两边同步改。
 - **指纹 `strategy: checksum`（`lines: 1`、`ignored_header_bytes: 0`）**，不用 `device_and_inode`。
   以 v0.57.0 源码为准：文件被删除后 checkpoint 只是标记删除时间，60 s 后才清理

@@ -49,11 +49,12 @@ func TestRecordAppendNDJSONShape(t *testing.T) {
 }
 
 func TestRecordMaxLineBound(t *testing.T) {
-	evil := bytes.Repeat([]byte{0xff, 0x01, '"', 0xe2, 0x80, 0xa8}, MaxBodyBytesCap)
-	body, _ := TruncateHeadTail(evil, MaxBodyBytesCap, 3, 4)
+	evil := bytes.Repeat([]byte{0xff, 0x01, '"', 0xe2, 0x80, 0xa8}, MaxRequestBodyBytesCap)
+	reqBody, _ := TruncateHeadTail(evil, MaxRequestBodyBytesCap, 3, 4)
+	respBody, _ := TruncateHeadTail(evil, MaxResponseBodyBytesCap, 3, 4)
 	id := strings.Repeat("\x01", 256)
 	r := &Record{TraceID: id, RequestID: id, CreatedAt: time.Now(), Method: "POST", Path: "/v1/messages",
-		Status: 200, RequestBody: body, ResponseBody: body, RequestBodyBytes: len(evil), ResponseBodyBytes: len(evil), RetentionDays: 90}
+		Status: 200, RequestBody: reqBody, ResponseBody: respBody, RequestBodyBytes: len(evil), ResponseBodyBytes: len(evil), RetentionDays: 90}
 	line := r.AppendNDJSON(nil)
 	if len(line) > MaxLineBytes {
 		t.Fatalf("len=%d > %d", len(line), MaxLineBytes)
@@ -107,11 +108,12 @@ func TestAppendJSONStringBoundedByEscapedLen(t *testing.T) {
 }
 
 func TestRecordOversizedIdentifiersBounded(t *testing.T) {
-	evil := bytes.Repeat([]byte{0xff, 0x01, '"', 0xe2, 0x80, 0xa8}, MaxBodyBytesCap)
-	body, _ := TruncateHeadTail(evil, MaxBodyBytesCap, 3, 4)
+	evil := bytes.Repeat([]byte{0xff, 0x01, '"', 0xe2, 0x80, 0xa8}, MaxRequestBodyBytesCap)
+	reqBody, _ := TruncateHeadTail(evil, MaxRequestBodyBytesCap, 3, 4)
+	respBody, _ := TruncateHeadTail(evil, MaxResponseBodyBytesCap, 3, 4)
 	big := strings.Repeat(`"`, 1<<20)
 	r := &Record{TraceID: big, RequestID: big, Path: big, Method: big, CreatedAt: time.Now(),
-		RequestBody: body, ResponseBody: body}
+		RequestBody: reqBody, ResponseBody: respBody}
 	line := r.AppendNDJSON(nil)
 	if len(line) > MaxLineBytes {
 		t.Fatalf("len=%d > %d", len(line), MaxLineBytes)

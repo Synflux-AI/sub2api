@@ -28,7 +28,7 @@ function makeResponse(statsOverride: Record<string, unknown> = {}) {
     settings: {
       enabled: true,
       sample_percent: 50,
-      max_request_body_bytes: MiB,
+      max_request_body_bytes: 10 * MiB,
       max_response_body_bytes: 512 * KiB,
       memory_max_bytes: 128 * MiB,
       spool_max_total_bytes: 5 * 1024 * MiB,
@@ -38,7 +38,7 @@ function makeResponse(statsOverride: Record<string, unknown> = {}) {
     },
     bounds: {
       sample_percent: { min: 1, max: 100 },
-      max_request_body_bytes: { min: KiB, max: 8 * MiB },
+      max_request_body_bytes: { min: KiB, max: 16 * MiB },
       max_response_body_bytes: { min: KiB, max: 8 * MiB },
       memory_max_bytes: { min: 16 * MiB, max: 512 * MiB },
       spool_max_total_bytes: { min: 256 * MiB, max: 50 * 1024 * MiB },
@@ -59,7 +59,7 @@ function makeResponse(statsOverride: Record<string, unknown> = {}) {
       ...statsOverride
     },
     spool_dir: '/app/payload-spool',
-    max_line_bytes: 16 * MiB + 16 * KiB
+    max_line_bytes: 24 * MiB + 16 * KiB
   }
 }
 
@@ -97,7 +97,7 @@ describe('PayloadCaptureSettings', () => {
     await flushPromises()
     const req = wrapper.get('[data-testid="pc-max-request-body"]')
     expect(req.attributes('min')).toBe('1')
-    expect(req.attributes('max')).toBe('8192')
+    expect(req.attributes('max')).toBe('16384')
     const mem = wrapper.get('[data-testid="pc-memory-max"]')
     expect(mem.attributes('min')).toBe('16')
     expect(mem.attributes('max')).toBe('512')

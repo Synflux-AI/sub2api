@@ -61,7 +61,7 @@ func DefaultPayloadCaptureSettings() PayloadCaptureSettings {
 	return PayloadCaptureSettings{
 		Enabled:              false,
 		SamplePercent:        100,
-		MaxRequestBodyBytes:  1 << 20,
+		MaxRequestBodyBytes:  10 << 20,
 		MaxResponseBodyBytes: 512 << 10,
 		MemoryMaxBytes:       128 << 20,
 		SpoolMaxTotalBytes:   5 << 30,
@@ -72,12 +72,12 @@ func DefaultPayloadCaptureSettings() PayloadCaptureSettings {
 }
 
 // PayloadCaptureSettingBounds 返回各数值配置项的取值范围。
-// body 上限的上界取 payloadspool.MaxBodyBytesCap，保证与单行上界不会漂移。
+// body 上限的上界取 payloadspool 的请求/响应上限，保证与单行上界不会漂移。
 func PayloadCaptureSettingBounds() PayloadCaptureBounds {
 	return PayloadCaptureBounds{
 		SamplePercent:        PayloadCaptureBound{Min: 1, Max: 100},
-		MaxRequestBodyBytes:  PayloadCaptureBound{Min: 1 << 10, Max: payloadspool.MaxBodyBytesCap},
-		MaxResponseBodyBytes: PayloadCaptureBound{Min: 1 << 10, Max: payloadspool.MaxBodyBytesCap},
+		MaxRequestBodyBytes:  PayloadCaptureBound{Min: 1 << 10, Max: payloadspool.MaxRequestBodyBytesCap},
+		MaxResponseBodyBytes: PayloadCaptureBound{Min: 1 << 10, Max: payloadspool.MaxResponseBodyBytesCap},
 		MemoryMaxBytes:       PayloadCaptureBound{Min: 16 << 20, Max: 512 << 20},
 		SpoolMaxTotalBytes:   PayloadCaptureBound{Min: 256 << 20, Max: 50 << 30},
 		SpoolMaxAgeHours:     PayloadCaptureBound{Min: 1, Max: 72},

@@ -18,7 +18,7 @@ func TestPayloadCaptureSettingsDefaults(t *testing.T) {
 	d := DefaultPayloadCaptureSettings()
 	require.False(t, d.Enabled)
 	require.Equal(t, 100, d.SamplePercent)
-	require.Equal(t, int64(1<<20), d.MaxRequestBodyBytes)
+	require.Equal(t, int64(10<<20), d.MaxRequestBodyBytes)
 	require.Equal(t, int64(512<<10), d.MaxResponseBodyBytes)
 	require.Equal(t, int64(128<<20), d.MemoryMaxBytes)
 	require.Equal(t, int64(5<<30), d.SpoolMaxTotalBytes)
@@ -30,8 +30,8 @@ func TestPayloadCaptureSettingsDefaults(t *testing.T) {
 
 func TestPayloadCaptureSettingsValidate(t *testing.T) {
 	b := PayloadCaptureSettingBounds()
-	require.Equal(t, int64(payloadspool.MaxBodyBytesCap), b.MaxRequestBodyBytes.Max)
-	require.Equal(t, int64(payloadspool.MaxBodyBytesCap), b.MaxResponseBodyBytes.Max)
+	require.Equal(t, int64(payloadspool.MaxRequestBodyBytesCap), b.MaxRequestBodyBytes.Max)
+	require.Equal(t, int64(payloadspool.MaxResponseBodyBytesCap), b.MaxResponseBodyBytes.Max)
 
 	cases := []struct {
 		key   string
@@ -40,7 +40,7 @@ func TestPayloadCaptureSettingsValidate(t *testing.T) {
 		apply func(p *PayloadCaptureSettings, v int64)
 	}{
 		{SettingKeyPayloadCaptureSamplePercent, 1, 100, func(p *PayloadCaptureSettings, v int64) { p.SamplePercent = int(v) }},
-		{SettingKeyPayloadCaptureMaxRequestBodyBytes, 1 << 10, 8 << 20, func(p *PayloadCaptureSettings, v int64) { p.MaxRequestBodyBytes = v }},
+		{SettingKeyPayloadCaptureMaxRequestBodyBytes, 1 << 10, 16 << 20, func(p *PayloadCaptureSettings, v int64) { p.MaxRequestBodyBytes = v }},
 		{SettingKeyPayloadCaptureMaxResponseBodyBytes, 1 << 10, 8 << 20, func(p *PayloadCaptureSettings, v int64) { p.MaxResponseBodyBytes = v }},
 		{SettingKeyPayloadCaptureMemoryMaxBytes, 16 << 20, 512 << 20, func(p *PayloadCaptureSettings, v int64) { p.MemoryMaxBytes = v }},
 		{SettingKeyPayloadCaptureSpoolMaxTotalBytes, 256 << 20, 50 << 30, func(p *PayloadCaptureSettings, v int64) { p.SpoolMaxTotalBytes = v }},
