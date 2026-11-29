@@ -71,11 +71,14 @@ Docker restores existing containers after a host restart.
 
 - **Volume**：给 sub2api 挂一个独立 volume 到 `/app/payload-spool`（`docker-compose.yml` 里有注释示例
   `# - payload_spool:/app/payload-spool`）。应用**不会创建**该目录；没挂载时每条记录都计入
-  `write_error`，管理台卡片显示告警，不会写进容器可写层。entrypoint 以 root 启动时会把已挂载的
-  目录 chown 给 `sub2api`（uid 1000）。
+  `write_error`，不会写进容器可写层。`write_error` 可在两处看到：管理台「系统设置 →
+  请求/响应体采集」卡片（spool 目录告警 + 按原因的丢弃计数，仅当前副本），以及每分钟一行的
+  `payload_capture_stats` 结构化日志（计数有变化时输出，含 `write_error`、`spool_dir_ok`）。
+  entrypoint 以 root 启动时会把已挂载的目录 chown 给 `sub2api`（uid 1000）。
 - **Vector 读取**：spool 文件权限 `0600`、属主 uid 1000，Vector 必须以 uid 1000 或 root 运行，并以
   读写方式挂同一个 volume（默认 `remove_after_secs: 3600`，读完空闲 1h 后删除文件；删除不等
-  ClickHouse 确认，风险见 Vector README）。
+  ClickHouse 确认；删除后未确认的事件只在 Vector 的磁盘 buffer 里，约 512 MiB，需持久化的
+  `data_dir`，风险见 Vector README）。
 - **`max_line_bytes`**：Vector file source 必须 ≥ `16793600`（2 × 8 MiB body 上限 + 16 KiB 固定字段），
   否则超长行被静默丢弃。
 - **内存上界**：应用侧 ≈ `gateway.request_body_memory_budget_bytes + payload_capture_memory_max_bytes`

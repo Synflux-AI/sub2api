@@ -226,9 +226,21 @@ app writer ──> /app/payload-spool/*.ndjson（独立 volume）
 | `CH_PAYLOAD_DB` | `request_payloads` 所在库 |
 | `CH_PAYLOAD_WRITER_USER` / `CH_PAYLOAD_WRITER_PASSWORD` | 只有该表 `INSERT` 权限的独立账号 |
 
-Vector 0.57 默认**不做**配置文件里的 `${VAR}` 替换（此时 `clickhouse` sink 报
-`invalid uri character`），必须设 `VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION=true`
-（或加 `--dangerously-allow-env-var-interpolation`）。变量缺失时会被替换成空串，部署前要显式检查。
+**必须开启环境变量替换。** 自 Vector 0.57.0 起配置文件里的 `${VAR}` 默认**不替换**（上游文档
+`docs/reference/environment_variables`：“the default changed in v0.57.0”），要设
+`VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION=true` 或加 `--dangerously-allow-env-var-interpolation`。
+0.57.0 实测（变量本身都已在容器环境里）：
+
+- 不开时，本文件在 `vector validate` 与启动阶段都失败：
+  `Configuration error. error=invalid uri character in sinks.payload_clickhouse`；
+- 开启后 validate 通过、可正常写入；
+- 对照：`http` sink 的 `uri: "${X}/..."` 不开时 `vector validate` **照样通过**，启动后每个请求报
+  `Failed to build request. error=invalid uri character` 并直接丢弃（不重试）。
+
+> 上文 OO 管道一节写的「变量缺失时替换成空串、validate 发现不了」与此实测不符（不开替换时字面量
+> `${OO_ENDPOINT}` 原样保留），运维请确认各机 Vector 的启动参数是否带了上述开关。
+
+开启替换后，变量缺失会被替换成空串，部署前仍要显式检查。
 
 ### 运行要求
 
@@ -241,8 +253,10 @@ Vector 0.57 默认**不做**配置文件里的 `${VAR}` 替换（此时 `clickho
   checkpoint 丢失会把尚未删除的文件从头重读，产生重复行（按 `request_id` 去重即可）。
 - **`max_line_bytes: 16793600`**：必须 ≥ `payloadspool.MaxLineBytes`（2 × 8 MiB + 16 KiB）。
   Vector 默认 100 KiB，超长行会被直接丢弃；放宽应用侧上限时两边同步改。
-- **内存**：单条事件最大约 16 MiB，sink 内存 buffer 限 16 条（约 256 MiB 上界）并 `block`；
-  ClickHouse 不可用时反压到 file source，未读的数据仍留在 spool 文件里。
+- **sink buffer**：`type: disk`、`max_size: 536870912`（约 512 MiB 磁盘，位于 `data_dir/buffer/`）、
+  `when_full: block`；buffer 写满后才反压 file source。它不是 Vector 的整体内存上限：内存里仍有
+  攒批中的 batch（最多 `batch.max_bytes` 32 MiB）以及解析时的副本（单条事件最大约 16 MiB，
+  `.message` 原文与 parse_json 结果同时存在）。
 - **行版本**：`v != 1` 的行被 remap 丢弃并打限频 warn 日志
   （`payload-capture: unsupported line version, dropped`）；行格式升级时先改 Vector 再发应用。
 
@@ -258,12 +272,16 @@ Vector 0.57 默认**不做**配置文件里的 `${VAR}` 替换（此时 `clickho
 `acknowledgements` 无关；ack 只决定 checkpoint 是否推进（`src/sources/file.rs`，
 `BatchStatus::Delivered` 才 `checkpoints.update`）。因此：
 
-- ClickHouse 短时不可用：文件可能已删除，但事件仍在 Vector 内存里重试，恢复后照常写入；
-- **ClickHouse 不可用超过 1h 且期间 Vector 重启**，或 ClickHouse 以不可重试的错误拒绝写入
-  （库表/权限/schema 不对）：已删除文件里尚未确认的行**丢失**。
+**文件一旦被删除，从中读出但 ClickHouse 尚未确认的事件只存在于 Vector 的 sink buffer 里。**
+流量低时这很常见：几条事件读完后文件空闲 1h 被删，事件可能仍在 buffer 中等待重试。因此 sink 用磁盘
+buffer（见上），并要求 `data_dir` 持久化、对运行 uid 可写：
 
-冒烟中两种情况都复现过（见 PR）。要用磁盘换可靠性，就调大 `remove_after_secs` 或删掉该项，
-完全交给应用侧按年龄/总量清理。
+- ClickHouse 不可用期间文件被删、随后 Vector 重启：事件从磁盘 buffer 重放，恢复后照常写入
+  （冒烟实测；改用内存 buffer 时同一场景的行会丢失，也实测过）；
+- **仍会丢的情况**：ClickHouse 以不可重试的错误拒绝写入（库表/权限/schema 不对），或磁盘 buffer
+  所在的 `data_dir` 丢失/未持久化。
+
+要进一步用磁盘换可靠性，就调大 `remove_after_secs` 或删掉该项，完全交给应用侧按年龄/总量清理。
 
 ### ClickHouse 建表与授权
 

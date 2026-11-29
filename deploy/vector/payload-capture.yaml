@@ -24,7 +24,8 @@ sources:
     # 该目录必须持久化且对运行 Vector 的 uid 可写；丢失 checkpoint 会从头重读未删除的文件（重复行）。
     # 读到 EOF 后 3600s 内没有新数据即删除文件（spool volume 须以读写方式挂给 Vector）。
     # 应用每逢 UTC 整点换新文件，空闲 >= 1h 的文件不会再被追加，删除不会丢写入。
-    # 注意：删除只看「距上次读到数据的时间」，不等 ClickHouse 确认，风险见 README。
+    # 注意：删除只看「距上次读到数据的时间」，不等 ClickHouse 确认；删除后，已读出但未确认的事件
+    # 只存在于 sink 的 buffer 里（见下方磁盘 buffer 与 README）。
     # 应用侧 spool_max_age_hours / spool_max_total_bytes 仍作为 Vector 没读到的文件的兜底清理。
     remove_after_secs: 3600
 
@@ -85,11 +86,13 @@ sinks:
     batch:
       max_bytes: 33554432
       timeout_secs: 5
-    # 单条事件最大约 16MiB：内存 buffer 按条数限得很小，避免 ClickHouse 不可用时
-    # 默认的 500 条把 Vector 撑到 GB 级。数据仍在 spool 文件里，靠 ack 推进 checkpoint，不会丢。
+    # 磁盘 buffer：spool 文件被 remove_after_secs 删除后，已读出但 ClickHouse 尚未确认的事件
+    # 只存在于这个 buffer 里；用磁盘 buffer 让它们在 Vector 重启后仍能重放。
+    # 位于全局 data_dir 下（必须持久化、对运行 uid 可写），约占 512MiB 磁盘。
+    # ClickHouse 以不可重试的错误拒绝写入时，这些行仍会丢失。
     buffer:
-      type: memory
-      max_events: 16
+      type: disk
+      max_size: 536870912
       when_full: block
     # 写入 ClickHouse 成功后才推进 file source 的 checkpoint。
     acknowledgements:
