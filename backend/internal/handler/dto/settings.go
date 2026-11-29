@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/payloadspool"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
@@ -682,4 +683,14 @@ func ParseCustomEndpoints(raw string) []CustomEndpoint {
 		return []CustomEndpoint{}
 	}
 	return items
+}
+
+// PayloadCaptureSettingsResponse 请求体留存配置响应 DTO（Issue #352）。
+// Stats 为当前副本的计数快照；spool_dir 与 max_line_bytes 为只读常量。
+type PayloadCaptureSettingsResponse struct {
+	Settings     service.PayloadCaptureSettings `json:"settings"`
+	Bounds       service.PayloadCaptureBounds   `json:"bounds"`
+	Stats        payloadspool.StatsSnapshot     `json:"stats"`
+	SpoolDir     string                         `json:"spool_dir"`
+	MaxLineBytes int64                          `json:"max_line_bytes"`
 }

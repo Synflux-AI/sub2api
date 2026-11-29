@@ -62,6 +62,7 @@ type SettingHandler struct {
 	notificationEmailService *service.NotificationEmailService
 	totpService              *service.TotpService
 	userService              *service.UserService
+	payloadCaptureService    *service.PayloadCaptureService
 }
 
 // NewSettingHandler 创建系统设置处理器
@@ -87,6 +88,11 @@ func (h *SettingHandler) SetNotificationEmailService(notificationEmailService *s
 // changing the constructor signature used by existing unit tests.
 func (h *SettingHandler) SetAliyunCaptchaService(aliyunCaptchaService *service.AliyunCaptchaService) {
 	h.aliyunCaptchaService = aliyunCaptchaService
+}
+
+// SetPayloadCaptureService 注入请求体留存服务，仅用于在设置接口中回显当前副本的计数快照。
+func (h *SettingHandler) SetPayloadCaptureService(svc *service.PayloadCaptureService) {
+	h.payloadCaptureService = svc
 }
 
 // SetStepUpDeps attaches the services backing the step-up switch preconditions
