@@ -292,8 +292,20 @@ func TestPayloadCaptureBackgroundRefreshDoesNotOverwriteConcurrentSave(t *testin
 
 	repo.block.Store(false)
 	close(repo.gate)
-	// 等后台刷新结束（singleflight 释放后再读一次不会再发起刷新）。
-	time.Sleep(100 * time.Millisecond)
+	// 加入在途的后台刷新并等它结束（已结束时只执行空函数），不依赖 sleep。
+	_, _, _ = svc.payloadCaptureSF.Do(payloadCaptureRefreshKey, func() (any, error) { return nil, nil })
 	require.True(t, svc.GetPayloadCaptureSettingsCached(context.Background()).Enabled,
 		"stale background refresh must not overwrite the just-saved settings")
+}
+
+func TestPayloadCaptureServicePrimesSettingsCache(t *testing.T) {
+	repo := newSharedSettingRepo()
+	require.NoError(t, repo.Set(context.Background(), SettingKeyPayloadCaptureEnabled, "true"))
+	settings := NewSettingService(repo, &config.Config{})
+	require.Nil(t, settings.payloadCaptureCache.Load())
+	svc := NewPayloadCaptureServiceWithDir(settings, t.TempDir())
+	t.Cleanup(svc.Stop)
+	cached, ok := settings.payloadCaptureCache.Load().(*cachedPayloadCaptureSettings)
+	require.True(t, ok, "constructor must prime the settings cache")
+	require.True(t, cached.settings.Enabled)
 }

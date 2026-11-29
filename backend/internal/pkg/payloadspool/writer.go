@@ -406,13 +406,20 @@ func isSpoolFile(name string) bool {
 	return true
 }
 
-// checkOnce 执行一次周期检查：关闭期释放句柄、目录健康、按年龄/总量清理、刷新统计。
+// checkOnce 执行一次周期检查：关闭期释放句柄、跨小时关闭空闲活动文件、目录健康、
+// 按年龄/总量清理、刷新统计。
 func (w *Writer) checkOnce() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	lim := w.limits()
 	if !lim.Enabled && len(w.ch) == 0 {
 		w.closeFile(true)
+	}
+	// 安静实例：跨小时后没有新写入就不会在 writeLine 里轮转，活动文件永远不受年龄清理。
+	// 这里主动 fsync+关闭并顺延序号，让它变成普通的已轮转文件。
+	if w.file != nil && w.fileHour != w.now().UTC().Format(hourLayout) {
+		w.closeFile(true)
+		w.seq++
 	}
 	st, err := os.Stat(w.dir)
 	dirOK := err == nil && st.IsDir()

@@ -23,6 +23,8 @@ func NewPayloadCaptureService(settings *SettingService) *PayloadCaptureService {
 // 仅供测试与冒烟运行使用；生产路径固定为 payloadspool.DefaultDir。
 func NewPayloadCaptureServiceWithDir(settings *SettingService, dir string) *PayloadCaptureService {
 	s := &PayloadCaptureService{settings: settings}
+	// 预热配置缓存：之后热路径只读缓存（过期后台刷新），首个请求不会同步读库。
+	settings.GetPayloadCaptureSettingsCached(context.Background())
 	s.writer = payloadspool.NewWriter(payloadspool.WriterOptions{
 		Dir: dir,
 		Limits: func() payloadspool.Limits {

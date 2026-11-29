@@ -614,3 +614,54 @@ func TestSanitizeIdentity(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestWriterQuietInstanceClosesActiveFileAcrossHour(t *testing.T) {
+	dir := t.TempDir()
+	var nowNanos atomic.Int64
+	start := time.Date(2026, 11, 29, 10, 30, 0, 0, time.UTC)
+	nowNanos.Store(start.UnixNano())
+	now := func() time.Time { return time.Unix(0, nowNanos.Load()).UTC() }
+	lim := baseLimits()
+	lim.SpoolMaxAge = 2 * time.Hour
+	w := newTestWriter(t, dir, func() Limits { return lim }, now)
+	if !w.Enqueue(reservedRecord(t, w, `{"a":1}`, 10)) {
+		t.Fatal("enqueue failed")
+	}
+	processQueued(w)
+	files := spoolFiles(t, dir)
+	if len(files) != 1 || w.file == nil {
+		t.Fatalf("files=%v open=%v", files, w.file != nil)
+	}
+	// mtime 与注入时钟对齐，便于判断年龄。
+	if err := os.Chtimes(files[0], start, start); err != nil {
+		t.Fatal(err)
+	}
+
+	// 同一小时内检查：活动文件保持打开。
+	nowNanos.Store(start.Add(20 * time.Minute).UnixNano())
+	w.checkOnce()
+	if w.file == nil {
+		t.Fatal("active file closed within the same hour")
+	}
+
+	// 跨小时且没有新写入：文件被关闭、序号顺延。
+	nowNanos.Store(start.Add(40 * time.Minute).UnixNano())
+	w.checkOnce()
+	if w.file != nil || w.seq != 1 {
+		t.Fatalf("file still open=%v seq=%d", w.file != nil, w.seq)
+	}
+	if !exists(files[0]) {
+		t.Fatal("rotated file removed before max age")
+	}
+
+	// 超过 SpoolMaxAge：已关闭的文件按年龄删除。
+	nowNanos.Store(start.Add(2*time.Hour + time.Minute).UnixNano())
+	w.checkOnce()
+	if exists(files[0]) {
+		t.Fatal("idle file never aged out")
+	}
+	if got := w.Stats().Snapshot().SpoolExpiredFiles; got != 1 {
+		t.Fatalf("expired=%d", got)
+	}
+	w.Stop()
+}
