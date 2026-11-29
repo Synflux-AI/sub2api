@@ -1,0 +1,272 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
+	"time"
+
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/payloadspool"
+)
+
+// PayloadCaptureSettings 请求体/响应体异步留存配置（Issue #352）。
+// 每项单独存一行 settings；JSON tag 为 settings key 去掉 "payload_capture_" 前缀。
+type PayloadCaptureSettings struct {
+	Enabled              bool  `json:"enabled"`
+	SamplePercent        int   `json:"sample_percent"`
+	MaxRequestBodyBytes  int64 `json:"max_request_body_bytes"`
+	MaxResponseBodyBytes int64 `json:"max_response_body_bytes"`
+	MemoryMaxBytes       int64 `json:"memory_max_bytes"`
+	SpoolMaxTotalBytes   int64 `json:"spool_max_total_bytes"`
+	SpoolMaxAgeHours     int   `json:"spool_max_age_hours"`
+	SpoolRotateBytes     int64 `json:"spool_rotate_bytes"`
+	RetentionDays        int   `json:"retention_days"`
+}
+
+// PayloadCaptureBound 是单个数值配置项的闭区间。
+type PayloadCaptureBound struct {
+	Min int64 `json:"min"`
+	Max int64 `json:"max"`
+}
+
+// PayloadCaptureBounds 是全部数值配置项的取值范围，导出给前端做校验提示。
+type PayloadCaptureBounds struct {
+	SamplePercent        PayloadCaptureBound `json:"sample_percent"`
+	MaxRequestBodyBytes  PayloadCaptureBound `json:"max_request_body_bytes"`
+	MaxResponseBodyBytes PayloadCaptureBound `json:"max_response_body_bytes"`
+	MemoryMaxBytes       PayloadCaptureBound `json:"memory_max_bytes"`
+	SpoolMaxTotalBytes   PayloadCaptureBound `json:"spool_max_total_bytes"`
+	SpoolMaxAgeHours     PayloadCaptureBound `json:"spool_max_age_hours"`
+	SpoolRotateBytes     PayloadCaptureBound `json:"spool_rotate_bytes"`
+	RetentionDays        PayloadCaptureBound `json:"retention_days"`
+}
+
+const (
+	payloadCaptureCacheTTL  = 60 * time.Second
+	payloadCaptureErrorTTL  = 5 * time.Second
+	payloadCaptureDBTimeout = 5 * time.Second
+)
+
+// cachedPayloadCaptureSettings 进程内缓存条目。
+type cachedPayloadCaptureSettings struct {
+	settings  PayloadCaptureSettings
+	expiresAt int64 // unix nano
+}
+
+// DefaultPayloadCaptureSettings 返回默认配置（默认关闭）。
+func DefaultPayloadCaptureSettings() PayloadCaptureSettings {
+	return PayloadCaptureSettings{
+		Enabled:              false,
+		SamplePercent:        100,
+		MaxRequestBodyBytes:  1 << 20,
+		MaxResponseBodyBytes: 512 << 10,
+		MemoryMaxBytes:       128 << 20,
+		SpoolMaxTotalBytes:   5 << 30,
+		SpoolMaxAgeHours:     24,
+		SpoolRotateBytes:     256 << 20,
+		RetentionDays:        30,
+	}
+}
+
+// PayloadCaptureSettingBounds 返回各数值配置项的取值范围。
+// body 上限的上界取 payloadspool.MaxBodyBytesCap，保证与单行上界不会漂移。
+func PayloadCaptureSettingBounds() PayloadCaptureBounds {
+	return PayloadCaptureBounds{
+		SamplePercent:        PayloadCaptureBound{Min: 1, Max: 100},
+		MaxRequestBodyBytes:  PayloadCaptureBound{Min: 1 << 10, Max: payloadspool.MaxBodyBytesCap},
+		MaxResponseBodyBytes: PayloadCaptureBound{Min: 1 << 10, Max: payloadspool.MaxBodyBytesCap},
+		MemoryMaxBytes:       PayloadCaptureBound{Min: 16 << 20, Max: 512 << 20},
+		SpoolMaxTotalBytes:   PayloadCaptureBound{Min: 256 << 20, Max: 50 << 30},
+		SpoolMaxAgeHours:     PayloadCaptureBound{Min: 1, Max: 72},
+		SpoolRotateBytes:     PayloadCaptureBound{Min: 16 << 20, Max: 1 << 30},
+		RetentionDays:        PayloadCaptureBound{Min: 1, Max: 90},
+	}
+}
+
+// payloadCaptureIntField 描述一个数值配置项，供校验、截断、读写共用。
+type payloadCaptureIntField struct {
+	key   string
+	bound PayloadCaptureBound
+	get   func(p *PayloadCaptureSettings) int64
+	set   func(p *PayloadCaptureSettings, v int64)
+}
+
+func payloadCaptureIntFields() []payloadCaptureIntField {
+	b := PayloadCaptureSettingBounds()
+	return []payloadCaptureIntField{
+		{SettingKeyPayloadCaptureSamplePercent, b.SamplePercent,
+			func(p *PayloadCaptureSettings) int64 { return int64(p.SamplePercent) },
+			func(p *PayloadCaptureSettings, v int64) { p.SamplePercent = int(v) }},
+		{SettingKeyPayloadCaptureMaxRequestBodyBytes, b.MaxRequestBodyBytes,
+			func(p *PayloadCaptureSettings) int64 { return p.MaxRequestBodyBytes },
+			func(p *PayloadCaptureSettings, v int64) { p.MaxRequestBodyBytes = v }},
+		{SettingKeyPayloadCaptureMaxResponseBodyBytes, b.MaxResponseBodyBytes,
+			func(p *PayloadCaptureSettings) int64 { return p.MaxResponseBodyBytes },
+			func(p *PayloadCaptureSettings, v int64) { p.MaxResponseBodyBytes = v }},
+		{SettingKeyPayloadCaptureMemoryMaxBytes, b.MemoryMaxBytes,
+			func(p *PayloadCaptureSettings) int64 { return p.MemoryMaxBytes },
+			func(p *PayloadCaptureSettings, v int64) { p.MemoryMaxBytes = v }},
+		{SettingKeyPayloadCaptureSpoolMaxTotalBytes, b.SpoolMaxTotalBytes,
+			func(p *PayloadCaptureSettings) int64 { return p.SpoolMaxTotalBytes },
+			func(p *PayloadCaptureSettings, v int64) { p.SpoolMaxTotalBytes = v }},
+		{SettingKeyPayloadCaptureSpoolMaxAgeHours, b.SpoolMaxAgeHours,
+			func(p *PayloadCaptureSettings) int64 { return int64(p.SpoolMaxAgeHours) },
+			func(p *PayloadCaptureSettings, v int64) { p.SpoolMaxAgeHours = int(v) }},
+		{SettingKeyPayloadCaptureSpoolRotateBytes, b.SpoolRotateBytes,
+			func(p *PayloadCaptureSettings) int64 { return p.SpoolRotateBytes },
+			func(p *PayloadCaptureSettings, v int64) { p.SpoolRotateBytes = v }},
+		{SettingKeyPayloadCaptureRetentionDays, b.RetentionDays,
+			func(p *PayloadCaptureSettings) int64 { return int64(p.RetentionDays) },
+			func(p *PayloadCaptureSettings, v int64) { p.RetentionDays = int(v) }},
+	}
+}
+
+func payloadCaptureSettingKeys() []string {
+	fields := payloadCaptureIntFields()
+	keys := make([]string, 0, len(fields)+1)
+	keys = append(keys, SettingKeyPayloadCaptureEnabled)
+	for _, f := range fields {
+		keys = append(keys, f.key)
+	}
+	return keys
+}
+
+// Validate 校验全部数值项在范围内；越界返回 400 INVALID_PAYLOAD_CAPTURE_SETTINGS。
+func (p PayloadCaptureSettings) Validate() error {
+	for _, f := range payloadCaptureIntFields() {
+		if v := f.get(&p); v < f.bound.Min || v > f.bound.Max {
+			return infraerrors.BadRequest("INVALID_PAYLOAD_CAPTURE_SETTINGS",
+				fmt.Sprintf("%s must be between %d and %d", f.key, f.bound.Min, f.bound.Max))
+		}
+	}
+	return nil
+}
+
+// Clamped 返回把每个数值项截断到范围内的副本。
+func (p PayloadCaptureSettings) Clamped() PayloadCaptureSettings {
+	out := p
+	for _, f := range payloadCaptureIntFields() {
+		v := f.get(&out)
+		if v < f.bound.Min {
+			f.set(&out, f.bound.Min)
+		} else if v > f.bound.Max {
+			f.set(&out, f.bound.Max)
+		}
+	}
+	return out
+}
+
+// GetPayloadCaptureSettings 直读 DB（管理端读写路径使用）。
+// 缺失或解析失败的项取默认值，结果截断到范围内。
+func (s *SettingService) GetPayloadCaptureSettings(ctx context.Context) (PayloadCaptureSettings, error) {
+	values, err := s.settingRepo.GetMultiple(ctx, payloadCaptureSettingKeys())
+	if err != nil {
+		return PayloadCaptureSettings{}, fmt.Errorf("get payload capture settings: %w", err)
+	}
+	out := DefaultPayloadCaptureSettings()
+	if raw, ok := values[SettingKeyPayloadCaptureEnabled]; ok {
+		if v, perr := strconv.ParseBool(strings.TrimSpace(raw)); perr == nil {
+			out.Enabled = v
+		} else {
+			slog.Warn("invalid payload capture setting, using default", "key", SettingKeyPayloadCaptureEnabled)
+		}
+	}
+	for _, f := range payloadCaptureIntFields() {
+		raw, ok := values[f.key]
+		if !ok {
+			continue
+		}
+		v, perr := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+		if perr != nil {
+			slog.Warn("invalid payload capture setting, using default", "key", f.key)
+			continue
+		}
+		f.set(&out, v)
+	}
+	return out.Clamped(), nil
+}
+
+// SetPayloadCaptureSettings 校验后写入 DB，立即刷新本副本缓存并广播给其他副本。
+func (s *SettingService) SetPayloadCaptureSettings(ctx context.Context, p PayloadCaptureSettings) error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	values := map[string]string{
+		SettingKeyPayloadCaptureEnabled: strconv.FormatBool(p.Enabled),
+	}
+	for _, f := range payloadCaptureIntFields() {
+		values[f.key] = strconv.FormatInt(f.get(&p), 10)
+	}
+	if err := s.settingRepo.SetMultiple(ctx, values); err != nil {
+		return fmt.Errorf("set payload capture settings: %w", err)
+	}
+	s.storePayloadCaptureCache(p, payloadCaptureCacheTTL)
+	s.publishSettingsUpdated(ctx)
+	return nil
+}
+
+// GetPayloadCaptureSettingsCached 返回留存配置（进程内缓存，60s TTL），网关热路径调用。
+// DB 错误时沿用最近一次已知值（无则默认值），并以 5s 短 TTL 重试。
+func (s *SettingService) GetPayloadCaptureSettingsCached(ctx context.Context) PayloadCaptureSettings {
+	if s == nil || s.settingRepo == nil {
+		return DefaultPayloadCaptureSettings()
+	}
+	if cached, ok := s.payloadCaptureCache.Load().(*cachedPayloadCaptureSettings); ok && cached != nil {
+		if time.Now().UnixNano() < cached.expiresAt {
+			return cached.settings
+		}
+	}
+
+	result, _, _ := s.payloadCaptureSF.Do("payload_capture_settings", func() (any, error) {
+		// 二次检查，避免排队的 goroutine 重复查询
+		if cached, ok := s.payloadCaptureCache.Load().(*cachedPayloadCaptureSettings); ok && cached != nil {
+			if time.Now().UnixNano() < cached.expiresAt {
+				return cached.settings, nil
+			}
+		}
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		// 独立 context：断开请求取消链，避免客户端断连污染缓存
+		dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), payloadCaptureDBTimeout)
+		defer cancel()
+
+		settings, err := s.GetPayloadCaptureSettings(dbCtx)
+		if err != nil {
+			slog.Warn("failed to get payload capture settings", "error", err)
+			fallback := DefaultPayloadCaptureSettings()
+			if prior, ok := s.payloadCaptureCache.Load().(*cachedPayloadCaptureSettings); ok && prior != nil {
+				fallback = prior.settings
+			}
+			s.storePayloadCaptureCache(fallback, payloadCaptureErrorTTL)
+			return fallback, nil
+		}
+		s.storePayloadCaptureCache(settings, payloadCaptureCacheTTL)
+		return settings, nil
+	})
+	if settings, ok := result.(PayloadCaptureSettings); ok {
+		return settings
+	}
+	return DefaultPayloadCaptureSettings()
+}
+
+// reloadPayloadCaptureSettings 在收到其他副本的设置广播后重读 DB；
+// 读取失败保留现有缓存，等 TTL 到期后由热路径重试。
+func (s *SettingService) reloadPayloadCaptureSettings(ctx context.Context) {
+	settings, err := s.GetPayloadCaptureSettings(ctx)
+	if err != nil {
+		slog.Warn("reload payload capture settings failed", "error", err)
+		return
+	}
+	s.storePayloadCaptureCache(settings, payloadCaptureCacheTTL)
+}
+
+func (s *SettingService) storePayloadCaptureCache(settings PayloadCaptureSettings, ttl time.Duration) {
+	s.payloadCaptureCache.Store(&cachedPayloadCaptureSettings{
+		settings:  settings,
+		expiresAt: time.Now().Add(ttl).UnixNano(),
+	})
+}

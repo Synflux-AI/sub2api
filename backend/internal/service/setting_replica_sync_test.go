@@ -211,3 +211,31 @@ func TestReplicaSettingsSyncPeriodicallyRefreshesForwardedIP(t *testing.T) {
 	svc.Stop()
 	svc.Stop() // idempotent
 }
+
+func TestPayloadCaptureSaveOnOneReplicaReloadsOther(t *testing.T) {
+	repo := newSharedSettingRepo()
+	bus := &fakeSettingsBus{}
+
+	replicaA := NewSettingService(repo, &config.Config{})
+	replicaB := NewSettingService(repo, &config.Config{})
+	replicaA.SetSettingsChangeNotifier(bus.notifier("a"))
+	replicaB.SetSettingsChangeNotifier(bus.notifier("b"))
+	replicaA.startReplicaSettingsSync(context.Background(), time.Hour)
+	replicaB.startReplicaSettingsSync(context.Background(), time.Hour)
+	t.Cleanup(func() {
+		replicaA.Stop()
+		replicaB.Stop()
+		replicaA.refreshCachedSettings(&SystemSettings{})
+	})
+
+	// B 先读一次，把关闭态缓存 60s。
+	require.False(t, replicaB.GetPayloadCaptureSettingsCached(context.Background()).Enabled)
+
+	p := DefaultPayloadCaptureSettings()
+	p.Enabled = true
+	p.SamplePercent = 10
+	require.NoError(t, replicaA.SetPayloadCaptureSettings(context.Background(), p))
+
+	require.Equal(t, p, replicaB.GetPayloadCaptureSettingsCached(context.Background()),
+		"replica B must pick up payload capture settings saved on replica A without waiting for the TTL")
+}

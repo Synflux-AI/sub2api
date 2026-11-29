@@ -154,6 +154,10 @@ type SettingService struct {
 	panelRateLimitCache atomic.Value
 	panelRateLimitSF    singleflight.Group
 
+	// payloadCaptureCache 请求体留存配置进程内缓存（*cachedPayloadCaptureSettings），网关热路径读取。
+	payloadCaptureCache atomic.Value
+	payloadCaptureSF    singleflight.Group
+
 	// Error handling rules are read on every eligible upstream error response.
 	errorHandlingRuleCache atomic.Value
 	errorHandlingRuleSF    singleflight.Group

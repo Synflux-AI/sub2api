@@ -138,6 +138,7 @@ func provideCleanup(
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
 	settingService *service.SettingService,
+	payloadCapture *service.PayloadCaptureService,
 ) func() {
 	return func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -153,6 +154,12 @@ func provideCleanup(
 			{"SettingService", func() error {
 				if settingService != nil {
 					settingService.Stop()
+				}
+				return nil
+			}},
+			{"PayloadCaptureService", func() error {
+				if payloadCapture != nil {
+					payloadCapture.Stop()
 				}
 				return nil
 			}},
