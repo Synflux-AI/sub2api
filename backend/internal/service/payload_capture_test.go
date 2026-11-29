@@ -24,7 +24,7 @@ func TestPayloadCaptureSettingsDefaults(t *testing.T) {
 	require.Equal(t, int64(5<<30), d.SpoolMaxTotalBytes)
 	require.Equal(t, 24, d.SpoolMaxAgeHours)
 	require.Equal(t, int64(256<<20), d.SpoolRotateBytes)
-	require.Equal(t, 30, d.RetentionDays)
+	require.Equal(t, 7, d.RetentionDays)
 	require.NoError(t, d.Validate())
 }
 

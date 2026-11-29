@@ -34,7 +34,7 @@ function makeResponse(statsOverride: Record<string, unknown> = {}) {
       spool_max_total_bytes: 5 * 1024 * MiB,
       spool_max_age_hours: 24,
       spool_rotate_bytes: 256 * MiB,
-      retention_days: 30
+      retention_days: 7
     },
     bounds: {
       sample_percent: { min: 1, max: 100 },

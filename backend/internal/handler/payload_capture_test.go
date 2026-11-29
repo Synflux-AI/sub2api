@@ -295,7 +295,7 @@ func TestPayloadCaptureRecordsJSONRequestAndResponse(t *testing.T) {
 	require.Equal(t, respBody, rowString(t, row, "response_body"))
 	require.Equal(t, len(respBody), rowInt(t, row, "response_body_bytes"))
 	require.False(t, rowBool(t, row, "response_truncated"))
-	require.Equal(t, 30, rowInt(t, row, "retention_days"))
+	require.Equal(t, 7, rowInt(t, row, "retention_days"))
 	require.NotEmpty(t, rowString(t, row, "created_at"))
 	require.Equal(t, int64(0), env.svc.Writer().Budget().Used())
 }

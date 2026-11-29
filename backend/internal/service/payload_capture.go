@@ -67,7 +67,7 @@ func DefaultPayloadCaptureSettings() PayloadCaptureSettings {
 		SpoolMaxTotalBytes:   5 << 30,
 		SpoolMaxAgeHours:     24,
 		SpoolRotateBytes:     256 << 20,
-		RetentionDays:        30,
+		RetentionDays:        7,
 	}
 }
 
