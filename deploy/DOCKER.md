@@ -63,6 +63,29 @@ and a simple SQL query. `depends_on: condition: service_healthy` helps order a
 fresh Compose start, but application-level retries are still required when
 Docker restores existing containers after a host restart.
 
+## 请求/响应体留存（payload capture）
+
+管理台「系统设置 → 请求/响应体采集」开启后，网关请求/响应体由后台 writer 异步写入
+`/app/payload-spool/*.ndjson`，再由独立的 Vector 采集进 ClickHouse（配置与建表见
+`deploy/vector/payload-capture.yaml` 和 `deploy/vector/README.md`）。应用不连 ClickHouse。
+
+- **Volume**：给 sub2api 挂一个独立 volume 到 `/app/payload-spool`（`docker-compose.yml` 里有注释示例
+  `# - payload_spool:/app/payload-spool`）。应用**不会创建**该目录；没挂载时每条记录都计入
+  `write_error`，管理台卡片显示告警，不会写进容器可写层。entrypoint 以 root 启动时会把已挂载的
+  目录 chown 给 `sub2api`（uid 1000）。
+- **Vector 读取**：spool 文件权限 `0600`、属主 uid 1000，Vector 必须以 uid 1000 或 root 运行，并以
+  读写方式挂同一个 volume（默认 `remove_after_secs: 3600`，读完空闲 1h 后删除文件；删除不等
+  ClickHouse 确认，风险见 Vector README）。
+- **`max_line_bytes`**：Vector file source 必须 ≥ `16793600`（2 × 8 MiB body 上限 + 16 KiB 固定字段），
+  否则超长行被静默丢弃。
+- **内存上界**：应用侧 ≈ `gateway.request_body_memory_budget_bytes + payload_capture_memory_max_bytes`
+  （后者默认 128 MiB，16~512 MiB，覆盖在途缓冲 + 写盘队列）。
+- **ClickHouse 留存**：`payload_capture_retention_days`（默认 7，可配 1~90）作为每行的快照写入，
+  按行级 TTL 删除；修改只影响之后写入的行，缩短不回溯。
+- **本机 spool 留存**：已轮转文件超过 `payload_capture_spool_max_age_hours`（默认 24，1~72）即删除；
+  目录总量超过 `payload_capture_spool_max_total_bytes`（默认 5 GiB）时删除最旧文件并计入
+  `spool_evicted`。spool 中是明文 prompt，volume 所在磁盘按敏感数据对待。
+
 ## Environment Variables
 
 | Variable | Description | Required | Default |
