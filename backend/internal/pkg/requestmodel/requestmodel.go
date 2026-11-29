@@ -217,10 +217,13 @@ func isMultipartContentType(contentType string) bool {
 // ResetRequestBody 把已读取（可能已被改写）的请求体回填到请求上，
 // 供后续 handler 重新读取。使用 httputil.PrereadBody 回填，后续经
 // ReadRequestBodyWithPrealloc 读取时零拷贝。
+// 第一次回填的请求体（客户端原样）会记录到 ctx 上的首次回填记录器（若有），
+// 供请求体留存取用；后续中间件的改写不影响已记录的内容。
 func ResetRequestBody(req *http.Request, body []byte) {
 	if req == nil {
 		return
 	}
+	httputil.RecordFirstBody(req.Context(), body)
 	req.Body = httputil.NewPrereadBody(body)
 	req.ContentLength = int64(len(body))
 	req.Header.Set("Content-Length", strconv.Itoa(len(body)))

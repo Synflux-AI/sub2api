@@ -134,6 +134,24 @@ func TestResetRequestBodyNilRequestIsNoop(t *testing.T) {
 	ResetRequestBody(nil, []byte("x"))
 }
 
+func TestResetRequestBodyRecordsFirstBackfilledBody(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader("ignored"))
+	req = req.WithContext(httputil.WithFirstBodyRecorder(req.Context()))
+
+	original := []byte(`{"model":"client-model"}`)
+	ResetRequestBody(req, original)
+	ResetRequestBody(req, []byte(`{"model":"rewritten"}`))
+
+	got, ok := httputil.FirstRecordedBody(req.Context())
+	if !ok || string(got) != string(original) {
+		t.Fatalf("got %q ok=%v", got, ok)
+	}
+	reread, err := httputil.ReadRequestBodyWithPrealloc(req)
+	if err != nil || string(reread) != `{"model":"rewritten"}` {
+		t.Fatalf("reread %q err=%v", reread, err)
+	}
+}
+
 func TestFromBodyForRouteLivePrefersSessionModel(t *testing.T) {
 	body := []byte(`{"model":"top-level","session":{"model":"session-model"},"sdp":"v=0"}`)
 
