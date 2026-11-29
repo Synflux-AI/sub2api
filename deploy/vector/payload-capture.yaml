@@ -1,7 +1,7 @@
 # 请求/响应体留存：spool NDJSON → ClickHouse request_payloads（Issue #352）
 #
-# 独立文件：可单独起一个 Vector 进程运行，也可与 vector.yaml 一起传给同一进程
-# （`vector --config vector.yaml --config payload-capture.yaml`），组件名均带 payload_ 前缀不冲突。
+# 独立文件，建议单独起一个 Vector 进程运行（与 OO 管道隔离：任一份配置缺环境变量替换开关
+# 或变量出错都会让整个进程起不来）。组件名均带 payload_ 前缀，技术上也可与 vector.yaml 合并进同一进程。
 # 地址、库名与凭据全部来自环境变量，不要把真实值写进本文件：
 #   CH_ENDPOINT                  形如 https://clickhouse.example.com:8443（不带末尾 /）
 #   CH_PAYLOAD_DB                request_payloads 所在库
@@ -18,8 +18,14 @@ sources:
     # Vector 默认 100KiB，超长行会被静默丢弃；放宽应用侧上限时必须同步改这里。
     max_line_bytes: 16793600
     read_from: beginning
+    # 用首行校验和而不是 device_and_inode：Vector 0.57 删除文件后 checkpoint 仍保留至少 60s，
+    # 且删除后才到的 ack 会让它永久保留（见 README）；新文件若复用同一 inode 会从旧 offset 读起、
+    # 丢掉开头的行。每行都以 {"v":1,"trace_id":"…","request_id":"…" 开头，首行校验和按文件唯一。
+    # 指纹读取上限即 max_line_bytes，单行再大也能算出指纹。
     fingerprint:
-      strategy: device_and_inode
+      strategy: checksum
+      lines: 1
+      ignored_header_bytes: 0
     # checkpoint 写在全局 data_dir（默认 /var/lib/vector）下的 payload_spool/ 子目录，
     # 该目录必须持久化且对运行 Vector 的 uid 可写；丢失 checkpoint 会从头重读未删除的文件（重复行）。
     # 读到 EOF 后 3600s 内没有新数据即删除文件（spool volume 须以读写方式挂给 Vector）。
@@ -89,6 +95,8 @@ sinks:
     # 磁盘 buffer：spool 文件被 remove_after_secs 删除后，已读出但 ClickHouse 尚未确认的事件
     # 只存在于这个 buffer 里；用磁盘 buffer 让它们在 Vector 重启后仍能重放。
     # 位于全局 data_dir 下（必须持久化、对运行 uid 可写），约占 512MiB 磁盘。
+    # 0.57 磁盘 buffer 单条记录上限固定为 128MiB（不可配置），远大于单行上限；冒烟实测 16.8MB 行
+    # 与 8 条最大行连续写入（134MB）在 ClickHouse 停机 + Vector 重启后均完整写入。
     # ClickHouse 以不可重试的错误拒绝写入时，这些行仍会丢失。
     buffer:
       type: disk

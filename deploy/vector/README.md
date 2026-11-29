@@ -205,7 +205,7 @@ ClickHouse 凭据，也不连 ClickHouse。
 
 ```
 app writer ──> /app/payload-spool/*.ndjson（独立 volume）
-                 → Vector file source（max_line_bytes 16793600，device_and_inode 指纹）
+                 → Vector file source（max_line_bytes 16793600，首行 checksum 指纹）
                    → remap（校验 v == 1，只保留 14 列）
                      → clickhouse sink（gzip，ack 后才推进 checkpoint）
                        → <db>.request_payloads（行级 TTL）
@@ -213,8 +213,10 @@ app writer ──> /app/payload-spool/*.ndjson（独立 volume）
 
 `payload-capture.yaml` 是独立文件，组件名都带 `payload_` 前缀：
 
-- 单独起一个 Vector 进程：`vector --config /etc/vector/payload-capture.yaml`；
-- 或与 `vector.yaml` 合并进同一进程：`vector --config vector.yaml --config payload-capture.yaml`。
+- **推荐**单独起一个 Vector 进程：`vector --config /etc/vector/payload-capture.yaml`。本文件依赖环境
+  变量替换开关（见下），合并进同一进程时，开关漏配或任一变量出错会让整个进程起不来，现有 OO 管道
+  也一起停掉；分开运行则两条管道互不影响，也可以各自重启、各自设置 `data_dir`。
+- 技术上也能与 `vector.yaml` 合并进同一进程：`vector --config vector.yaml --config payload-capture.yaml`。
 
 ### 环境变量
 
@@ -253,6 +255,17 @@ app writer ──> /app/payload-spool/*.ndjson（独立 volume）
   checkpoint 丢失会把尚未删除的文件从头重读，产生重复行（按 `request_id` 去重即可）。
 - **`max_line_bytes: 16793600`**：必须 ≥ `payloadspool.MaxLineBytes`（2 × 8 MiB + 16 KiB）。
   Vector 默认 100 KiB，超长行会被直接丢弃；放宽应用侧上限时两边同步改。
+- **指纹 `strategy: checksum`（`lines: 1`、`ignored_header_bytes: 0`）**，不用 `device_and_inode`。
+  以 v0.57.0 源码为准：文件被删除后 checkpoint 只是标记删除时间，60 s 后才清理
+  （`lib/file-source-common/src/checkpointer.rs` 的 `remove_expired`）；而开启 ack 时，删除后才到的
+  ack 会调用 `update` 清掉这个删除标记，该 checkpoint 就永久留下。之后新建的 spool 文件若复用同一
+  `(dev, inode)`，Vector 会从旧 offset 读起，开头的行被静默跳过。首行校验和不受 inode 复用影响：
+  应用写的每行都以 `{"v":1,"trace_id":"…","request_id":"…","created_at":"…"` 开头，不同文件的首行
+  实际上不会相同；应用从不重命名 spool 文件，checksum 也不需要跟踪改名。代价是每次扫描都要读首行
+  （最多 `max_line_bytes`）计算校验和，文件少且首行在页缓存里，开销可忽略。
+- **磁盘 buffer 单条记录上限**：0.57 固定为 128 MiB（`lib/vector-buffers/src/variants/disk_v2/common.rs`
+  的 `DEFAULT_MAX_RECORD_SIZE`，配置里没有对应选项），单行上限约 16.8 MB，冒烟实测最大行与 8 条最大行
+  连续写入（共 134 MB）都能在 ClickHouse 停机、Vector 重启后从磁盘 buffer 完整重放。
 - **sink buffer**：`type: disk`、`max_size: 536870912`（约 512 MiB 磁盘，位于 `data_dir/buffer/`）、
   `when_full: block`；buffer 写满后才反压 file source。它不是 Vector 的整体内存上限：内存里仍有
   攒批中的 batch（最多 `batch.max_bytes` 32 MiB）以及解析时的副本（单条事件最大约 16 MiB，

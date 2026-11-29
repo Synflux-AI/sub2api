@@ -83,6 +83,10 @@ Docker restores existing containers after a host restart.
   否则超长行被静默丢弃。
 - **内存上界**：应用侧 ≈ `gateway.request_body_memory_budget_bytes + payload_capture_memory_max_bytes`
   （后者默认 128 MiB，16~512 MiB，覆盖在途缓冲 + 写盘队列）。
+  该预算是近似值：只计存活字节，切片的额外容量与 writer 的单行编码缓冲（≤ 约 16 MiB）不计入。
+- **优雅关闭**：HTTP 排空（`server.shutdown_timeout`）结束后，spool writer 还会最多再用 10 s
+  把队列刷盘（超时的条目计入 `shutdown_timeout` 丢弃），容器 `stop_grace_period` 要按
+  `shutdown_timeout + 10s` 再留余量来设置，否则队列里的记录会被 SIGKILL 丢掉。
 - **ClickHouse 留存**：`payload_capture_retention_days`（默认 7，可配 1~90）作为每行的快照写入，
   按行级 TTL 删除；修改只影响之后写入的行，缩短不回溯。
 - **本机 spool 留存**：已轮转文件超过 `payload_capture_spool_max_age_hours`（默认 24，1~72）即删除；
