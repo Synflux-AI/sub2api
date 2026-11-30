@@ -104,7 +104,7 @@ func grokMediaInflightEstimate(endpoint service.GrokMediaEndpoint, model string,
 	case service.GrokMediaEndpointImagesGenerations, service.GrokMediaEndpointImagesEdits:
 		return service.InflightEstimateRequest{Model: model, BodyBytes: len(body), Kind: service.InflightEstimateImage, Units: info.N}
 	default:
-		return service.InflightEstimateRequest{
+		req := service.InflightEstimateRequest{
 			Model:                model,
 			BodyBytes:            len(body),
 			Kind:                 service.InflightEstimateVideo,
@@ -112,6 +112,11 @@ func grokMediaInflightEstimate(endpoint service.GrokMediaEndpoint, model string,
 			VideoResolution:      info.Resolution,
 			VideoDurationSeconds: info.DurationSeconds,
 		}
+		if endpoint == service.MuseVideoEndpointCreate {
+			// Muse 视频接入的时长已在入口校验，按请求时长预留，不受 Grok 15 秒上限约束。
+			req.VideoDurationMaxSeconds = max(info.DurationSeconds, 1)
+		}
+		return req
 	}
 }
 

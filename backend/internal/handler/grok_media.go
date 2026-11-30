@@ -58,6 +58,10 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		platform = service.PlatformOpenAI
 		noAccountCode, noAccountMessage = "seedance_no_eligible_account", "No eligible Seedance accounts"
 	}
+	if endpoint.IsMuseVideo() {
+		platform = service.PlatformOpenAI
+		noAccountCode, noAccountMessage = "video_no_eligible_account", "No eligible video accounts"
+	}
 	streamStarted := false
 	defer h.recoverResponsesPanic(c, &streamStarted)
 
@@ -109,6 +113,20 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		requestInfo, err = service.ParseSeedanceRequest(body)
 		if err != nil {
 			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+			return
+		}
+	}
+	if endpoint == service.MuseVideoEndpointCreate {
+		museReq, parseErr := service.ParseMuseVideoRequest(body)
+		if parseErr != nil {
+			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", parseErr.Error())
+			return
+		}
+		requestInfo = museReq.RequestInfo()
+		// 未配置视频价格时拒绝创建，避免按 0 元或其他模型的默认价计费。
+		if !h.gatewayService.HasVideoPricing(c.Request.Context(), apiKey, requestInfo.Model, requestInfo.Resolution) {
+			markLocalGatewayError(c)
+			h.errorResponse(c, http.StatusForbidden, "permission_error", "Video pricing is not configured for this model in the current group")
 			return
 		}
 	}
@@ -341,7 +359,7 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		)
 
 		account := selection.Account
-		if endpoint.IsGenerationRequest() && !endpoint.IsSeedance() {
+		if endpoint.IsGenerationRequest() && !endpoint.IsSeedance() && !endpoint.IsMuseVideo() {
 			eligible, eligibilityReason, eligibilityErr := h.ensureGrokMediaAccountEligibility(requestCtx, account)
 			if !eligible {
 				releaseAccount()
@@ -394,6 +412,15 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 			defer releaseAccount()
 			if endpoint.IsSeedance() {
 				return h.gatewayService.ForwardSeedance(requestCtx, c, account, endpoint, requestID, body)
+			}
+			if endpoint.IsMuseVideo() {
+				owner := service.VideoTaskOwner{
+					GroupID:       apiKey.GroupID,
+					UserID:        subject.UserID,
+					APIKeyID:      apiKey.ID,
+					OriginalModel: clientRequestedModel(c, requestModel),
+				}
+				return h.gatewayService.ForwardMuseVideo(requestCtx, c, account, endpoint, owner, requestID, body)
 			}
 			return h.gatewayService.ForwardGrokMedia(requestCtx, c, account, endpoint, requestID, body, contentType)
 		}()
@@ -531,7 +558,11 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		}
 		// Status poll OR content download can observe official done+video.url.
 		// Both paths share the same claim key so the customer is charged once.
-		if endpoint == service.SeedanceEndpointStatus {
+		if endpoint == service.MuseVideoEndpointStatus || endpoint == service.MuseVideoEndpointContent {
+			if billResult := prepareMuseVideoCompletionBilling(requestCtx, h, reqLog, apiKey, subject, requestID, result); billResult != nil {
+				recordGrokMediaUsage(c, h, reqLog, apiKey, subject, subscription, account, billResult, billResult.Model, body, requestID)
+			}
+		} else if endpoint == service.SeedanceEndpointStatus {
 			if billResult := prepareSeedanceCompletionBilling(requestCtx, h, apiKey, subject, requestID, result); billResult != nil {
 				recordGrokMediaUsage(c, h, reqLog, apiKey, subject, subscription, account, billResult, billResult.Model, body, requestID)
 			}
@@ -568,6 +599,9 @@ func (h *OpenAIGatewayHandler) ensureGrokMediaAccountEligibility(ctx context.Con
 func grokMediaRequiredCapability(endpoint service.GrokMediaEndpoint) service.OpenAIEndpointCapability {
 	if endpoint.IsSeedance() {
 		return service.OpenAIEndpointCapabilitySeedance
+	}
+	if endpoint == service.MuseVideoEndpointCreate {
+		return service.OpenAIEndpointCapabilityMuseVideo
 	}
 	if endpoint.IsGenerationRequest() {
 		return service.OpenAIEndpointCapabilityGrokMediaGeneration

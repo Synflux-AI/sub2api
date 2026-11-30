@@ -2501,11 +2501,17 @@ func (s *BillingService) CalculateImageCost(model string, imageSize string, imag
 // groupConfig: 分组配置的每秒价格（可能为 nil，表示使用默认值）
 // rateMultiplier: 费率倍数
 func (s *BillingService) CalculateVideoCost(model string, resolution string, videoCount int, durationSeconds int, groupConfig *VideoPriceConfig, rateMultiplier float64) *CostBreakdown {
+	return s.CalculateVideoCostWithMaxDuration(model, resolution, videoCount, durationSeconds, 0, groupConfig, rateMultiplier)
+}
+
+// CalculateVideoCostWithMaxDuration 与 CalculateVideoCost 相同，但时长按模型自身上限
+// maxDurationSeconds 收敛（<=0 时沿用 Grok 的 15 秒上限）。
+func (s *BillingService) CalculateVideoCostWithMaxDuration(model string, resolution string, videoCount int, durationSeconds int, maxDurationSeconds int, groupConfig *VideoPriceConfig, rateMultiplier float64) *CostBreakdown {
 	if videoCount <= 0 {
 		return &CostBreakdown{}
 	}
 	resolution = NormalizeVideoBillingResolutionOrDefault(resolution)
-	durationSeconds = NormalizeVideoBillingDurationSecondsOrDefault(durationSeconds)
+	durationSeconds = NormalizeVideoBillingDurationSecondsWithMax(durationSeconds, maxDurationSeconds)
 
 	perSecondPrice := s.getVideoUnitPrice(model, resolution, groupConfig)
 	totalCost := perSecondPrice * float64(durationSeconds) * float64(videoCount)

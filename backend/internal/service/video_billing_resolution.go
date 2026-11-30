@@ -31,6 +31,25 @@ func NormalizeVideoBillingDurationSecondsOrDefault(durationSeconds int) int {
 	return durationSeconds
 }
 
+// NormalizeVideoBillingDurationSecondsWithMax 按模型自身的时长上限归一化计费时长。
+// maxSeconds<=0 时沿用 Grok 的 1-15 秒口径；>0 时（Muse 视频接入的模型）只收敛到
+// [1, maxSeconds]，避免长视频被截到 15 秒少收。
+func NormalizeVideoBillingDurationSecondsWithMax(durationSeconds, maxSeconds int) int {
+	if maxSeconds <= 0 {
+		return NormalizeVideoBillingDurationSecondsOrDefault(durationSeconds)
+	}
+	if durationSeconds <= 0 {
+		return min(VideoBillingDefaultDurationSeconds, maxSeconds)
+	}
+	if durationSeconds < VideoBillingMinDurationSeconds {
+		return VideoBillingMinDurationSeconds
+	}
+	if durationSeconds > maxSeconds {
+		return maxSeconds
+	}
+	return durationSeconds
+}
+
 // LookupVideoBillingResolution 归一化分辨率并报告是否为已知档位。
 // 配置解析路径必须用它而不是 OrDefault：把无法识别的档位（如 "4k"、拼错的
 // "1080i"）静默折算成 480p，会让管理员配的高分辨率单价被挂到低分辨率档上。

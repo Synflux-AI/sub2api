@@ -160,6 +160,7 @@ docs/screenshots/*
 !docs/screenshots/codex-referral-dialog.png
 !docs/screenshots/codex-referral-success.png
 !docs/END_USER_ID_HEADER.md
+!docs/MUSE_VIDEO.md
 .serena/
 .codex/
 frontend/coverage/
