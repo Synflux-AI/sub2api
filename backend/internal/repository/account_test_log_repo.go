@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
@@ -18,13 +19,17 @@ func NewAccountTestLogRepository(db *sql.DB) service.AccountTestLogRepository {
 }
 
 func (r *accountTestLogRepository) Create(ctx context.Context, e *service.AccountTestLog) (int64, error) {
+	createdAt := e.CreatedAt
+	if createdAt.IsZero() {
+		createdAt = time.Now()
+	}
 	var id int64
 	err := r.db.QueryRowContext(ctx, `
-		INSERT INTO account_test_logs (source, account_id, account_name, platform, model, mode, operator_id, operator_email,
+		INSERT INTO account_test_logs (created_at, source, account_id, account_name, platform, model, mode, operator_id, operator_email,
 			status, latency_ms, response_text, error_message, prompt)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		RETURNING id
-	`, e.Source, e.AccountID, e.AccountName, e.Platform, e.Model, e.Mode, e.OperatorID, e.OperatorEmail,
+	`, createdAt, e.Source, e.AccountID, e.AccountName, e.Platform, e.Model, e.Mode, e.OperatorID, e.OperatorEmail,
 		e.Status, e.LatencyMs, e.ResponseText, e.ErrorMessage, e.Prompt).Scan(&id)
 	return id, err
 }

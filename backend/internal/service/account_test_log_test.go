@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/gin-gonic/gin"
@@ -167,4 +168,63 @@ func TestAccountTestLog_BackgroundIsScheduled(t *testing.T) {
 	require.Len(t, repo.rows, 1)
 	require.Equal(t, AccountTestLogSourceScheduled, repo.rows[0].Source)
 	require.Equal(t, int64(1), result.AccountTestLogID)
+}
+
+func TestAccountTestLog_RedactsCredentialShapes(t *testing.T) {
+	for _, tc := range []struct{ in, secret string }{
+		{"upstream said: Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secretpart", "secretpart"},
+		{"bad header x-api-key: key-abcdef123456", "key-abcdef123456"},
+		{"bad header x-goog-api-key=goog-abcdef123456", "goog-abcdef123456"},
+		{"token Bearer tok_abcdef123456 rejected", "tok_abcdef123456"},
+		{"Incorrect API key provided: sk-proj-abcdef1234567890", "abcdef1234567890"},
+		{`API returned 401: {"error":"bad"},"api_key":"sk-secret-abcdef123456"`, "secret-abcdef123456"},
+	} {
+		got := redactAccountTestLogText(tc.in)
+		require.NotContains(t, got, tc.secret, tc.in)
+	}
+}
+
+func TestAccountTestLog_StripsDataURLsWithMIMEParams(t *testing.T) {
+	for _, in := range []string{
+		"data:audio/webm;codecs=opus;base64,QUJDREVGR0hJSktMTU5PUA==",
+		"data:text/plain;charset=utf-8;base64,QUJDREVGR0hJSktMTU5PUA==",
+		"data:image/png;base64,QUJDREVGR0hJSktMTU5PUA==",
+	} {
+		got := accountTestLogResponse("before "+in+" after", nil)
+		require.NotContains(t, got, "QUJDREVGR0hJSktMTU5PUA", in)
+		require.Contains(t, got, "[data URL]")
+	}
+}
+
+func TestAccountTestLog_ModeKeptAsRequested(t *testing.T) {
+	require.Equal(t, "default", accountTestLogMode(""))
+	require.Equal(t, "tts", accountTestLogMode(" TTS "))
+	require.Equal(t, "compact", accountTestLogMode("compact"))
+}
+
+func TestAccountTestLog_ContextEndingReasons(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	run := func(ctx context.Context, events ...TestEvent) AccountTestLog {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx)
+		repo := &fakeAccountTestLogRepo{}
+		svc := &AccountTestService{testLogRepo: repo}
+		svc.beginAccountTestLog(c, 1, "m", "", "", AccountTestOptions{})
+		for _, e := range events {
+			svc.sendEvent(c, e)
+		}
+		svc.finishAccountTestLog(c, errors.New("x"))
+		require.Len(t, repo.rows, 1)
+		return repo.rows[0]
+	}
+	deadline, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	require.Equal(t, accountTestLogTimeoutReason, run(deadline, TestEvent{Type: "error", Error: "Request failed: context deadline exceeded"}).ErrorMessage)
+
+	cancelled, cancel2 := context.WithCancel(context.Background())
+	cancel2()
+	// 上游真实错误已经发出，之后客户端断开：保留真实错误
+	row := run(cancelled, TestEvent{Type: "error", Error: "API returned 503: overloaded"})
+	require.Equal(t, "API returned 503: overloaded", row.ErrorMessage)
+	require.False(t, row.CreatedAt.IsZero())
 }

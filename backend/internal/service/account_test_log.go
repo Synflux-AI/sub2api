@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -29,6 +30,7 @@ const (
 	accountTestLogPromptMax       = 1000
 	accountTestLogWriteTimeout    = 5 * time.Second
 	accountTestLogCancelledReason = "测试中途取消"
+	accountTestLogTimeoutReason   = "测试超时"
 )
 
 // AccountTestLog 是一次账号测试的存档。
@@ -110,9 +112,9 @@ func (s *AccountTestService) beginAccountTestLog(c *gin.Context, accountID int64
 		entry: AccountTestLog{
 			Source:        source,
 			AccountID:     accountID,
-			Model:         strings.TrimSpace(modelID),
-			Mode:          normalizeAccountTestMode(mode),
-			OperatorEmail: opts.OperatorEmail,
+			Model:         truncateString(strings.TrimSpace(modelID), 200),
+			Mode:          accountTestLogMode(mode),
+			OperatorEmail: truncateString(opts.OperatorEmail, 255),
 			Prompt:        accountTestLogPrompt(prompt, opts),
 		},
 	}
@@ -139,8 +141,8 @@ func (r *accountTestLogRecorder) bindAccount(account *Account) {
 	if r == nil || account == nil {
 		return
 	}
-	r.entry.AccountName = account.Name
-	r.entry.Platform = account.Platform
+	r.entry.AccountName = truncateString(account.Name, 255)
+	r.entry.Platform = truncateString(account.Platform, 50)
 	r.skip = account.IsSyntheticUITest()
 }
 
@@ -151,7 +153,7 @@ func (r *accountTestLogRecorder) observe(event TestEvent) {
 	switch event.Type {
 	case "test_start":
 		if event.Model != "" {
-			r.entry.Model = event.Model
+			r.entry.Model = truncateString(event.Model, 200)
 		}
 	case "content":
 		if r.texts.Len() < accountTestLogResponseMax*2 {
@@ -178,6 +180,7 @@ func (s *AccountTestService) finishAccountTestLog(c *gin.Context, testErr error)
 	}
 	reqCtx := c.Request.Context()
 	entry := rec.entry
+	entry.CreatedAt = rec.startedAt
 	entry.LatencyMs = time.Since(rec.startedAt).Milliseconds()
 	entry.ResponseText = accountTestLogResponse(rec.texts.String(), rec.media)
 	errMsg := rec.errMsg
@@ -185,16 +188,21 @@ func (s *AccountTestService) finishAccountTestLog(c *gin.Context, testErr error)
 		entry.Status = AccountTestLogStatusSuccess
 	} else {
 		entry.Status = AccountTestLogStatusFailed
-		switch {
-		case reqCtx.Err() != nil:
-			errMsg = accountTestLogCancelledReason
-		case errMsg == "" && testErr != nil:
+		if errMsg == "" && testErr != nil {
 			errMsg = testErr.Error()
-		case errMsg == "":
+		}
+		// 已有真实的上游错误就保留；只有错误本身就是请求取消／超时（或没有错误）时才改写。
+		if ctxErr := reqCtx.Err(); ctxErr != nil && (errMsg == "" || strings.Contains(errMsg, ctxErr.Error())) {
+			errMsg = accountTestLogCancelledReason
+			if errors.Is(ctxErr, context.DeadlineExceeded) {
+				errMsg = accountTestLogTimeoutReason
+			}
+		}
+		if errMsg == "" {
 			errMsg = "测试未返回结果"
 		}
 	}
-	entry.ErrorMessage = truncateString(stripDataURLs(logredact.RedactText(errMsg, "api_key", "authorization")), accountTestLogErrorMax)
+	entry.ErrorMessage = truncateString(redactAccountTestLogText(errMsg), accountTestLogErrorMax)
 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(reqCtx), accountTestLogWriteTimeout)
 	defer cancel()
@@ -231,7 +239,31 @@ func RecoveryChangedScheduling(r *SuccessfulTestRecoveryResult) bool {
 	return r != nil && (r.ClearedError || r.ClearedRateLimit)
 }
 
-var dataURLPattern = regexp.MustCompile(`data:[a-zA-Z0-9.+/-]+;base64,[A-Za-z0-9+/=]+`)
+var dataURLPattern = regexp.MustCompile(`data:[a-zA-Z0-9.+/-]+(?:;[^;,\s]+)*;base64,[A-Za-z0-9+/=]+`)
+
+var (
+	accountTestLogBearerPattern = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+`)
+	accountTestLogSKPattern     = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{8,}`)
+)
+
+// 存档永久保留、页面可见，脱敏比服务端日志多兜几种形态：Bearer 令牌、sk- 开头的 key、
+// x-api-key / x-goog-api-key 头。Bearer 要在 RedactText 之前换掉，否则
+// 「Authorization: Bearer <token>」只会把 Bearer 换成 ***，令牌原样留下。
+func redactAccountTestLogText(s string) string {
+	s = accountTestLogBearerPattern.ReplaceAllString(s, "Bearer ***")
+	s = accountTestLogSKPattern.ReplaceAllString(s, "sk-***")
+	s = logredact.RedactText(s, "api_key", "authorization", "x-api-key", "x-goog-api-key")
+	return stripDataURLs(s)
+}
+
+// 原样记管理员选的模式（Grok 的 text/image/tts 等也要分得清），空值记 default。
+func accountTestLogMode(mode string) string {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode == "" {
+		return AccountTestModeDefault
+	}
+	return truncateString(mode, 50)
+}
 
 func stripDataURLs(s string) string {
 	return dataURLPattern.ReplaceAllString(s, "[data URL]")

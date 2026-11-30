@@ -366,13 +366,12 @@ func createTestPayload(modelID string) (map[string]any, error) {
 // modelID is optional - if empty, defaults to claude.DefaultTestModel
 // mode is optional - "compact" routes OpenAI accounts to the /responses/compact probe path
 // opts is optional media (image/audio data URLs for real generation / STT).
-func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int64, modelID string, prompt string, mode string, opts ...AccountTestOptions) error {
+func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int64, modelID string, prompt string, mode string, opts ...AccountTestOptions) (err error) {
 	initAccountTestLogger(c, accountID, modelID, mode)
 	testOpts := firstAccountTestOptions(opts)
 	s.beginAccountTestLog(c, accountID, modelID, prompt, mode, testOpts)
-	err := s.testAccountConnection(c, accountID, modelID, prompt, mode, testOpts)
-	s.finishAccountTestLog(c, err)
-	return err
+	defer func() { s.finishAccountTestLog(c, err) }()
+	return s.testAccountConnection(c, accountID, modelID, prompt, mode, testOpts)
 }
 
 func (s *AccountTestService) testAccountConnection(c *gin.Context, accountID int64, modelID string, prompt string, mode string, testOpts AccountTestOptions) error {
