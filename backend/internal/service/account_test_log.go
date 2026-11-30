@@ -155,7 +155,7 @@ func (r *accountTestLogRecorder) observe(event TestEvent) {
 		}
 	case "content":
 		if r.texts.Len() < accountTestLogResponseMax*2 {
-			r.texts.WriteString(event.Text)
+			_, _ = r.texts.WriteString(event.Text)
 		}
 	case "image", "audio", "video":
 		r.media[event.Type]++
