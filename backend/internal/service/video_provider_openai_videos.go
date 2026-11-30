@@ -26,12 +26,14 @@ const (
 )
 
 // openAIVideosAdapter 覆盖 POST /v1/videos、GET /v1/videos/{id}、
-// GET /v1/videos/{id}/content 这一族上游。请求体原样转发（只改写 model），
-// 素材格式与字段名由客户端决定，上游不接受时其错误原样透传给客户端。
+// GET /v1/videos/{id}/content 这一族上游。请求体为标准字段，按账号的请求字段映射
+// 改名后转发（model 由模型映射改写）；响应按账号的响应字段映射与状态值映射读取。
+// 素材格式不做转换，上游不接受时其错误原样透传给客户端。
 type openAIVideosAdapter struct {
 	baseURL         string
 	maxDuration     int
 	defaultDuration int
+	mapping         museVideoFieldMapping
 }
 
 var _ VideoProviderAdapter = (*openAIVideosAdapter)(nil)
@@ -41,6 +43,7 @@ func newOpenAIVideosAdapter(account *Account, validatedBaseURL string) *openAIVi
 		baseURL:         strings.TrimRight(validatedBaseURL, "/"),
 		maxDuration:     openAIVideosDefaultMaxDuration,
 		defaultDuration: openAIVideosDefaultDefaultDuration,
+		mapping:         museVideoFieldMappingFromAccount(account),
 	}
 	if account != nil && account.Extra != nil {
 		if v := parseExtraInt(account.Extra[VideoMaxDurationExtraKey]); v > 0 {
@@ -86,6 +89,9 @@ func (a *openAIVideosAdapter) BuildCreate(ctx context.Context, account *Account,
 	if err != nil {
 		return nil, err
 	}
+	if body, err = applyMuseVideoRequestFieldMap(body, a.mapping.Request); err != nil {
+		return nil, err
+	}
 	httpReq, err := a.newRequest(ctx, account, http.MethodPost, target, body)
 	if err != nil {
 		return nil, err
@@ -101,10 +107,7 @@ func (a *openAIVideosAdapter) ParseCreate(resp *http.Response, body []byte) (str
 	if resp == nil || (resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusAccepted) {
 		return "", fmt.Errorf("unexpected video create status")
 	}
-	id := strings.TrimSpace(gjson.GetBytes(body, "id").String())
-	if id == "" {
-		id = strings.TrimSpace(gjson.GetBytes(body, "task_id").String())
-	}
+	id := strings.TrimSpace(a.mapping.lookup(gjson.ParseBytes(body), "id").String())
 	if id == "" {
 		return "", fmt.Errorf("video create response missing task ID")
 	}
@@ -159,21 +162,16 @@ func (a *openAIVideosAdapter) ParseStatus(_ *http.Response, body []byte) (*MuseV
 		return nil, fmt.Errorf("video status response is not a JSON object")
 	}
 	root := gjson.ParseBytes(body)
-	out := &MuseVideoStatus{Status: normalizeOpenAIVideosStatus(firstNonEmpty(root.Get("status").String(), root.Get("state").String())), Progress: -1}
-	if p := root.Get("progress"); p.Exists() && (p.Type == gjson.Number || p.Type == gjson.String) {
+	out := &MuseVideoStatus{Status: a.mapping.normalizeStatus(a.mapping.lookup(root, "status").String()), Progress: -1}
+	if p := a.mapping.lookup(root, "progress"); p.Exists() && (p.Type == gjson.Number || p.Type == gjson.String) {
 		if v, err := strconv.ParseFloat(strings.TrimSpace(p.String()), 64); err == nil {
 			out.Progress = int(math.Max(0, math.Min(100, v)))
 		}
 	}
-	for _, path := range []string{"seconds", "video.duration", "duration"} {
-		if v := parseVideoSeconds(root.Get(path)); v > 0 {
-			out.ActualSeconds = v
-			break
-		}
-	}
-	code := firstNonEmpty(root.Get("error.code").String(), root.Get("code").String(), root.Get("failure_code").String())
+	out.ActualSeconds = a.museVideoSeconds(root)
+	code := a.mapping.lookup(root, "error.code").String()
 	reason := root.Get("failure_reason").String()
-	message := firstNonEmpty(root.Get("error.message").String(), reason, root.Get("text").String())
+	message := a.mapping.lookup(root, "error.message").String()
 	out.FailureCode = sanitizeUpstreamErrorMessage(strings.TrimSpace(code))
 	switch {
 	case hasVideoFailureCode("task_outcome_unknown", code, reason):
@@ -192,6 +190,33 @@ func (a *openAIVideosAdapter) ParseStatus(_ *http.Response, body []byte) (*MuseV
 		return nil, fmt.Errorf("video status response missing status")
 	}
 	return out, nil
+}
+
+// museVideoSeconds 读取成片秒数：映射路径优先，再依次尝试默认路径。
+func (a *openAIVideosAdapter) museVideoSeconds(root gjson.Result) float64 {
+	paths := museVideoResponseFieldDefaults["seconds"]
+	if mapped := a.mapping.Response["seconds"]; mapped != "" {
+		paths = append([]string{mapped}, paths...)
+	}
+	for _, path := range paths {
+		if v := parseVideoSeconds(root.Get(path)); v > 0 {
+			return v
+		}
+	}
+	return 0
+}
+
+// UpstreamError 从上游错误响应中提取错误码与错误信息：映射路径优先，再按常见结构兜底。
+func (a *openAIVideosAdapter) UpstreamError(body []byte) (string, string) {
+	root := gjson.ParseBytes(body)
+	code, message := "", ""
+	if path := a.mapping.Response["error.code"]; path != "" {
+		code = strings.TrimSpace(root.Get(path).String())
+	}
+	if path := a.mapping.Response["error.message"]; path != "" {
+		message = strings.TrimSpace(root.Get(path).String())
+	}
+	return firstNonEmpty(code, grokUpstreamErrorCode(body)), firstNonEmpty(message, grokUpstreamErrorMessage(body))
 }
 
 func hasVideoFailureCode(want string, values ...string) bool {
@@ -235,7 +260,7 @@ func normalizeOpenAIVideosStatus(raw string) string {
 }
 
 func (a *openAIVideosAdapter) ClassifyError(status int, body []byte) VideoErrorClass {
-	code := firstNonEmpty(gjson.GetBytes(body, "error.code").String(), gjson.GetBytes(body, "code").String())
+	code := a.mapping.lookup(gjson.ParseBytes(body), "error.code").String()
 	if strings.EqualFold(strings.TrimSpace(code), "task_outcome_unknown") {
 		return VideoErrorOutcomeUnknown
 	}

@@ -2319,6 +2319,10 @@
           </div>
           <p class="input-hint">{{ t('admin.accounts.openai.endpointCapabilitiesDesc') }}</p>
         </div>
+        <MuseVideoFieldMappingEditor
+          v-if="openAIEndpointCapabilities.includes('muse_video')"
+          v-model="museVideoFieldMapping"
+        />
       </div>
 
       <!-- OpenAI APIKey images: backfill b64_json from url -->
@@ -3574,6 +3578,13 @@ import ProxyAdBanner from '@/components/common/ProxyAdBanner.vue'
 import GroupSelector from '@/components/common/GroupSelector.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
 import CustomHeadersEditor from '@/components/account/CustomHeadersEditor.vue'
+import MuseVideoFieldMappingEditor from '@/components/account/MuseVideoFieldMappingEditor.vue'
+import {
+  applyMuseVideoFieldMapping,
+  emptyMuseVideoFieldMapping,
+  readMuseVideoFieldMapping,
+  validateMuseVideoFieldMapping
+} from '@/components/account/museVideoFieldMapping'
 import GrokModelDiagnosticsPanel from '@/components/account/GrokModelDiagnosticsPanel.vue'
 import QuotaLimitCard from '@/components/account/QuotaLimitCard.vue'
 import GrokBaseUrlPresets from '@/components/account/GrokBaseUrlPresets.vue'
@@ -4332,6 +4343,7 @@ const openAICompactMode = ref<OpenAICompactMode>('auto')
 const openAIResponsesMode = ref<OpenAIResponsesMode>('auto')
 // Images 非流式响应缺 b64_json 时由网关下载 url 回填（仅 OpenAI API Key）。
 const openAIImagesUrlToB64JsonEnabled = ref(false)
+const museVideoFieldMapping = ref(emptyMuseVideoFieldMapping())
 const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([...OPENAI_IMAGE_SIZE_TIERS])
 const openAIEndpointCapabilities = ref<OpenAIEndpointCapability[]>(['chat_completions', 'embeddings'])
 const openaiOAuthResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
@@ -4843,6 +4855,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
 	upstreamRequestIdHeader.value = readUpstreamRequestIdHeader(extra)
 	clientHeaderPassthroughBlocklistInput.value = readClientHeaderPassthroughBlocklist(extra).join('\n')
 	openAIImagesUrlToB64JsonEnabled.value = extra?.images_url_to_b64_json === true
+	museVideoFieldMapping.value = readMuseVideoFieldMapping(extra)
 	openAIImageSizeTiers.value = readOpenAIImageSizeTiers(extra)
 	autoPause5hThreshold.value = typeof extra?.auto_pause_5h_threshold === 'number' ? extra.auto_pause_5h_threshold * 100 : null
 	autoPause7dThreshold.value = typeof extra?.auto_pause_7d_threshold === 'number' ? extra.auto_pause_7d_threshold * 100 : null
@@ -5853,6 +5866,15 @@ const submitUpdateAccount = async (accountID: number, updatePayload: Record<stri
 const handleSubmit = async () => {
   if (!props.account) return
   const accountID = props.account.id
+  const museVideoMappingError = openAIEndpointCapabilities.value.includes('muse_video')
+    ? validateMuseVideoFieldMapping(museVideoFieldMapping.value)
+    : null
+  if (museVideoMappingError) {
+    appStore.showError(
+      t(`admin.accounts.openai.museVideoMapping.errors.${museVideoMappingError.key}`, { value: museVideoMappingError.value })
+    )
+    return
+  }
 
   if (form.status !== 'active' && form.status !== 'inactive' && form.status !== 'error') {
     appStore.showError(t('admin.accounts.pleaseSelectStatus'))
@@ -6493,6 +6515,11 @@ const handleSubmit = async () => {
         } else {
           delete newExtra.images_url_to_b64_json
         }
+        applyMuseVideoFieldMapping(
+          newExtra,
+          museVideoFieldMapping.value,
+          openAIEndpointCapabilities.value.includes('muse_video')
+        )
         if (webSearchEmulationMode.value === 'default') {
           delete newExtra.web_search_emulation
         } else {
