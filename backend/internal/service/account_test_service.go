@@ -70,6 +70,9 @@ type TestEvent struct {
 type AccountTestOptions struct {
 	ImageDataURL string
 	AudioDataURL string
+	// OperatorID / OperatorEmail 是发起测试的管理员快照，只用于测试存档；定时测试为空。
+	OperatorID    int64
+	OperatorEmail string
 }
 
 func firstAccountTestOptions(opts []AccountTestOptions) AccountTestOptions {
@@ -157,6 +160,8 @@ type AccountTestService struct {
 	// grokWSDialer is optional; realtime account tests use the default OpenAI-style
 	// WS dialer when nil (supports proxy + coder/websocket handshake).
 	grokWSDialer openAIWSClientDialer
+	// testLogRepo 为空时不存档。
+	testLogRepo AccountTestLogRepository
 }
 
 func (s *AccountTestService) SetSettingService(settingService *SettingService) {
@@ -363,8 +368,15 @@ func createTestPayload(modelID string) (map[string]any, error) {
 // opts is optional media (image/audio data URLs for real generation / STT).
 func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int64, modelID string, prompt string, mode string, opts ...AccountTestOptions) error {
 	initAccountTestLogger(c, accountID, modelID, mode)
-	ctx := c.Request.Context()
 	testOpts := firstAccountTestOptions(opts)
+	s.beginAccountTestLog(c, accountID, modelID, prompt, mode, testOpts)
+	err := s.testAccountConnection(c, accountID, modelID, prompt, mode, testOpts)
+	s.finishAccountTestLog(c, err)
+	return err
+}
+
+func (s *AccountTestService) testAccountConnection(c *gin.Context, accountID int64, modelID string, prompt string, mode string, testOpts AccountTestOptions) error {
+	ctx := c.Request.Context()
 
 	// Get account
 	account, err := s.accountRepo.GetByID(ctx, accountID)
@@ -3306,6 +3318,7 @@ func (s *AccountTestService) sendEvent(c *gin.Context, event TestEvent) {
 			}
 		}
 	}
+	accountTestLogRecorderFrom(c).observe(event)
 	eventJSON, _ := json.Marshal(event)
 	if _, err := fmt.Fprintf(c.Writer, "data: %s\n\n", eventJSON); err != nil {
 		log.Printf("failed to write SSE event: %v", err)
@@ -3346,12 +3359,13 @@ func (s *AccountTestService) RunTestBackground(ctx context.Context, accountID in
 	}
 
 	return &ScheduledTestResult{
-		Status:       status,
-		ResponseText: responseText,
-		ErrorMessage: errMsg,
-		LatencyMs:    finishedAt.Sub(startedAt).Milliseconds(),
-		StartedAt:    startedAt,
-		FinishedAt:   finishedAt,
+		Status:           status,
+		ResponseText:     responseText,
+		ErrorMessage:     errMsg,
+		LatencyMs:        finishedAt.Sub(startedAt).Milliseconds(),
+		StartedAt:        startedAt,
+		FinishedAt:       finishedAt,
+		AccountTestLogID: AccountTestLogID(ginCtx),
 	}, nil
 }
 

@@ -1,0 +1,170 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
+)
+
+type fakeAccountTestLogRepo struct {
+	rows      []AccountTestLog
+	recovered []int64
+	err       error
+}
+
+func (r *fakeAccountTestLogRepo) Create(ctx context.Context, e *AccountTestLog) (int64, error) {
+	if ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
+	if r.err != nil {
+		return 0, r.err
+	}
+	r.rows = append(r.rows, *e)
+	return int64(len(r.rows)), nil
+}
+
+func (r *fakeAccountTestLogRepo) MarkRecovered(_ context.Context, id int64) error {
+	r.recovered = append(r.recovered, id)
+	return nil
+}
+
+func (r *fakeAccountTestLogRepo) List(context.Context, AccountTestLogFilter) ([]AccountTestLog, int64, error) {
+	return r.rows, int64(len(r.rows)), nil
+}
+
+type testLogAccountRepo struct {
+	AccountRepository
+	account *Account
+}
+
+func (r testLogAccountRepo) GetByID(_ context.Context, id int64) (*Account, error) {
+	if r.account == nil || r.account.ID != id {
+		return nil, errors.New("not found")
+	}
+	return r.account, nil
+}
+
+func newTestLogImageAccount() *Account {
+	return &Account{
+		ID:       71,
+		Name:     "image-acc",
+		Platform: PlatformOpenAI,
+		Type:     AccountTypeAPIKey,
+		Credentials: map[string]any{
+			"api_key":  "test-api-key",
+			"base_url": "https://image-upstream.example/v1",
+		},
+	}
+}
+
+func runLoggedAccountTest(t *testing.T, ctx context.Context, upstream *httpUpstreamRecorder, account *Account, opts AccountTestOptions) (*fakeAccountTestLogRepo, *gin.Context, error) {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/71/test", nil).WithContext(ctx)
+	repo := &fakeAccountTestLogRepo{}
+	svc := &AccountTestService{
+		accountRepo:  testLogAccountRepo{account: account},
+		httpUpstream: upstream,
+		cfg:          &config.Config{},
+		testLogRepo:  repo,
+	}
+	err := svc.TestAccountConnection(c, 71, "gpt-image-2", "draw a cat", "", opts)
+	return repo, c, err
+}
+
+func TestAccountTestLog_SuccessWritesOneRowWithoutDataURL(t *testing.T) {
+	upstream := &httpUpstreamRecorder{resp: &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"data":[{"b64_json":"aGVsbG8=","revised_prompt":"a cat"}]}`)),
+	}}
+	repo, c, err := runLoggedAccountTest(t, context.Background(), upstream, newTestLogImageAccount(),
+		AccountTestOptions{OperatorID: 9, OperatorEmail: "alice@example.com", ImageDataURL: "data:image/png;base64,QUJD"})
+	require.NoError(t, err)
+	require.Len(t, repo.rows, 1)
+	row := repo.rows[0]
+	require.Equal(t, AccountTestLogStatusSuccess, row.Status)
+	require.Equal(t, AccountTestLogSourceManual, row.Source)
+	require.Equal(t, "image-acc", row.AccountName)
+	require.Equal(t, PlatformOpenAI, row.Platform)
+	require.Equal(t, "gpt-image-2", row.Model)
+	require.Equal(t, "alice@example.com", row.OperatorEmail)
+	require.Equal(t, int64(9), *row.OperatorID)
+	require.Empty(t, row.ErrorMessage)
+	require.Contains(t, row.ResponseText, "返回图片 1 张")
+	require.Contains(t, row.Prompt, "draw a cat")
+	require.Contains(t, row.Prompt, "附带图片")
+	for _, s := range []string{row.ResponseText, row.Prompt} {
+		require.NotContains(t, s, "base64")
+	}
+	require.Equal(t, int64(1), AccountTestLogID(c))
+}
+
+func TestAccountTestLog_FailureRedactsCredentials(t *testing.T) {
+	upstream := &httpUpstreamRecorder{resp: &http.Response{
+		StatusCode: http.StatusUnauthorized,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"invalid key"},"api_key":"sk-secret-abcdef123456"}`)),
+	}}
+	repo, _, err := runLoggedAccountTest(t, context.Background(), upstream, newTestLogImageAccount(), AccountTestOptions{})
+	require.Error(t, err)
+	require.Len(t, repo.rows, 1)
+	row := repo.rows[0]
+	require.Equal(t, AccountTestLogStatusFailed, row.Status)
+	require.NotEmpty(t, row.ErrorMessage)
+	require.Contains(t, row.ErrorMessage, "invalid key")
+	require.NotContains(t, row.ErrorMessage, "sk-secret-abcdef123456")
+	require.Nil(t, row.OperatorID)
+}
+
+func TestAccountTestLog_CancelledStillWritesFailedRow(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	upstream := &httpUpstreamRecorder{err: context.Canceled}
+	repo, _, err := runLoggedAccountTest(t, ctx, upstream, newTestLogImageAccount(), AccountTestOptions{})
+	require.Error(t, err)
+	require.Len(t, repo.rows, 1)
+	require.Equal(t, AccountTestLogStatusFailed, repo.rows[0].Status)
+	require.Equal(t, accountTestLogCancelledReason, repo.rows[0].ErrorMessage)
+}
+
+func TestAccountTestLog_SkipsSyntheticAccountAndSurvivesWriteFailure(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	newCtx := func() *gin.Context {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+		return c
+	}
+	synthetic := &Account{ID: 5, Name: "ui", Platform: PlatformAnthropic, Type: AccountTypeOAuth, Extra: map[string]any{"synthetic_ui_test": true}}
+	repo := &fakeAccountTestLogRepo{}
+	svc := &AccountTestService{accountRepo: testLogAccountRepo{account: synthetic}, testLogRepo: repo}
+	require.NoError(t, svc.TestAccountConnection(newCtx(), 5, "", "", ""))
+	require.Empty(t, repo.rows)
+
+	// 写库失败不影响测试结果：账号不存在照常返回错误，存档失败只打日志。
+	repo.err = errors.New("db down")
+	svc.accountRepo = testLogAccountRepo{}
+	c := newCtx()
+	err := svc.TestAccountConnection(c, 6, "", "", "")
+	require.EqualError(t, err, "Account not found")
+	require.Zero(t, AccountTestLogID(c))
+}
+
+func TestAccountTestLog_BackgroundIsScheduled(t *testing.T) {
+	repo := &fakeAccountTestLogRepo{}
+	svc := &AccountTestService{accountRepo: testLogAccountRepo{}, testLogRepo: repo}
+	result, err := svc.RunTestBackground(context.Background(), 8, "")
+	require.NoError(t, err)
+	require.Len(t, repo.rows, 1)
+	require.Equal(t, AccountTestLogSourceScheduled, repo.rows[0].Source)
+	require.Equal(t, int64(1), result.AccountTestLogID)
+}

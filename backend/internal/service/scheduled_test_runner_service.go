@@ -175,7 +175,7 @@ func (s *ScheduledTestRunnerService) runOnePlan(ctx context.Context, plan *Sched
 
 	// Auto-recover account if test succeeded and auto_recover is enabled.
 	if result.Status == "success" && plan.AutoRecover {
-		s.tryRecoverAccount(ctx, plan.AccountID, plan.ID)
+		s.tryRecoverAccount(ctx, plan.AccountID, plan.ID, result.AccountTestLogID)
 	}
 
 	nextRun, err := computeNextRun(plan.CronExpression, time.Now())
@@ -190,7 +190,7 @@ func (s *ScheduledTestRunnerService) runOnePlan(ctx context.Context, plan *Sched
 }
 
 // tryRecoverAccount attempts to recover an account from recoverable runtime state.
-func (s *ScheduledTestRunnerService) tryRecoverAccount(ctx context.Context, accountID int64, planID int64) {
+func (s *ScheduledTestRunnerService) tryRecoverAccount(ctx context.Context, accountID int64, planID int64, testLogID int64) {
 	if s.rateLimitSvc == nil {
 		return
 	}
@@ -202,6 +202,9 @@ func (s *ScheduledTestRunnerService) tryRecoverAccount(ctx context.Context, acco
 	}
 	if recovery == nil {
 		return
+	}
+	if RecoveryChangedScheduling(recovery) {
+		s.accountTestSvc.MarkTestLogRecovered(ctx, testLogID)
 	}
 
 	if recovery.ClearedError {

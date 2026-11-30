@@ -1390,6 +1390,7 @@ func (h *AccountHandler) Test(c *gin.Context) {
 		ImageDataURL: req.ImageDataURL,
 		AudioDataURL: req.AudioDataURL,
 	}
+	opts.OperatorID, opts.OperatorEmail = accountTestOperator(c)
 
 	// Use AccountTestService to test the account with SSE streaming
 	if err := h.accountTestService.TestAccountConnection(c, accountID, req.ModelID, req.Prompt, req.Mode, opts); err != nil {
@@ -1398,8 +1399,11 @@ func (h *AccountHandler) Test(c *gin.Context) {
 	}
 
 	if h.rateLimitService != nil {
-		if _, err := h.rateLimitService.RecoverAccountAfterSuccessfulTest(c.Request.Context(), accountID); err != nil {
+		recovery, err := h.rateLimitService.RecoverAccountAfterSuccessfulTest(c.Request.Context(), accountID)
+		if err != nil {
 			_ = c.Error(err)
+		} else if service.RecoveryChangedScheduling(recovery) {
+			h.accountTestService.MarkTestLogRecovered(c.Request.Context(), service.AccountTestLogID(c))
 		}
 	}
 }
