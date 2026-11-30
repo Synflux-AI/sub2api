@@ -275,3 +275,28 @@ func TestAccountTestLog_RecoveryRunsWithoutArchive(t *testing.T) {
 	}}))
 	require.True(t, called)
 }
+
+type panickingAccountRepo struct{ AccountRepository }
+
+func (panickingAccountRepo) GetByID(context.Context, int64) (*Account, error) { panic("boom") }
+
+// 测试中途 panic：不触发恢复调度，存档记一行失败，panic 照常向上抛。
+func TestAccountTestLog_PanicNeverRecovers(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+	repo := &fakeAccountTestLogRepo{}
+	svc := &AccountTestService{accountRepo: panickingAccountRepo{}, testLogRepo: repo}
+	called := false
+	require.Panics(t, func() {
+		_ = svc.TestAccountConnection(c, 9, "", "", "", AccountTestOptions{RecoverAfterSuccess: func(context.Context) (*SuccessfulTestRecoveryResult, error) {
+			called = true
+			return &SuccessfulTestRecoveryResult{ClearedError: true}, nil
+		}})
+	})
+	require.False(t, called)
+	require.Len(t, repo.rows, 1)
+	require.Equal(t, AccountTestLogStatusFailed, repo.rows[0].Status)
+	require.Equal(t, "测试异常中断", repo.rows[0].ErrorMessage)
+	require.False(t, repo.rows[0].Recovered)
+}

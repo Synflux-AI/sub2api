@@ -34,6 +34,8 @@ const (
 	accountTestLogTimeoutReason   = "测试超时"
 )
 
+var errAccountTestAborted = errors.New("测试异常中断")
+
 // AccountTestLog 是一次账号测试的存档。created_at 由数据库在写入时取 NOW()，是同步游标；
 // StartedAt 是测试开始时刻，页面按它显示。视频测试能跑几分钟，用开始时间当游标会把晚写入的行漏掉。
 type AccountTestLog struct {

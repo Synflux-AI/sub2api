@@ -372,14 +372,23 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 	initAccountTestLogger(c, accountID, modelID, mode)
 	testOpts := firstAccountTestOptions(opts)
 	s.beginAccountTestLog(c, accountID, modelID, prompt, mode, testOpts)
+	// returned 只在正常返回时置真：测试中途 panic 时 err 仍是 nil，不能据此把账号恢复进调度，
+	// 存档按失败记（panic 照常向上抛给 gin 的 recovery）。
+	returned := false
 	defer func() {
+		if !returned {
+			s.finishAccountTestLog(c, errAccountTestAborted, false)
+			return
+		}
 		recovered := false
 		if err == nil {
 			recovered = recoverAfterSuccessfulTest(c, testOpts.RecoverAfterSuccess)
 		}
 		s.finishAccountTestLog(c, err, recovered)
 	}()
-	return s.testAccountConnection(c, accountID, modelID, prompt, mode, testOpts)
+	err = s.testAccountConnection(c, accountID, modelID, prompt, mode, testOpts)
+	returned = true
+	return err
 }
 
 func (s *AccountTestService) testAccountConnection(c *gin.Context, accountID int64, modelID string, prompt string, mode string, testOpts AccountTestOptions) error {
