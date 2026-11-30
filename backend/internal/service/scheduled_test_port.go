@@ -31,8 +31,6 @@ type ScheduledTestResult struct {
 	StartedAt    time.Time `json:"started_at"`
 	FinishedAt   time.Time `json:"finished_at"`
 	CreatedAt    time.Time `json:"created_at"`
-	// AccountTestLogID 是同一次测试在 account_test_logs 的行，只在进程内用于回填 recovered。
-	AccountTestLogID int64 `json:"-"`
 }
 
 // ScheduledTestPlanRepository defines the data access interface for test plans.

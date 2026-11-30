@@ -163,7 +163,14 @@ func (s *ScheduledTestRunnerService) runDue() {
 }
 
 func (s *ScheduledTestRunnerService) runOnePlan(ctx context.Context, plan *ScheduledTestPlan) {
-	result, err := s.accountTestSvc.RunTestBackground(ctx, plan.AccountID, plan.ModelID)
+	// 恢复调度放在测试通过之后、写存档之前，存档里的 recovered 一次写对（存档只 INSERT 不 UPDATE）。
+	var opts AccountTestOptions
+	if plan.AutoRecover {
+		opts.RecoverAfterSuccess = func(ctx context.Context) (*SuccessfulTestRecoveryResult, error) {
+			return s.tryRecoverAccount(ctx, plan.AccountID, plan.ID)
+		}
+	}
+	result, err := s.accountTestSvc.RunTestBackground(ctx, plan.AccountID, plan.ModelID, opts)
 	if err != nil {
 		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] plan=%d RunTestBackground error: %v", plan.ID, err)
 		return
@@ -171,11 +178,6 @@ func (s *ScheduledTestRunnerService) runOnePlan(ctx context.Context, plan *Sched
 
 	if err := s.scheduledSvc.SaveResult(ctx, plan.ID, plan.MaxResults, result); err != nil {
 		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] plan=%d SaveResult error: %v", plan.ID, err)
-	}
-
-	// Auto-recover account if test succeeded and auto_recover is enabled.
-	if result.Status == "success" && plan.AutoRecover {
-		s.tryRecoverAccount(ctx, plan.AccountID, plan.ID, result.AccountTestLogID)
 	}
 
 	nextRun, err := computeNextRun(plan.CronExpression, time.Now())
@@ -190,21 +192,18 @@ func (s *ScheduledTestRunnerService) runOnePlan(ctx context.Context, plan *Sched
 }
 
 // tryRecoverAccount attempts to recover an account from recoverable runtime state.
-func (s *ScheduledTestRunnerService) tryRecoverAccount(ctx context.Context, accountID int64, planID int64, testLogID int64) {
+func (s *ScheduledTestRunnerService) tryRecoverAccount(ctx context.Context, accountID int64, planID int64) (*SuccessfulTestRecoveryResult, error) {
 	if s.rateLimitSvc == nil {
-		return
+		return nil, nil
 	}
 
 	recovery, err := s.rateLimitSvc.RecoverAccountAfterSuccessfulTest(ctx, accountID)
 	if err != nil {
 		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] plan=%d auto-recover failed: %v", planID, err)
-		return
+		return nil, err
 	}
 	if recovery == nil {
-		return
-	}
-	if RecoveryChangedScheduling(recovery) {
-		s.accountTestSvc.MarkTestLogRecovered(ctx, testLogID)
+		return nil, nil
 	}
 
 	if recovery.ClearedError {
@@ -213,4 +212,5 @@ func (s *ScheduledTestRunnerService) tryRecoverAccount(ctx context.Context, acco
 	if recovery.ClearedRateLimit {
 		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] plan=%d auto-recover: account=%d cleared rate-limit/runtime state", planID, accountID)
 	}
+	return recovery, nil
 }

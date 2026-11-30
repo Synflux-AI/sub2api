@@ -73,6 +73,8 @@ type AccountTestOptions struct {
 	// OperatorID / OperatorEmail 是发起测试的管理员快照，只用于测试存档；定时测试为空。
 	OperatorID    int64
 	OperatorEmail string
+	// RecoverAfterSuccess 在测试通过后、写存档之前执行，结果记进存档的 recovered。为空不恢复。
+	RecoverAfterSuccess func(context.Context) (*SuccessfulTestRecoveryResult, error)
 }
 
 func firstAccountTestOptions(opts []AccountTestOptions) AccountTestOptions {
@@ -370,7 +372,13 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 	initAccountTestLogger(c, accountID, modelID, mode)
 	testOpts := firstAccountTestOptions(opts)
 	s.beginAccountTestLog(c, accountID, modelID, prompt, mode, testOpts)
-	defer func() { s.finishAccountTestLog(c, err) }()
+	defer func() {
+		recovered := false
+		if err == nil {
+			recovered = recoverAfterSuccessfulTest(c, testOpts.RecoverAfterSuccess)
+		}
+		s.finishAccountTestLog(c, err, recovered)
+	}()
 	return s.testAccountConnection(c, accountID, modelID, prompt, mode, testOpts)
 }
 
@@ -3335,7 +3343,7 @@ func (s *AccountTestService) sendErrorAndEnd(c *gin.Context, errorMsg string) er
 
 // RunTestBackground executes an account test in-memory (no real HTTP client),
 // capturing SSE output via httptest.NewRecorder, then parses the result.
-func (s *AccountTestService) RunTestBackground(ctx context.Context, accountID int64, modelID string) (*ScheduledTestResult, error) {
+func (s *AccountTestService) RunTestBackground(ctx context.Context, accountID int64, modelID string, opts ...AccountTestOptions) (*ScheduledTestResult, error) {
 	startedAt := time.Now()
 
 	w := httptest.NewRecorder()
@@ -3343,7 +3351,7 @@ func (s *AccountTestService) RunTestBackground(ctx context.Context, accountID in
 	ginCtx.Request = (&http.Request{}).WithContext(ctx)
 	ginCtx.Set(accountTestBackgroundKey, true)
 
-	testErr := s.TestAccountConnection(ginCtx, accountID, modelID, "", AccountTestModeDefault)
+	testErr := s.TestAccountConnection(ginCtx, accountID, modelID, "", AccountTestModeDefault, opts...)
 
 	finishedAt := time.Now()
 	body := w.Body.String()
@@ -3358,13 +3366,12 @@ func (s *AccountTestService) RunTestBackground(ctx context.Context, accountID in
 	}
 
 	return &ScheduledTestResult{
-		Status:           status,
-		ResponseText:     responseText,
-		ErrorMessage:     errMsg,
-		LatencyMs:        finishedAt.Sub(startedAt).Milliseconds(),
-		StartedAt:        startedAt,
-		FinishedAt:       finishedAt,
-		AccountTestLogID: AccountTestLogID(ginCtx),
+		Status:       status,
+		ResponseText: responseText,
+		ErrorMessage: errMsg,
+		LatencyMs:    finishedAt.Sub(startedAt).Milliseconds(),
+		StartedAt:    startedAt,
+		FinishedAt:   finishedAt,
 	}, nil
 }
 

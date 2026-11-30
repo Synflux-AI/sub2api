@@ -16,7 +16,8 @@ import (
 
 // 账号测试存档：所有账号测试都从 TestAccountConnection 进、事件都从 sendEvent 出，
 // 在这两处收集，入口返回时写一行 account_test_logs。不进 usage_logs / ops_error_logs，
-// 不计入错误率与告警。
+// 不计入错误率与告警。这张表只写不读：后台列表读的是 Analytics 同步到 ClickHouse 的副本，
+// 同步按 created_at（写入时刻）追增量，所以每行只 INSERT 一次、写完不再 UPDATE。
 
 const (
 	AccountTestLogSourceManual    = "manual"
@@ -33,10 +34,11 @@ const (
 	accountTestLogTimeoutReason   = "测试超时"
 )
 
-// AccountTestLog 是一次账号测试的存档。
+// AccountTestLog 是一次账号测试的存档。created_at 由数据库在写入时取 NOW()，是同步游标；
+// StartedAt 是测试开始时刻，页面按它显示。视频测试能跑几分钟，用开始时间当游标会把晚写入的行漏掉。
 type AccountTestLog struct {
 	ID            int64     `json:"id"`
-	CreatedAt     time.Time `json:"created_at"`
+	StartedAt     time.Time `json:"started_at"`
 	Source        string    `json:"source"`
 	AccountID     int64     `json:"account_id"`
 	AccountName   string    `json:"account_name"`
@@ -53,37 +55,14 @@ type AccountTestLog struct {
 	Recovered     bool      `json:"recovered"`
 }
 
-// AccountTestLogFilter 是后台列表的筛选条件；字符串条件按包含匹配，空值不过滤。
-type AccountTestLogFilter struct {
-	StartTime   *time.Time
-	EndTime     *time.Time
-	AccountID   int64
-	AccountName string
-	Model       string
-	Status      string
-	Source      string
-	Operator    string
-	Page        int
-	PageSize    int
-}
-
 type AccountTestLogRepository interface {
-	Create(ctx context.Context, entry *AccountTestLog) (int64, error)
-	MarkRecovered(ctx context.Context, id int64) error
-	List(ctx context.Context, filter AccountTestLogFilter) ([]AccountTestLog, int64, error)
+	Create(ctx context.Context, entry *AccountTestLog) error
 }
 
 func (s *AccountTestService) SetTestLogRepository(repo AccountTestLogRepository) {
 	if s != nil {
 		s.testLogRepo = repo
 	}
-}
-
-func (s *AccountTestService) ListTestLogs(ctx context.Context, filter AccountTestLogFilter) ([]AccountTestLog, int64, error) {
-	if s == nil || s.testLogRepo == nil {
-		return []AccountTestLog{}, 0, nil
-	}
-	return s.testLogRepo.List(ctx, filter)
 }
 
 type accountTestLogRecorder struct {
@@ -95,7 +74,6 @@ type accountTestLogRecorder struct {
 	completed   bool
 	completedOK bool
 	skip        bool
-	logID       int64
 }
 
 func (s *AccountTestService) beginAccountTestLog(c *gin.Context, accountID int64, modelID, prompt, mode string, opts AccountTestOptions) {
@@ -172,15 +150,17 @@ func (r *accountTestLogRecorder) observe(event TestEvent) {
 	}
 }
 
-// finishAccountTestLog 写一行存档。写库失败只打日志，不影响测试本身。
-func (s *AccountTestService) finishAccountTestLog(c *gin.Context, testErr error) {
+// finishAccountTestLog 写一行存档。recovered 由调用方先算好（恢复调度在写入之前完成），
+// 一行只写一次。写库失败只打日志，不影响测试本身。
+func (s *AccountTestService) finishAccountTestLog(c *gin.Context, testErr error, recovered bool) {
 	rec := accountTestLogRecorderFrom(c)
 	if rec == nil || rec.skip || s.testLogRepo == nil {
 		return
 	}
 	reqCtx := c.Request.Context()
 	entry := rec.entry
-	entry.CreatedAt = rec.startedAt
+	entry.StartedAt = rec.startedAt
+	entry.Recovered = recovered
 	entry.LatencyMs = time.Since(rec.startedAt).Milliseconds()
 	entry.ResponseText = accountTestLogResponse(rec.texts.String(), rec.media)
 	errMsg := rec.errMsg
@@ -206,37 +186,28 @@ func (s *AccountTestService) finishAccountTestLog(c *gin.Context, testErr error)
 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(reqCtx), accountTestLogWriteTimeout)
 	defer cancel()
-	id, err := s.testLogRepo.Create(ctx, &entry)
-	if err != nil {
+	if err := s.testLogRepo.Create(ctx, &entry); err != nil {
 		logger.FromContext(reqCtx).Warn("account_test.log_write_failed", zap.Error(err))
-		return
 	}
-	rec.logID = id
-}
-
-// MarkTestLogRecovered 回填「测试通过后顺带恢复了调度」。
-func (s *AccountTestService) MarkTestLogRecovered(ctx context.Context, logID int64) {
-	if s == nil || s.testLogRepo == nil || logID <= 0 {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), accountTestLogWriteTimeout)
-	defer cancel()
-	if err := s.testLogRepo.MarkRecovered(ctx, logID); err != nil {
-		logger.FromContext(ctx).Warn("account_test.log_mark_recovered_failed", zap.Int64("log_id", logID), zap.Error(err))
-	}
-}
-
-// AccountTestLogID 返回本次测试写下的存档行 ID；没写（未启用、合成账号、写库失败）时为 0。
-func AccountTestLogID(c *gin.Context) int64 {
-	if rec := accountTestLogRecorderFrom(c); rec != nil {
-		return rec.logID
-	}
-	return 0
 }
 
 // RecoveryChangedScheduling 判断恢复动作是否真的改了账号状态。
 func RecoveryChangedScheduling(r *SuccessfulTestRecoveryResult) bool {
 	return r != nil && (r.ClearedError || r.ClearedRateLimit)
+}
+
+// recoverAfterSuccessfulTest 跑调用方给的恢复动作（手动测试总是恢复，定时测试看计划的 auto_recover），
+// 返回是否真的改了账号状态。恢复失败只打日志，与原先 handler 里的处理一致。
+func recoverAfterSuccessfulTest(c *gin.Context, recoverFn func(context.Context) (*SuccessfulTestRecoveryResult, error)) bool {
+	if recoverFn == nil {
+		return false
+	}
+	result, err := recoverFn(c.Request.Context())
+	if err != nil {
+		_ = c.Error(err)
+		return false
+	}
+	return RecoveryChangedScheduling(result)
 }
 
 var dataURLPattern = regexp.MustCompile(`data:[a-zA-Z0-9.+/-]+(?:;[^;,\s]+)*;base64,[A-Za-z0-9+/=]+`)

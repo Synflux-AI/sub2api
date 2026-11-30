@@ -16,29 +16,19 @@ import (
 )
 
 type fakeAccountTestLogRepo struct {
-	rows      []AccountTestLog
-	recovered []int64
-	err       error
+	rows []AccountTestLog
+	err  error
 }
 
-func (r *fakeAccountTestLogRepo) Create(ctx context.Context, e *AccountTestLog) (int64, error) {
+func (r *fakeAccountTestLogRepo) Create(ctx context.Context, e *AccountTestLog) error {
 	if ctx.Err() != nil {
-		return 0, ctx.Err()
+		return ctx.Err()
 	}
 	if r.err != nil {
-		return 0, r.err
+		return r.err
 	}
 	r.rows = append(r.rows, *e)
-	return int64(len(r.rows)), nil
-}
-
-func (r *fakeAccountTestLogRepo) MarkRecovered(_ context.Context, id int64) error {
-	r.recovered = append(r.recovered, id)
 	return nil
-}
-
-func (r *fakeAccountTestLogRepo) List(context.Context, AccountTestLogFilter) ([]AccountTestLog, int64, error) {
-	return r.rows, int64(len(r.rows)), nil
 }
 
 type testLogAccountRepo struct {
@@ -107,7 +97,8 @@ func TestAccountTestLog_SuccessWritesOneRowWithoutDataURL(t *testing.T) {
 	for _, s := range []string{row.ResponseText, row.Prompt} {
 		require.NotContains(t, s, "base64")
 	}
-	require.Equal(t, int64(1), AccountTestLogID(c))
+	require.False(t, row.StartedAt.IsZero())
+	_ = c
 }
 
 func TestAccountTestLog_FailureRedactsCredentials(t *testing.T) {
@@ -157,7 +148,7 @@ func TestAccountTestLog_SkipsSyntheticAccountAndSurvivesWriteFailure(t *testing.
 	c := newCtx()
 	err := svc.TestAccountConnection(c, 6, "", "", "")
 	require.EqualError(t, err, "Account not found")
-	require.Zero(t, AccountTestLogID(c))
+	_ = c
 }
 
 func TestAccountTestLog_BackgroundIsScheduled(t *testing.T) {
@@ -167,7 +158,7 @@ func TestAccountTestLog_BackgroundIsScheduled(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, repo.rows, 1)
 	require.Equal(t, AccountTestLogSourceScheduled, repo.rows[0].Source)
-	require.Equal(t, int64(1), result.AccountTestLogID)
+	require.Equal(t, "failed", result.Status)
 }
 
 func TestAccountTestLog_RedactsCredentialShapes(t *testing.T) {
@@ -213,7 +204,7 @@ func TestAccountTestLog_ContextEndingReasons(t *testing.T) {
 		for _, e := range events {
 			svc.sendEvent(c, e)
 		}
-		svc.finishAccountTestLog(c, errors.New("x"))
+		svc.finishAccountTestLog(c, errors.New("x"), false)
 		require.Len(t, repo.rows, 1)
 		return repo.rows[0]
 	}
@@ -226,5 +217,61 @@ func TestAccountTestLog_ContextEndingReasons(t *testing.T) {
 	// 上游真实错误已经发出，之后客户端断开：保留真实错误
 	row := run(cancelled, TestEvent{Type: "error", Error: "API returned 503: overloaded"})
 	require.Equal(t, "API returned 503: overloaded", row.ErrorMessage)
-	require.False(t, row.CreatedAt.IsZero())
+	require.False(t, row.StartedAt.IsZero())
+}
+
+// 恢复调度在写存档之前做完：通过时 recovered 跟着这一行一次写入，失败时恢复动作不跑。
+func TestAccountTestLog_RecoveryDecidedBeforeSingleInsert(t *testing.T) {
+	recoverCalls := 0
+	recoverFn := func(context.Context) (*SuccessfulTestRecoveryResult, error) {
+		recoverCalls++
+		return &SuccessfulTestRecoveryResult{ClearedRateLimit: true}, nil
+	}
+	ok := &httpUpstreamRecorder{resp: &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"data":[{"b64_json":"aGVsbG8="}]}`)),
+	}}
+	repo, _, err := runLoggedAccountTest(t, context.Background(), ok, newTestLogImageAccount(), AccountTestOptions{RecoverAfterSuccess: recoverFn})
+	require.NoError(t, err)
+	require.Equal(t, 1, recoverCalls)
+	require.Len(t, repo.rows, 1)
+	require.True(t, repo.rows[0].Recovered)
+
+	// 恢复动作没改状态（账号本来就正常）时记 false
+	nothing := func(context.Context) (*SuccessfulTestRecoveryResult, error) {
+		return &SuccessfulTestRecoveryResult{}, nil
+	}
+	ok.resp = &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}},
+		Body: io.NopCloser(strings.NewReader(`{"data":[{"b64_json":"aGVsbG8="}]}`))}
+	repo, _, err = runLoggedAccountTest(t, context.Background(), ok, newTestLogImageAccount(), AccountTestOptions{RecoverAfterSuccess: nothing})
+	require.NoError(t, err)
+	require.False(t, repo.rows[0].Recovered)
+
+	failing := &httpUpstreamRecorder{resp: &http.Response{
+		StatusCode: http.StatusBadGateway,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"error":"bad gateway"}`)),
+	}}
+	recoverCalls = 0
+	repo, _, err = runLoggedAccountTest(t, context.Background(), failing, newTestLogImageAccount(), AccountTestOptions{RecoverAfterSuccess: recoverFn})
+	require.Error(t, err)
+	require.Zero(t, recoverCalls)
+	require.Len(t, repo.rows, 1)
+	require.False(t, repo.rows[0].Recovered)
+}
+
+// 没配存档时恢复照常进行（存档与恢复互不依赖）。
+func TestAccountTestLog_RecoveryRunsWithoutArchive(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+	synthetic := &Account{ID: 5, Name: "ui", Platform: PlatformAnthropic, Type: AccountTypeOAuth, Extra: map[string]any{"synthetic_ui_test": true}}
+	svc := &AccountTestService{accountRepo: testLogAccountRepo{account: synthetic}}
+	called := false
+	require.NoError(t, svc.TestAccountConnection(c, 5, "", "", "", AccountTestOptions{RecoverAfterSuccess: func(context.Context) (*SuccessfulTestRecoveryResult, error) {
+		called = true
+		return nil, nil
+	}}))
+	require.True(t, called)
 }
