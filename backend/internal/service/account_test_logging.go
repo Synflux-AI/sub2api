@@ -30,6 +30,7 @@ func initAccountTestLogger(c *gin.Context, accountID int64, modelID, mode string
 }
 
 func bindAccountTestPlatform(c *gin.Context, account *Account) {
+	accountTestLogRecorderFrom(c).bindAccount(account)
 	ctx := c.Request.Context()
 	l := logger.FromContext(ctx).With(
 		zap.String("platform", account.Platform),

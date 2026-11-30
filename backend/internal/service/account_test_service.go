@@ -70,6 +70,11 @@ type TestEvent struct {
 type AccountTestOptions struct {
 	ImageDataURL string
 	AudioDataURL string
+	// OperatorID / OperatorEmail 是发起测试的管理员快照，只用于测试存档；定时测试为空。
+	OperatorID    int64
+	OperatorEmail string
+	// RecoverAfterSuccess 在测试通过后、写存档之前执行，结果记进存档的 recovered。为空不恢复。
+	RecoverAfterSuccess func(context.Context) (*SuccessfulTestRecoveryResult, error)
 }
 
 func firstAccountTestOptions(opts []AccountTestOptions) AccountTestOptions {
@@ -157,6 +162,8 @@ type AccountTestService struct {
 	// grokWSDialer is optional; realtime account tests use the default OpenAI-style
 	// WS dialer when nil (supports proxy + coder/websocket handshake).
 	grokWSDialer openAIWSClientDialer
+	// testLogRepo 为空时不存档。
+	testLogRepo AccountTestLogRepository
 }
 
 func (s *AccountTestService) SetSettingService(settingService *SettingService) {
@@ -361,10 +368,31 @@ func createTestPayload(modelID string) (map[string]any, error) {
 // modelID is optional - if empty, defaults to claude.DefaultTestModel
 // mode is optional - "compact" routes OpenAI accounts to the /responses/compact probe path
 // opts is optional media (image/audio data URLs for real generation / STT).
-func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int64, modelID string, prompt string, mode string, opts ...AccountTestOptions) error {
+func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int64, modelID string, prompt string, mode string, opts ...AccountTestOptions) (err error) {
 	initAccountTestLogger(c, accountID, modelID, mode)
-	ctx := c.Request.Context()
 	testOpts := firstAccountTestOptions(opts)
+	s.beginAccountTestLog(c, accountID, modelID, prompt, mode, testOpts)
+	// returned 只在正常返回时置真：测试中途 panic 时 err 仍是 nil，不能据此把账号恢复进调度，
+	// 存档按失败记（panic 照常向上抛给 gin 的 recovery）。
+	returned := false
+	defer func() {
+		if !returned {
+			s.finishAccountTestLog(c, errAccountTestAborted, false)
+			return
+		}
+		recovered := false
+		if err == nil {
+			recovered = recoverAfterSuccessfulTest(c, testOpts.RecoverAfterSuccess)
+		}
+		s.finishAccountTestLog(c, err, recovered)
+	}()
+	err = s.testAccountConnection(c, accountID, modelID, prompt, mode, testOpts)
+	returned = true
+	return err
+}
+
+func (s *AccountTestService) testAccountConnection(c *gin.Context, accountID int64, modelID string, prompt string, mode string, testOpts AccountTestOptions) error {
+	ctx := c.Request.Context()
 
 	// Get account
 	account, err := s.accountRepo.GetByID(ctx, accountID)
@@ -3306,6 +3334,7 @@ func (s *AccountTestService) sendEvent(c *gin.Context, event TestEvent) {
 			}
 		}
 	}
+	accountTestLogRecorderFrom(c).observe(event)
 	eventJSON, _ := json.Marshal(event)
 	if _, err := fmt.Fprintf(c.Writer, "data: %s\n\n", eventJSON); err != nil {
 		log.Printf("failed to write SSE event: %v", err)
@@ -3323,7 +3352,7 @@ func (s *AccountTestService) sendErrorAndEnd(c *gin.Context, errorMsg string) er
 
 // RunTestBackground executes an account test in-memory (no real HTTP client),
 // capturing SSE output via httptest.NewRecorder, then parses the result.
-func (s *AccountTestService) RunTestBackground(ctx context.Context, accountID int64, modelID string) (*ScheduledTestResult, error) {
+func (s *AccountTestService) RunTestBackground(ctx context.Context, accountID int64, modelID string, opts ...AccountTestOptions) (*ScheduledTestResult, error) {
 	startedAt := time.Now()
 
 	w := httptest.NewRecorder()
@@ -3331,7 +3360,7 @@ func (s *AccountTestService) RunTestBackground(ctx context.Context, accountID in
 	ginCtx.Request = (&http.Request{}).WithContext(ctx)
 	ginCtx.Set(accountTestBackgroundKey, true)
 
-	testErr := s.TestAccountConnection(ginCtx, accountID, modelID, "", AccountTestModeDefault)
+	testErr := s.TestAccountConnection(ginCtx, accountID, modelID, "", AccountTestModeDefault, opts...)
 
 	finishedAt := time.Now()
 	body := w.Body.String()

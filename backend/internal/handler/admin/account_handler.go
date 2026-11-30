@@ -1390,18 +1390,17 @@ func (h *AccountHandler) Test(c *gin.Context) {
 		ImageDataURL: req.ImageDataURL,
 		AudioDataURL: req.AudioDataURL,
 	}
-
-	// Use AccountTestService to test the account with SSE streaming
-	if err := h.accountTestService.TestAccountConnection(c, accountID, req.ModelID, req.Prompt, req.Mode, opts); err != nil {
-		// Error already sent via SSE, just log
-		return
-	}
-
+	opts.OperatorID, opts.OperatorEmail = accountTestOperator(c)
+	// 测试通过后视为一次正常请求，恢复错误／限流等运行时状态；在写存档之前做完，存档的 recovered 一次写对。
 	if h.rateLimitService != nil {
-		if _, err := h.rateLimitService.RecoverAccountAfterSuccessfulTest(c.Request.Context(), accountID); err != nil {
-			_ = c.Error(err)
+		opts.RecoverAfterSuccess = func(ctx context.Context) (*service.SuccessfulTestRecoveryResult, error) {
+			return h.rateLimitService.RecoverAccountAfterSuccessfulTest(ctx, accountID)
 		}
 	}
+
+	// Use AccountTestService to test the account with SSE streaming
+	// Error already sent via SSE; recovery runs inside TestAccountConnection on success.
+	_ = h.accountTestService.TestAccountConnection(c, accountID, req.ModelID, req.Prompt, req.Mode, opts)
 }
 
 // RecoverState handles unified recovery of recoverable account runtime state.
