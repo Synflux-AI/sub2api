@@ -16,10 +16,13 @@ type VideoProviderAdapter interface {
 	ParseStatus(resp *http.Response, body []byte) (*MuseVideoStatus, error)
 	BuildContent(ctx context.Context, account *Account, upstreamTaskID string) (*http.Request, error)
 	ClassifyError(status int, body []byte) VideoErrorClass
+	// UpstreamError 从上游错误响应中提取错误码与错误信息（按响应字段映射读取）。
+	UpstreamError(body []byte) (code, message string)
 }
 
-// MuseVideoRequest 是解析后的视频创建请求。RawBody 原样转发给上游（只改写 model）；
-// 其余字段只用于内容审核、余额预留与计费，不参与改写请求。
+// MuseVideoRequest 是解析后的视频创建请求。RawBody 为别名归一后的标准请求体，
+// 发往上游时只改写 model 并按账号请求字段映射改名；其余字段只用于内容审核、
+// 余额预留与计费。
 type MuseVideoRequest struct {
 	RawBody         []byte
 	Model           string

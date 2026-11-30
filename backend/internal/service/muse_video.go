@@ -18,6 +18,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 	"go.uber.org/zap"
 )
 
@@ -89,11 +90,16 @@ type VideoTaskOwner struct {
 	OriginalModel string
 }
 
-// ParseMuseVideoRequest 解析客户端请求，提取内容审核与计费所需字段（兼容常见别名）。
-// 只拒绝无法计费的请求（时长非法、n>1、分辨率无法识别）；素材格式与字段名不做限制，
-// 请求体原样转发，上游不接受时其错误原样透传给客户端。
+// ParseMuseVideoRequest 解析客户端请求：先把兼容别名统一改为标准字段，再提取内容
+// 审核与计费所需字段。只拒绝无法计费的请求（时长非法、n>1、分辨率无法识别）；
+// 素材格式不做限制，上游不接受时其错误原样透传给客户端。RawBody 为归一后的请求体，
+// 发往上游前再按账号的请求字段映射改名。
 func ParseMuseVideoRequest(body []byte) (*MuseVideoRequest, error) {
 	if !gjson.ValidBytes(body) || !gjson.ParseBytes(body).IsObject() {
+		return nil, fmt.Errorf("request body must be a JSON object")
+	}
+	body, err := normalizeMuseVideoRequestBody(body)
+	if err != nil {
 		return nil, fmt.Errorf("request body must be a JSON object")
 	}
 	root := gjson.ParseBytes(body)
@@ -113,12 +119,24 @@ func ParseMuseVideoRequest(body []byte) (*MuseVideoRequest, error) {
 		}
 		req.Prompt = strings.TrimSpace(p.String())
 	}
-	duration, err := parseMuseVideoDuration(firstExisting(root, "duration", "seconds", "duration_seconds", "durationSeconds"))
+	duration, err := parseMuseVideoDuration(root.Get("duration"))
 	if err != nil {
 		return nil, err
 	}
 	req.DurationSeconds = duration
-	if res := firstExisting(root, "resolution"); res.Exists() {
+	// 标准 duration 为整数秒：别名 seconds 等可能是字符串，统一改写；0 表示用上游默认。
+	if root.Get("duration").Exists() {
+		if duration > 0 {
+			body, err = sjson.SetBytes(body, "duration", duration)
+		} else {
+			body, err = sjson.DeleteBytes(body, "duration")
+		}
+		if err != nil {
+			return nil, err
+		}
+		req.RawBody = body
+	}
+	if res := root.Get("resolution"); res.Exists() && res.Type != gjson.Null {
 		if res.Type != gjson.String {
 			return nil, fmt.Errorf("resolution must be a string")
 		}
@@ -134,19 +152,19 @@ func ParseMuseVideoRequest(body []byte) (*MuseVideoRequest, error) {
 		}
 		req.Resolution = tier
 	}
-	if req.ReferenceImages, err = parseMuseVideoMediaList(firstExisting(root, "reference_images", "referenceImages", "images"), "reference_images"); err != nil {
+	if req.ReferenceImages, err = parseMuseVideoMediaList(root.Get("reference_images"), "reference_images"); err != nil {
 		return nil, err
 	}
-	if req.ReferenceVideos, err = parseMuseVideoMediaList(firstExisting(root, "reference_videos", "referenceVideos", "videos"), "reference_videos"); err != nil {
+	if req.ReferenceVideos, err = parseMuseVideoMediaList(root.Get("reference_videos"), "reference_videos"); err != nil {
 		return nil, err
 	}
-	if req.ReferenceAudios, err = parseMuseVideoMediaList(firstExisting(root, "reference_audios", "referenceAudios", "audios"), "reference_audios"); err != nil {
+	if req.ReferenceAudios, err = parseMuseVideoMediaList(root.Get("reference_audios"), "reference_audios"); err != nil {
 		return nil, err
 	}
-	if req.InputReference, err = parseMuseVideoMediaSingle(firstExisting(root, "input_reference", "inputReference", "first_frame", "first_image_url", "firstImageUrl", "image"), "input_reference"); err != nil {
+	if req.InputReference, err = parseMuseVideoMediaSingle(root.Get("input_reference"), "input_reference"); err != nil {
 		return nil, err
 	}
-	if req.LastFrame, err = parseMuseVideoMediaSingle(firstExisting(root, "last_frame", "lastFrame", "last_image_url", "lastImageUrl"), "last_frame"); err != nil {
+	if req.LastFrame, err = parseMuseVideoMediaSingle(root.Get("last_frame"), "last_frame"); err != nil {
 		return nil, err
 	}
 	if req.Prompt == "" && !req.HasMedia() {
@@ -176,17 +194,8 @@ func (r *MuseVideoRequest) RequestInfo() GrokMediaRequestInfo {
 	return info
 }
 
-func firstExisting(root gjson.Result, paths ...string) gjson.Result {
-	for _, p := range paths {
-		if v := root.Get(p); v.Exists() && v.Type != gjson.Null {
-			return v
-		}
-	}
-	return gjson.Result{}
-}
-
 func parseMuseVideoDuration(v gjson.Result) (int, error) {
-	if !v.Exists() {
+	if !v.Exists() || v.Type == gjson.Null {
 		return 0, nil
 	}
 	var f float64
@@ -253,7 +262,7 @@ func extractMuseVideoMediaRef(v gjson.Result) string {
 }
 
 func parseMuseVideoMediaSingle(v gjson.Result, field string) (string, error) {
-	if !v.Exists() {
+	if !v.Exists() || v.Type == gjson.Null {
 		return "", nil
 	}
 	if v.IsArray() {
@@ -274,7 +283,7 @@ func parseMuseVideoMediaSingle(v gjson.Result, field string) (string, error) {
 }
 
 func parseMuseVideoMediaList(v gjson.Result, field string) ([]string, error) {
-	if !v.Exists() {
+	if !v.Exists() || v.Type == gjson.Null {
 		return nil, nil
 	}
 	items := []gjson.Result{v}
@@ -675,7 +684,8 @@ func museVideoResultFromStatus(pending *GrokVideoPendingBilling, status *MuseVid
 // 返回 *UpstreamFailoverError 让调用方换号；结果不确定时绝不换号。
 func (s *OpenAIGatewayService) handleMuseVideoUpstreamError(ctx context.Context, c *gin.Context, account *Account, adapter VideoProviderAdapter, endpoint GrokMediaEndpoint, resp *http.Response, body []byte, model string) (*OpenAIForwardResult, error) {
 	statusCode := resp.StatusCode
-	upstreamMsg := sanitizeUpstreamErrorMessage(strings.TrimSpace(grokUpstreamErrorMessage(body)))
+	upstreamCode, rawMsg := adapter.UpstreamError(body)
+	upstreamMsg := sanitizeUpstreamErrorMessage(strings.TrimSpace(rawMsg))
 	if upstreamMsg == "" {
 		upstreamMsg = fmt.Sprintf("video upstream returned status %d", statusCode)
 	}
@@ -718,7 +728,7 @@ func (s *OpenAIGatewayService) handleMuseVideoUpstreamError(ctx context.Context,
 	}
 	MarkResponseCommitted(c)
 	if class == VideoErrorClientError {
-		writeGrokMediaErrorResponse(c, statusCode, grokMediaErrorType(statusCode), upstreamMsg, grokUpstreamErrorCode(body))
+		writeGrokMediaErrorResponse(c, statusCode, grokMediaErrorType(statusCode), upstreamMsg, upstreamCode)
 		// 客户端错误不是账号故障：返回空结果，不计入账号健康失败。
 		return &OpenAIForwardResult{}, nil
 	}

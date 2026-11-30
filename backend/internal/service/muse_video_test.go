@@ -219,7 +219,7 @@ func TestMuseVideoCreatePassesBodyThrough(t *testing.T) {
 	svc := &OpenAIGatewayService{httpUpstream: upstream, cache: cache}
 	c, w := grokMediaContentTestContext(http.MethodPost, "/v1/videos", map[string]string{"Idempotency-Key": "client-key"})
 	taskID := MuseVideoTaskIDForIdempotencyKey(7, 8, "client-key")
-	// 字段名与素材格式由客户端决定：data URL、https 链接、首尾帧、未知字段都原样转发。
+	// 未配置映射：别名归一为标准字段后发出；素材格式与未知字段原样转发。
 	body := []byte(`{"model":"video-model","prompt":"waves","duration":20,"ratio":"9:16","resolution":"1080p",
 		"image":"data:image/png;base64,AAAA","reference_images":["https://example.com/a.png"],
 		"last_frame":"https://example.com/last.png","future_field":{"keep":true}}`)
@@ -237,10 +237,13 @@ func TestMuseVideoCreatePassesBodyThrough(t *testing.T) {
 	forwarded, err := io.ReadAll(upstream.request.Body)
 	require.NoError(t, err)
 	require.Equal(t, "upstream-video-model", gjson.GetBytes(forwarded, "model").String())
-	for _, field := range []string{"prompt", "duration", "ratio", "resolution", "image", "reference_images", "last_frame", "future_field"} {
+	for _, field := range []string{"prompt", "duration", "resolution", "reference_images", "last_frame", "future_field"} {
 		require.Equal(t, gjson.GetBytes(body, field).Raw, gjson.GetBytes(forwarded, field).Raw, field)
 	}
-	require.False(t, gjson.GetBytes(forwarded, "aspect_ratio").Exists(), "fields must not be renamed")
+	require.Equal(t, "9:16", gjson.GetBytes(forwarded, "aspect_ratio").String(), "alias ratio is normalized to aspect_ratio")
+	require.Equal(t, "data:image/png;base64,AAAA", gjson.GetBytes(forwarded, "input_reference").String(), "alias image is normalized to input_reference")
+	require.False(t, gjson.GetBytes(forwarded, "ratio").Exists())
+	require.False(t, gjson.GetBytes(forwarded, "image").Exists())
 
 	require.Equal(t, http.StatusOK, w.Code)
 	out := w.Body.Bytes()

@@ -1632,6 +1632,47 @@ describe('EditAccountModal', () => {
     expect(wrapper.find('[data-testid="openai-video-dialect"]').exists()).toBe(false)
   })
 
+  it('edits and saves Muse video field mappings', async () => {
+    const account = buildAccount()
+    account.credentials.openai_capabilities = ['chat_completions', 'muse_video']
+    account.extra = {
+      ...(account.extra || {}),
+      video_request_field_map: { aspect_ratio: 'ratio' },
+      video_status_value_map: { SUCCESS: 'completed' }
+    }
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset()
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    updateAccountMock.mockResolvedValue(account)
+    const wrapper = mountModal(account)
+
+    expect(wrapper.find('[data-testid="muse-video-field-mapping"]').exists()).toBe(true)
+    expect(wrapper.findAll('[data-testid="muse-video-request-row"]')).toHaveLength(1)
+    await wrapper.get('[data-testid="muse-video-response-add"]').trigger('click')
+    await wrapper.get('[data-testid="muse-video-response-row"] [data-testid="muse-video-response-from"]').setValue('id')
+    await wrapper.get('[data-testid="muse-video-response-row"] [data-testid="muse-video-response-to"]').setValue('data.task_id')
+    await wrapper.get('[data-testid="muse-video-status-remove"]').trigger('click')
+
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    const extra = updateAccountMock.mock.calls[0]?.[1]?.extra
+    expect(extra?.video_request_field_map).toEqual({ aspect_ratio: 'ratio' })
+    expect(extra?.video_response_field_map).toEqual({ id: 'data.task_id' })
+    expect(extra?.video_status_value_map).toBeUndefined()
+  })
+
+  it('blocks saving an invalid Muse video field mapping', async () => {
+    const account = buildAccount()
+    account.credentials.openai_capabilities = ['chat_completions', 'muse_video']
+    account.extra = { ...(account.extra || {}), video_request_field_map: { model: 'name' } }
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset()
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    expect(wrapper.find('[data-testid="muse-video-mapping-error"]').exists()).toBe(true)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    expect(updateAccountMock).not.toHaveBeenCalled()
+  })
+
   it('keeps at least one OpenAI APIKey endpoint capability selected', async () => {
     const account = buildAccount()
     updateAccountMock.mockReset()

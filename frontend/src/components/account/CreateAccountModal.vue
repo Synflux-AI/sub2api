@@ -3739,6 +3739,10 @@
           </div>
           <p class="input-hint">{{ t('admin.accounts.openai.endpointCapabilitiesDesc') }}</p>
         </div>
+        <MuseVideoFieldMappingEditor
+          v-if="openAIEndpointCapabilities.includes('muse_video')"
+          v-model="museVideoFieldMapping"
+        />
       </div>
 
       <!-- OpenAI APIKey images: backfill b64_json from url -->
@@ -4286,6 +4290,12 @@ import ProxyAdBanner from '@/components/common/ProxyAdBanner.vue'
 import GroupSelector from '@/components/common/GroupSelector.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
 import CustomHeadersEditor from '@/components/account/CustomHeadersEditor.vue'
+import MuseVideoFieldMappingEditor from '@/components/account/MuseVideoFieldMappingEditor.vue'
+import {
+  applyMuseVideoFieldMapping,
+  emptyMuseVideoFieldMapping,
+  validateMuseVideoFieldMapping
+} from '@/components/account/museVideoFieldMapping'
 import QuotaLimitCard from '@/components/account/QuotaLimitCard.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import GrokBaseUrlPresets from '@/components/account/GrokBaseUrlPresets.vue'
@@ -4873,6 +4883,7 @@ const openAICompactMode = ref<OpenAICompactMode>('auto')
 const openAIResponsesMode = ref<OpenAIResponsesMode>('auto')
 // Images 非流式响应缺 b64_json 时由网关下载 url 回填（仅 OpenAI API Key）。
 const openAIImagesUrlToB64JsonEnabled = ref(false)
+const museVideoFieldMapping = ref(emptyMuseVideoFieldMapping())
 const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([...OPENAI_IMAGE_SIZE_TIERS])
 const openAIEndpointCapabilities = ref<OpenAIEndpointCapability[]>(['chat_completions', 'embeddings'])
 const openaiOAuthResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
@@ -5400,6 +5411,7 @@ watch(
     headerOverrideEnabled.value = false
     headerOverrideRows.value = []
     openAIImagesUrlToB64JsonEnabled.value = false
+  museVideoFieldMapping.value = emptyMuseVideoFieldMapping()
     openAIImageSizeTiers.value = [...OPENAI_IMAGE_SIZE_TIERS]
     grokOAuthCustomBaseUrlEnabled.value = false
     grokOAuthBaseUrl.value = ''
@@ -6040,6 +6052,11 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
   } else {
     delete extra.images_url_to_b64_json
   }
+  applyMuseVideoFieldMapping(
+    extra,
+    museVideoFieldMapping.value,
+    accountCategory.value === 'apikey' && openAIEndpointCapabilities.value.includes('muse_video')
+  )
   applyOpenAIImageSizeTiersToExtra(extra, openAIImageSizeTiers.value)
 
   return Object.keys(extra).length > 0 ? extra : undefined
@@ -6173,6 +6190,15 @@ const handleVertexServiceAccountDrop = async (event: DragEvent) => {
 }
 
 const handleSubmit = async () => {
+  const museVideoMappingError = openAIEndpointCapabilities.value.includes('muse_video')
+    ? validateMuseVideoFieldMapping(museVideoFieldMapping.value)
+    : null
+  if (museVideoMappingError) {
+    appStore.showError(
+      t(`admin.accounts.openai.museVideoMapping.errors.${museVideoMappingError.key}`, { value: museVideoMappingError.value })
+    )
+    return
+  }
   const clientHeaderPassthroughBlocklist = normalizedClientHeaderPassthroughBlocklist()
   if (CLIENT_HEADER_PASSTHROUGH_PLATFORMS.includes(form.platform) && !clientHeaderPassthroughBlocklist.ok) {
     appStore.showError(

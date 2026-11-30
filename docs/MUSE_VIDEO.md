@@ -1,7 +1,7 @@
 # Muse 视频接入设计（方案稿）
 
 > 状态：第一期已实现（见第 9 节「实现说明与配置」）。第 1～8 节保留为设计记录，与实现不一致处以第 9 节为准。
-> 实现与设计稿的主要差异：不再按账号配置协议方言，请求体原样转发，字段名与素材格式由客户端决定。
+> 实现与设计稿的主要差异：不再按账号配置协议方言。客户端统一使用标准字段，各上游字段名的差异通过账号级字段映射配置（见 9.4，#356）；素材格式不做转换。
 > 本仓库公开，文中上游一律以「上游 A / 上游 B」指代；上游名称、域名、账号与价格只放在私有运维仓库或各主机 `.env` 中。模型名 `muse-video` 在代码中不写死，只出现在分组白名单、账号模型映射、视频价格等配置里。
 
 ## 1. 背景与目标
@@ -173,14 +173,27 @@ type VideoProviderAdapter interface {
 | --- | --- |
 | 计费时长 | 实际成片秒数向上取整，以请求时长与模型上限封顶；上游未报告秒数时按请求时长 |
 | `duration="auto"` | 返回 400 |
-| 素材格式转换 | 不转换、不校验。请求体原样转发，素材用 data URL 还是 https 链接由客户端决定；上游不接受时，其 4xx 错误原样返回客户端 |
+| 素材格式转换 | 不转换、不校验。素材用 data URL 还是 https 链接由客户端决定；字段名差异通过账号字段映射处理（9.4）；上游不接受时，其 4xx 错误原样返回客户端 |
 | 请求体上限 | 沿用网关现有 `bodyLimit`，未单独放宽 |
 | 余额预留 | 创建时按「请求时长 × 单价」调用现有 `ReserveInflight` 预留 |
 
 ### 9.2 客户端协议
 
-- `POST /v1/videos`（或 `/videos`）：请求体**原样转发**给上游，网关只把 `model` 改写为账号模型映射后的上游模型名，并附加 `Idempotency-Key`。字段名（如 `aspect_ratio` / `ratio`）、素材格式（data URL / https 链接）、首尾帧等都由客户端按所用模型的上游约定填写，网关不改名、不校验。
-- 网关只读取以下字段用于内容审核、余额预留与计费，不会改写它们：`prompt`；`duration`（别名 `seconds`，计费时长，缺省按 6 秒）；`resolution` / `size`（计费档位，缺省按 720p）；素材字段 `reference_images` / `images`、`input_reference` / `image`、`last_frame` 等（仅用于内容审核）。
+- `POST /v1/videos`（或 `/videos`）：客户端使用下列**标准字段**，不在表中的字段原样转发。
+
+  | 标准字段 | 含义 | 兼容别名 |
+  | --- | --- | --- |
+  | `model` | 模型名，按模型映射改写 | — |
+  | `prompt` | 提示词 | — |
+  | `duration` | 时长，整数秒；缺省按 6 秒计费，不传给上游 | `seconds`、`duration_seconds`、`durationSeconds` |
+  | `resolution` | 分辨率，决定计费档位；缺省按 720p | `size`（如 `1280x720`，只用于计费，不改写） |
+  | `aspect_ratio` | 画面比例 | `ratio`、`aspectRatio` |
+  | `reference_images` / `reference_videos` / `reference_audios` | 参考素材数组 | `images` / `videos` / `audios` 及驼峰写法 |
+  | `input_reference` | 首帧 | `first_frame`、`first_image_url`、`image` 及驼峰写法 |
+  | `last_frame` | 尾帧 | `last_image_url` 及驼峰写法 |
+
+- 处理顺序：先把别名统一改为标准字段（标准字段与别名同时存在时以标准字段为准），再把 `model` 改写为上游模型名，最后按账号的请求字段映射改名，并附加 `Idempotency-Key`。同一请求无论分到哪个账号，进入映射前的内容都一致。
+- 素材格式（data URL 还是 https 链接）不做转换、不校验，上游不接受时其 4xx 错误原样返回。
 - 本地只拒绝无法计费的请求：`duration` 非正整数或为 `"auto"`、超过时长上限（默认 60 秒）、`n` 不为 1、分辨率无法识别。
 - 返回对外任务 ID `vid_<32 位十六进制>`。客户端带 `Idempotency-Key` 时，同一 API Key 下同一键映射到同一任务 ID；任务已存在则直接返回当前状态，不再向上游提交。
 - `GET /v1/videos/{vid_...}`：返回 `id`、`object=video`、`model`（客户端请求名）、`status`（`queued` / `in_progress` / `completed` / `failed`）、`progress`、`seconds`、`created_at`；完成时带 `url` 与 `video.url`（指向本站 `/v1/videos/{vid_...}/content`）和 `video.duration`；失败时带 `error.code`（`video_not_generated` / `task_outcome_unknown` / `video_generation_failed` 或上游错误码）。不透传上游原始响应。
@@ -197,7 +210,20 @@ type VideoProviderAdapter interface {
 2. 端点能力勾选「Muse 视频」，即 `credentials.openai_capabilities` 包含 `muse_video`。未勾选不会被调度到视频请求。
 3. 用模型映射把公开模型名映射为上游实际模型名。
 
-不需要其他配置。可选：如某个上游的时长上限或默认时长不同，可通过 API 在账号 `extra` 中设置 `video_max_duration_seconds`（默认 60）与 `video_default_duration_seconds`（默认 6）。这两项只影响本地时长校验与计费，不改变发往上游的请求。
+上游字段与标准字段一致时，不需要其他配置。字段名不同时，在账号表单勾选「Muse 视频」后出现的「Muse 视频字段映射」中配置，三类映射都存放在账号 `extra` 中，全部可选：
+
+| 映射 | `extra` 键 | 方向 | 示例 |
+| --- | --- | --- | --- |
+| 请求字段映射 | `video_request_field_map` | 标准请求字段 → 上游字段 | `{"aspect_ratio": "ratio", "reference_images": "images", "input_reference": "image"}` |
+| 响应字段映射 | `video_response_field_map` | 标准响应字段 ← 上游响应字段路径 | `{"id": "data.task_id", "status": "data.state", "seconds": "data.output.duration"}` |
+| 状态值映射 | `video_status_value_map` | 上游状态值 → 标准状态 | `{"SUCCESS": "completed", "2": "in_progress"}` |
+
+- 请求字段映射：把值移到上游字段并删除标准字段；客户端同时传了上游字段时以标准字段的值为准；上游字段可写点号多级路径（如 `input.ratio`）；请求里没有的字段不会被新增。不能映射 `model`。
+- 响应字段映射：可配置的标准字段为 `id`、`status`、`progress`、`seconds`、`error.code`、`error.message`。先读映射路径，读不到再按默认路径（`id`/`task_id`、`status`/`state`、`seconds`/`video.duration`/`duration` 等）。上游错误响应的错误码与错误信息也按此读取后返回客户端。
+- 状态值映射：标准状态为 `queued`、`in_progress`、`completed`、`failed`，匹配不区分大小写；未配置的值按内置规则识别（`completed`、`succeeded`、`processing`、`pending` 等），都识别不了时查询返回 502，不会按完成计费。
+- 路径只允许字母、数字、`_`、`-` 和点号，保存时校验，非法配置会被拒绝。
+
+可选：如某个上游的时长上限或默认时长不同，可通过 API 在账号 `extra` 中设置 `video_max_duration_seconds`（默认 60）与 `video_default_duration_seconds`（默认 6）。这两项只影响本地时长校验与计费，不改变发往上游的请求。
 
 分组要求：
 - 平台为 OpenAI（或 composite 分组把该模型路由到 OpenAI 平台），并加入上述账号。
@@ -225,7 +251,8 @@ type VideoProviderAdapter interface {
 ### 9.7 代码位置
 
 - `backend/internal/service/video_provider.go`：适配器接口与请求 / 状态类型。
-- `backend/internal/service/video_provider_openai_videos.go`：`openai_videos` 适配器（请求透传、状态归一、错误分类）。
+- `backend/internal/service/video_provider_openai_videos.go`：`openai_videos` 适配器（请求构造、状态归一、错误分类）。
+- `backend/internal/service/video_field_mapping.go`：别名归一、账号级请求 / 响应 / 状态值映射及其保存时校验。
 - `backend/internal/service/muse_video.go`：请求解析、任务 ID、创建 / 查询 / 下载编排、统一响应。
 - `backend/internal/handler/muse_video.go`：入口与一次性计费；复用 `handler/grok_media.go` 的鉴权、并发槽位、换号循环。
 - `backend/internal/server/routes/gateway.go`：`/videos` 分流。
