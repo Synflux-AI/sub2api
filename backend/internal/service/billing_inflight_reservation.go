@@ -380,6 +380,8 @@ type InflightEstimateRequest struct {
 	// 视频：分辨率与时长（秒）。
 	VideoResolution      string
 	VideoDurationSeconds int
+	// VideoDurationMaxSeconds 为模型时长上限；>0 时不受 Grok 15 秒上限约束。
+	VideoDurationMaxSeconds int
 	// 音频：模式（tts/stt/realtime）与计量单位（百万字符/小时/分钟）。
 	AudioMode  string
 	AudioUnits float64
@@ -593,7 +595,7 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 			cost = maxPerRequestPrice(resolved) * float64(units) * math.Max(textRate, imageRate)
 		}
 		if d.billing != nil {
-			if b := d.billing.CalculateVideoCost(model, req.VideoResolution, units, req.VideoDurationSeconds, videoPriceConfigFromAPIKey(apiKey), math.Max(textRate, imageRate)); b != nil && b.ActualCost > cost {
+			if b := d.billing.CalculateVideoCostWithMaxDuration(model, req.VideoResolution, units, req.VideoDurationSeconds, req.VideoDurationMaxSeconds, videoPriceConfigFromAPIKey(apiKey), math.Max(textRate, imageRate)); b != nil && b.ActualCost > cost {
 				cost = b.ActualCost
 			}
 		}

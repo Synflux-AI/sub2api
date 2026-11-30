@@ -115,8 +115,15 @@ func RegisterGatewayRoutes(
 		// Video status/content lookups below already allow Composite groups; keep
 		// task creation aligned so composite keys that route to Grok accounts can
 		// submit video generation jobs.
-		if platform := getGroupPlatform(c); platform == service.PlatformGrok || platform == service.PlatformComposite {
+		platform := getGroupPlatform(c)
+		if platform == service.PlatformGrok || platform == service.PlatformComposite {
 			h.OpenAIGateway.GrokVideoGeneration(c)
+			return
+		}
+		// OpenAI 分组（含 composite 按 model 解析到 OpenAI）走 Muse 视频接入；
+		// /videos/generations 是 xAI 专有路径，不在此分流。
+		if platform == service.PlatformOpenAI && isMuseVideoCreatePath(c) {
+			h.OpenAIGateway.MuseVideoCreate(c)
 			return
 		}
 		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
@@ -128,6 +135,10 @@ func RegisterGatewayRoutes(
 		})
 	}
 	videoStatusHandler := func(c *gin.Context) {
+		if isMuseVideoLookup(c) {
+			h.OpenAIGateway.MuseVideoStatus(c)
+			return
+		}
 		// Video status requests do not carry a model, so composite groups cannot
 		// be resolved by compositeTargetPlatformMiddleware. Route them through
 		// the Grok handler and let scheduler/account selection enforce capacity.
@@ -144,6 +155,10 @@ func RegisterGatewayRoutes(
 		})
 	}
 	videoContentHandler := func(c *gin.Context) {
+		if isMuseVideoLookup(c) {
+			h.OpenAIGateway.MuseVideoContent(c)
+			return
+		}
 		// Video content requests do not carry a model, so composite groups cannot
 		// be resolved by compositeTargetPlatformMiddleware. Route them through
 		// the Grok handler just like video status lookups.
@@ -568,6 +583,30 @@ func dispatchCodexModelsGateway(c *gin.Context, openAIHandler, generatedHandler 
 }
 
 // getGroupPlatform extracts the group platform from the API Key stored in context.
+// isMuseVideoCreatePath 报告请求是否命中 Muse 视频接入的创建路径（/v1/videos 或 /videos）。
+func isMuseVideoCreatePath(c *gin.Context) bool {
+	path := strings.TrimRight(c.FullPath(), "/")
+	return path == "/v1/videos" || path == "/videos"
+}
+
+// isMuseVideoLookup 按任务 ID 前缀把查询 / 下载分流到 Muse 视频接入。
+// 查询请求不带 model，composite 分组无法按模型解析平台，因此只能靠前缀判断。
+func isMuseVideoLookup(c *gin.Context) bool {
+	if !service.IsMuseVideoTaskID(c.Param("request_id")) {
+		return false
+	}
+	path := strings.TrimRight(c.FullPath(), "/")
+	if path != "/v1/videos/:request_id" && path != "/videos/:request_id" &&
+		path != "/v1/videos/:request_id/content" && path != "/videos/:request_id/content" {
+		return false
+	}
+	apiKey, ok := middleware.GetAPIKeyFromContext(c)
+	if !ok || apiKey.Group == nil {
+		return false
+	}
+	return apiKey.Group.Platform == service.PlatformOpenAI || apiKey.Group.Platform == service.PlatformComposite
+}
+
 func getGroupPlatform(c *gin.Context) string {
 	apiKey, ok := middleware.GetAPIKeyFromContext(c)
 	if !ok || apiKey.Group == nil {

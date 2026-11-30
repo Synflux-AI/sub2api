@@ -1939,9 +1939,11 @@ func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapa
 	if a == nil {
 		return false
 	}
-	if capability == OpenAIEndpointCapabilitySeedance {
+	// Seedance 与 Muse 视频接入都必须显式启用（未配置能力集不等于放行），
+	// 且只适用于带自定义 base_url 的 OpenAI API Key 账号，避免误调度。
+	if capability == OpenAIEndpointCapabilitySeedance || capability == OpenAIEndpointCapabilityMuseVideo {
 		configured, _ := a.openAIEndpointCapabilitySet()
-		return configured["seedance"] && a.Platform == PlatformOpenAI && a.Type == AccountTypeAPIKey &&
+		return configured[string(capability)] && a.Platform == PlatformOpenAI && a.Type == AccountTypeAPIKey &&
 			strings.TrimSpace(a.GetCredential("base_url")) != ""
 	}
 	if capability == "" {

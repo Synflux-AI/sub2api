@@ -49,11 +49,12 @@ func (e GrokMediaEndpoint) RequiresRequestBody() bool {
 }
 
 func (e GrokMediaEndpoint) IsVideoLookupRequest() bool {
-	return e == GrokMediaEndpointVideoStatus || e == GrokMediaEndpointVideoContent || e == SeedanceEndpointStatus || e == SeedanceEndpointDelete
+	return e == GrokMediaEndpointVideoStatus || e == GrokMediaEndpointVideoContent || e == SeedanceEndpointStatus || e == SeedanceEndpointDelete ||
+		e == MuseVideoEndpointStatus || e == MuseVideoEndpointContent
 }
 
 func (e GrokMediaEndpoint) IsGenerationRequest() bool {
-	if e == SeedanceEndpointCreate {
+	if e == SeedanceEndpointCreate || e == MuseVideoEndpointCreate {
 		return true
 	}
 	switch e {
@@ -396,6 +397,12 @@ type GrokVideoPendingBilling struct {
 	// first official done+video.url observation (status poll or content download),
 	// not the latency of that single discovery request alone.
 	CreatedAt string `json:"created_at,omitempty"`
+	// 以下字段由 Muse 视频接入（muse_video.go）写入，用于把对外任务 ID 映射回上游任务。
+	Provider       string `json:"provider,omitempty"`
+	UpstreamTaskID string `json:"upstream_task_id,omitempty"`
+	AccountID      int64  `json:"account_id,omitempty"`
+	// VideoDurationMaxSeconds 是该任务模型的时长上限；>0 时覆盖 Grok 的 15 秒上限。
+	VideoDurationMaxSeconds int `json:"video_duration_max_seconds,omitempty"`
 }
 
 // GrokVideoPendingCreatedAtNow formats a create-accept timestamp for pending billing.
@@ -471,7 +478,7 @@ func (s *OpenAIGatewayService) StoreGrokVideoPendingBilling(
 		pending.VideoResolution = NormalizeVideoBillingResolutionOrDefault(pending.VideoResolution)
 	}
 	if pending.VideoDurationSeconds > 0 {
-		pending.VideoDurationSeconds = NormalizeVideoBillingDurationSecondsOrDefault(pending.VideoDurationSeconds)
+		pending.VideoDurationSeconds = NormalizeVideoBillingDurationSecondsWithMax(pending.VideoDurationSeconds, pending.VideoDurationMaxSeconds)
 	}
 	// Always stamp create-accept time when missing so deferred duration_ms is E2E.
 	if strings.TrimSpace(pending.CreatedAt) == "" {
