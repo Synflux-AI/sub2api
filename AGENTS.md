@@ -44,7 +44,11 @@
 ## CI, release, and deployment
 
 - GitHub Actions owns pull-request CI, security scanning, and production image publication. Do not duplicate those jobs in Jenkins.
-- Production releases originate only from a protected `vX.Y.Z` tag whose commit belongs to `origin/release` and has passed the required GitHub Actions checks.
+- Production releases originate only from a protected version tag (`vX.Y.Z` or `vX.Y.Z.N`) whose commit belongs to `origin/release` and has passed the required GitHub Actions checks.
+- Tag naming encodes which upstream version `release` is synced to:
+  - A release that syncs upstream reuses the upstream version tag exactly, e.g. `v0.2.27` after merging upstream `v0.2.27`.
+  - A release of project-only changes appends a fourth segment to the last synced upstream version, incrementing it for each release: `v0.2.27.1`, `v0.2.27.2`, ... The next upstream sync resets to the upstream tag (e.g. `v0.2.28`).
+  - Before tagging, determine the last synced upstream version from the latest three-part tag on `origin/release` (`git tag --merged origin/release --sort=-v:refname`); never invent a three-part version that does not exist upstream.
 - Publish only the Linux `amd64` image to `ghcr.io/synflux-ai/sub2api`, using the immutable version tag. Do not publish binary archives, multi-architecture images, Docker Hub images, or a second copy of the image unless explicitly requested.
 - Release automation must not commit generated version changes to `main`; `main` remains an exact mirror of `Wei-Shaw/sub2api`.
 - Backend production deployment is a separate, manually triggered Jenkins job. It pulls an already-published immutable GHCR version or digest, updates the Docker Swarm service, and verifies rollout health.
