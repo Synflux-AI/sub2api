@@ -551,17 +551,37 @@ func (s *OpenAIGatewayService) ReleaseGrokVideoBilling(
 	return s.cache.ReleaseGrokVideoBilled(ctx, key)
 }
 
-// StableGrokVideoBillingRequestID is the durable usage_logs / dedup key for one
+const (
+	// VideoBillingRequestIDPrefix marks the durable usage_logs / dedup key of one
+	// async video task. Shared by every video provider (Grok, Muse, Seedance).
+	VideoBillingRequestIDPrefix = "video:"
+	// legacyGrokVideoBillingRequestIDPrefix is the pre-rename prefix; still
+	// recognized so rows and in-flight tasks written before the rename keep
+	// their forced-billing semantics.
+	legacyGrokVideoBillingRequestIDPrefix = "grok-video:"
+)
+
+// StableVideoBillingRequestID is the durable usage_logs / dedup key for one
 // async video task (not the per-poll gateway request id).
-func StableGrokVideoBillingRequestID(taskRequestID string) string {
-	taskRequestID = strings.TrimSpace(taskRequestID)
-	if taskRequestID == "" {
+func StableVideoBillingRequestID(taskRequestID string) string {
+	taskID := trimVideoBillingRequestIDPrefix(taskRequestID)
+	if taskID == "" {
 		return ""
 	}
-	if strings.HasPrefix(taskRequestID, "grok-video:") {
-		return taskRequestID
-	}
-	return "grok-video:" + taskRequestID
+	return VideoBillingRequestIDPrefix + taskID
+}
+
+// trimVideoBillingRequestIDPrefix returns the bare task id, stripping the
+// current or legacy video billing prefix.
+func trimVideoBillingRequestIDPrefix(id string) string {
+	id = strings.TrimSpace(id)
+	id = strings.TrimPrefix(id, legacyGrokVideoBillingRequestIDPrefix)
+	return strings.TrimSpace(strings.TrimPrefix(id, VideoBillingRequestIDPrefix))
+}
+
+func isVideoBillingRequestID(id string) bool {
+	return strings.HasPrefix(id, VideoBillingRequestIDPrefix) ||
+		strings.HasPrefix(id, legacyGrokVideoBillingRequestIDPrefix)
 }
 
 // Official xAI async video status success shape (docs.x.ai Video Generation):
