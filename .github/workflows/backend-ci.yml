@@ -65,8 +65,11 @@ jobs:
       # go test 的结果缓存会比对测试读到的非 Go 文件（testdata 等）的 mtime 和大小，
       # checkout 把 mtime 都设成当前时间，跨 run 必然失效。统一钉到 HEAD 的提交时间：
       # 同一提交重跑时一致；换了提交 mtime 必然变，不会因同尺寸改动而误用旧结果。
+      # 秒以下取提交 SHA 的前 7 位：两个提交落在同一秒时 mtime 依然不同（Go 按纳秒比对）。
       - name: Pin file mtimes to commit time
-        run: find . -path ./.git -prune -o -exec touch -h -d "@$(git log -1 --format=%ct)" {} +
+        run: |
+          ts="$(git log -1 --format=%ct).$(printf '%09d' "$((16#$(git rev-parse --short=7 HEAD)))")"
+          find . -path ./.git -prune -o -exec touch -h -d "@$ts" {} +
       - name: Verify Go version
         run: |
           go version | grep -q 'go1.27.4'
