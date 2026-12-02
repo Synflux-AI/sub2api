@@ -35,6 +35,7 @@ func TestGeminiForward_SameAccountRetriesFollowConfig(t *testing.T) {
 	for _, retries := range []int{0, 1} {
 		for _, fw := range geminiSingleCheckForwarders {
 			t.Run(fmt.Sprintf("%s/retries=%d", fw.name, retries), func(t *testing.T) {
+				t.Parallel() // 子测试各自持有 svc 和上游桩，只等同号重试退避，互不共享状态
 				svc, upstream, _ := newGeminiSingleCheckService(geminiSequenceUpstreamResponse{status: http.StatusServiceUnavailable, body: geminiRetryTest503Body})
 				svc.cfg.Gateway.MaxSameAccountRetriesGemini = retries
 
@@ -59,6 +60,7 @@ func TestGeminiClaudeCompat_SignatureDowngradeDoesNotConsumeSameAccountRetries(t
 	}
 
 	t.Run("both downgrade stages run without same-account retries", func(t *testing.T) {
+		t.Parallel() // 子测试各自持有 svc 和上游桩，只等同号重试退避，互不共享状态
 		svc, upstream, _ := newGeminiSingleCheckService(
 			geminiSequenceUpstreamResponse{status: http.StatusBadRequest, body: geminiRetryTestSignatureBody},
 			geminiSequenceUpstreamResponse{status: http.StatusBadRequest, body: geminiRetryTestSignatureBody},
@@ -74,6 +76,7 @@ func TestGeminiClaudeCompat_SignatureDowngradeDoesNotConsumeSameAccountRetries(t
 	})
 
 	t.Run("same-account retries are counted apart from downgrades", func(t *testing.T) {
+		t.Parallel()
 		svc, upstream, _ := newGeminiSingleCheckService(
 			geminiSequenceUpstreamResponse{status: http.StatusServiceUnavailable, body: geminiRetryTest503Body},
 			geminiSequenceUpstreamResponse{status: http.StatusBadRequest, body: geminiRetryTestSignatureBody},

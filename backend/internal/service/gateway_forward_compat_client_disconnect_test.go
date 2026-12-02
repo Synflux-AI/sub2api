@@ -159,10 +159,11 @@ func runCompatStreamWithDeadline(t *testing.T, handle compatStreamHandler, svc *
 }
 
 func TestAnthropicCompatStreaming_IdleUpstreamEndsWithinInterval(t *testing.T) {
+	gin.SetMode(gin.TestMode)
 	for name, handle := range compatStreamHandlers() {
 		for _, disconnect := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/client_disconnected=%t", name, disconnect), func(t *testing.T) {
-				gin.SetMode(gin.TestMode)
+				t.Parallel() // 子测试各自持有 svc、writer 和上游管道，只等空闲计时器，互不共享状态
 				marker := "\x00never-written"
 				if disconnect {
 					marker = "second"
@@ -197,13 +198,14 @@ func TestAnthropicCompatStreaming_IdleUpstreamEndsWithinInterval(t *testing.T) {
 }
 
 func TestAnthropicCompatStreaming_IdleAfterTerminalEventCompletes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
 	for name, handle := range compatStreamHandlers() {
 		for streamName, stream := range map[string]string{
 			"message_stop": anthropicStreamWithMidStreamText(),
 			"stop_reason":  anthropicStreamWithoutMessageStop(),
 		} {
 			t.Run(name+"/"+streamName, func(t *testing.T) {
-				gin.SetMode(gin.TestMode)
+				t.Parallel() // 子测试各自持有 svc、writer 和上游管道，只等空闲计时器，互不共享状态
 				rec := httptest.NewRecorder()
 				c, _ := gin.CreateTestContext(rec)
 				resp, _ := stallingAnthropicUpstream(t, stream)
@@ -718,6 +720,7 @@ func TestAnthropicCompatStreaming_DisconnectDrainEndsWhenIntervalDisabled(t *tes
 }
 
 func TestForwardAsCompatStreaming_IdleTimeoutTriggersStreamTimeoutHandling(t *testing.T) {
+	gin.SetMode(gin.TestMode)
 	for _, endpoint := range []string{"chat_completions", "responses"} {
 		for _, tc := range []struct {
 			name        string
@@ -733,7 +736,7 @@ func TestForwardAsCompatStreaming_IdleTimeoutTriggersStreamTimeoutHandling(t *te
 			{name: "after_stop_reason", stream: anthropicStreamWithoutMessageStop(), marker: "\x00never-written", wantOutput: 42},
 		} {
 			t.Run(endpoint+"/"+tc.name, func(t *testing.T) {
-				gin.SetMode(gin.TestMode)
+				t.Parallel() // 子测试各自持有 svc、writer 和上游管道，只等空闲计时器，互不共享状态
 				writer := &disconnectOnMarkerResponseWriter{ResponseRecorder: httptest.NewRecorder(), marker: tc.marker}
 				c, _ := gin.CreateTestContext(writer)
 				body := `{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":"hi"}],"stream":true}`
