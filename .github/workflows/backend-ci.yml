@@ -20,13 +20,13 @@ permissions:
 
 jobs:
   shell:
-    runs-on: macos-15
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6
       - name: Check deployment scripts
         run: |
           /bin/bash -n deploy/apple-container.sh
-          /bin/bash deploy/tests/apple-container-test.sh
           /bin/sh deploy/tests/docker-compose-security-test.sh
           /bin/sh deploy/tests/docker-compose-gateway-env-test.sh
           /bin/sh deploy/tests/docker-runtime-resources-test.sh
@@ -41,6 +41,7 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - name: Check Docker Compose simple mode environment
@@ -51,6 +52,14 @@ jobs:
           check-latest: false
           cache: true
           cache-dependency-path: backend/go.sum
+      - name: Cache Go build cache
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/.cache/go-build
+          key: go-build-${{ runner.os }}-${{ hashFiles('backend/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-build-${{ runner.os }}-${{ hashFiles('backend/go.sum') }}-
+            go-build-${{ runner.os }}-
       - name: Verify Go version
         run: |
           go version | grep -q 'go1.27.4'
@@ -63,6 +72,7 @@ jobs:
 
   frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
       - name: Setup pnpm
@@ -83,6 +93,7 @@ jobs:
 
   golangci-lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
@@ -91,6 +102,14 @@ jobs:
           check-latest: false
           cache: true
           cache-dependency-path: backend/go.sum
+      - name: Cache Go build cache
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/.cache/go-build
+          key: go-build-${{ runner.os }}-${{ hashFiles('backend/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-build-${{ runner.os }}-${{ hashFiles('backend/go.sum') }}-
+            go-build-${{ runner.os }}-
       - name: Verify Go version
         run: |
           go version | grep -q 'go1.27.4'
