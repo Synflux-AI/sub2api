@@ -605,38 +605,6 @@ func resolveOpenAIUsageMultipliers(apiKey *APIKey, rawBaseMultiplier float64, bi
 	return
 }
 
-func (s *OpenAIGatewayService) calculateOpenAIRecordUsageCost(
-	ctx context.Context,
-	result *OpenAIForwardResult,
-	apiKey *APIKey,
-	billingModels []string,
-	multiplier float64,
-	imageMultiplier float64,
-	videoMultiplier float64,
-	webSearchMultiplier float64,
-	tokens UsageTokens,
-	serviceTier string,
-	longContextBillingGate *bool,
-	modelLongContextExempt bool,
-	pricingAt time.Time,
-) (*CostBreakdown, error) {
-	cost, _, err := s.calculateOpenAIRecordUsageCostResolved(
-		ctx,
-		result,
-		apiKey,
-		billingModels,
-		func(string) (float64, float64, float64, float64) {
-			return multiplier, imageMultiplier, videoMultiplier, webSearchMultiplier
-		},
-		tokens,
-		serviceTier,
-		longContextBillingGate,
-		modelLongContextExempt,
-		pricingAt,
-	)
-	return cost, err
-}
-
 func (s *OpenAIGatewayService) calculateOpenAIRecordUsageCostResolved(
 	ctx context.Context,
 	result *OpenAIForwardResult,

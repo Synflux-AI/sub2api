@@ -745,3 +745,36 @@ func TestAdminService_ModelRateRulesCRUDAndDuplicate(t *testing.T) {
 		require.Equal(t, 1.5, source.ModelRateRules[0].Multiplier)
 	})
 }
+
+// calculateOpenAIRecordUsageCost supplies a uniform multiplier wrapper for //go:build unit billing tests.
+func (s *OpenAIGatewayService) calculateOpenAIRecordUsageCost(
+	ctx context.Context,
+	result *OpenAIForwardResult,
+	apiKey *APIKey,
+	billingModels []string,
+	multiplier float64,
+	imageMultiplier float64,
+	videoMultiplier float64,
+	webSearchMultiplier float64,
+	tokens UsageTokens,
+	serviceTier string,
+	longContextBillingGate *bool,
+	modelLongContextExempt bool,
+	pricingAt time.Time,
+) (*CostBreakdown, error) {
+	cost, _, err := s.calculateOpenAIRecordUsageCostResolved(
+		ctx,
+		result,
+		apiKey,
+		billingModels,
+		func(string) (float64, float64, float64, float64) {
+			return multiplier, imageMultiplier, videoMultiplier, webSearchMultiplier
+		},
+		tokens,
+		serviceTier,
+		longContextBillingGate,
+		modelLongContextExempt,
+		pricingAt,
+	)
+	return cost, err
+}
