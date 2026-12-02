@@ -15,7 +15,10 @@ func (s *GatewayService) withGatewayProfitControlGate(ctx context.Context, group
 		return ctx
 	}
 	if existing, ok := ctx.Value(openAIProfitControlGateCtxKey{}).(*openAIProfitControlGate); ok && existing != nil && existing.groupID == *groupID {
-		return ctx
+		reqModel := profitControlRequestedModelFromContext(ctx)
+		if existing.model == reqModel || reqModel == "" {
+			return ctx
+		}
 	}
 
 	group, err := s.resolveProfitControlGroup(ctx, *groupID)
@@ -41,6 +44,10 @@ func (s *GatewayService) withGatewayProfitControlGate(ctx context.Context, group
 	if userID, _ := ctx.Value(ctxkey.UserID).(int64); userID > 0 {
 		downstream = s.ResolveUserGroupRateMultiplier(ctx, userID, billingGroup.ID, billingGroup.RateMultiplier)
 	}
+	reqModel := profitControlRequestedModelFromContext(ctx)
+	if reqModel != "" {
+		downstream = billingGroup.ResolveModelBaseRateMultiplier(reqModel, downstream)
+	}
 	downstream *= billingGroup.PeakMultiplierAt(pricingAt)
 	threshold := clampProfitControlThreshold(downstream * (1 - group.ProfitMinMargin - group.ProfitSafetyBuffer))
 
@@ -49,6 +56,7 @@ func (s *GatewayService) withGatewayProfitControlGate(ctx context.Context, group
 		platform:  group.Platform,
 		threshold: threshold,
 		pricingAt: pricingAt,
+		model:     reqModel,
 	}
 	openAIProfitControlObserverInstance.recordInstall(gate.groupID, gate.platform, gate.threshold)
 	return context.WithValue(ctx, openAIProfitControlGateCtxKey{}, gate)

@@ -417,6 +417,10 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 	if err != nil {
 		return nil, err
 	}
+	modelRateRules, err := NormalizeGroupModelRateRules(input.ModelRateRules)
+	if err != nil {
+		return nil, err
+	}
 	maxReasoningEffort, err := normalizeMaxReasoningEffortForPlatform(platform, input.MaxReasoningEffort)
 	if err != nil {
 		return nil, infraerrors.Newf(http.StatusBadRequest, "INVALID_MAX_REASONING_EFFORT", "%v", err)
@@ -582,6 +586,7 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 		I18n:                            i18n,
 		Platform:                        platform,
 		RateMultiplier:                  input.RateMultiplier,
+		ModelRateRules:                  modelRateRules,
 		IsExclusive:                     input.IsExclusive,
 		Status:                          StatusActive,
 		SubscriptionType:                subscriptionType,
@@ -809,6 +814,13 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 			return nil, errors.New("rate_multiplier must be > 0")
 		}
 		group.RateMultiplier = *input.RateMultiplier
+	}
+	if input.ModelRateRules != nil {
+		modelRateRules, normalizeErr := NormalizeGroupModelRateRules(*input.ModelRateRules)
+		if normalizeErr != nil {
+			return nil, normalizeErr
+		}
+		group.ModelRateRules = modelRateRules
 	}
 	if input.IsExclusive != nil {
 		group.IsExclusive = *input.IsExclusive

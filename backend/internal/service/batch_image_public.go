@@ -1027,7 +1027,7 @@ func (s *BatchImagePublicService) resolvePricingSnapshot(ctx context.Context, ow
 				effectiveGroupMultiplier = *userRate
 			}
 		}
-		groupMultiplier = effectiveGroupMultiplier
+		groupMultiplier = group.ResolveModelBaseRateMultiplier(req.Model, effectiveGroupMultiplier)
 		if group.ImageRateIndependent {
 			groupMultiplier = group.ImageRateMultiplier
 		}

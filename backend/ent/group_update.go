@@ -124,6 +124,18 @@ func (_u *GroupUpdate) AddRateMultiplier(v float64) *GroupUpdate {
 	return _u
 }
 
+// SetModelRateRules sets the "model_rate_rules" field.
+func (_u *GroupUpdate) SetModelRateRules(v []domain.GroupModelRateRule) *GroupUpdate {
+	_u.mutation.SetModelRateRules(v)
+	return _u
+}
+
+// AppendModelRateRules appends value to the "model_rate_rules" field.
+func (_u *GroupUpdate) AppendModelRateRules(v []domain.GroupModelRateRule) *GroupUpdate {
+	_u.mutation.AppendModelRateRules(v)
+	return _u
+}
+
 // SetPeakRateEnabled sets the "peak_rate_enabled" field.
 func (_u *GroupUpdate) SetPeakRateEnabled(v bool) *GroupUpdate {
 	_u.mutation.SetPeakRateEnabled(v)
@@ -1638,6 +1650,14 @@ func (_u *GroupUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if value, ok := _u.mutation.AddedRateMultiplier(); ok {
 		_spec.AddField(group.FieldRateMultiplier, field.TypeFloat64, value)
 	}
+	if value, ok := _u.mutation.ModelRateRules(); ok {
+		_spec.SetField(group.FieldModelRateRules, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedModelRateRules(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, group.FieldModelRateRules, value)
+		})
+	}
 	if value, ok := _u.mutation.PeakRateEnabled(); ok {
 		_spec.SetField(group.FieldPeakRateEnabled, field.TypeBool, value)
 	}
@@ -2375,6 +2395,18 @@ func (_u *GroupUpdateOne) SetNillableRateMultiplier(v *float64) *GroupUpdateOne 
 // AddRateMultiplier adds value to the "rate_multiplier" field.
 func (_u *GroupUpdateOne) AddRateMultiplier(v float64) *GroupUpdateOne {
 	_u.mutation.AddRateMultiplier(v)
+	return _u
+}
+
+// SetModelRateRules sets the "model_rate_rules" field.
+func (_u *GroupUpdateOne) SetModelRateRules(v []domain.GroupModelRateRule) *GroupUpdateOne {
+	_u.mutation.SetModelRateRules(v)
+	return _u
+}
+
+// AppendModelRateRules appends value to the "model_rate_rules" field.
+func (_u *GroupUpdateOne) AppendModelRateRules(v []domain.GroupModelRateRule) *GroupUpdateOne {
+	_u.mutation.AppendModelRateRules(v)
 	return _u
 }
 
@@ -3921,6 +3953,14 @@ func (_u *GroupUpdateOne) sqlSave(ctx context.Context) (_node *Group, err error)
 	}
 	if value, ok := _u.mutation.AddedRateMultiplier(); ok {
 		_spec.AddField(group.FieldRateMultiplier, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.ModelRateRules(); ok {
+		_spec.SetField(group.FieldModelRateRules, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedModelRateRules(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, group.FieldModelRateRules, value)
+		})
 	}
 	if value, ok := _u.mutation.PeakRateEnabled(); ok {
 		_spec.SetField(group.FieldPeakRateEnabled, field.TypeBool, value)

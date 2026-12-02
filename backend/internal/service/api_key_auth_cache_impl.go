@@ -42,7 +42,8 @@ import (
 // 字段集不同,合并后快照同时含上游新字段与本仓库扩展字段,与任一方旧版本均不兼容,升 28 强制失效。
 // v29: 再次撞号——上游 v28(group force_openai_ultrafast)与本仓库 v28 字段集不同,
 // 合并后快照同时含上游 force_openai_ultrafast 与本仓库扩展字段,与任一方旧版本均不兼容,升 29 强制失效。
-const apiKeyAuthSnapshotVersion = 29
+// v30: 新增 group.model_rate_rules 分组按模型倍率规则。
+const apiKeyAuthSnapshotVersion = 30
 
 type apiKeyAuthCacheConfig struct {
 	l1Size        int
@@ -420,6 +421,7 @@ func (s *APIKeyService) snapshotFromAPIKey(ctx context.Context, apiKey *APIKey) 
 			Status:                          apiKey.Group.Status,
 			SubscriptionType:                apiKey.Group.SubscriptionType,
 			RateMultiplier:                  apiKey.Group.RateMultiplier,
+			ModelRateRules:                  CloneGroupModelRateRules(apiKey.Group.ModelRateRules),
 			DailyLimitUSD:                   apiKey.Group.DailyLimitUSD,
 			WeeklyLimitUSD:                  apiKey.Group.WeeklyLimitUSD,
 			MonthlyLimitUSD:                 apiKey.Group.MonthlyLimitUSD,
@@ -532,6 +534,7 @@ func (s *APIKeyService) snapshotToAPIKey(key string, snapshot *APIKeyAuthSnapsho
 			Hydrated:                        true,
 			SubscriptionType:                snapshot.Group.SubscriptionType,
 			RateMultiplier:                  snapshot.Group.RateMultiplier,
+			ModelRateRules:                  CloneGroupModelRateRules(snapshot.Group.ModelRateRules),
 			DailyLimitUSD:                   snapshot.Group.DailyLimitUSD,
 			WeeklyLimitUSD:                  snapshot.Group.WeeklyLimitUSD,
 			MonthlyLimitUSD:                 snapshot.Group.MonthlyLimitUSD,
