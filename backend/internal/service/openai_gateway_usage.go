@@ -353,14 +353,14 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 			requestID = upstreamRequestID
 		}
 	}
-	// Async Grok video: always use the stable task id for dedup (status + content polls
+	// Async video: always use the stable task id for dedup (status + content polls
 	// share one bill). Context-local client/local IDs would otherwise create a new row
 	// per poll if Redis claim is lost.
 	if result.VideoCount > 0 {
-		if stable := StableGrokVideoBillingRequestID(firstNonEmpty(
-			strings.TrimPrefix(strings.TrimSpace(result.RequestID), "grok-video:"),
+		if stable := StableVideoBillingRequestID(firstNonEmpty(
+			trimVideoBillingRequestIDPrefix(result.RequestID),
 			strings.TrimSpace(result.ResponseID),
-			strings.TrimPrefix(strings.TrimSpace(requestID), "grok-video:"),
+			trimVideoBillingRequestIDPrefix(requestID),
 		)); stable != "" {
 			requestID = stable
 		}

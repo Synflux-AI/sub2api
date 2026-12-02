@@ -413,7 +413,7 @@ func TestGrokMediaVideoCompletionStillClaimsBillingOnce(t *testing.T) {
 		bill := prepareGrokVideoCompletionBilling(c.Request.Context(), h, zap.NewNop(), key, subject, "task", result)
 		if i == 0 {
 			require.NotNil(t, bill)
-			require.Equal(t, service.StableGrokVideoBillingRequestID("task"), bill.RequestID)
+			require.Equal(t, service.StableVideoBillingRequestID("task"), bill.RequestID)
 		} else {
 			require.Nil(t, bill)
 		}

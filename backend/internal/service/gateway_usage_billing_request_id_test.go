@@ -28,6 +28,7 @@ func TestResolveUsageBillingRequestID_ClientWinsOverPlainUpstream(t *testing.T) 
 func TestIsForcedUsageBillingRequestID(t *testing.T) {
 	t.Parallel()
 	require.True(t, isForcedUsageBillingRequestID("web_search:x"))
+	require.True(t, isForcedUsageBillingRequestID("video:task-1"))
 	require.True(t, isForcedUsageBillingRequestID("grok-video:task-1"))
 	require.True(t, isForcedUsageBillingRequestID("grok_audio:up-1"))
 	require.True(t, isForcedUsageBillingRequestID("grok_realtime:sess-1"))
@@ -74,4 +75,13 @@ func TestResolveUsageBillingRequestID_ForcedGrokAudioBeatsClientID(t *testing.T)
 	ctx := context.WithValue(context.Background(), ctxkey.ClientRequestID, "client-shared-id")
 	got := resolveUsageBillingRequestID(ctx, StableGrokAudioBillingRequestID("up-9"))
 	require.Equal(t, "grok_audio:up-9", got)
+}
+
+func TestStableVideoBillingRequestID(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, "video:vid_abc", StableVideoBillingRequestID("vid_abc"))
+	require.Equal(t, "video:vid_abc", StableVideoBillingRequestID(" video:vid_abc "))
+	require.Equal(t, "video:task-1", StableVideoBillingRequestID("grok-video:task-1"))
+	require.Equal(t, "", StableVideoBillingRequestID("  "))
+	require.Equal(t, "", StableVideoBillingRequestID("video:"))
 }
