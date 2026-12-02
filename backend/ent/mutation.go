@@ -22199,6 +22199,8 @@ type GroupMutation struct {
 	i18n                                    *domain.GroupI18n
 	rate_multiplier                         *float64
 	addrate_multiplier                      *float64
+	model_rate_rules                        *[]domain.GroupModelRateRule
+	appendmodel_rate_rules                  []domain.GroupModelRateRule
 	peak_rate_enabled                       *bool
 	peak_start                              *string
 	peak_end                                *string
@@ -22709,6 +22711,57 @@ func (m *GroupMutation) AddedRateMultiplier() (r float64, exists bool) {
 func (m *GroupMutation) ResetRateMultiplier() {
 	m.rate_multiplier = nil
 	m.addrate_multiplier = nil
+}
+
+// SetModelRateRules sets the "model_rate_rules" field.
+func (m *GroupMutation) SetModelRateRules(dmrr []domain.GroupModelRateRule) {
+	m.model_rate_rules = &dmrr
+	m.appendmodel_rate_rules = nil
+}
+
+// ModelRateRules returns the value of the "model_rate_rules" field in the mutation.
+func (m *GroupMutation) ModelRateRules() (r []domain.GroupModelRateRule, exists bool) {
+	v := m.model_rate_rules
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldModelRateRules returns the old "model_rate_rules" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldModelRateRules(ctx context.Context) (v []domain.GroupModelRateRule, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldModelRateRules is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldModelRateRules requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldModelRateRules: %w", err)
+	}
+	return oldValue.ModelRateRules, nil
+}
+
+// AppendModelRateRules adds dmrr to the "model_rate_rules" field.
+func (m *GroupMutation) AppendModelRateRules(dmrr []domain.GroupModelRateRule) {
+	m.appendmodel_rate_rules = append(m.appendmodel_rate_rules, dmrr...)
+}
+
+// AppendedModelRateRules returns the list of values that were appended to the "model_rate_rules" field in this mutation.
+func (m *GroupMutation) AppendedModelRateRules() ([]domain.GroupModelRateRule, bool) {
+	if len(m.appendmodel_rate_rules) == 0 {
+		return nil, false
+	}
+	return m.appendmodel_rate_rules, true
+}
+
+// ResetModelRateRules resets all changes to the "model_rate_rules" field.
+func (m *GroupMutation) ResetModelRateRules() {
+	m.model_rate_rules = nil
+	m.appendmodel_rate_rules = nil
 }
 
 // SetPeakRateEnabled sets the "peak_rate_enabled" field.
@@ -26179,7 +26232,7 @@ func (m *GroupMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *GroupMutation) Fields() []string {
-	fields := make([]string, 0, 70)
+	fields := make([]string, 0, 71)
 	if m.created_at != nil {
 		fields = append(fields, group.FieldCreatedAt)
 	}
@@ -26200,6 +26253,9 @@ func (m *GroupMutation) Fields() []string {
 	}
 	if m.rate_multiplier != nil {
 		fields = append(fields, group.FieldRateMultiplier)
+	}
+	if m.model_rate_rules != nil {
+		fields = append(fields, group.FieldModelRateRules)
 	}
 	if m.peak_rate_enabled != nil {
 		fields = append(fields, group.FieldPeakRateEnabled)
@@ -26412,6 +26468,8 @@ func (m *GroupMutation) Field(name string) (ent.Value, bool) {
 		return m.I18n()
 	case group.FieldRateMultiplier:
 		return m.RateMultiplier()
+	case group.FieldModelRateRules:
+		return m.ModelRateRules()
 	case group.FieldPeakRateEnabled:
 		return m.PeakRateEnabled()
 	case group.FieldPeakStart:
@@ -26561,6 +26619,8 @@ func (m *GroupMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldI18n(ctx)
 	case group.FieldRateMultiplier:
 		return m.OldRateMultiplier(ctx)
+	case group.FieldModelRateRules:
+		return m.OldModelRateRules(ctx)
 	case group.FieldPeakRateEnabled:
 		return m.OldPeakRateEnabled(ctx)
 	case group.FieldPeakStart:
@@ -26744,6 +26804,13 @@ func (m *GroupMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetRateMultiplier(v)
+		return nil
+	case group.FieldModelRateRules:
+		v, ok := value.([]domain.GroupModelRateRule)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetModelRateRules(v)
 		return nil
 	case group.FieldPeakRateEnabled:
 		v, ok := value.(bool)
@@ -27717,6 +27784,9 @@ func (m *GroupMutation) ResetField(name string) error {
 		return nil
 	case group.FieldRateMultiplier:
 		m.ResetRateMultiplier()
+		return nil
+	case group.FieldModelRateRules:
+		m.ResetModelRateRules()
 		return nil
 	case group.FieldPeakRateEnabled:
 		m.ResetPeakRateEnabled()

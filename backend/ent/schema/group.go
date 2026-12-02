@@ -52,6 +52,11 @@ func (Group) Fields() []ent.Field {
 		field.Float("rate_multiplier").
 			SchemaType(map[string]string{dialect.Postgres: "decimal(10,4)"}).
 			Default(1.0),
+		// 分组按模型设倍率规则 (added by migration 254)
+		field.JSON("model_rate_rules", []domain.GroupModelRateRule{}).
+			Default([]domain.GroupModelRateRule{}).
+			SchemaType(map[string]string{dialect.Postgres: "jsonb"}).
+			Comment("分组按模型设倍率规则：精确匹配优先，通配符按顺序兜底；支持 fixed 固定倍率与 scale 按基础倍率乘系数"),
 		// 高峰时段倍率（added by migration 158）
 		field.Bool("peak_rate_enabled").
 			Default(false).
