@@ -772,6 +772,8 @@ Long-running OpenAI/Grok image generation and editing can be submitted through `
 
 The group setting `allow_image_generation` also controls Gemini image output for Gemini, Antigravity, and composite groups. Requests for an image model or an `IMAGE` response modality are rejected with HTTP 400 when the setting is disabled; model mappings are checked too. On upgrade, migration `246_enable_gemini_image_generation_groups.sql` enables this setting for existing Gemini and Antigravity groups. Composite groups retain their previous setting. Administrators who want to disable Gemini image output should review the group setting after the migration.
 
+Video task creation is controlled by a separate group setting, `allow_video_generation` ("Allow video generation for this group" in the video pricing section of the group form). It covers Grok video generations, edits, and extensions, Muse video creation on OpenAI groups, and Seedance task creation; when it is disabled these requests are rejected with HTTP 403 `permission_error` ("Video generation is not enabled for this group"). Video status and content lookups are not affected. `allow_image_generation` no longer gates video creation. Migration `255_group_allow_video_generation.sql` adds the setting as disabled for every existing group, so administrators must enable it on each group that serves video before or immediately after upgrading.
+
 ---
 
 ## Grok / xAI Support

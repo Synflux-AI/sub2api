@@ -43,7 +43,8 @@ import (
 // v29: 再次撞号——上游 v28(group force_openai_ultrafast)与本仓库 v28 字段集不同,
 // 合并后快照同时含上游 force_openai_ultrafast 与本仓库扩展字段,与任一方旧版本均不兼容,升 29 强制失效。
 // v30: 新增 group.model_rate_rules 分组按模型倍率规则。
-const apiKeyAuthSnapshotVersion = 30
+// v31: 新增 group.allow_video_generation，视频任务创建门禁与生图开关拆分。
+const apiKeyAuthSnapshotVersion = 31
 
 type apiKeyAuthCacheConfig struct {
 	l1Size        int
@@ -427,6 +428,7 @@ func (s *APIKeyService) snapshotFromAPIKey(ctx context.Context, apiKey *APIKey) 
 			MonthlyLimitUSD:                 apiKey.Group.MonthlyLimitUSD,
 			AllowImageGeneration:            apiKey.Group.AllowImageGeneration,
 			AllowBatchImageGeneration:       apiKey.Group.AllowBatchImageGeneration,
+			AllowVideoGeneration:            apiKey.Group.AllowVideoGeneration,
 			ImageCountBilling:               apiKey.Group.ImageCountBilling,
 			ImageRateIndependent:            apiKey.Group.ImageRateIndependent,
 			ImageRateMultiplier:             apiKey.Group.ImageRateMultiplier,
@@ -540,6 +542,7 @@ func (s *APIKeyService) snapshotToAPIKey(key string, snapshot *APIKeyAuthSnapsho
 			MonthlyLimitUSD:                 snapshot.Group.MonthlyLimitUSD,
 			AllowImageGeneration:            snapshot.Group.AllowImageGeneration,
 			AllowBatchImageGeneration:       snapshot.Group.AllowBatchImageGeneration,
+			AllowVideoGeneration:            snapshot.Group.AllowVideoGeneration,
 			ImageCountBilling:               snapshot.Group.ImageCountBilling,
 			ImageRateIndependent:            snapshot.Group.ImageRateIndependent,
 			ImageRateMultiplier:             snapshot.Group.ImageRateMultiplier,

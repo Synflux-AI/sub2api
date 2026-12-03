@@ -118,6 +118,7 @@ func cloneGroupForDuplicate(source *Group, operationID string) *Group {
 		DefaultValidityDays:             source.DefaultValidityDays,
 		AllowImageGeneration:            source.AllowImageGeneration,
 		AllowBatchImageGeneration:       source.AllowBatchImageGeneration,
+		AllowVideoGeneration:            source.AllowVideoGeneration,
 		ImageCountBilling:               source.ImageCountBilling,
 		ImageRateIndependent:            source.ImageRateIndependent,
 		ImageRateMultiplier:             source.ImageRateMultiplier,

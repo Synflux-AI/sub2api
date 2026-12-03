@@ -149,7 +149,13 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 	setOpsEndpointContext(c, "", int16(service.RequestTypeSync))
 
 	if endpoint.IsGenerationRequest() {
-		if !service.GroupAllowsImageGeneration(apiKey.Group) {
+		// 视频任务创建只看 allow_video_generation，生图端点只看 allow_image_generation（#368）。
+		if endpoint.IsVideoGenerationRequest() {
+			if !service.GroupAllowsVideoGeneration(apiKey.Group) {
+				h.errorResponse(c, http.StatusForbidden, "permission_error", service.VideoGenerationPermissionMessage())
+				return
+			}
+		} else if !service.GroupAllowsImageGeneration(apiKey.Group) {
 			h.errorResponse(c, http.StatusForbidden, "permission_error", service.ImageGenerationPermissionMessage())
 			return
 		}
