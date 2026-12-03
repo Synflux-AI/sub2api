@@ -100,12 +100,12 @@ func parseUpstreamRetryAfterDelay(headers http.Header, body []byte) (time.Durati
 		}
 		if value.milliseconds {
 			if millis, err := strconv.ParseFloat(raw, 64); err == nil && millis > 0 {
-				return time.Duration(millis * float64(time.Millisecond)), true
+				return saturatingRetryAfterDuration(millis, time.Millisecond), true
 			}
 			continue
 		}
 		if seconds, err := strconv.ParseFloat(raw, 64); err == nil && seconds > 0 {
-			return time.Duration(seconds * float64(time.Second)), true
+			return saturatingRetryAfterDuration(seconds, time.Second), true
 		}
 		if resetAt, err := http.ParseTime(raw); err == nil {
 			if delay := time.Until(resetAt); delay > 0 {
@@ -114,6 +114,16 @@ func parseUpstreamRetryAfterDelay(headers http.Header, body []byte) (time.Durati
 		}
 	}
 	return 0, false
+}
+
+// saturatingRetryAfterDuration converts a positive float in the given unit
+// into a duration, saturating at the maximum representable duration so huge
+// or infinite hints are capped downstream instead of overflowing negative.
+func saturatingRetryAfterDuration(value float64, unit time.Duration) time.Duration {
+	if nanos := value * float64(unit); nanos < float64(math.MaxInt64) {
+		return time.Duration(nanos)
+	}
+	return time.Duration(math.MaxInt64)
 }
 
 // ceilRetryAfterSeconds converts a recovery duration into whole seconds,

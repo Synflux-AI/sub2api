@@ -59,6 +59,30 @@ func TestUpstreamRateLimitRetryAfterSeconds_CapsAtConfiguredMaximum(t *testing.T
 	require.Equal(t, 300, seconds)
 }
 
+func TestUpstreamRateLimitRetryAfterSeconds_HugeNumericHintsSaturateToCap(t *testing.T) {
+	cases := []struct {
+		name   string
+		header string
+		value  string
+	}{
+		{name: "seconds overflow", header: "Retry-After", value: "99999999999"},
+		{name: "seconds infinity", header: "Retry-After", value: "Inf"},
+		{name: "milliseconds overflow", header: "Retry-After-Ms", value: "1e20"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			seconds, ok := UpstreamRateLimitRetryAfterSeconds(
+				http.StatusTooManyRequests,
+				http.Header{tc.header: []string{tc.value}},
+				nil,
+				300,
+			)
+			require.True(t, ok, "huge hints must be capped, not dropped")
+			require.Equal(t, 300, seconds)
+		})
+	}
+}
+
 func TestUpstreamRateLimitRetryAfterSeconds_DefaultCapWhenUnset(t *testing.T) {
 	seconds, ok := UpstreamRateLimitRetryAfterSeconds(
 		http.StatusTooManyRequests,

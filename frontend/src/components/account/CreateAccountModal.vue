@@ -581,7 +581,7 @@
         </div>
       </div>
 
-      <!-- 账号级自动停调阈值覆盖（可选）：留空/100 表示跟随系统平台阈值 -->
+      <!-- 账号级自动停调阈值覆盖（可选）：不勾选或留空表示跟随系统平台阈值；100 表示禁用当前账号自动停调 -->
       <div
         v-if="supportsCreateSchedulingThresholdOverride"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
@@ -6489,15 +6489,17 @@ const handleSubmit = async () => {
     }
   }
 
-  // 账号级自动停调阈值覆盖：仅白名单平台、勾选且值在 1..99 时写入
-  // （100 = 禁用当前账号自动停调，不写则跟随系统平台阈值）。
+  // 账号级自动停调阈值覆盖：仅白名单平台、勾选且填了有效数字时写入（1..100，100 = 禁用
+  // 当前账号自动停调）。留空或非数字不写，跟随系统平台阈值，避免空值被兜底成 100。
   if (
     supportsCreateSchedulingThresholdOverride.value &&
     createSchedulingThresholdOverrideEnabled.value
   ) {
-    const numeric = Math.trunc(Number(createSchedulingThresholdOverrideValue.value) || 100)
-    const clamped = Math.min(100, Math.max(1, numeric))
-    credentials[ACCOUNT_SCHEDULING_THRESHOLD_CREDENTIAL_KEY] = clamped
+    const raw = createSchedulingThresholdOverrideValue.value as unknown
+    const numeric = raw === null || raw === undefined || raw === '' ? NaN : Number(raw)
+    if (Number.isFinite(numeric)) {
+      credentials[ACCOUNT_SCHEDULING_THRESHOLD_CREDENTIAL_KEY] = Math.min(100, Math.max(1, Math.trunc(numeric)))
+    }
   }
 
   // Add model mapping if configured（OpenAI 开启自动透传时不应用）
