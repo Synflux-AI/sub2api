@@ -2,7 +2,7 @@
 """把「整体 CI 结果」推一张飞书交互卡片，等同原 Jenkinsfile 里 notifyFeishu 的精简状态卡。
 
 为什么需要聚合：GitHub 侧的必需检查分散在两个 workflow ——
-``CI``（shell / test / frontend / golangci-lint）与 ``Security Scan``
+``Linky CI``（shell / test / frontend / golangci-lint）与 ``Linky Security Scan``
 （backend-security / frontend-security）。任一 workflow 单独发卡都会误报：
 CI 全绿而 Security Scan 挂掉时会推出一张绿卡。所以本脚本不看当前 workflow 的
 结果，而是直接读 head SHA 上的 check-runs，凑齐 REQUIRED_CHECKS 六项后再发。
@@ -10,7 +10,7 @@ CI 全绿而 Security Scan 挂掉时会推出一张绿卡。所以本脚本不�
 为什么不用 ``on: workflow_run`` 做聚合（GitHub 的标准做法）：
 ``workflow_run`` 只从**默认分支**读取 workflow 文件，而本仓默认分支是 ``main``
 （上游同步分支），团队主线是 ``release``。只合进 release 的 workflow 会静默永不
-触发。所以改成由 CI workflow 末尾的 notify job 调用本脚本，轮询等另一个 workflow
+触发。所以改成由 Linky CI workflow 末尾的 notify job 调用本脚本，轮询等另一个 workflow
 的两项检查落地。Security Scan 约 35s、CI 约 10min 且同时起跑，实际几乎零等待。
 
 失败时列出失败的 job 与具体失败的 step：check-run 的 ``id`` 就是 Actions 的 job id，

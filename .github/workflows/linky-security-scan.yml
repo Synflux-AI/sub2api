@@ -1,0 +1,72 @@
+# Linky Security Scan：取代上游的 .github/workflows/security-scan.yml（workflow 名「Security Scan」）。
+# 上游那份已在仓库设置里禁用（gh workflow disable security-scan.yml），文件保持与上游
+# 逐字节一致，同步上游时不会在 CI 上冲突。
+# 同步上游后的检查步骤：
+#   git diff <上次同步点> upstream/main -- .github/workflows backend/Makefile
+# 把其中有价值的改动手工移植到 linky-*.yml。
+# job 名（backend-security / frontend-security）是 release 分支保护里的必需检查，不要改名。
+# 没有沿用上游的每周 schedule：定时触发只读默认分支（main，上游镜像）上的 workflow，
+# 本文件只在 release 上，写了也永远不会触发。
+name: Linky Security Scan
+
+on:
+  # 同 linky-ci.yml：只在 release 跑 push，避免同一 SHA 上出现两份同名 check。
+  push:
+    branches: [release]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  backend-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          check-latest: false
+          cache-dependency-path: backend/go.sum
+      - name: Verify Go version
+        run: |
+          want="go$(awk '$1 == "go" {print $2}' backend/go.mod)"
+          [ "$(go env GOVERSION)" = "$want" ] || { echo "Go 版本不符：期望 $want，实际 $(go env GOVERSION)"; exit 1; }
+      - name: Run govulncheck
+        working-directory: backend
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+
+  frontend-security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 9
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Install dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+      - name: Run pnpm audit
+        working-directory: frontend
+        run: |
+          pnpm audit --prod --audit-level=high --json > audit.json || true
+      - name: Check audit exceptions
+        run: |
+          python tools/check_pnpm_audit_exceptions.py \
+            --audit frontend/audit.json \
+            --exceptions .github/audit-exceptions.yml

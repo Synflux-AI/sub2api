@@ -3,7 +3,7 @@
 
 仓库没有 pytest 基建，所以用 stdlib unittest 写成可直接运行的脚本：
     python3 tools/ci/feishu_notify_test.py
-CI 里由 backend-ci.yml 的 shell job 调用。
+CI 里由 linky-ci.yml 的 shell job 调用。
 
 只测纯函数（聚合判定 / 失败摘要 / 卡片构造），不碰网络。
 """
