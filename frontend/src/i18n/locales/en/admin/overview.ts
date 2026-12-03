@@ -1190,7 +1190,13 @@ export default {
         modeHint:
           'Videos are billed per second: per-second price × duration (1-15s, default 8s). By default the current effective group multiplier applies; independent mode uses the video multiplier instead.',
         finalPricePreview: 'Final per-second price preview',
-        notConfigured: 'Not configured'
+        notConfigured: 'Not configured',
+        openai: {
+          description:
+            'Configure video generation (/v1/videos) prices in USD per second for this group. Models priced as "Video (per second)" in per-model group pricing use that price instead. If left empty with no other pricing, video requests are rejected.',
+          modeHint:
+            'Videos are billed per second: per-second price × video duration (seconds). By default the current effective group multiplier applies; independent mode uses the video multiplier instead.'
+        }
       },
       explicitPricing: {
         title: 'Grok Search & Voice Pricing',

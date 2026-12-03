@@ -1187,7 +1187,13 @@ export default {
         modeHint:
           '视频按秒计费：费用 = 每秒价格 × 时长（1-15 秒，未指定默认 8 秒）。默认叠加当前分组有效倍率；开启独立倍率后改用视频独立倍率。',
         finalPricePreview: '最终每秒价格预览',
-        notConfigured: '未配置'
+        notConfigured: '未配置',
+        openai: {
+          description:
+            '配置视频生成（/v1/videos）的每秒单价（USD/秒），对本分组的视频模型生效；分组逐模型定价里配成「视频（按秒）」的模型以那里为准。留空且没有其他定价时，视频请求会被拒绝。',
+          modeHint:
+            '视频按秒计费：费用 = 每秒价格 × 视频时长（秒）。默认叠加当前分组有效倍率；开启独立倍率后改用视频独立倍率。'
+        }
       },
       explicitPricing: {
         title: 'Grok 搜索与 Voice 定价',
