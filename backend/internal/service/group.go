@@ -8,12 +8,20 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 )
 
 type OpenAIMessagesDispatchModelConfig = domain.OpenAIMessagesDispatchModelConfig
 type GroupCodexModelsManifestConfig = domain.GroupCodexModelsManifestConfig
 type ReasoningEffortMapping = domain.ReasoningEffortMapping
+type GroupModelRateRuleMode = domain.GroupModelRateRuleMode
+type GroupModelRateRule = domain.GroupModelRateRule
+
+const (
+	GroupModelRateModeFixed = domain.GroupModelRateRuleMode("fixed")
+	GroupModelRateModeScale = domain.GroupModelRateRuleMode("scale")
+)
 
 type Group struct {
 	ID             int64
@@ -22,6 +30,7 @@ type Group struct {
 	I18n           GroupI18n // 名称与描述的界面语言译文；缺失的语言沿用 Name/Description
 	Platform       string
 	RateMultiplier float64
+	ModelRateRules []GroupModelRateRule
 	// 高峰时段倍率：peak_rate_enabled 为 true 且当前时刻处于 [PeakStart, PeakEnd) 时，
 	// token 计费倍率额外乘以 PeakRateMultiplier。详见 PeakMultiplierAt。
 	PeakRateEnabled    bool
@@ -44,6 +53,7 @@ type Group struct {
 	// 图片生成计费配置（antigravity 和 gemini 平台使用）
 	AllowImageGeneration         bool
 	AllowBatchImageGeneration    bool
+	AllowVideoGeneration         bool
 	ImageCountBilling            bool
 	ImageRateIndependent         bool
 	ImageRateMultiplier          float64
@@ -481,4 +491,171 @@ func (g *Group) GetSearchPricePer1k() *float64 {
 		return nil
 	}
 	return g.SearchPricePer1k
+}
+
+// CloneGroupModelRateRules returns a deep copy of model rate rules.
+func CloneGroupModelRateRules(rules []GroupModelRateRule) []GroupModelRateRule {
+	if len(rules) == 0 {
+		return []GroupModelRateRule{}
+	}
+	cloned := make([]GroupModelRateRule, len(rules))
+	for i := range rules {
+		cloned[i] = GroupModelRateRule{
+			Models:     append([]string(nil), rules[i].Models...),
+			Mode:       rules[i].Mode,
+			Multiplier: rules[i].Multiplier,
+		}
+	}
+	return cloned
+}
+
+// normalizeModelRateRulePattern normalizes a model rate rule pattern using the
+// channel pricing model normalizer and collapses consecutive wildcards.
+func normalizeModelRateRulePattern(pattern string) string {
+	normalized := normalizeChannelPricingModelName(pattern)
+	for strings.Contains(normalized, "**") {
+		normalized = strings.ReplaceAll(normalized, "**", "*")
+	}
+	return normalized
+}
+
+// NormalizeGroupModelRateRules validates and normalizes group per-model rate rules.
+func NormalizeGroupModelRateRules(rules []GroupModelRateRule) ([]GroupModelRateRule, error) {
+	if len(rules) == 0 {
+		return []GroupModelRateRule{}, nil
+	}
+	normalized := make([]GroupModelRateRule, len(rules))
+	for i := range rules {
+		rule := rules[i]
+		if len(rule.Models) == 0 {
+			return nil, infraerrors.BadRequest("INVALID_MODEL_RATE_RULES", fmt.Sprintf("model_rate_rules[%d].models cannot be empty", i))
+		}
+		seen := make(map[string]struct{}, len(rule.Models))
+		models := make([]string, 0, len(rule.Models))
+		for _, raw := range rule.Models {
+			p := normalizeModelRateRulePattern(raw)
+			if p == "" {
+				return nil, infraerrors.BadRequest("INVALID_MODEL_RATE_RULES", fmt.Sprintf("model_rate_rules[%d].models contains empty pattern", i))
+			}
+			if strings.Trim(p, "*") == "" {
+				return nil, infraerrors.BadRequest("INVALID_MODEL_RATE_RULES", fmt.Sprintf("model_rate_rules[%d].models cannot contain pure wildcard '*'", i))
+			}
+			if _, ok := seen[p]; ok {
+				continue
+			}
+			seen[p] = struct{}{}
+			models = append(models, p)
+		}
+		mode := GroupModelRateRuleMode(strings.ToLower(strings.TrimSpace(string(rule.Mode))))
+		if mode != GroupModelRateModeFixed && mode != GroupModelRateModeScale {
+			return nil, infraerrors.BadRequest("INVALID_MODEL_RATE_RULES", fmt.Sprintf("model_rate_rules[%d].mode must be fixed or scale", i))
+		}
+		if math.IsNaN(rule.Multiplier) || math.IsInf(rule.Multiplier, 0) || rule.Multiplier < 0 {
+			return nil, infraerrors.BadRequest("INVALID_MODEL_RATE_RULES", fmt.Sprintf("model_rate_rules[%d].multiplier must be a finite number >= 0", i))
+		}
+		normalized[i] = GroupModelRateRule{
+			Models:     models,
+			Mode:       mode,
+			Multiplier: rule.Multiplier,
+		}
+	}
+	return normalized, nil
+}
+
+// ValidateGroupModelRateRules validates group per-model rate rules.
+func ValidateGroupModelRateRules(rules []GroupModelRateRule) error {
+	_, err := NormalizeGroupModelRateRules(rules)
+	return err
+}
+
+func matchModelRateWildcard(pattern, model string) bool {
+	pattern = normalizeModelRateRulePattern(pattern)
+	if pattern == "" || strings.Trim(pattern, "*") == "" {
+		return false
+	}
+	parts := strings.Split(pattern, "*")
+	if len(parts) == 1 {
+		return pattern == model
+	}
+	if !strings.HasPrefix(model, parts[0]) {
+		return false
+	}
+	remaining := model[len(parts[0]):]
+	for _, part := range parts[1 : len(parts)-1] {
+		idx := strings.Index(remaining, part)
+		if idx < 0 {
+			return false
+		}
+		remaining = remaining[idx+len(part):]
+	}
+	return strings.HasSuffix(remaining, parts[len(parts)-1])
+}
+
+func matchGroupModelRateRule(rules []GroupModelRateRule, normalizedModel string) *GroupModelRateRule {
+	if normalizedModel == "" || len(rules) == 0 {
+		return nil
+	}
+	// Pass 1: exact match across all rules in configuration order.
+	for i := range rules {
+		for _, rawPattern := range rules[i].Models {
+			p := normalizeModelRateRulePattern(rawPattern)
+			if p == "" || strings.Trim(p, "*") == "" {
+				continue
+			}
+			if !strings.Contains(p, "*") && p == normalizedModel {
+				return &rules[i]
+			}
+		}
+	}
+	// Pass 2: wildcard match across all rules in configuration order.
+	for i := range rules {
+		for _, rawPattern := range rules[i].Models {
+			p := normalizeModelRateRulePattern(rawPattern)
+			if p == "" || strings.Trim(p, "*") == "" {
+				continue
+			}
+			if strings.Contains(p, "*") && matchModelRateWildcard(p, normalizedModel) {
+				return &rules[i]
+			}
+		}
+	}
+	return nil
+}
+
+// ResolveModelBaseRateMultiplier resolves the effective base multiplier for a model
+// given the group's model_rate_rules and the caller's baseRate (user override ?? group rate).
+// Exact matches take priority over wildcard matches; OpenAI reasoning variants fall back
+// to the normalized base model name when the literal model does not match any rule.
+func (g *Group) ResolveModelBaseRateMultiplier(model string, baseRate float64) float64 {
+	if g == nil || len(g.ModelRateRules) == 0 {
+		return baseRate
+	}
+	normalizedModel := normalizeChannelPricingModelName(model)
+	if normalizedModel == "" {
+		return baseRate
+	}
+	rule := matchGroupModelRateRule(g.ModelRateRules, normalizedModel)
+	if rule == nil {
+		codexBase := normalizeChannelPricingModelName(normalizeKnownOpenAICodexModel(model))
+		if codexBase != "" && codexBase != normalizedModel {
+			rule = matchGroupModelRateRule(g.ModelRateRules, codexBase)
+		}
+	}
+	if rule == nil {
+		return baseRate
+	}
+	switch GroupModelRateRuleMode(strings.ToLower(strings.TrimSpace(string(rule.Mode)))) {
+	case GroupModelRateModeFixed:
+		if math.IsNaN(rule.Multiplier) || math.IsInf(rule.Multiplier, 0) || rule.Multiplier < 0 {
+			return baseRate
+		}
+		return rule.Multiplier
+	case GroupModelRateModeScale:
+		if math.IsNaN(rule.Multiplier) || math.IsInf(rule.Multiplier, 0) || rule.Multiplier < 0 {
+			return baseRate
+		}
+		return math.Round(baseRate*rule.Multiplier*1e6) / 1e6
+	default:
+		return baseRate
+	}
 }

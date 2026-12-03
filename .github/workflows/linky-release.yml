@@ -1,0 +1,237 @@
+# Linky Release：取代上游的 .github/workflows/release.yml（workflow 名「Release」）。
+# 上游那份已在仓库设置里禁用（gh workflow disable release.yml），文件保持与上游
+# 逐字节一致。上游那份会发多架构镜像、二进制包等，绝不能在本仓启用。
+# 本仓只发 Linux amd64 GHCR 镜像，GoReleaser 配置在 .github/linky-goreleaser.yaml，
+# 根目录的 .goreleaser.yaml 同样保持上游原样。
+# 同步上游后的检查步骤：
+#   git diff <上次同步点> upstream/main -- .github/workflows backend/Makefile .goreleaser.yaml
+# 把其中有价值的改动手工移植到 linky-*.yml。
+name: Linky Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to release (e.g., v1.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  # Update VERSION file with tag version
+  update-version:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Update VERSION file
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION=${{ github.event.inputs.tag }}
+            VERSION=${VERSION#v}
+          else
+            VERSION=${GITHUB_REF#refs/tags/v}
+          fi
+          echo "$VERSION" > backend/cmd/server/VERSION
+          echo "Updated VERSION file to: $VERSION"
+
+      - name: Upload VERSION artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: version-file
+          path: backend/cmd/server/VERSION
+          retention-days: 1
+
+  build-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          # 手动重发旧 tag 时，前端必须与 release job 的后端出自同一个 tag。
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 9
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: frontend
+
+      - name: Build frontend
+        run: pnpm run build
+        working-directory: frontend
+
+      - name: Upload frontend artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-dist
+          path: backend/internal/web/dist/
+          retention-days: 1
+
+  release:
+    needs: [update-version, build-frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Download VERSION artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: version-file
+          path: backend/cmd/server/
+
+      - name: Download frontend artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-dist
+          path: backend/internal/web/dist/
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          check-latest: false
+          cache-dependency-path: backend/go.sum
+
+      - name: Verify Go version
+        run: |
+          want="go$(awk '$1 == "go" {print $2}' backend/go.mod)"
+          [ "$(go env GOVERSION)" = "$want" ] || { echo "Go 版本不符：期望 $want，实际 $(go env GOVERSION)"; exit 1; }
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Fetch tags with annotations
+        run: |
+          # 确保获取完整的 annotated tag 信息
+          git fetch --tags --force
+
+      - name: Get tag message
+        id: tag_message
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG_NAME=${{ github.event.inputs.tag }}
+          else
+            TAG_NAME=${GITHUB_REF#refs/tags/}
+          fi
+          echo "Processing tag: $TAG_NAME"
+
+          # 获取完整的 tag message（跳过第一行标题）
+          TAG_MESSAGE=$(git tag -l --format='%(contents:body)' "$TAG_NAME")
+
+          # 调试输出
+          echo "Tag message length: ${#TAG_MESSAGE}"
+          echo "Tag message preview:"
+          echo "$TAG_MESSAGE" | head -10
+
+          # 使用 EOF 分隔符处理多行内容
+          echo "message<<EOF" >> $GITHUB_OUTPUT
+          echo "$TAG_MESSAGE" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+
+      - name: Set lowercase owner for GHCR
+        id: lowercase
+        run: echo "owner=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> $GITHUB_OUTPUT
+
+      # 本 PR 之前打的 tag 里没有 .github/linky-goreleaser.yaml，那时根目录的
+      # .goreleaser.yaml 就是我方的精简版，重发旧 tag 时回退到它。
+      - name: Select GoReleaser config
+        id: goreleaser_config
+        run: |
+          cfg=.github/linky-goreleaser.yaml
+          [ -f "$cfg" ] || cfg=.goreleaser.yaml
+          echo "path=$cfg" >> "$GITHUB_OUTPUT"
+
+      - name: Run GoReleaser
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          version: '~> v2'
+          args: release --clean --skip=validate --config=${{ steps.goreleaser_config.outputs.path }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_MESSAGE: ${{ steps.tag_message.outputs.message }}
+          GITHUB_REPO_OWNER: ${{ github.repository_owner }}
+          GITHUB_REPO_OWNER_LOWER: ${{ steps.lowercase.outputs.owner }}
+          GITHUB_REPO_NAME: ${{ github.event.repository.name }}
+
+  # 发版飞书通知。独立 job + if: always()，这样 release 失败/中断也会推卡片——
+  # 发版失败比 CI 失败更需要立刻有人知道。
+  # 取代了原先的 Telegram 通知步骤：那一步从未真正发出过，它在 TELEGRAM_BOT_TOKEN
+  # 为空时 exit 0，而仓库里从来没配过这个 secret。
+  notify:
+    needs: [release]
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          # changelog 回退需要完整历史与 tag（lightweight tag 拿不到人工发版说明时用）
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Collect release info
+        id: info
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          set -eu
+          git fetch --tags --force --quiet
+          TAG="${INPUT_TAG:-${GITHUB_REF#refs/tags/}}"
+          PREV="$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)"
+          echo "tag=$TAG"   >> "$GITHUB_OUTPUT"
+          echo "prev=$PREV" >> "$GITHUB_OUTPUT"
+          # GHCR 仓库名必须小写，GitHub 表达式没有 lowercase 函数，与 release job 一样用 tr
+          echo "ghcr=ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/sub2api" >> "$GITHUB_OUTPUT"
+          # annotated tag 才有人工写的发版说明；lightweight tag 这里拿到的是它所指
+          # 提交的消息体，脚本会识别出来并回退到分组 changelog。
+          {
+            echo "body<<__EOF__"
+            git tag -l --format='%(contents:body)' "$TAG"
+            echo "__EOF__"
+            echo "changelog<<__EOF__"
+            git log --no-merges --pretty=format:'%s%x1f%h' ${PREV:+"$PREV..$TAG"} ${PREV:-"$TAG"}
+            echo ""
+            echo "__EOF__"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Notify Feishu
+        env:
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.release.result }}
+          TAG: ${{ steps.info.outputs.tag }}
+          PREV_TAG: ${{ steps.info.outputs.prev }}
+          TAG_BODY: ${{ steps.info.outputs.body }}
+          CHANGELOG_RAW: ${{ steps.info.outputs.changelog }}
+          GHCR_IMAGE: ${{ steps.info.outputs.ghcr }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 tools/ci/feishu_release.py

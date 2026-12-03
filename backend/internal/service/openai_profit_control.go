@@ -63,6 +63,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -125,6 +126,40 @@ type openAIProfitControlGate struct {
 	threshold float64
 	// pricingAt 是本请求的统一定价时刻（D 侧）。
 	pricingAt time.Time
+	// model 是计算 D 时的目标模型名（用于模型倍率规则联动与同分组补装门判断）。
+	model string
+}
+
+func withProfitControlRequestedModel(ctx context.Context, requestedModel string) context.Context {
+	if ctx == nil {
+		return nil
+	}
+	requestedModel = strings.TrimSpace(requestedModel)
+	if requestedModel == "" {
+		return ctx
+	}
+	if existing := profitControlRequestedModelFromContext(ctx); existing != "" {
+		return ctx
+	}
+	return context.WithValue(ctx, ctxkey.Model, requestedModel)
+}
+
+func profitControlRequestedModelFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	if model, ok := ctx.Value(ctxkey.Model).(string); ok {
+		if trimmed := strings.TrimSpace(model); trimmed != "" {
+			return trimmed
+		}
+	}
+	if model, ok := RequestedPublicModelFromContext(ctx); ok && model != "" {
+		return model
+	}
+	if model, ok := ResolvedUpstreamModelFromContext(ctx); ok && model != "" {
+		return model
+	}
+	return ""
 }
 
 // WithOpenAIRequestPricingContext 在请求开始处装配请求级定价上下文：固定
@@ -197,7 +232,10 @@ func (s *OpenAIGatewayService) withOpenAIProfitControlGate(ctx context.Context, 
 	}
 	if groupID != nil {
 		if existing, ok := ctx.Value(openAIProfitControlGateCtxKey{}).(*openAIProfitControlGate); ok && existing != nil && existing.groupID == *groupID {
-			return ctx
+			reqModel := profitControlRequestedModelFromContext(ctx)
+			if existing.model == reqModel || reqModel == "" {
+				return ctx
+			}
 		}
 	}
 	gate := s.resolveOpenAIProfitControlGate(ctx, groupID)
@@ -257,6 +295,10 @@ func (s *OpenAIGatewayService) resolveOpenAIProfitControlGate(ctx context.Contex
 	if userID, _ := ctx.Value(ctxkey.UserID).(int64); userID > 0 {
 		downstream = s.ResolveUserGroupRateMultiplier(ctx, userID, billingGroup.ID, billingGroup.RateMultiplier)
 	}
+	reqModel := profitControlRequestedModelFromContext(ctx)
+	if reqModel != "" {
+		downstream = billingGroup.ResolveModelBaseRateMultiplier(reqModel, downstream)
+	}
 	downstream *= billingGroup.PeakMultiplierAt(pricingAt)
 
 	deduction := group.ProfitMinMargin + group.ProfitSafetyBuffer
@@ -266,6 +308,7 @@ func (s *OpenAIGatewayService) resolveOpenAIProfitControlGate(ctx context.Contex
 		platform:  group.Platform,
 		threshold: threshold,
 		pricingAt: pricingAt,
+		model:     reqModel,
 	}
 }
 

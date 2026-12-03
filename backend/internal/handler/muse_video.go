@@ -82,7 +82,7 @@ func prepareMuseVideoCompletionBilling(ctx context.Context, h *OpenAIGatewayHand
 	}
 	merged := *result
 	merged.ResponseID = taskID
-	merged.RequestID = service.StableGrokVideoBillingRequestID(taskID)
+	merged.RequestID = service.StableVideoBillingRequestID(taskID)
 	merged.ImageCount = 0
 	return &merged
 }

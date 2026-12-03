@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""发版时往飞书推一张卡片。取代 release.yml 里那个 Telegram 通知步骤。
+"""发版时往飞书推一张卡片。由 linky-release.yml 的 notify job 调用，取代原 release.yml 里那个 Telegram 通知步骤。
 
 （原 Telegram 步骤从未真正发出过——它在 TELEGRAM_BOT_TOKEN 为空时 exit 0，而仓库
 里从来没有配过这个 secret。）

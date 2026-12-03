@@ -1136,6 +1136,7 @@ func TestGetRequestCredentialLockHeldTimeoutDoesNotQuarantineAccount(t *testing.
 
 	for index, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel() // 子测试各自持有 repo、cache、svc 和不同账号 ID，只等凭证锁超时，互不共享状态
 			account := expiredGrokOAuthAccountForCredentialTest(int64(7400 + index))
 			repo := tt.buildRepo(account)
 			cache := &grokTokenCacheForProviderTest{lockResult: false}

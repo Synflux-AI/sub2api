@@ -329,6 +329,36 @@ describe('GroupsView duplicate action', () => {
     wrapper.unmount()
   })
 
+  it('loads and saves the video generation switch independently of image generation', async () => {
+    listGroups.mockResolvedValue({
+      items: [{ ...sourceGroup, allow_image_generation: true, allow_video_generation: false }],
+      total: 1,
+      page: 1,
+      page_size: 20,
+      pages: 1
+    })
+    updateGroup.mockResolvedValue(sourceGroup)
+    const wrapper = mountView()
+    await flushPromises()
+
+    const editButton = wrapper.findAll('button').find((button) => button.text() === 'common.edit')
+    await editButton!.trigger('click')
+    await flushPromises()
+
+    const toggle = wrapper.get('[data-testid="editForm-allow-video-generation"]')
+    expect((toggle.element as HTMLInputElement).checked).toBe(false)
+    await toggle.setValue(true)
+    await wrapper.get('#edit-group-form').trigger('submit')
+    await flushPromises()
+
+    expect(updateGroup).toHaveBeenCalledTimes(1)
+    expect(updateGroup.mock.calls[0][1]).toMatchObject({
+      allow_image_generation: true,
+      allow_video_generation: true
+    })
+    wrapper.unmount()
+  })
+
   it('loads, edits, and saves custom reasoning multipliers for group pricing', async () => {
     const group = {
       ...sourceGroup,

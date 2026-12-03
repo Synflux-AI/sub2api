@@ -1182,12 +1182,19 @@ export default {
           '配置 Grok 视频生成的每秒单价（USD/秒），留空则使用默认每秒价（grok-imagine-video：480p $0.05/s、720p $0.07/s；video-1.5：480p $0.08/s、720p $0.14/s、1080p $0.25/s）',
         modelOverridesTitle: '按模型覆盖视频价格',
         modelOverridesDescription: '已填写的单元格会覆盖该模型族的平面分辨率价格。video-1.5 的 preview 与 legacy 别名共用同一模型族；留空则回退到平面分辨率价格。',
+        allowVideoGeneration: '允许当前分组生视频',
         independentMultiplier: '视频倍率独立',
         videoMultiplier: '视频独立倍率',
         modeHint:
           '视频按秒计费：费用 = 每秒价格 × 时长（1-15 秒，未指定默认 8 秒）。默认叠加当前分组有效倍率；开启独立倍率后改用视频独立倍率。',
         finalPricePreview: '最终每秒价格预览',
-        notConfigured: '未配置'
+        notConfigured: '未配置',
+        openai: {
+          description:
+            '配置视频生成（/v1/videos）的每秒单价（USD/秒），对本分组的视频模型生效；分组逐模型定价里配成「视频（按秒）」的模型以那里为准。留空且没有其他定价时，视频请求会被拒绝。',
+          modeHint:
+            '视频按秒计费：费用 = 每秒价格 × 视频时长（秒）。默认叠加当前分组有效倍率；开启独立倍率后改用视频独立倍率。'
+        }
       },
       explicitPricing: {
         title: 'Grok 搜索与 Voice 定价',

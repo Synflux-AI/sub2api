@@ -52,6 +52,11 @@ func (Group) Fields() []ent.Field {
 		field.Float("rate_multiplier").
 			SchemaType(map[string]string{dialect.Postgres: "decimal(10,4)"}).
 			Default(1.0),
+		// 分组按模型设倍率规则 (added by migration 254)
+		field.JSON("model_rate_rules", []domain.GroupModelRateRule{}).
+			Default([]domain.GroupModelRateRule{}).
+			SchemaType(map[string]string{dialect.Postgres: "jsonb"}).
+			Comment("分组按模型设倍率规则：精确匹配优先，通配符按顺序兜底；支持 fixed 固定倍率与 scale 按基础倍率乘系数"),
 		// 高峰时段倍率（added by migration 158）
 		field.Bool("peak_rate_enabled").
 			Default(false).
@@ -106,6 +111,9 @@ func (Group) Fields() []ent.Field {
 		field.Bool("allow_image_generation").
 			Default(false).
 			Comment("是否允许该分组使用图片生成能力"),
+		field.Bool("allow_video_generation").
+			Default(false).
+			Comment("是否允许该分组创建视频生成任务；与 allow_image_generation 相互独立"),
 		field.Bool("allow_batch_image_generation").
 			Default(false).
 			Comment("是否允许该分组使用批量图片生成能力"),
