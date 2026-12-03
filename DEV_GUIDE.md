@@ -47,9 +47,16 @@ npm install -g pnpm
 
 | Workflow | 触发条件 | 检查内容 |
 |----------|----------|----------|
-| **backend-ci.yml** | pull_request；push 仅 `release`/`main` | 单元测试 + 集成测试 + golangci-lint v2.13 + deploy 脚本测试 |
-| **security-scan.yml** | pull_request；push 仅 `release`/`main`；每周一 | govulncheck + pnpm audit |
-| **release.yml** | tag `v*` | 构建并发布单架构 Linux amd64 GHCR 镜像（PR 不触发） |
+| **linky-ci.yml**（Linky CI） | pull_request；push 仅 `release` | 单元测试 + 集成测试 + golangci-lint v2.14 + deploy 脚本测试 |
+| **linky-security-scan.yml**（Linky Security Scan） | pull_request；push 仅 `release` | govulncheck + pnpm audit |
+| **linky-release.yml**（Linky Release） | tag `v*` | 构建并发布单架构 Linux amd64 GHCR 镜像（PR 不触发） |
+
+> **上游 workflow 文件不改，只禁用。** `backend-ci.yml`、`security-scan.yml`、`release.yml`、
+> `cla.yml`、`backend/Makefile`、`.goreleaser.yaml` 与上游逐字节一致，四个上游 workflow 在仓库
+> 设置里禁用（`gh workflow disable`）。我方定制全部放在 `linky-*.yml` 与
+> `.github/linky-goreleaser.yaml`，同步上游时 CI 文件不会冲突。每次同步后运行
+> `git diff <上次同步点> upstream/main -- .github/workflows backend/Makefile .goreleaser.yaml`，
+> 把有价值的改动手工移植到 `linky-*.yml`。
 
 > **功能分支上 push 不再触发 CI。** 需要早期信号请开 draft PR（draft 一样触发
 > `pull_request`）。这样做是因为裸 `on: push` 会让同一个 commit 被 push 和
@@ -76,10 +83,10 @@ npm install -g pnpm
 或 Docker Hub 镜像。`VERSION` 只作为本次构建的临时 artifact 使用，Actions 不会提交或推送任何
 版本变更到 `main`；`main` 始终只同步 Wei-Shaw 上游。
 
-`CI` workflow 末尾的 `notify` job 调用 `tools/ci/feishu_notify.py`，把**整体 CI 结果**
+`Linky CI` workflow 末尾的 `notify` job 调用 `tools/ci/feishu_notify.py`，把**整体 CI 结果**
 推一张飞书卡片（成功绿卡 / 失败红卡 / 有检查未报告则橙卡），成功与失败都会发。
 
-- 六项必需检查分散在 `CI` 与 `Security Scan` 两个 workflow，所以脚本不看当前 workflow
+- 六项必需检查分散在 `Linky CI` 与 `Linky Security Scan` 两个 workflow，所以脚本不看当前 workflow
   的结果，而是直接读 head SHA 上的 check-runs 做聚合，凑齐六项才发。任一 workflow
   单独发卡都会在「CI 绿 + Security Scan 红」时误报成绿。
 - 没有用 `on: workflow_run`（GitHub 的标准聚合做法）：它**只从默认分支读取 workflow
@@ -93,7 +100,7 @@ npm install -g pnpm
 - `notify` 会多出一个同名 check-run，**不要**把它加进分支保护的必需检查。
 - 纯函数部分有单测：`cd tools/ci && python3 feishu_notify_test.py`，由 `shell` job 执行。
 
-**发版通知**：`release.yml` 的 `notify` job 调用 `tools/ci/feishu_release.py`，在 tag 发版时
+**发版通知**：`linky-release.yml` 的 `notify` job 调用 `tools/ci/feishu_release.py`，在 tag 发版时
 推一张卡片（成功 / 失败都发，`needs: [release]` + `if: always()`）。取代了原先那个 Telegram
 通知步骤 —— 它在 `TELEGRAM_BOT_TOKEN` 为空时 `exit 0`，而仓库从来没配过这个 secret，
 所以从未真正发出过。
@@ -124,7 +131,7 @@ npm install -g pnpm
 
 ### CI 要求
 
-- Go 版本必须是 **1.27.4**：三个 workflow 都用 `go-version-file: backend/go.mod` 取版本，随后硬断言 `go version | grep -q 'go1.27.4'`。升级 Go 时要同时改 `backend/go.mod`、`backend-ci.yml`（两处）、`release.yml`、`security-scan.yml` 里的这句断言，**以及三个 Dockerfile 里的 Go 构建镜像**（`Dockerfile` / `deploy/Dockerfile` 的 `ARG GOLANG_IMAGE`、`backend/Dockerfile` 的 `FROM golang:`）。前者漏了 CI 会在版本校验步骤直接失败；**后者漏了 CI 不会报，而是等到有人用这些 Dockerfile 构建时才失败**（`go.mod requires go >= X (running Y; GOTOOLCHAIN=local)`）。
+- Go 版本以 `backend/go.mod` 的 `go` 指令为准：三个 `linky-*.yml` 都用 `go-version-file: backend/go.mod` 取版本，再断言 `go env GOVERSION` 与 go.mod 一致，workflow 里不写死版本。升级 Go 时改 `backend/go.mod`，**以及三个 Dockerfile 里的 Go 构建镜像**（`Dockerfile` / `deploy/Dockerfile` 的 `ARG GOLANG_IMAGE`、`backend/Dockerfile` 的 `FROM golang:`）。后者漏了 CI 不会报，而是等到有人用这些 Dockerfile 构建时才失败（`go.mod requires go >= X (running Y; GOTOOLCHAIN=local)`）。
 - 前端使用 `pnpm install --frozen-lockfile`，必须提交 `pnpm-lock.yaml`
 
 ### 本地测试命令
