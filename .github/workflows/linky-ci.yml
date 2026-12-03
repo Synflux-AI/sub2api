@@ -38,6 +38,9 @@ jobs:
           /bin/sh deploy/tests/docker-compose-security-test.sh
           /bin/sh deploy/tests/docker-compose-gateway-env-test.sh
           /bin/sh deploy/tests/docker-runtime-resources-test.sh
+          # 上面的脚本只校验上游的 .goreleaser*.yaml；我方发版用的配置单独校验，
+          # 漏打包 backend/resources 会让镜像缺定价兜底数据。
+          [ "$(grep -cxF '      - backend/resources' .github/linky-goreleaser.yaml)" = 1 ] || { echo ".github/linky-goreleaser.yaml 应恰好打包一次 backend/resources"; exit 1; }
           /bin/sh -n deploy/docker-entrypoint.sh
           /bin/sh deploy/tests/docker-entrypoint-payload-spool-test.sh
           /bin/sh deploy/test-caddyfile-cache.sh

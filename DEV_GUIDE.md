@@ -52,7 +52,7 @@ npm install -g pnpm
 | **linky-release.yml**（Linky Release） | tag `v*` | 构建并发布单架构 Linux amd64 GHCR 镜像（PR 不触发） |
 
 > **上游 workflow 文件不改，只禁用。** `backend-ci.yml`、`security-scan.yml`、`release.yml`、
-> `cla.yml`、`backend/Makefile`、`.goreleaser.yaml` 与上游逐字节一致，四个上游 workflow 在仓库
+> `cla.yml`、`backend/Makefile`、`.goreleaser.yaml`、`.goreleaser.simple.yaml`、`deploy/tests/docker-runtime-resources-test.sh` 与上游逐字节一致，四个上游 workflow 在仓库
 > 设置里禁用（`gh workflow disable`）。我方定制全部放在 `linky-*.yml` 与
 > `.github/linky-goreleaser.yaml`，同步上游时 CI 文件不会冲突。每次同步后运行
 > `git diff <上次同步点> upstream/main -- .github/workflows backend/Makefile .goreleaser.yaml`，
