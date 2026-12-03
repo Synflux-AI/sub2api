@@ -529,6 +529,9 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 		if err != nil {
 			return nil, err
 		}
+		if err := validateAPIKeyModelAllowlistSize(normalized); err != nil {
+			return nil, err
+		}
 		modelAllowlist = normalized
 	}
 
@@ -923,6 +926,9 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 	if req.ModelAllowlist != nil {
 		normalized, err := normalizeGroupModelAllowlist(*req.ModelAllowlist)
 		if err != nil {
+			return nil, err
+		}
+		if err := validateAPIKeyModelAllowlistSize(normalized); err != nil {
 			return nil, err
 		}
 		apiKey.ModelAllowlist = normalized

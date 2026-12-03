@@ -179,3 +179,31 @@ func TestOpenAIResponsesWebSocket_SessionUpdateToAllowedModelStillWorks(t *testi
 		t.Fatalf("expected at least two completed events, got %d", len(got.clientEvents))
 	}
 }
+
+// Key 级白名单拒绝必须与 HTTP 中间件同一口径，否则用户会去查分组配置。
+func TestBlockedModelAllowlistCandidateReportsKeyScope(t *testing.T) {
+	key := &service.APIKey{
+		ID:             1,
+		ModelAllowlist: service.GroupModelAllowlist{Enabled: true, Models: []string{"gpt-5.4"}},
+		Group:          wsAllowlistGroup(false),
+	}
+
+	blocked, byKey := blockedModelAllowlistCandidate(key, []string{"gpt-4.1"})
+	if blocked != "gpt-4.1" || !byKey {
+		t.Fatalf("key-level rejection: got (%q, %v), want (%q, true)", blocked, byKey, "gpt-4.1")
+	}
+
+	blocked, byKey = blockedModelAllowlistCandidate(key, []string{"gpt-5.4"})
+	if blocked != "" || byKey {
+		t.Fatalf("allowed model: got (%q, %v), want (\"\", false)", blocked, byKey)
+	}
+}
+
+func TestModelAllowlistBlockedMessageDistinguishesKeyAndGroup(t *testing.T) {
+	if got := modelAllowlistBlockedMessage("gpt-4.1", true); got != `Model "gpt-4.1" is not available for this API key` {
+		t.Fatalf("key message: %q", got)
+	}
+	if got := modelAllowlistBlockedMessage("gpt-4.1", false); got != `Model "gpt-4.1" is not available for this group` {
+		t.Fatalf("group message: %q", got)
+	}
+}

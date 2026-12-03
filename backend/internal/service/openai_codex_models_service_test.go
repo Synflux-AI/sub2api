@@ -167,6 +167,7 @@ func TestFilterCodexModelIDsForGroupOmitsWildcardKeys(t *testing.T) {
 	got := FilterCodexModelIDsForGroup(
 		[]string{"deepseek-v4-pro", "foo-*", "  bar-*  ", "gpt-5.5"},
 		&Group{Platform: PlatformDeepseek},
+		GroupModelAllowlist{},
 	)
 	require.Equal(t, []string{"deepseek-v4-pro", "gpt-5.5"}, got)
 }
@@ -4018,4 +4019,33 @@ func TestBuildCodexModelsManifestKimiK31Reasoning(t *testing.T) {
 		require.Equal(t, int64(configuredCodexFallbackContext), model.ContextWindow)
 		require.Equal(t, []string{"text"}, model.InputModalities)
 	}
+}
+
+// Key 级白名单显式写到的 codex-auto-* 必须保留在目录里，否则准入放行但目录不列，
+// 客户端会直接拒绝该模型。
+func TestFilterCodexModelIDsForGroupKeepsKeyAllowlistedAutoModes(t *testing.T) {
+	t.Parallel()
+
+	got := FilterCodexModelIDsForGroup(
+		[]string{"gpt-5.6", "codex-auto-review", "codex-auto-review-x", "gpt-image-1"},
+		&Group{Platform: PlatformOpenAI},
+		GroupModelAllowlist{Enabled: true, Models: []string{"codex-auto-review", "gpt-5.6"}},
+	)
+	require.Equal(t, []string{"gpt-5.6", "codex-auto-review"}, got)
+}
+
+// 分组级白名单的原口径不变。
+func TestFilterCodexModelIDsForGroupKeepsGroupAllowlistedAutoModes(t *testing.T) {
+	t.Parallel()
+
+	group := &Group{
+		Platform:       PlatformOpenAI,
+		ModelAllowlist: GroupModelAllowlist{Enabled: true, Models: []string{"codex-auto-review", "gpt-5.6"}},
+	}
+	got := FilterCodexModelIDsForGroup(
+		[]string{"gpt-5.6", "codex-auto-review", "codex-auto-other"},
+		group,
+		GroupModelAllowlist{},
+	)
+	require.ElementsMatch(t, []string{"gpt-5.6", "codex-auto-review"}, got)
 }

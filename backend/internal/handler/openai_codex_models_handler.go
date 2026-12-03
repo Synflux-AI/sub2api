@@ -48,6 +48,7 @@ func (h *OpenAIGatewayHandler) CodexModels(c *gin.Context) {
 			c.Request.Context(),
 			apiKey.Group,
 			c.Query("client_version"),
+			apiKey.ModelAllowlist,
 		)
 		if pinnedErr != nil {
 			if c.Request.Context().Err() != nil {
@@ -140,7 +141,7 @@ func (h *OpenAIGatewayHandler) CodexModels(c *gin.Context) {
 			h.errorResponse(c, http.StatusInternalServerError, "api_error", "Failed to complete Codex models manifest")
 			return
 		}
-		if err := service.ApplyPinnedCodexModelsMapping(manifest, account, apiKey.Group); err != nil {
+		if err := service.ApplyPinnedCodexModelsMapping(manifest, account, apiKey.Group, apiKey.ModelAllowlist); err != nil {
 			h.errorResponse(c, http.StatusInternalServerError, "api_error", "Failed to apply model mappings")
 			return
 		}
@@ -171,7 +172,7 @@ func (h *OpenAIGatewayHandler) writeCodexModelsResponse(c *gin.Context, apiKey *
 		manifest.ETag = service.CodexModelsManifestETag(filtered)
 	}
 	if apiKey != nil && apiKey.Group != nil && h.gatewayService != nil {
-		h.gatewayService.RecordCodexModelsManifestETag(apiKey.Group.ID, manifest)
+		h.gatewayService.RecordCodexModelsManifestETag(apiKey.Group.ID, service.CodexModelsETagScope(apiKey), manifest)
 	}
 	writeOpenAIModelsResponse(c, manifest)
 }

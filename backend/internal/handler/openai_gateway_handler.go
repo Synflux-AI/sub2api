@@ -2676,10 +2676,10 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	// 与 HTTP 准入一致：帧内重复 model 键/大小写变体可能被上游按末值绑定，
 	// 全部候选值逐一校验，任一未命中即拒绝。
 	firstModelCandidates := requestmodel.FromBodyCandidates("", "application/json", firstMessage)
-	if blocked := blockedModelAllowlistCandidate(apiKey, firstModelCandidates); blocked != "" {
+	if blocked, byKey := blockedModelAllowlistCandidate(apiKey, firstModelCandidates); blocked != "" {
 		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalModelConfiguration)
 		middleware2.MarkIngressRejected(c, middleware2.IngressRejectModelNotAllowed)
-		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, fmt.Sprintf("Model %q is not available for this group", blocked))
+		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, modelAllowlistBlockedMessage(blocked, byKey))
 		return
 	}
 	// 帧内重复字段（model、service_tier、reasoning.effort 等，含大小写变体与
@@ -3176,10 +3176,10 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				// 防止候选集非空时掩盖被轮换掉的禁用模型。
 				frameModelCandidates := requestmodel.FromBodyCandidates("", "application/json", payload)
 				candidates := append([]string{model}, frameModelCandidates...)
-				if blocked := blockedModelAllowlistCandidate(apiKey, candidates); blocked != "" {
+				if blocked, byKey := blockedModelAllowlistCandidate(apiKey, candidates); blocked != "" {
 					service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalModelConfiguration)
 					middleware2.MarkIngressRejected(c, middleware2.IngressRejectModelNotAllowed)
-					return service.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, fmt.Sprintf("Model %q is not available for this group", blocked), nil)
+					return service.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, modelAllowlistBlockedMessage(blocked, byKey), nil)
 				}
 				// 后续 turn 同首帧：帧内有重复字段即关闭连接，避免计费/策略读到的
 				// 值与上游实际绑定的值分叉。
@@ -4231,18 +4231,30 @@ func isOpenAIWSUpgradeRequest(r *http.Request) bool {
 }
 
 // blockedModelAllowlistCandidate 对全部候选模型逐一校验 Key 级与分组级白名单，
-// 返回第一个未命中的值（全部命中或白名单未开启返回空串）。WS 帧与 HTTP 请求体
-// 共用该规则：重复 model 键/大小写变体可能被上游按末值绑定，任一未命中即拒绝。
-func blockedModelAllowlistCandidate(apiKey *service.APIKey, candidates []string) string {
+// 返回第一个未命中的值（全部命中或白名单未开启返回空串）以及该值是被 Key 级
+// 白名单拒绝的。WS 帧与 HTTP 请求体共用该规则：重复 model 键/大小写变体可能
+// 被上游按末值绑定，任一未命中即拒绝。
+func blockedModelAllowlistCandidate(apiKey *service.APIKey, candidates []string) (string, bool) {
 	if apiKey == nil || !apiKey.ModelAllowlistEnabled() {
-		return ""
+		return "", false
 	}
 	for _, candidate := range candidates {
-		if !apiKey.AllowsModel(candidate) {
-			return candidate
+		if apiKey.ModelAllowlist.Enabled && !apiKey.ModelAllowlist.Allows(candidate) {
+			return candidate, true
+		}
+		if apiKey.Group != nil && !apiKey.Group.ModelAllowlist.Allows(candidate) {
+			return candidate, false
 		}
 	}
-	return ""
+	return "", false
+}
+
+// modelAllowlistBlockedMessage 与 HTTP 准入中间件保持同一文案口径。
+func modelAllowlistBlockedMessage(blocked string, byKey bool) string {
+	if byKey {
+		return fmt.Sprintf("Model %q is not available for this API key", blocked)
+	}
+	return fmt.Sprintf("Model %q is not available for this group", blocked)
 }
 
 func closeOpenAIClientWS(conn *coderws.Conn, status coderws.StatusCode, reason string) {

@@ -165,8 +165,8 @@ func standardOpenAIModelsBody(body []byte, fromManifest bool) ([]byte, error) {
 // checking their routing eligibility. Applying account mappings to source IDs
 // would interpret upstream names as aliases and can retain retired targets or
 // discard metadata needed by a valid replacement alias.
-func projectAccountModelsBody(body []byte, account *Account, group *Group, codex bool) ([]byte, error) {
-	projected, err := projectAccountModelAliases(body, account, group, codex)
+func projectAccountModelsBody(body []byte, account *Account, group *Group, keyAllowlist GroupModelAllowlist, codex bool) ([]byte, error) {
+	projected, err := projectAccountModelAliases(body, account, group, keyAllowlist, codex)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +176,7 @@ func projectAccountModelsBody(body []byte, account *Account, group *Group, codex
 
 // projectAccountModelAliases retains the source entry's metadata, never changes
 // the shared response, and never synthesizes models absent from this account.
-func projectAccountModelAliases(body []byte, account *Account, group *Group, codex bool) ([]byte, error) {
+func projectAccountModelAliases(body []byte, account *Account, group *Group, keyAllowlist GroupModelAllowlist, codex bool) ([]byte, error) {
 	passthrough := account.IsOpenAIPassthroughEnabled()
 	if (passthrough && !account.IsOpenAIPassthroughModelFilterEnabled()) || len(account.GetModelMapping()) == 0 {
 		return body, nil
@@ -209,7 +209,7 @@ func projectAccountModelAliases(body []byte, account *Account, group *Group, cod
 			if isCodexDedicatedMediaModel(id) {
 				continue
 			}
-			if strings.HasPrefix(id, codexAutoModelPrefix) && len(FilterCodexModelIDsForGroup([]string{id}, group)) == 0 {
+			if strings.HasPrefix(id, codexAutoModelPrefix) && len(FilterCodexModelIDsForGroup([]string{id}, group, keyAllowlist)) == 0 {
 				continue
 			}
 		}
@@ -278,11 +278,11 @@ func projectAccountModelAliases(body []byte, account *Account, group *Group, cod
 // ApplyPinnedCodexModelsMapping projects all remotely discovered Codex catalogs,
 // including ordinary discovery and pinned scheduler fallback. Locally generated
 // catalogs retain their existing policy and do not pass through this function.
-func ApplyPinnedCodexModelsMapping(response *OpenAIModelsResponse, account *Account, group *Group) error {
+func ApplyPinnedCodexModelsMapping(response *OpenAIModelsResponse, account *Account, group *Group, keyAllowlist GroupModelAllowlist) error {
 	if group == nil || group.Platform != PlatformOpenAI {
 		return nil
 	}
-	body, err := projectAccountModelsBody(response.Body, account, group, true)
+	body, err := projectAccountModelsBody(response.Body, account, group, keyAllowlist, true)
 	if err != nil {
 		return err
 	}
@@ -301,7 +301,7 @@ func (s *OpenAIGatewayService) FetchPinnedOpenAIModelsList(ctx context.Context, 
 		if err != nil {
 			return nil, err
 		}
-		response.Body, err = projectAccountModelsBody(response.Body, account, group, false)
+		response.Body, err = projectAccountModelsBody(response.Body, account, group, keyAllowlist, false)
 		return response, err
 	}
 	results, err := s.fetchPinnedOpenAIModels(ctx, group, fetch)

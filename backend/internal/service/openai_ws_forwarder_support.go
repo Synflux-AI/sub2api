@@ -444,6 +444,23 @@ func getOpenAIGroupIDFromContext(c *gin.Context) int64 {
 	return *apiKey.GroupID
 }
 
+// getOpenAICodexModelsETagScope 返回本次连接所用 Key 的 Codex 目录 ETag 作用域，
+// 必须与 /models 写入注册表时使用的作用域一致（见 CodexModelsETagScope）。
+func getOpenAICodexModelsETagScope(c *gin.Context) int64 {
+	if c == nil {
+		return 0
+	}
+	value, exists := c.Get("api_key")
+	if !exists {
+		return 0
+	}
+	apiKey, ok := value.(*APIKey)
+	if !ok {
+		return 0
+	}
+	return CodexModelsETagScope(apiKey)
+}
+
 // SelectAccountByPreviousResponseID 按 previous_response_id 命中账号粘连。
 // 未命中或账号不可用时返回 (nil, nil)，由调用方继续走常规调度。
 func (s *OpenAIGatewayService) SelectAccountByPreviousResponseID(

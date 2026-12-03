@@ -1349,7 +1349,7 @@ func (h *GatewayHandler) CodexModels(c *gin.Context) {
 		forcedPlatform = strings.TrimSpace(value)
 	}
 	modelIDs := h.codexModelIDsForGroup(c.Request.Context(), apiKey, forcedPlatform)
-	modelIDs = service.FilterCodexModelIDsForGroup(modelIDs, apiKey.Group)
+	modelIDs = service.FilterCodexModelIDsForGroup(modelIDs, apiKey.Group, apiKey.ModelAllowlist)
 	body, err := h.gatewayService.BuildCodexModelsManifestForGroup(
 		c.Request.Context(),
 		apiKey.Group,
@@ -1521,19 +1521,66 @@ func (h *GatewayHandler) UserGroupModels(c *gin.Context) {
 		return
 	}
 
-	var models []string
-	if h.gatewayService != nil {
-		if group.Platform == service.PlatformComposite {
-			models = h.compositeAvailableModels(c.Request.Context(), &group.ID, "", true)
-		} else {
-			models = h.gatewayService.GetAvailableModels(c.Request.Context(), &group.ID, group.Platform)
-		}
-	}
-	source := modelListingSource(group.Platform, models, defaultModelIDsForPlatform(group.Platform))
+	source := h.userGroupModelCatalog(c.Request.Context(), group)
 	if group.ModelAllowlistEnabled() {
 		source = group.ModelAllowlist.FilterForListing(source)
 	}
 	response.Success(c, gin.H{"models": source})
+}
+
+// userGroupModelCatalog 返回分组对客户端可见的模型目录，口径与 /v1/models 对齐：
+// OpenAI 分组启用 pinned Codex manifest 时以固定账号清单为准（失败回落账号目录），
+// Anthropic 分组补齐长上下文模型。Key 级白名单由调用方按 Key 过滤。
+func (h *GatewayHandler) userGroupModelCatalog(ctx context.Context, group *service.Group) []string {
+	if group == nil {
+		return nil
+	}
+	if group.Platform == service.PlatformOpenAI && group.CodexModelsManifestConfig.Enabled &&
+		h.openAIGatewayService != nil {
+		if ids, ok := h.pinnedCodexModelIDs(ctx, group); ok {
+			return ids
+		}
+	}
+
+	var models []string
+	if h.gatewayService != nil {
+		if group.Platform == service.PlatformComposite {
+			models = h.compositeAvailableModels(ctx, &group.ID, "", true)
+		} else {
+			models = h.gatewayService.GetAvailableModels(ctx, &group.ID, group.Platform)
+		}
+	}
+	source := modelListingSource(group.Platform, models, defaultModelIDsForPlatform(group.Platform))
+	if group.Platform == service.PlatformAnthropic && h.gatewayService != nil {
+		source = h.gatewayService.ExpandAnthropicLongContextModels(ctx, group, source)
+	}
+	return source
+}
+
+// pinnedCodexModelIDs 用固定账号清单构建目录。任何失败都返回 false，由调用方
+// 回落到调度目录，避免 picker 因上游不可用而变空。
+func (h *GatewayHandler) pinnedCodexModelIDs(ctx context.Context, group *service.Group) ([]string, bool) {
+	response, _, err := h.openAIGatewayService.FetchPinnedOpenAIModelsList(
+		ctx, group, service.GroupModelAllowlist{}, h.maxAccountSwitches, "",
+	)
+	if err != nil || response == nil || len(response.Body) == 0 {
+		return nil, false
+	}
+	var payload struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(response.Body, &payload); err != nil {
+		return nil, false
+	}
+	ids := make([]string, 0, len(payload.Data))
+	for _, model := range payload.Data {
+		if id := strings.TrimSpace(model.ID); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids, true
 }
 
 type grokReasoningEffortOption struct {
