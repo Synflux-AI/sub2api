@@ -14,6 +14,8 @@ import (
 
 	utls "github.com/refraction-networking/utls"
 	"golang.org/x/net/proxy"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/proxymetrics"
 )
 
 // Profile contains TLS fingerprint configuration.
@@ -175,6 +177,9 @@ func (d *SOCKS5ProxyDialer) DialTLSContext(ctx context.Context, network, addr st
 	}
 	slog.Debug("tls_fingerprint_socks5_tunnel_established")
 
+	// 统计经过该代理的上下行字节（含 TLS 记录）。
+	conn = proxymetrics.WrapConn(conn, proxymetrics.ResolveProxyIDFromURL(ctx, d.proxyURL))
+
 	// Step 3: Perform TLS handshake on the tunnel with utls fingerprint
 	return performTLSHandshake(ctx, conn, d.profile, addr)
 }
@@ -204,6 +209,7 @@ func (d *HTTPProxyDialer) DialTLSContext(ctx context.Context, network, addr stri
 		return nil, fmt.Errorf("connect to proxy: %w", err)
 	}
 	slog.Debug("tls_fingerprint_http_proxy_connected", "proxy_addr", proxyAddr)
+	conn = proxymetrics.WrapConn(conn, proxymetrics.ResolveProxyIDFromURL(ctx, d.proxyURL))
 
 	// Step 2: Send CONNECT request to establish tunnel
 	req := &http.Request{

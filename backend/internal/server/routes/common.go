@@ -3,6 +3,8 @@ package routes
 import (
 	"net/http"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/proxymetrics"
+
 	"github.com/gin-gonic/gin"
 )
 
@@ -16,6 +18,11 @@ func RegisterCommonRoutes(r *gin.Engine) {
 	// Claude Code 遥测日志（忽略，直接返回200）
 	r.POST("/api/event_logging/batch", func(c *gin.Context) {
 		c.Status(http.StatusOK)
+	})
+
+	// 代理实时带宽与上传耗时指标。只暴露 proxy_id 标签，不含代理地址或凭据。
+	r.GET("/metrics", func(c *gin.Context) {
+		c.Data(http.StatusOK, "text/plain; version=0.0.4; charset=utf-8", []byte(proxymetrics.RenderPrometheus()))
 	})
 
 	// Setup status endpoint (always returns needs_setup: false in normal mode)

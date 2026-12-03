@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/proxymetrics"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
@@ -553,27 +554,69 @@ func ProxyFromService(p *service.Proxy) *Proxy {
 	}
 }
 
+// ensureProxyRuntimeMetrics 在 service 层未填充时回退到进程内采集器，
+// 使使用桩 AdminService 的 handler 测试也能反映真实运行时指标。
+func ensureProxyRuntimeMetrics(p *service.ProxyWithAccountCount) {
+	if p == nil || p.ID <= 0 {
+		return
+	}
+	if p.ActiveConns != 0 || p.TxBytes != 0 || p.RxBytes != 0 || p.TxBps != 0 ||
+		p.RxBps != 0 || p.Peak5mTxBps != 0 || p.Peak5mRxBps != 0 || p.UploadSampleCount != 0 {
+		return
+	}
+	collector := proxymetrics.DefaultCollector()
+	if !collector.HasProxy(p.ID) {
+		return
+	}
+	snap := collector.Snapshot(p.ID)
+	p.ActiveConns = snap.ActiveConns
+	p.TxBytes = snap.TxBytes
+	p.RxBytes = snap.RxBytes
+	p.TxBps = snap.TxBps
+	p.RxBps = snap.RxBps
+	p.Peak1mTxBps = snap.Peak1mTxBps
+	p.Peak1mRxBps = snap.Peak1mRxBps
+	p.Peak5mTxBps = snap.Peak5mTxBps
+	p.Peak5mRxBps = snap.Peak5mRxBps
+	p.UploadP50Ms = snap.UploadP50Ms
+	p.UploadP95Ms = snap.UploadP95Ms
+	p.UploadSampleCount = snap.UploadSampleCount
+}
+
 func ProxyWithAccountCountFromService(p *service.ProxyWithAccountCount) *ProxyWithAccountCount {
 	if p == nil {
 		return nil
 	}
+	ensureProxyRuntimeMetrics(p)
 	return &ProxyWithAccountCount{
-		Proxy:          *ProxyFromService(&p.Proxy),
-		AccountCount:   p.AccountCount,
-		LatencyMs:      p.LatencyMs,
-		LatencyStatus:  p.LatencyStatus,
-		LatencyMessage: p.LatencyMessage,
-		IPAddress:      p.IPAddress,
-		Country:        p.Country,
-		CountryCode:    p.CountryCode,
-		Region:         p.Region,
-		City:           p.City,
-		QualityStatus:  p.QualityStatus,
-		QualityScore:   p.QualityScore,
-		QualityGrade:   p.QualityGrade,
-		QualitySummary: p.QualitySummary,
-		QualityChecked: p.QualityChecked,
-		LatencyChecked: p.LatencyChecked,
+		Proxy:             *ProxyFromService(&p.Proxy),
+		AccountCount:      p.AccountCount,
+		LatencyMs:         p.LatencyMs,
+		LatencyStatus:     p.LatencyStatus,
+		LatencyMessage:    p.LatencyMessage,
+		IPAddress:         p.IPAddress,
+		Country:           p.Country,
+		CountryCode:       p.CountryCode,
+		Region:            p.Region,
+		City:              p.City,
+		QualityStatus:     p.QualityStatus,
+		QualityScore:      p.QualityScore,
+		QualityGrade:      p.QualityGrade,
+		QualitySummary:    p.QualitySummary,
+		QualityChecked:    p.QualityChecked,
+		LatencyChecked:    p.LatencyChecked,
+		ActiveConns:       p.ActiveConns,
+		TxBytes:           p.TxBytes,
+		RxBytes:           p.RxBytes,
+		TxBps:             p.TxBps,
+		RxBps:             p.RxBps,
+		Peak1mTxBps:       p.Peak1mTxBps,
+		Peak1mRxBps:       p.Peak1mRxBps,
+		Peak5mTxBps:       p.Peak5mTxBps,
+		Peak5mRxBps:       p.Peak5mRxBps,
+		UploadP50Ms:       p.UploadP50Ms,
+		UploadP95Ms:       p.UploadP95Ms,
+		UploadSampleCount: p.UploadSampleCount,
 	}
 }
 
@@ -599,27 +642,40 @@ func ProxyWithAccountCountFromServiceAdmin(p *service.ProxyWithAccountCount) *Ad
 	if p == nil {
 		return nil
 	}
+	ensureProxyRuntimeMetrics(p)
 	admin := ProxyFromServiceAdmin(&p.Proxy)
 	if admin == nil {
 		return nil
 	}
 	return &AdminProxyWithAccountCount{
-		AdminProxy:     *admin,
-		AccountCount:   p.AccountCount,
-		LatencyMs:      p.LatencyMs,
-		LatencyStatus:  p.LatencyStatus,
-		LatencyMessage: p.LatencyMessage,
-		IPAddress:      p.IPAddress,
-		Country:        p.Country,
-		CountryCode:    p.CountryCode,
-		Region:         p.Region,
-		City:           p.City,
-		QualityStatus:  p.QualityStatus,
-		QualityScore:   p.QualityScore,
-		QualityGrade:   p.QualityGrade,
-		QualitySummary: p.QualitySummary,
-		QualityChecked: p.QualityChecked,
-		LatencyChecked: p.LatencyChecked,
+		AdminProxy:        *admin,
+		AccountCount:      p.AccountCount,
+		LatencyMs:         p.LatencyMs,
+		LatencyStatus:     p.LatencyStatus,
+		LatencyMessage:    p.LatencyMessage,
+		IPAddress:         p.IPAddress,
+		Country:           p.Country,
+		CountryCode:       p.CountryCode,
+		Region:            p.Region,
+		City:              p.City,
+		QualityStatus:     p.QualityStatus,
+		QualityScore:      p.QualityScore,
+		QualityGrade:      p.QualityGrade,
+		QualitySummary:    p.QualitySummary,
+		QualityChecked:    p.QualityChecked,
+		LatencyChecked:    p.LatencyChecked,
+		ActiveConns:       p.ActiveConns,
+		TxBytes:           p.TxBytes,
+		RxBytes:           p.RxBytes,
+		TxBps:             p.TxBps,
+		RxBps:             p.RxBps,
+		Peak1mTxBps:       p.Peak1mTxBps,
+		Peak1mRxBps:       p.Peak1mRxBps,
+		Peak5mTxBps:       p.Peak5mTxBps,
+		Peak5mRxBps:       p.Peak5mRxBps,
+		UploadP50Ms:       p.UploadP50Ms,
+		UploadP95Ms:       p.UploadP95Ms,
+		UploadSampleCount: p.UploadSampleCount,
 	}
 }
 

@@ -246,6 +246,35 @@
                   {{ qualityOverallLabel(row.quality_status) }}
                 </span>
               </div>
+              <div
+                v-if="row.upload_sample_count && typeof row.upload_p95_ms === 'number'"
+                class="flex items-center gap-1 text-xs"
+                :class="uploadLatencyClass(row.upload_p95_ms)"
+                :title="uploadLatencyTooltip(row)"
+              >
+                <Icon name="upload" size="sm" class="h-3 w-3" />
+                <span>{{ t('admin.proxies.uploadLatencyP95', { value: row.upload_p95_ms }) }}</span>
+              </div>
+            </div>
+          </template>
+
+          <template #cell-bandwidth="{ row }">
+            <div class="flex flex-col gap-0.5 text-xs" :title="bandwidthTooltip(row)">
+              <span class="flex items-center gap-1" :class="bandwidthClass(row.tx_bps)">
+                <Icon name="arrowUp" size="sm" class="h-3 w-3" />
+                <span class="font-mono">{{ formatBps(row.tx_bps) }}</span>
+              </span>
+              <span class="flex items-center gap-1" :class="bandwidthClass(row.rx_bps)">
+                <Icon name="arrowDown" size="sm" class="h-3 w-3" />
+                <span class="font-mono">{{ formatBps(row.rx_bps) }}</span>
+              </span>
+              <span class="flex items-center gap-1 text-gray-500 dark:text-gray-400">
+                <Icon name="link" size="sm" class="h-3 w-3" />
+                <span>{{ t('admin.proxies.activeConnsCount', { count: row.active_conns || 0 }) }}</span>
+              </span>
+              <span class="text-gray-400 dark:text-gray-500">
+                {{ t('admin.proxies.bandwidthPeak5m') }} {{ formatBps(row.peak_5m_tx_bps) }} / {{ formatBps(row.peak_5m_rx_bps) }}
+              </span>
             </div>
           </template>
 
@@ -1012,6 +1041,7 @@ const columns = computed<Column[]>(() => [
   { key: 'location', label: t('admin.proxies.columns.location'), sortable: false },
   { key: 'account_count', label: t('admin.proxies.columns.accounts'), sortable: true },
   { key: 'latency', label: t('admin.proxies.columns.latency'), sortable: false },
+  { key: 'bandwidth', label: t('admin.proxies.columns.bandwidth'), sortable: false },
   { key: 'expiry', label: t('admin.proxies.columns.expiry'), sortable: true },
   { key: 'created_at', label: t('admin.proxies.columns.createdAt'), sortable: true },
   { key: 'status', label: t('admin.proxies.columns.status'), sortable: true },
@@ -1781,6 +1811,64 @@ const qualityOverallLabel = (status?: string) => {
   if (status === 'warn') return t('admin.proxies.qualityStatusWarn')
   if (status === 'challenge') return t('admin.proxies.qualityStatusChallenge')
   return t('admin.proxies.qualityStatusFail')
+}
+
+// 带宽与上传耗时展示。纯展示函数，不做任何请求。
+const formatRate = (bps?: number, units = ['B/s', 'KB/s', 'MB/s', 'GB/s']): string => {
+  const value = typeof bps === 'number' && bps > 0 ? bps : 0
+  if (value === 0) return `0 ${units[0]}`
+  let scaled = value
+  let idx = 0
+  while (scaled >= 1024 && idx < units.length - 1) {
+    scaled /= 1024
+    idx++
+  }
+  const text = scaled >= 100 ? String(Math.round(scaled)) : scaled.toFixed(1).replace(/\.0$/, '')
+  return `${text} ${units[idx]}`
+}
+
+const formatBps = (bps?: number): string => formatRate(bps)
+const formatBytes = (bytes?: number): string => formatRate(bytes, ['B', 'KB', 'MB', 'GB', 'TB'])
+
+const bandwidthClass = (bps?: number): string => {
+  const value = typeof bps === 'number' ? bps : 0
+  if (value <= 0) return 'text-gray-400 dark:text-gray-500'
+  if (value >= 5 * 1024 * 1024) return 'text-red-600 dark:text-red-400'
+  if (value >= 2 * 1024 * 1024) return 'text-amber-600 dark:text-amber-400'
+  return 'text-emerald-600 dark:text-emerald-400'
+}
+
+const uploadLatencyClass = (ms?: number | null): string => {
+  if (typeof ms !== 'number') return 'text-gray-400 dark:text-gray-500'
+  if (ms >= 1000) return 'text-red-600 dark:text-red-400'
+  if (ms >= 300) return 'text-amber-600 dark:text-amber-400'
+  return 'text-emerald-600 dark:text-emerald-400'
+}
+
+const bandwidthTooltip = (row: Proxy): string => {
+  const lines = [
+    t('admin.proxies.totalTraffic', {
+      tx: formatBytes(row.tx_bytes),
+      rx: formatBytes(row.rx_bytes)
+    }),
+    `${t('admin.proxies.bandwidthPeak1m')} ${formatBps(row.peak_1m_tx_bps)} / ${formatBps(row.peak_1m_rx_bps)}`,
+    `${t('admin.proxies.bandwidthPeak5m')} ${formatBps(row.peak_5m_tx_bps)} / ${formatBps(row.peak_5m_rx_bps)}`
+  ]
+  return lines.join('\n')
+}
+
+const uploadLatencyTooltip = (row: Proxy): string => {
+  const lines: string[] = []
+  if (typeof row.upload_p95_ms === 'number') {
+    lines.push(t('admin.proxies.uploadLatencyP95', { value: row.upload_p95_ms }))
+  }
+  if (typeof row.upload_p50_ms === 'number') {
+    lines.push(t('admin.proxies.uploadLatencyP50', { value: row.upload_p50_ms }))
+  }
+  if (typeof row.upload_sample_count === 'number') {
+    lines.push(t('admin.proxies.uploadSamples', { count: row.upload_sample_count }))
+  }
+  return lines.join('\n')
 }
 
 const qualityTargetLabel = (target: string) => {

@@ -11,6 +11,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/ent/proxy"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/proxymetrics"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
 	entsql "entgo.io/ent/dialect/sql"
@@ -280,6 +281,10 @@ func enqueueProxyProbeAccountChanges(ctx context.Context, exec sqlExecutor, acco
 
 func (r *proxyRepository) Delete(ctx context.Context, id int64) error {
 	_, err := r.client.Proxy.Delete().Where(proxy.IDEQ(id)).Exec(ctx)
+	if err == nil {
+		// 所有删除路径（admin / batch / ProxyService）都经由仓储，统一在此清理指标。
+		proxymetrics.RemoveProxy(id)
+	}
 	return err
 }
 
@@ -607,6 +612,7 @@ func proxyEntityToService(m *dbent.Proxy) *service.Proxy {
 	if m.Password != nil {
 		out.Password = *m.Password
 	}
+	proxymetrics.RegisterProxyURL(out.ID, out.URL())
 	return out
 }
 
@@ -617,6 +623,7 @@ func applyProxyEntityToService(dst *service.Proxy, src *dbent.Proxy) {
 	dst.ID = src.ID
 	dst.CreatedAt = src.CreatedAt
 	dst.UpdatedAt = src.UpdatedAt
+	proxymetrics.RegisterProxyURL(dst.ID, dst.URL())
 }
 
 // ListAllForFallback 返回所有代理（含过期/非活跃），供改投逻辑使用。

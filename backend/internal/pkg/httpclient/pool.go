@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/proxymetrics"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyurl"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyutil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/servertiming"
@@ -93,6 +94,9 @@ func buildClient(opts Options) (*http.Client, error) {
 	if opts.ValidateResolvedIP && !opts.AllowPrivateHosts {
 		rt = newValidatedTransport(transport)
 	}
+	if strings.TrimSpace(opts.ProxyURL) != "" {
+		rt = &proxyUploadTraceTransport{base: rt, proxyURL: strings.TrimSpace(opts.ProxyURL)}
+	}
 	rt = servertiming.WrapRoundTripper(rt)
 	return &http.Client{
 		Transport: rt,
@@ -155,6 +159,21 @@ func buildClientKey(opts Options) string {
 		opts.MaxIdleConnsPerHost,
 		opts.MaxConnsPerHost,
 	)
+}
+
+type proxyUploadTraceTransport struct {
+	base     http.RoundTripper
+	proxyURL string
+}
+
+// RoundTrip 在代理可解析到 proxy_id 时附加上传耗时 trace，其余行为保持不变。
+func (t *proxyUploadTraceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req != nil {
+		if proxyID := proxymetrics.ResolveProxyID(req.Context(), t.proxyURL); proxyID > 0 {
+			req = req.WithContext(proxymetrics.WithUploadTrace(req.Context(), proxyID))
+		}
+	}
+	return t.base.RoundTrip(req)
 }
 
 type validatedTransport struct {
