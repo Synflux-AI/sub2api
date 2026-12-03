@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/proxymetrics"
 )
 
 const (
@@ -47,7 +49,12 @@ func (p *Proxy) URL() string {
 	if p.Username != "" && p.Password != "" {
 		u.User = url.UserPassword(p.Username, p.Password)
 	}
-	return u.String()
+	raw := u.String()
+	if p.ID > 0 {
+		// 注册 URL ↔ proxy_id 映射，供出站拨号按 proxy_id 归集带宽。
+		proxymetrics.RegisterProxyURL(p.ID, raw)
+	}
+	return raw
 }
 
 type ProxyWithAccountCount struct {
@@ -67,6 +74,20 @@ type ProxyWithAccountCount struct {
 	QualitySummary string
 	QualityChecked *int64
 	LatencyChecked *time.Time
+
+	// 运行时指标（纯内存，重启清零），字段含义见 proxymetrics.ProxyMetricsSnapshot。
+	ActiveConns       int64
+	TxBytes           int64
+	RxBytes           int64
+	TxBps             int64
+	RxBps             int64
+	Peak1mTxBps       int64
+	Peak1mRxBps       int64
+	Peak5mTxBps       int64
+	Peak5mRxBps       int64
+	UploadP50Ms       *int64
+	UploadP95Ms       *int64
+	UploadSampleCount int64
 }
 
 type ProxyAccountSummary struct {

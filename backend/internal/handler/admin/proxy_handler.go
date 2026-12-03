@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/proxymetrics"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
@@ -311,13 +312,27 @@ func (h *ProxyHandler) GetStats(c *gin.Context) {
 	}
 
 	// Return mock data for now
-	_ = proxyID
+	snap := proxymetrics.DefaultCollector().Snapshot(proxyID)
 	response.Success(c, gin.H{
 		"total_accounts":  0,
 		"active_accounts": 0,
 		"total_requests":  0,
 		"success_rate":    100.0,
 		"average_latency": 0,
+
+		"proxy_id":            proxyID,
+		"active_conns":        snap.ActiveConns,
+		"tx_bytes":            snap.TxBytes,
+		"rx_bytes":            snap.RxBytes,
+		"tx_bps":              snap.TxBps,
+		"rx_bps":              snap.RxBps,
+		"peak_1m_tx_bps":      snap.Peak1mTxBps,
+		"peak_1m_rx_bps":      snap.Peak1mRxBps,
+		"peak_5m_tx_bps":      snap.Peak5mTxBps,
+		"peak_5m_rx_bps":      snap.Peak5mRxBps,
+		"upload_p50_ms":       snap.UploadP50Ms,
+		"upload_p95_ms":       snap.UploadP95Ms,
+		"upload_sample_count": snap.UploadSampleCount,
 	})
 }
 

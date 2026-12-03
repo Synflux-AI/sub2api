@@ -996,6 +996,19 @@ export interface Proxy {
   quality_summary?: string
   quality_checked?: number
   latency_checked_at?: string
+  // 运行时带宽与上传耗时（纯内存统计，重启清零）
+  active_conns?: number
+  tx_bytes?: number
+  rx_bytes?: number
+  tx_bps?: number
+  rx_bps?: number
+  peak_1m_tx_bps?: number
+  peak_1m_rx_bps?: number
+  peak_5m_tx_bps?: number
+  peak_5m_rx_bps?: number
+  upload_p50_ms?: number | null
+  upload_p95_ms?: number | null
+  upload_sample_count?: number
   expires_at: string | null
   fallback_mode: 'none' | 'proxy' | 'direct'
   backup_proxy_id?: number | null

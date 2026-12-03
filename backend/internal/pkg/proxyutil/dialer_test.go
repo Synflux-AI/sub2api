@@ -1,12 +1,16 @@
 package proxyutil
 
 import (
+	"context"
+	"net"
 	"net/http"
 	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/proxymetrics"
 )
 
 func TestConfigureTransportProxy_Nil(t *testing.T) {
@@ -26,7 +30,7 @@ func TestConfigureTransportProxy_HTTP(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.NotNil(t, transport.Proxy, "HTTP proxy should set Proxy")
-	assert.Nil(t, transport.DialContext, "HTTP proxy should not set DialContext")
+	assert.NotNil(t, transport.DialContext, "HTTP proxy should wrap DialContext for bandwidth metrics")
 }
 
 func TestConfigureTransportProxy_HTTPS(t *testing.T) {
@@ -37,7 +41,7 @@ func TestConfigureTransportProxy_HTTPS(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.NotNil(t, transport.Proxy, "HTTPS proxy should set Proxy")
-	assert.Nil(t, transport.DialContext, "HTTPS proxy should not set DialContext")
+	assert.NotNil(t, transport.DialContext, "HTTPS proxy should wrap DialContext for bandwidth metrics")
 }
 
 func TestConfigureTransportProxy_SOCKS5(t *testing.T) {
@@ -87,13 +91,51 @@ func TestConfigureTransportProxy_CaseInsensitive(t *testing.T) {
 			require.NoError(t, err)
 			if tc.useProxy {
 				assert.NotNil(t, transport.Proxy)
-				assert.Nil(t, transport.DialContext)
+				assert.NotNil(t, transport.DialContext, "HTTP proxy DialContext is wrapped for metrics")
 			} else {
 				assert.Nil(t, transport.Proxy)
 				assert.NotNil(t, transport.DialContext)
 			}
 		})
 	}
+}
+
+func TestConfigureTransportProxy_HTTPDialContextCountsBytes(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = ln.Close() }()
+	go func() {
+		for {
+			conn, acceptErr := ln.Accept()
+			if acceptErr != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+
+	proxyURL, err := url.Parse("http://" + ln.Addr().String())
+	require.NoError(t, err)
+	const proxyID int64 = 8801
+	collector := proxymetrics.DefaultCollector()
+	collector.RegisterProxyURL(proxyID, proxyURL.String())
+	defer collector.RemoveProxy(proxyID)
+
+	transport := &http.Transport{}
+	require.NoError(t, ConfigureTransportProxy(transport, proxyURL))
+	require.NotNil(t, transport.DialContext)
+
+	conn, err := transport.DialContext(context.Background(), "tcp", ln.Addr().String())
+	require.NoError(t, err)
+	_, err = conn.Write([]byte("hello"))
+	require.NoError(t, err)
+
+	snap := collector.Snapshot(proxyID)
+	assert.Equal(t, int64(1), snap.ActiveConns)
+	assert.Equal(t, int64(5), snap.TxBytes)
+
+	require.NoError(t, conn.Close())
+	assert.Equal(t, int64(0), collector.Snapshot(proxyID).ActiveConns)
 }
 
 func TestConfigureTransportProxy_Unsupported(t *testing.T) {

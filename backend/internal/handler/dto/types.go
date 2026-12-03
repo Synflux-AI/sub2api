@@ -491,6 +491,20 @@ type ProxyWithAccountCount struct {
 	QualitySummary string     `json:"quality_summary,omitempty"`
 	QualityChecked *int64     `json:"quality_checked,omitempty"`
 	LatencyChecked *time.Time `json:"latency_checked_at,omitempty"`
+
+	// 运行时带宽与上传耗时（纯内存统计，重启清零）。
+	ActiveConns       int64  `json:"active_conns"`
+	TxBytes           int64  `json:"tx_bytes"`
+	RxBytes           int64  `json:"rx_bytes"`
+	TxBps             int64  `json:"tx_bps"`
+	RxBps             int64  `json:"rx_bps"`
+	Peak1mTxBps       int64  `json:"peak_1m_tx_bps"`
+	Peak1mRxBps       int64  `json:"peak_1m_rx_bps"`
+	Peak5mTxBps       int64  `json:"peak_5m_tx_bps"`
+	Peak5mRxBps       int64  `json:"peak_5m_rx_bps"`
+	UploadP50Ms       *int64 `json:"upload_p50_ms,omitempty"`
+	UploadP95Ms       *int64 `json:"upload_p95_ms,omitempty"`
+	UploadSampleCount int64  `json:"upload_sample_count"`
 }
 
 // AdminProxy 是管理员接口使用的 proxy DTO（包含密码等敏感字段）。
@@ -518,6 +532,20 @@ type AdminProxyWithAccountCount struct {
 	QualitySummary string     `json:"quality_summary,omitempty"`
 	QualityChecked *int64     `json:"quality_checked,omitempty"`
 	LatencyChecked *time.Time `json:"latency_checked_at,omitempty"`
+
+	// 运行时带宽与上传耗时（纯内存统计，重启清零）。
+	ActiveConns       int64  `json:"active_conns"`
+	TxBytes           int64  `json:"tx_bytes"`
+	RxBytes           int64  `json:"rx_bytes"`
+	TxBps             int64  `json:"tx_bps"`
+	RxBps             int64  `json:"rx_bps"`
+	Peak1mTxBps       int64  `json:"peak_1m_tx_bps"`
+	Peak1mRxBps       int64  `json:"peak_1m_rx_bps"`
+	Peak5mTxBps       int64  `json:"peak_5m_tx_bps"`
+	Peak5mRxBps       int64  `json:"peak_5m_rx_bps"`
+	UploadP50Ms       *int64 `json:"upload_p50_ms,omitempty"`
+	UploadP95Ms       *int64 `json:"upload_p95_ms,omitempty"`
+	UploadSampleCount int64  `json:"upload_sample_count"`
 }
 
 type ProxyAccountSummary struct {

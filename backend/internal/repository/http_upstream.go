@@ -28,6 +28,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/proxymetrics"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyurl"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyutil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/servertiming"
@@ -224,6 +225,7 @@ func (s *httpUpstreamService) do(req *http.Request, proxyURL string, accountID i
 	// 执行请求
 	client := s.httpClientForUpstreamRequest(entry.client, req)
 	client = httpClientWithGrokAccessDeniedFallback(client)
+	req = attachProxyUploadTrace(req, proxyURL)
 	resp, err := doUpstreamRequest(client, req, s.upstreamDrainTimeout())
 	if err != nil {
 		s.recordOpenAIHTTP2Failure(profile, entry.protocolMode, entry.proxyKey, err)
@@ -291,6 +293,7 @@ func (s *httpUpstreamService) doWithTLS(req *http.Request, proxyURL string, acco
 
 	client := s.httpClientForUpstreamRequest(entry.client, req)
 	client = httpClientWithGrokAccessDeniedFallback(client)
+	req = attachProxyUploadTrace(req, proxyURL)
 	resp, err := doUpstreamRequest(client, req, s.upstreamDrainTimeout())
 	if err != nil {
 		atomic.AddInt64(&entry.inFlight, -1)
@@ -305,6 +308,18 @@ func (s *httpUpstreamService) doWithTLS(req *http.Request, proxyURL string, acco
 	})
 
 	return resp, nil
+}
+
+// attachProxyUploadTrace 在请求 context 上附加代理上传耗时统计（GotConn → WroteRequest）。
+func attachProxyUploadTrace(req *http.Request, proxyURL string) *http.Request {
+	if req == nil || strings.TrimSpace(proxyURL) == "" {
+		return req
+	}
+	proxyID := proxymetrics.ResolveProxyID(req.Context(), proxyURL)
+	if proxyID <= 0 {
+		return req
+	}
+	return req.WithContext(proxymetrics.WithUploadTrace(req.Context(), proxyID))
 }
 
 func (s *httpUpstreamService) upstreamDrainTimeout() time.Duration {

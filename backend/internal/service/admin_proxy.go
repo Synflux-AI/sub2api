@@ -11,6 +11,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/httpclient"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/proxymetrics"
 	"github.com/Wei-Shaw/sub2api/internal/util/httputil"
 )
 
@@ -31,6 +32,7 @@ func (s *adminServiceImpl) ListProxiesWithAccountCount(ctx context.Context, page
 		return nil, 0, err
 	}
 	s.attachProxyLatency(ctx, proxies)
+	s.attachProxyRuntimeMetrics(proxies)
 	return proxies, result.Total, nil
 }
 
@@ -44,6 +46,7 @@ func (s *adminServiceImpl) GetAllProxiesWithAccountCount(ctx context.Context) ([
 		return nil, err
 	}
 	s.attachProxyLatency(ctx, proxies)
+	s.attachProxyRuntimeMetrics(proxies)
 	return proxies, nil
 }
 
@@ -549,6 +552,26 @@ func (s *adminServiceImpl) probeProxyLatency(ctx context.Context, proxy *Proxy) 
 		City:        exitInfo.City,
 		UpdatedAt:   time.Now(),
 	})
+}
+
+// attachProxyRuntimeMetrics 把采集器中的带宽与上传耗时填充到代理列表。
+func (s *adminServiceImpl) attachProxyRuntimeMetrics(proxies []ProxyWithAccountCount) {
+	collector := proxymetrics.DefaultCollector()
+	for i := range proxies {
+		snap := collector.Snapshot(proxies[i].ID)
+		proxies[i].ActiveConns = snap.ActiveConns
+		proxies[i].TxBytes = snap.TxBytes
+		proxies[i].RxBytes = snap.RxBytes
+		proxies[i].TxBps = snap.TxBps
+		proxies[i].RxBps = snap.RxBps
+		proxies[i].Peak1mTxBps = snap.Peak1mTxBps
+		proxies[i].Peak1mRxBps = snap.Peak1mRxBps
+		proxies[i].Peak5mTxBps = snap.Peak5mTxBps
+		proxies[i].Peak5mRxBps = snap.Peak5mRxBps
+		proxies[i].UploadP50Ms = snap.UploadP50Ms
+		proxies[i].UploadP95Ms = snap.UploadP95Ms
+		proxies[i].UploadSampleCount = snap.UploadSampleCount
+	}
 }
 
 func (s *adminServiceImpl) attachProxyLatency(ctx context.Context, proxies []ProxyWithAccountCount) {

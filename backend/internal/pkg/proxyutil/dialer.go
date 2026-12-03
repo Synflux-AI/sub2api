@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"golang.org/x/net/proxy"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/proxymetrics"
 )
 
 const (
@@ -61,6 +63,13 @@ func ConfigureTransportProxy(transport *http.Transport, proxyURL *url.URL) error
 	switch scheme {
 	case "http", "https":
 		transport.Proxy = http.ProxyURL(proxyURL)
+		// 统计经过代理连接的真实上下行字节：HTTP 代理场景下 DialContext 只用于
+		// 连接代理本身，随后 CONNECT 隧道与 TLS 记录都复用这条连接。
+		baseDial := transport.DialContext
+		if baseDial == nil {
+			baseDial = socks5ForwardDialer.DialContext
+		}
+		transport.DialContext = proxymetrics.WrapDialContextForProxyURL(baseDial, proxyURL)
 		return nil
 
 	case "socks5", "socks5h":
@@ -70,13 +79,13 @@ func ConfigureTransportProxy(transport *http.Transport, proxyURL *url.URL) error
 		}
 		// 优先使用支持 context 的 DialContext，以支持请求取消和超时
 		if contextDialer, ok := dialer.(proxy.ContextDialer); ok {
-			transport.DialContext = contextDialer.DialContext
+			transport.DialContext = proxymetrics.WrapDialContextForProxyURL(contextDialer.DialContext, proxyURL)
 		} else {
 			// 回退路径：如果 dialer 不支持 ContextDialer，则包装为简单的 DialContext
 			// 注意：此回退不支持请求取消和超时控制
-			transport.DialContext = func(_ context.Context, network, addr string) (net.Conn, error) {
+			transport.DialContext = proxymetrics.WrapDialContextForProxyURL(func(_ context.Context, network, addr string) (net.Conn, error) {
 				return dialer.Dial(network, addr)
-			}
+			}, proxyURL)
 		}
 		return nil
 
