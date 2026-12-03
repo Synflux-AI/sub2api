@@ -949,8 +949,8 @@ proxy_bandwidth:
   # Persist per-minute aggregates to PostgreSQL
   # 是否把每分钟聚合写入 proxy_bandwidth_1m
   history_enabled: true
-  # Retention window (days, minimum 1)
-  # 分钟级历史保留天数（最小 1 天）
+  # Retention window (days). Unset or 0 falls back to 30; explicit 1 means 1 day.
+  # 分钟级历史保留天数。未设置或 0 回落到默认 30 天，显式给 1 才是 1 天
   history_retention_days: 30
 
 # =============================================================================

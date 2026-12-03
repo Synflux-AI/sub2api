@@ -2014,7 +2014,8 @@ type UsageCleanupConfig struct {
 type ProxyBandwidthConfig struct {
 	// HistoryEnabled: 是否把每分钟聚合写入 proxy_bandwidth_1m
 	HistoryEnabled bool `mapstructure:"history_enabled"`
-	// HistoryRetentionDays: 分钟级历史的保留天数，最小 1 天
+	// HistoryRetentionDays: 分钟级历史的保留天数。零值（未设置）或负值回落到默认 30 天，
+	// 显式给 1 才是 1 天，上限 3650 天。
 	HistoryRetentionDays int `mapstructure:"history_retention_days"`
 }
 

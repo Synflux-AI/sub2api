@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -17,26 +18,30 @@ import (
 const (
 	// proxyBandwidthDefaultRetentionDays 是没有配置时的分钟历史保留天数。
 	proxyBandwidthDefaultRetentionDays = 30
-	// proxyBandwidthMinRetentionDays 是保留天数的下限。
-	proxyBandwidthMinRetentionDays = 1
 	// proxyBandwidthRetentionInterval 是保留清理的执行间隔。
 	proxyBandwidthRetentionInterval = time.Hour
 	// proxyBandwidthUpsertBatchSize 是单条多行 INSERT 的最大行数。
 	proxyBandwidthUpsertBatchSize = 500
 	// proxyBandwidthCatchUpMinutes 是最多回补的分钟数，与采集器 300 秒秒桶窗口一致。
 	proxyBandwidthCatchUpMinutes = 5
+	// proxyBandwidthMaxRetentionDays 是保留天数的上限，避免 Duration 溢出。
+	proxyBandwidthMaxRetentionDays = 3650
+	// proxyBandwidthInstanceIDEnv 覆盖实例标识，缺省用 hostname。
+	proxyBandwidthInstanceIDEnv = "PROXY_BANDWIDTH_INSTANCE_ID"
 )
 
 // ProxyBandwidthHistoryService 把 proxymetrics 采集器里的内存数据按分钟聚合落库。
 //
 // 实时展示继续走内存快照，本服务只负责历史与跨实例留存：每分钟整点把上一个已闭合
 // 分钟的数据写入 proxy_bandwidth_1m，每行写入后不再修改。多副本部署时每个副本只写
-// 自己看到的数据，副本间冲突由 ON CONFLICT DO NOTHING 自然去重，不做跨实例聚合。
+// 自己看到的数据，按 instance_id 分行，消费端跨实例求和；同一实例的重试由
+// ON CONFLICT (proxy_id, instance_id, bucket_ts) DO NOTHING 保证幂等。
 type ProxyBandwidthHistoryService struct {
-	db        *sql.DB
-	cfg       *config.Config
-	collector *proxymetrics.Collector
-	now       func() time.Time
+	db         *sql.DB
+	cfg        *config.Config
+	collector  *proxymetrics.Collector
+	instanceID string
+	now        func() time.Time
 
 	mu            sync.Mutex
 	cancel        context.CancelFunc
@@ -48,11 +53,26 @@ type ProxyBandwidthHistoryService struct {
 // NewProxyBandwidthHistoryService 创建分钟聚合服务，数据来自进程级默认采集器。
 func NewProxyBandwidthHistoryService(db *sql.DB, cfg *config.Config) *ProxyBandwidthHistoryService {
 	return &ProxyBandwidthHistoryService{
-		db:        db,
-		cfg:       cfg,
-		collector: proxymetrics.DefaultCollector(),
-		now:       time.Now,
+		db:         db,
+		cfg:        cfg,
+		collector:  proxymetrics.DefaultCollector(),
+		instanceID: resolveProxyBandwidthInstanceID(),
+		now:        time.Now,
 	}
+}
+
+// resolveProxyBandwidthInstanceID 取写入实例标识：环境变量优先，缺省用 hostname。
+// 进程内只解析一次（构造时），不会每次写库都取。
+func resolveProxyBandwidthInstanceID() string {
+	if v := strings.TrimSpace(os.Getenv(proxyBandwidthInstanceIDEnv)); v != "" {
+		return v
+	}
+	if host, err := os.Hostname(); err == nil {
+		if host = strings.TrimSpace(host); host != "" {
+			return host
+		}
+	}
+	return "unknown"
 }
 
 // Start 启动对齐到分钟整点的聚合循环，以及每小时的保留清理。
@@ -164,32 +184,36 @@ func (s *ProxyBandwidthHistoryService) upsert(ctx context.Context, rows []proxym
 
 func (s *ProxyBandwidthHistoryService) upsertBatch(ctx context.Context, rows []proxymetrics.MinuteSnapshot) error {
 	var b strings.Builder
-	_, _ = b.WriteString("INSERT INTO proxy_bandwidth_1m (proxy_id, bucket_ts, tx_bytes, rx_bytes, peak_tx_bps, peak_rx_bps, active_conns_max, upload_p50_ms, upload_p95_ms, upload_sample_count) VALUES ")
-	args := make([]any, 0, len(rows)*10)
+	_, _ = b.WriteString("INSERT INTO proxy_bandwidth_1m (proxy_id, instance_id, bucket_ts, tx_bytes, rx_bytes, peak_tx_bps, peak_rx_bps, active_conns_max, upload_p50_ms, upload_p95_ms, upload_sample_count) VALUES ")
+	args := make([]any, 0, len(rows)*11)
 	for i, row := range rows {
 		if i > 0 {
 			_, _ = b.WriteString(", ")
 		}
-		n := i * 10
-		_, _ = fmt.Fprintf(&b, "($%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d)",
-			n+1, n+2, n+3, n+4, n+5, n+6, n+7, n+8, n+9, n+10)
+		n := i * 11
+		_, _ = fmt.Fprintf(&b, "($%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d)",
+			n+1, n+2, n+3, n+4, n+5, n+6, n+7, n+8, n+9, n+10, n+11)
 		args = append(args,
-			row.ProxyID, row.BucketTS.UTC(), row.TxBytes, row.RxBytes,
+			row.ProxyID, s.instanceID, row.BucketTS.UTC(), row.TxBytes, row.RxBytes,
 			row.PeakTxBps, row.PeakRxBps, row.ActiveConnsMax,
 			row.UploadP50Ms, row.UploadP95Ms, row.UploadSampleCount)
 	}
-	_, _ = b.WriteString(" ON CONFLICT (proxy_id, bucket_ts) DO NOTHING")
+	_, _ = b.WriteString(" ON CONFLICT (proxy_id, instance_id, bucket_ts) DO NOTHING")
 	_, err := s.db.ExecContext(ctx, b.String(), args...)
 	return err
 }
 
 func (s *ProxyBandwidthHistoryService) retention() time.Duration {
-	days := proxyBandwidthDefaultRetentionDays
+	days := 0
 	if s.cfg != nil {
 		days = s.cfg.ProxyBandwidth.HistoryRetentionDays
 	}
-	if days < proxyBandwidthMinRetentionDays {
-		days = proxyBandwidthMinRetentionDays
+	// 零值（以及非法负值）视为未设置，回落到默认 30 天；显式给 1 才是 1 天。
+	if days <= 0 {
+		days = proxyBandwidthDefaultRetentionDays
+	}
+	if days > proxyBandwidthMaxRetentionDays {
+		days = proxyBandwidthMaxRetentionDays
 	}
 	return time.Duration(days) * 24 * time.Hour
 }

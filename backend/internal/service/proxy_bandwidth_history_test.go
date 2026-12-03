@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"database/sql"
+	"os"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +15,10 @@ import (
 )
 
 func newProxyBandwidthHistoryTestService(t *testing.T, retentionDays int) (*ProxyBandwidthHistoryService, sqlmock.Sqlmock) {
+	return newProxyBandwidthHistoryTestServiceWithInstance(t, retentionDays, "instance-a")
+}
+
+func newProxyBandwidthHistoryTestServiceWithInstance(t *testing.T, retentionDays int, instanceID string) (*ProxyBandwidthHistoryService, sqlmock.Sqlmock) {
 	t.Helper()
 	db, mock, err := sqlmock.New()
 	if err != nil {
@@ -23,6 +29,7 @@ func newProxyBandwidthHistoryTestService(t *testing.T, retentionDays int) (*Prox
 	cfg.ProxyBandwidth.HistoryEnabled = true
 	cfg.ProxyBandwidth.HistoryRetentionDays = retentionDays
 	svc := NewProxyBandwidthHistoryService(db, cfg)
+	svc.instanceID = instanceID
 	svc.collector = proxymetrics.NewCollector()
 	return svc, mock
 }
@@ -40,7 +47,7 @@ func TestProxyBandwidthHistoryWritesClosedMinute(t *testing.T) {
 
 	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO proxy_bandwidth_1m")).
 		WithArgs(
-			sqlmock.AnyArg(), sqlmock.AnyArg(), int64(1024), int64(2048),
+			sqlmock.AnyArg(), "instance-a", sqlmock.AnyArg(), int64(1024), int64(2048),
 			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
 			sqlmock.AnyArg(), sqlmock.AnyArg(), int64(1),
 		).
@@ -64,8 +71,9 @@ func TestProxyBandwidthHistoryUsesDoNothingForIdempotency(t *testing.T) {
 	runAt := now.Add(time.Minute)
 	svc.lastMinute = now.Truncate(time.Minute).Add(-time.Minute)
 
-	// 同一条 INSERT 必须带 ON CONFLICT ... DO NOTHING，副本间/重试时行不被改写。
-	mock.ExpectExec(`INSERT INTO proxy_bandwidth_1m .* ON CONFLICT \(proxy_id, bucket_ts\) DO NOTHING$`).
+	// 同一条 INSERT 必须带 ON CONFLICT (proxy_id, instance_id, bucket_ts) DO NOTHING：
+	// 同实例重试时行不被改写，不同实例的行互不覆盖。
+	mock.ExpectExec(`INSERT INTO proxy_bandwidth_1m .* ON CONFLICT \(proxy_id, instance_id, bucket_ts\) DO NOTHING$`).
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec("DELETE FROM proxy_bandwidth_1m").
 		WillReturnResult(sqlmock.NewResult(0, 0))
@@ -77,6 +85,32 @@ func TestProxyBandwidthHistoryUsesDoNothingForIdempotency(t *testing.T) {
 
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestProxyBandwidthHistoryWritesPerInstance 验证同一 (proxy_id, bucket_ts) 在不同实例上
+// 各写一行（而不是互相覆盖），且写入内容带上各自的 instance_id。
+func TestProxyBandwidthHistoryWritesPerInstance(t *testing.T) {
+	// 数据记在当前自然分钟，等这一分钟闭合后再聚合。
+	for _, instance := range []string{"instance-a", "instance-b"} {
+		svc, mock := newProxyBandwidthHistoryTestServiceWithInstance(t, 30, instance)
+		svc.collector.RecordTX(11, 100)
+		now := time.Now().UTC().Truncate(time.Minute).Add(time.Minute)
+		bucket := now.Add(-time.Minute)
+		svc.lastMinute = bucket
+		svc.lastRetention = now // 跳过保留清理，只看写入
+
+		mock.ExpectExec(`INSERT INTO proxy_bandwidth_1m .* ON CONFLICT \(proxy_id, instance_id, bucket_ts\) DO NOTHING$`).
+			WithArgs(int64(11), instance, bucket, int64(100), int64(0),
+				sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
+				sqlmock.AnyArg(), sqlmock.AnyArg(), int64(0)).
+			WillReturnResult(sqlmock.NewResult(0, 1))
+
+		svc.RunOnce(context.Background(), now)
+
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatalf("instance %s: %v", instance, err)
+		}
 	}
 }
 
@@ -127,9 +161,11 @@ func TestProxyBandwidthHistoryRetention(t *testing.T) {
 		days int
 		want time.Duration
 	}{
-		{name: "default clamps zero to one day", days: 0, want: 24 * time.Hour},
-		{name: "negative clamps to one day", days: -5, want: 24 * time.Hour},
+		{name: "unset falls back to default", days: 0, want: 30 * 24 * time.Hour},
+		{name: "negative falls back to default", days: -5, want: 30 * 24 * time.Hour},
+		{name: "explicit one day", days: 1, want: 24 * time.Hour},
 		{name: "configured days", days: 7, want: 7 * 24 * time.Hour},
+		{name: "huge value caps at max", days: 1_000_000, want: proxyBandwidthMaxRetentionDays * 24 * time.Hour},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -138,6 +174,22 @@ func TestProxyBandwidthHistoryRetention(t *testing.T) {
 				t.Fatalf("retention = %s, want %s", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestResolveProxyBandwidthInstanceID(t *testing.T) {
+	t.Setenv(proxyBandwidthInstanceIDEnv, "  custom-id  ")
+	if got := resolveProxyBandwidthInstanceID(); got != "custom-id" {
+		t.Fatalf("instance id = %q, want custom-id", got)
+	}
+
+	t.Setenv(proxyBandwidthInstanceIDEnv, "")
+	host, err := os.Hostname()
+	if err != nil {
+		host = "unknown"
+	}
+	if got := resolveProxyBandwidthInstanceID(); got != strings.TrimSpace(host) {
+		t.Fatalf("instance id = %q, want hostname %q", got, host)
 	}
 }
 
