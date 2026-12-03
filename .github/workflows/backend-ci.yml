@@ -52,14 +52,24 @@ jobs:
           check-latest: false
           cache: true
           cache-dependency-path: backend/go.sum
+      # test 与 golangci-lint 各用一个 key 前缀：共用同一个 key 时先结束的 job 抢先保存，
+      # 另一个报 "Unable to reserve cache" 永远存不进去，单测编译产物和测试结果从未入缓存。
       - name: Cache Go build cache
         uses: actions/cache@v4
         with:
-          path: /home/runner/.cache/go-build
-          key: go-build-${{ runner.os }}-${{ hashFiles('backend/go.sum') }}-${{ github.sha }}
+          path: ~/.cache/go-build
+          key: go-build-test-${{ runner.os }}-${{ hashFiles('backend/go.sum') }}-${{ github.sha }}
           restore-keys: |
-            go-build-${{ runner.os }}-${{ hashFiles('backend/go.sum') }}-
-            go-build-${{ runner.os }}-
+            go-build-test-${{ runner.os }}-${{ hashFiles('backend/go.sum') }}-
+            go-build-test-${{ runner.os }}-
+      # go test 的结果缓存会比对测试读到的非 Go 文件（testdata 等）的 mtime 和大小，
+      # checkout 把 mtime 都设成当前时间，跨 run 必然失效。统一钉到 HEAD 的提交时间：
+      # 同一提交重跑时一致；换了提交 mtime 必然变，不会因同尺寸改动而误用旧结果。
+      # 秒以下取提交 SHA 的前 7 位：两个提交落在同一秒时 mtime 依然不同（Go 按纳秒比对）。
+      - name: Pin file mtimes to commit time
+        run: |
+          ts="$(git log -1 --format=%ct).$(printf '%09d' "$((16#$(git rev-parse --short=7 HEAD)))")"
+          find . -path ./.git -prune -o -exec touch -h -d "@$ts" {} +
       - name: Verify Go version
         run: |
           go version | grep -q 'go1.27.4'
@@ -102,14 +112,18 @@ jobs:
           check-latest: false
           cache: true
           cache-dependency-path: backend/go.sum
-      - name: Cache Go build cache
+      # golangci-lint-action 自带的缓存 key 只由 go.mod 和 7 天周期决定，命中主 key 后不再
+      # 保存，只有约 1MB 且一周才刷新一次。改为自己按提交缓存分析结果，restore-keys 增量继承。
+      - name: Cache Go build and golangci-lint caches
         uses: actions/cache@v4
         with:
-          path: /home/runner/.cache/go-build
-          key: go-build-${{ runner.os }}-${{ hashFiles('backend/go.sum') }}-${{ github.sha }}
+          path: |
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: go-build-lint-${{ runner.os }}-${{ hashFiles('backend/go.sum') }}-${{ github.sha }}
           restore-keys: |
-            go-build-${{ runner.os }}-${{ hashFiles('backend/go.sum') }}-
-            go-build-${{ runner.os }}-
+            go-build-lint-${{ runner.os }}-${{ hashFiles('backend/go.sum') }}-
+            go-build-lint-${{ runner.os }}-
       - name: Verify Go version
         run: |
           go version | grep -q 'go1.27.4'
@@ -119,6 +133,7 @@ jobs:
           version: v2.14.0
           args: --timeout=30m
           working-directory: backend
+          skip-cache: true
 
   # 整体 CI 结果的飞书通知。必需检查分散在本 workflow 与 Security Scan 两处，脚本
   # 直接读 head SHA 上的 check-runs 做聚合，凑齐六项后才发——任一 workflow 单独发卡
