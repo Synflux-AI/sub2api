@@ -79,6 +79,8 @@ type APIKeyUpdateFields struct {
 	RateLimitUsage bool
 	// IPRules 覆盖 ip_whitelist 与 ip_blacklist。
 	IPRules bool
+	// ModelAllowlist 覆盖 model_allowlist。
+	ModelAllowlist bool
 }
 
 // IsEmpty 报告该次 Update 是否不写任何列。
@@ -220,6 +222,8 @@ type CreateAPIKeyRequest struct {
 	CustomKey   *string  `json:"custom_key"`   // 可选的自定义key
 	IPWhitelist []string `json:"ip_whitelist"` // IP 白名单
 	IPBlacklist []string `json:"ip_blacklist"` // IP 黑名单
+	// ModelAllowlist 为 nil 时不限制；开启后只允许调用白名单内的模型。
+	ModelAllowlist *GroupModelAllowlist `json:"model_allowlist"`
 
 	// Quota fields
 	Quota         float64 `json:"quota"`           // Quota limit in USD (0 = unlimited)
@@ -238,6 +242,8 @@ type UpdateAPIKeyRequest struct {
 	Status      *string   `json:"status"`
 	IPWhitelist *[]string `json:"ip_whitelist"` // IP 白名单（nil 不修改，空数组清空）
 	IPBlacklist *[]string `json:"ip_blacklist"` // IP 黑名单（nil 不修改，空数组清空）
+	// ModelAllowlist 为 nil 不修改；{enabled:false} 或空列表清空白名单。
+	ModelAllowlist *GroupModelAllowlist `json:"model_allowlist"`
 
 	// Quota fields
 	Quota           *float64   `json:"quota"`       // Quota limit in USD (nil = no change, 0 = unlimited)
@@ -516,6 +522,16 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 		}
 	}
 
+	// 归一化 Key 级模型白名单：开启但列表为空的配置返回 400，不静默放行或拒绝。
+	modelAllowlist := GroupModelAllowlist{}
+	if req.ModelAllowlist != nil {
+		normalized, err := normalizeGroupModelAllowlist(*req.ModelAllowlist)
+		if err != nil {
+			return nil, err
+		}
+		modelAllowlist = normalized
+	}
+
 	// 验证分组权限（如果指定了分组）
 	if req.GroupID != nil {
 		group, err := s.groupRepo.GetByID(ctx, *req.GroupID)
@@ -577,11 +593,13 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 		Status:      StatusActive,
 		IPWhitelist: req.IPWhitelist,
 		IPBlacklist: req.IPBlacklist,
-		Quota:       req.Quota,
-		QuotaUsed:   0,
-		RateLimit5h: req.RateLimit5h,
-		RateLimit1d: req.RateLimit1d,
-		RateLimit7d: req.RateLimit7d,
+		// ModelAllowlist 为空值表示不限制。
+		ModelAllowlist: modelAllowlist,
+		Quota:          req.Quota,
+		QuotaUsed:      0,
+		RateLimit5h:    req.RateLimit5h,
+		RateLimit1d:    req.RateLimit1d,
+		RateLimit7d:    req.RateLimit7d,
 	}
 
 	// Set expiration time if specified
@@ -899,6 +917,16 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 	if req.IPBlacklist != nil {
 		apiKey.IPBlacklist = *req.IPBlacklist
 		fields.IPRules = true
+	}
+
+	// 更新 Key 级模型白名单（nil 不修改；关闭或空列表即清空）。
+	if req.ModelAllowlist != nil {
+		normalized, err := normalizeGroupModelAllowlist(*req.ModelAllowlist)
+		if err != nil {
+			return nil, err
+		}
+		apiKey.ModelAllowlist = normalized
+		fields.ModelAllowlist = true
 	}
 
 	// Update rate limit configuration

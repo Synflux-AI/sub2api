@@ -57,6 +57,10 @@ func (APIKey) Fields() []ent.Field {
 		field.JSON("ip_blacklist", []string{}).
 			Optional().
 			Comment("Blocked IPs/CIDRs"),
+		field.JSON("model_allowlist", domain.GroupModelAllowlist{}).
+			Default(domain.GroupModelAllowlist{}).
+			SchemaType(map[string]string{dialect.Postgres: "jsonb"}).
+			Comment("Key 级模型白名单：开启后只允许调用白名单内的模型（与分组白名单取交集）"),
 
 		// ========== Quota fields ==========
 		// Quota limit in USD (0 = unlimited)

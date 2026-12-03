@@ -23,6 +23,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/typesafe"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
@@ -1260,18 +1261,18 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 
 	if platform == service.PlatformOpenAI && apiKey != nil && apiKey.Group != nil &&
 		apiKey.Group.Platform == service.PlatformOpenAI && apiKey.Group.CodexModelsManifestConfig.Enabled {
-		h.pinnedOpenAIModels(c, apiKey.Group)
+		h.pinnedOpenAIModels(c, apiKey)
 		return
 	}
 
 	if platform == service.PlatformComposite {
 		availableModels := h.compositeAvailableModels(c.Request.Context(), groupID, "", true)
-		if apiKey != nil && apiKey.Group != nil && apiKey.Group.ModelAllowlistEnabled() {
+		if apiKeyModelAllowlistEnabled(apiKey) {
 			source := availableModels
 			if len(source) == 0 {
 				source = defaultModelIDsForPlatform(service.PlatformComposite)
 			}
-			writeAllowlistedModelsList(c, service.PlatformComposite, apiKey.Group.ModelAllowlist.FilterForListing(source))
+			writeAllowlistedModelsList(c, service.PlatformComposite, apiKey.FilterModelsForListing(source))
 			return
 		}
 		if len(availableModels) > 0 {
@@ -1290,19 +1291,19 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 			group = apiKey.Group
 		}
 		source := availableModels
-		if group != nil && group.ModelAllowlistEnabled() {
+		if apiKeyModelAllowlistEnabled(apiKey) {
 			source = modelListingSource(platform, availableModels, defaultModelIDsForPlatform(platform))
 		} else if len(source) == 0 {
 			source = defaultModelIDsForPlatform(platform)
 		}
 		expanded := h.gatewayService.ExpandAnthropicLongContextModels(c.Request.Context(), group, source)
-		if len(availableModels) > 0 || len(expanded) > len(source) || (group != nil && group.ModelAllowlistEnabled()) {
+		if len(availableModels) > 0 || len(expanded) > len(source) || apiKeyModelAllowlistEnabled(apiKey) {
 			availableModels = expanded
 		}
 	}
-	if apiKey != nil && apiKey.Group != nil && apiKey.Group.ModelAllowlistEnabled() {
+	if apiKeyModelAllowlistEnabled(apiKey) {
 		source := modelListingSource(platform, availableModels, defaultModelIDsForPlatform(platform))
-		writeAllowlistedModelsList(c, platform, apiKey.Group.ModelAllowlist.FilterForListing(source))
+		writeAllowlistedModelsList(c, platform, apiKey.FilterModelsForListing(source))
 		return
 	}
 
@@ -1347,7 +1348,7 @@ func (h *GatewayHandler) CodexModels(c *gin.Context) {
 	if value, exists := middleware2.GetForcePlatformFromContext(c); exists {
 		forcedPlatform = strings.TrimSpace(value)
 	}
-	modelIDs := h.codexModelIDsForGroup(c.Request.Context(), apiKey.Group, forcedPlatform)
+	modelIDs := h.codexModelIDsForGroup(c.Request.Context(), apiKey, forcedPlatform)
 	modelIDs = service.FilterCodexModelIDsForGroup(modelIDs, apiKey.Group)
 	body, err := h.gatewayService.BuildCodexModelsManifestForGroup(
 		c.Request.Context(),
@@ -1369,10 +1370,11 @@ func (h *GatewayHandler) CodexModels(c *gin.Context) {
 	c.Data(http.StatusOK, "application/json", body)
 }
 
-func (h *GatewayHandler) codexModelIDsForGroup(ctx context.Context, group *service.Group, platformOverride string) []string {
-	if h == nil || h.gatewayService == nil || group == nil {
+func (h *GatewayHandler) codexModelIDsForGroup(ctx context.Context, apiKey *service.APIKey, platformOverride string) []string {
+	if h == nil || h.gatewayService == nil || apiKey == nil || apiKey.Group == nil {
 		return nil
 	}
+	group := apiKey.Group
 
 	groupID := &group.ID
 	platform := strings.TrimSpace(platformOverride)
@@ -1389,6 +1391,7 @@ func (h *GatewayHandler) codexModelIDsForGroup(ctx context.Context, group *servi
 		if group.ModelAllowlistEnabled() {
 			models = group.ModelAllowlist.FilterForListing(models)
 		}
+		models = apiKey.FilterModelsForListing(models)
 		if filtered, err := h.gatewayService.FilterCompositeCodexModels(ctx, group.ID, models); err == nil {
 			return filtered
 		}
@@ -1397,8 +1400,8 @@ func (h *GatewayHandler) codexModelIDsForGroup(ctx context.Context, group *servi
 
 	availableModels := h.gatewayService.GetAvailableModels(ctx, groupID, platform)
 	fallbackModels := defaultCodexModelIDsForPlatform(platform)
-	if group.ModelAllowlistEnabled() {
-		return group.ModelAllowlist.FilterForListing(modelListingSource(platform, availableModels, fallbackModels))
+	if apiKeyModelAllowlistEnabled(apiKey) {
+		return apiKey.FilterModelsForListing(modelListingSource(platform, availableModels, fallbackModels))
 	}
 	if len(availableModels) > 0 {
 		return availableModels
@@ -1480,6 +1483,57 @@ func writeAllowlistedModelsList(c *gin.Context, platform string, modelIDs []stri
 		return
 	}
 	writeModelsList(c, platform, modelIDs)
+}
+
+// apiKeyModelAllowlistEnabled 报告 Key 级或分组级任一模型白名单是否开启。
+func apiKeyModelAllowlistEnabled(apiKey *service.APIKey) bool {
+	return apiKey != nil && apiKey.ModelAllowlistEnabled()
+}
+
+// UserGroupModels 返回用户可绑定的某个分组当前可调用的模型列表，供 API Key
+// 创建/编辑时选择 Key 级模型白名单。分组级白名单开启时按其口径过滤。
+// GET /api/v1/groups/:id/models
+func (h *GatewayHandler) UserGroupModels(c *gin.Context) {
+	subject, ok := middleware2.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "User not authenticated")
+		return
+	}
+	groupID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || groupID <= 0 {
+		response.BadRequest(c, "Invalid group ID")
+		return
+	}
+	groups, err := h.apiKeyService.GetAvailableGroups(c.Request.Context(), subject.UserID)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	var group *service.Group
+	for i := range groups {
+		if groups[i].ID == groupID {
+			group = &groups[i]
+			break
+		}
+	}
+	if group == nil {
+		response.NotFound(c, "Group not found")
+		return
+	}
+
+	var models []string
+	if h.gatewayService != nil {
+		if group.Platform == service.PlatformComposite {
+			models = h.compositeAvailableModels(c.Request.Context(), &group.ID, "", true)
+		} else {
+			models = h.gatewayService.GetAvailableModels(c.Request.Context(), &group.ID, group.Platform)
+		}
+	}
+	source := modelListingSource(group.Platform, models, defaultModelIDsForPlatform(group.Platform))
+	if group.ModelAllowlistEnabled() {
+		source = group.ModelAllowlist.FilterForListing(source)
+	}
+	response.Success(c, gin.H{"models": source})
 }
 
 type grokReasoningEffortOption struct {
@@ -1670,10 +1724,10 @@ func mergeModelIDs(primary, secondary []string) []string {
 // 分组级模型白名单开启时按白名单过滤。
 func (h *GatewayHandler) AntigravityModels(c *gin.Context) {
 	models := antigravity.DefaultModels()
-	if apiKey, ok := middleware2.GetAPIKeyFromContext(c); ok && apiKey != nil && apiKey.Group != nil && apiKey.Group.ModelAllowlistEnabled() {
+	if apiKey, ok := middleware2.GetAPIKeyFromContext(c); ok && apiKeyModelAllowlistEnabled(apiKey) {
 		filtered := make([]antigravity.ClaudeModel, 0, len(models))
 		for _, model := range models {
-			if apiKey.Group.ModelAllowlist.Allows(model.ID) {
+			if apiKey.AllowsModel(model.ID) {
 				filtered = append(filtered, model)
 			}
 		}

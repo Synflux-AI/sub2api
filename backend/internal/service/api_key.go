@@ -36,6 +36,9 @@ type APIKey struct {
 	Status      string
 	IPWhitelist []string
 	IPBlacklist []string
+	// ModelAllowlist 是 Key 级模型白名单：开启后只允许调用白名单内的模型。
+	// 与分组级白名单同时生效时取交集（分组不能放开的模型，Key 也不能放开）。
+	ModelAllowlist GroupModelAllowlist
 	// 预编译的 IP 规则，用于认证热路径避免重复 ParseIP/ParseCIDR。
 	CompiledIPWhitelist *ip.CompiledIPRules `json:"-"`
 	CompiledIPBlacklist *ip.CompiledIPRules `json:"-"`
@@ -66,6 +69,46 @@ type APIKey struct {
 
 func (k *APIKey) IsActive() bool {
 	return k.Status == StatusActive
+}
+
+// ModelAllowlistEnabled 报告 Key 级或分组级任一模型白名单是否开启。
+func (k *APIKey) ModelAllowlistEnabled() bool {
+	if k == nil {
+		return false
+	}
+	return k.ModelAllowlist.Enabled || (k.Group != nil && k.Group.ModelAllowlist.Enabled)
+}
+
+// AllowsModel 逐层校验 Key 级与分组级模型白名单：两层都通过才允许。
+// 准入只看客户端书写的模型名，与模型映射、渠道映射无关。
+func (k *APIKey) AllowsModel(model string) bool {
+	if k == nil {
+		return true
+	}
+	if !k.ModelAllowlist.Allows(model) {
+		return false
+	}
+	return k.Group == nil || k.Group.ModelAllowlist.Allows(model)
+}
+
+// FilterModelsForListing 先按 Key 白名单过滤，再按分组白名单过滤，得到最终可见列表。
+func (k *APIKey) FilterModelsForListing(source []string) []string {
+	if k == nil {
+		return source
+	}
+	filtered := source
+	if k.ModelAllowlist.Enabled {
+		filtered = k.ModelAllowlist.FilterForListing(filtered)
+	}
+	if k.Group != nil && k.Group.ModelAllowlist.Enabled {
+		filtered = k.Group.ModelAllowlist.FilterForListing(filtered)
+	}
+	if filtered == nil {
+		// FilterForListing 对空 source 返回 nil；默认返回非 nil 空切片，
+		// 保持与未开启白名单时调用方习惯的空列表语义一致。
+		return []string{}
+	}
+	return filtered
 }
 
 // HasRateLimits returns true if any rate limit window is configured

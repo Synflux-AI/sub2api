@@ -100,6 +100,8 @@ func RegisterUserRoutes(
 		{
 			groups.GET("/available", h.APIKey.GetAvailableGroups)
 			groups.GET("/rates", h.APIKey.GetUserGroupRates)
+			// 分组当前可调用的模型，供 API Key 模型白名单多选。
+			groups.GET("/:id/models", h.Gateway.UserGroupModels)
 		}
 
 		// 用户可用渠道（非管理员接口）

@@ -4,16 +4,18 @@ import "time"
 
 // APIKeyAuthSnapshot API Key 认证缓存快照（仅包含认证所需字段）
 type APIKeyAuthSnapshot struct {
-	Version     int                      `json:"version"`
-	APIKeyID    int64                    `json:"api_key_id"`
-	UserID      int64                    `json:"user_id"`
-	GroupID     *int64                   `json:"group_id,omitempty"`
-	Name        string                   `json:"name"`
-	Status      string                   `json:"status"`
-	IPWhitelist []string                 `json:"ip_whitelist,omitempty"`
-	IPBlacklist []string                 `json:"ip_blacklist,omitempty"`
-	User        APIKeyAuthUserSnapshot   `json:"user"`
-	Group       *APIKeyAuthGroupSnapshot `json:"group,omitempty"`
+	Version     int      `json:"version"`
+	APIKeyID    int64    `json:"api_key_id"`
+	UserID      int64    `json:"user_id"`
+	GroupID     *int64   `json:"group_id,omitempty"`
+	Name        string   `json:"name"`
+	Status      string   `json:"status"`
+	IPWhitelist []string `json:"ip_whitelist,omitempty"`
+	IPBlacklist []string `json:"ip_blacklist,omitempty"`
+	// ModelAllowlist 是 Key 级模型白名单；漏进快照会让缓存命中时 Key 级准入静默失效。
+	ModelAllowlist GroupModelAllowlist      `json:"model_allowlist,omitempty"`
+	User           APIKeyAuthUserSnapshot   `json:"user"`
+	Group          *APIKeyAuthGroupSnapshot `json:"group,omitempty"`
 
 	// Quota fields for API Key independent quota feature
 	Quota     float64 `json:"quota"`      // Quota limit in USD (0 = unlimited)

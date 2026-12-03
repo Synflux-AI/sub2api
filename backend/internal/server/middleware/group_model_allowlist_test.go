@@ -25,7 +25,7 @@ func newGroupModelAllowlistTestRouter(apiKey *service.APIKey, pathPrefix string)
 		}
 		c.Next()
 	})
-	router.Use(GroupModelAllowlist())
+	router.Use(ModelAllowlist())
 	register := func(method, path string) {
 		router.Handle(method, path, func(c *gin.Context) {
 			calls = append(calls, "handler:"+path)
@@ -107,7 +107,7 @@ func TestGroupModelAllowlistEnabledModelFreeRequestRestoresBody(t *testing.T) {
 		c.Set(string(ContextKeyAPIKey), allowlistAPIKey(true, "claude-sonnet-4.5"))
 		c.Next()
 	})
-	router.Use(GroupModelAllowlist())
+	router.Use(ModelAllowlist())
 	router.POST("/v1/messages", func(c *gin.Context) {
 		body, err := httputil.ReadRequestBodyWithPrealloc(c.Request)
 		if err != nil {
@@ -301,7 +301,7 @@ func TestGroupModelAllowlistBodyRestoredForHandler(t *testing.T) {
 		c.Set(string(ContextKeyAPIKey), allowlistAPIKey(true, "claude-sonnet-4.5"))
 		c.Next()
 	})
-	router.Use(GroupModelAllowlist())
+	router.Use(ModelAllowlist())
 	router.POST("/v1/messages", func(c *gin.Context) {
 		body, err := io.ReadAll(c.Request.Body)
 		if err != nil {
@@ -328,7 +328,7 @@ func TestGroupModelAllowlistWebSocketUpgradeSkipsBodyExtraction(t *testing.T) {
 		c.Set(string(ContextKeyAPIKey), allowlistAPIKey(true, "claude-sonnet-4.5"))
 		c.Next()
 	})
-	router.Use(GroupModelAllowlist())
+	router.Use(ModelAllowlist())
 	router.GET("/v1/responses", func(c *gin.Context) {
 		c.Status(http.StatusSwitchingProtocols)
 	})
@@ -405,7 +405,7 @@ func TestGroupModelAllowlistMarksRejectionReasons(t *testing.T) {
 		c.Set(string(ContextKeyAPIKey), allowlistAPIKey(true, "claude-sonnet-4.5"))
 		c.Next()
 	})
-	router.Use(GroupModelAllowlist())
+	router.Use(ModelAllowlist())
 	router.POST("/v1/responses", func(c *gin.Context) { c.Status(http.StatusOK) })
 
 	w := doJSON(t, router, http.MethodPost, "/v1/responses", `{"model":"gpt-5.4"}`)
@@ -498,5 +498,55 @@ func TestGroupModelAllowlistDuplicateIdenticalModelsAllowed(t *testing.T) {
 	}
 	if len(*calls) != 1 {
 		t.Fatalf("expected handler to run once, got %v", *calls)
+	}
+}
+
+// Key 级白名单：未开启分组白名单时也必须在网关入口拦截白名单外的模型。
+func TestModelAllowlistEnforcesKeyLevelAllowlist(t *testing.T) {
+	key := &service.APIKey{
+		Group:          &service.Group{Platform: service.PlatformAnthropic},
+		ModelAllowlist: service.GroupModelAllowlist{Enabled: true, Models: []string{"claude-sonnet-4.5"}},
+	}
+	router, calls := newGroupModelAllowlistTestRouter(key, "/v1")
+
+	blocked := doJSON(t, router, http.MethodPost, "/v1/messages", `{"model":"claude-opus-4.6"}`)
+	if blocked.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for model outside key allowlist, got %d: %s", blocked.Code, blocked.Body.String())
+	}
+	if !strings.Contains(blocked.Body.String(), "not available for this API key") {
+		t.Fatalf("expected key-level message, got %s", blocked.Body.String())
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("blocked request must not reach the handler, got %v", *calls)
+	}
+
+	allowed := doJSON(t, router, http.MethodPost, "/v1/messages", `{"model":"claude-sonnet-4.5"}`)
+	if allowed.Code != http.StatusOK {
+		t.Fatalf("expected 200 for model inside key allowlist, got %d: %s", allowed.Code, allowed.Body.String())
+	}
+}
+
+// 两层白名单取交集：Key 白名单放开的模型仍受分组白名单约束。
+func TestModelAllowlistIntersectsKeyAndGroup(t *testing.T) {
+	key := &service.APIKey{
+		Group: &service.Group{
+			Platform:       service.PlatformAnthropic,
+			ModelAllowlist: service.GroupModelAllowlist{Enabled: true, Models: []string{"claude-sonnet-4.5"}},
+		},
+		ModelAllowlist: service.GroupModelAllowlist{Enabled: true, Models: []string{"claude-sonnet-4.5", "claude-opus-4.6"}},
+	}
+	router, _ := newGroupModelAllowlistTestRouter(key, "/v1")
+
+	blocked := doJSON(t, router, http.MethodPost, "/v1/messages", `{"model":"claude-opus-4.6"}`)
+	if blocked.Code != http.StatusNotFound {
+		t.Fatalf("group allowlist must still block opus, got %d: %s", blocked.Code, blocked.Body.String())
+	}
+	if !strings.Contains(blocked.Body.String(), "not available for this group") {
+		t.Fatalf("expected group-level message, got %s", blocked.Body.String())
+	}
+
+	allowed := doJSON(t, router, http.MethodPost, "/v1/messages", `{"model":"claude-sonnet-4.5"}`)
+	if allowed.Code != http.StatusOK {
+		t.Fatalf("expected 200 for the intersection, got %d: %s", allowed.Code, allowed.Body.String())
 	}
 }

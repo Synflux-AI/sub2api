@@ -44,7 +44,8 @@ import (
 // 合并后快照同时含上游 force_openai_ultrafast 与本仓库扩展字段,与任一方旧版本均不兼容,升 29 强制失效。
 // v30: 新增 group.model_rate_rules 分组按模型倍率规则。
 // v31: 新增 group.allow_video_generation，视频任务创建门禁与生图开关拆分。
-const apiKeyAuthSnapshotVersion = 31
+// v32: 新增 api_key.model_allowlist（Key 级模型白名单）。
+const apiKeyAuthSnapshotVersion = 32
 
 type apiKeyAuthCacheConfig struct {
 	l1Size        int
@@ -366,24 +367,25 @@ func (s *APIKeyService) snapshotFromAPIKey(ctx context.Context, apiKey *APIKey) 
 		return nil
 	}
 	snapshot := &APIKeyAuthSnapshot{
-		Version:       apiKeyAuthSnapshotVersion,
-		APIKeyID:      apiKey.ID,
-		UserID:        apiKey.UserID,
-		GroupID:       apiKey.GroupID,
-		Name:          apiKey.Name,
-		Status:        apiKey.Status,
-		IPWhitelist:   apiKey.IPWhitelist,
-		IPBlacklist:   apiKey.IPBlacklist,
-		Quota:         apiKey.Quota,
-		QuotaUsed:     apiKey.QuotaUsed,
-		ExpiresAt:     apiKey.ExpiresAt,
-		RateLimit5h:   apiKey.RateLimit5h,
-		RateLimit1d:   apiKey.RateLimit1d,
-		RateLimit7d:   apiKey.RateLimit7d,
-		Usage1d:       apiKey.Usage1d,
-		Window1dStart: apiKey.Window1dStart,
-		Usage7d:       apiKey.Usage7d,
-		Window7dStart: apiKey.Window7dStart,
+		Version:        apiKeyAuthSnapshotVersion,
+		APIKeyID:       apiKey.ID,
+		UserID:         apiKey.UserID,
+		GroupID:        apiKey.GroupID,
+		Name:           apiKey.Name,
+		Status:         apiKey.Status,
+		IPWhitelist:    apiKey.IPWhitelist,
+		IPBlacklist:    apiKey.IPBlacklist,
+		ModelAllowlist: apiKey.ModelAllowlist,
+		Quota:          apiKey.Quota,
+		QuotaUsed:      apiKey.QuotaUsed,
+		ExpiresAt:      apiKey.ExpiresAt,
+		RateLimit5h:    apiKey.RateLimit5h,
+		RateLimit1d:    apiKey.RateLimit1d,
+		RateLimit7d:    apiKey.RateLimit7d,
+		Usage1d:        apiKey.Usage1d,
+		Window1dStart:  apiKey.Window1dStart,
+		Usage7d:        apiKey.Usage7d,
+		Window7dStart:  apiKey.Window7dStart,
 		User: APIKeyAuthUserSnapshot{
 			ID:                         apiKey.User.ID,
 			Status:                     apiKey.User.Status,
@@ -487,24 +489,25 @@ func (s *APIKeyService) snapshotToAPIKey(key string, snapshot *APIKeyAuthSnapsho
 		return nil
 	}
 	apiKey := &APIKey{
-		ID:            snapshot.APIKeyID,
-		UserID:        snapshot.UserID,
-		GroupID:       snapshot.GroupID,
-		Key:           key,
-		Name:          snapshot.Name,
-		Status:        snapshot.Status,
-		IPWhitelist:   snapshot.IPWhitelist,
-		IPBlacklist:   snapshot.IPBlacklist,
-		Quota:         snapshot.Quota,
-		QuotaUsed:     snapshot.QuotaUsed,
-		ExpiresAt:     snapshot.ExpiresAt,
-		RateLimit5h:   snapshot.RateLimit5h,
-		RateLimit1d:   snapshot.RateLimit1d,
-		RateLimit7d:   snapshot.RateLimit7d,
-		Usage1d:       snapshot.Usage1d,
-		Window1dStart: snapshot.Window1dStart,
-		Usage7d:       snapshot.Usage7d,
-		Window7dStart: snapshot.Window7dStart,
+		ID:             snapshot.APIKeyID,
+		UserID:         snapshot.UserID,
+		GroupID:        snapshot.GroupID,
+		Key:            key,
+		Name:           snapshot.Name,
+		Status:         snapshot.Status,
+		IPWhitelist:    snapshot.IPWhitelist,
+		IPBlacklist:    snapshot.IPBlacklist,
+		ModelAllowlist: snapshot.ModelAllowlist,
+		Quota:          snapshot.Quota,
+		QuotaUsed:      snapshot.QuotaUsed,
+		ExpiresAt:      snapshot.ExpiresAt,
+		RateLimit5h:    snapshot.RateLimit5h,
+		RateLimit1d:    snapshot.RateLimit1d,
+		RateLimit7d:    snapshot.RateLimit7d,
+		Usage1d:        snapshot.Usage1d,
+		Window1dStart:  snapshot.Window1dStart,
+		Usage7d:        snapshot.Usage7d,
+		Window7dStart:  snapshot.Window7dStart,
 		User: &User{
 			ID:                          snapshot.User.ID,
 			Status:                      snapshot.User.Status,

@@ -295,7 +295,7 @@ func ApplyPinnedCodexModelsMapping(response *OpenAIModelsResponse, account *Acco
 
 // FetchPinnedOpenAIModelsList includes explicitly enabled scheduler fallback.
 // An authoritative empty catalog is success, including after group filtering.
-func (s *OpenAIGatewayService) FetchPinnedOpenAIModelsList(ctx context.Context, group *Group, maxAccountSwitches int, ifNoneMatch string) (*OpenAIModelsResponse, *Account, error) {
+func (s *OpenAIGatewayService) FetchPinnedOpenAIModelsList(ctx context.Context, group *Group, keyAllowlist GroupModelAllowlist, maxAccountSwitches int, ifNoneMatch string) (*OpenAIModelsResponse, *Account, error) {
 	fetch := func(ctx context.Context, account *Account) (*OpenAIModelsResponse, error) {
 		response, err := s.FetchOpenAIModelsList(ctx, account)
 		if err != nil {
@@ -333,9 +333,14 @@ func (s *OpenAIGatewayService) FetchPinnedOpenAIModelsList(ctx context.Context, 
 			}
 		}
 	}
+	selected := modelIDs
 	if group.ModelAllowlistEnabled() {
-		models = selectModelCatalogEntries(byID, group.ModelAllowlist.FilterForListing(modelIDs))
+		selected = group.ModelAllowlist.FilterForListing(selected)
 	}
+	if keyAllowlist.Enabled {
+		selected = keyAllowlist.FilterForListing(selected)
+	}
+	models = selectModelCatalogEntries(byID, selected)
 	body, err := json.Marshal(struct {
 		Object string            `json:"object"`
 		Data   []json.RawMessage `json:"data"`
@@ -361,6 +366,15 @@ func selectModelCatalogEntries(byID map[string]json.RawMessage, selected []strin
 		}
 	}
 	return models
+}
+
+// FilterCodexModelsManifestByAllowlist 按 Key 级白名单裁剪 Codex manifest 的
+// models 数组，保持原始条目内容与顺序；白名单未开启时原样返回。
+func FilterCodexModelsManifestByAllowlist(body []byte, allowlist GroupModelAllowlist) ([]byte, error) {
+	if !allowlist.Enabled {
+		return body, nil
+	}
+	return orderPinnedCodexModelsBySelection(body, allowlist)
 }
 
 func orderPinnedCodexModelsBySelection(body []byte, allowlist GroupModelAllowlist) ([]byte, error) {

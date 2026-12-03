@@ -26,7 +26,7 @@ func newRequestFieldConflictTestRouter(apiKey *service.APIKey) (*gin.Engine, *[]
 		}
 		c.Next()
 	})
-	router.Use(GroupModelAllowlist())
+	router.Use(ModelAllowlist())
 	router.Use(RejectConflictingRequestFields())
 	handler := func(c *gin.Context) {
 		body, _ := httputil.ReadRequestBodyWithPrealloc(c.Request)
