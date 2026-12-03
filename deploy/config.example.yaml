@@ -941,6 +941,19 @@ usage_cleanup:
   task_timeout_seconds: 1800
 
 # =============================================================================
+# Proxy Bandwidth History
+# 代理带宽分钟级历史配置（重启生效）
+# 每个副本把自己采集到的每分钟聚合写入 proxy_bandwidth_1m，实时展示仍走内存。
+# =============================================================================
+proxy_bandwidth:
+  # Persist per-minute aggregates to PostgreSQL
+  # 是否把每分钟聚合写入 proxy_bandwidth_1m
+  history_enabled: true
+  # Retention window (days). Unset or 0 falls back to 30; explicit 1 means 1 day.
+  # 分钟级历史保留天数。未设置或 0 回落到默认 30 天，显式给 1 才是 1 天
+  history_retention_days: 30
+
+# =============================================================================
 # HTTP 写接口幂等配置
 # Idempotency Configuration
 # =============================================================================
