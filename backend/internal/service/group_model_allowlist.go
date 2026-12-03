@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -79,6 +80,21 @@ func normalizeGroupModelAllowlist(cfg GroupModelAllowlist) (GroupModelAllowlist,
 		out.Models = nil
 	}
 	return out, nil
+}
+
+// apiKeyModelAllowlistMaxEntries 限制用户自助写入的 Key 级白名单条目数。
+// 白名单在每个携带该 Key 的请求的鉴权路径上逐条匹配，且 /v1/models 过滤是
+// 条目数 × 目录模型数；没有上限时单把 Key 就能持续拖慢同进程的所有租户。
+const apiKeyModelAllowlistMaxEntries = 100
+
+// validateAPIKeyModelAllowlistSize 校验归一化后的 Key 级白名单条目数。
+// 分组级白名单由管理员维护，不走这里的上限。
+func validateAPIKeyModelAllowlistSize(cfg GroupModelAllowlist) error {
+	if !cfg.Enabled || len(cfg.Models) <= apiKeyModelAllowlistMaxEntries {
+		return nil
+	}
+	return infraerrors.New(http.StatusBadRequest, "INVALID_MODEL_ALLOWLIST",
+		fmt.Sprintf("model allowlist cannot exceed %d models", apiKeyModelAllowlistMaxEntries))
 }
 
 // ModelAllowlistEnabled 报告该分组是否启用了模型白名单。

@@ -38,8 +38,14 @@ const (
 	codexModelsETagRegistryTTL = 10 * time.Minute
 )
 
+// codexModelsETagKey identifies one served manifest. apiKeyID is 0 for the
+// group-wide manifest and the owning API key ID when key-level allowlisting
+// makes that key's manifest different from the rest of the group. Without the
+// key dimension two keys would overwrite each other's mapping and both would
+// re-download the catalog on every turn.
 type codexModelsETagKey struct {
 	groupID  int64
+	apiKeyID int64
 	upstream string
 }
 
@@ -81,7 +87,7 @@ func normalizeCodexModelsETag(etag string) string {
 	return etag
 }
 
-func (r *codexModelsETagRegistry) record(groupID int64, upstreamETags []string, served string, now time.Time) {
+func (r *codexModelsETagRegistry) record(groupID, apiKeyID int64, upstreamETags []string, served string, now time.Time) {
 	served = strings.TrimSpace(served)
 	if r == nil || groupID <= 0 || served == "" {
 		return
@@ -93,33 +99,34 @@ func (r *codexModelsETagRegistry) record(groupID int64, upstreamETags []string, 
 		if upstream == "" {
 			continue
 		}
-		r.entries[codexModelsETagKey{groupID: groupID, upstream: upstream}] = codexModelsETagEntry{served: served, recordedAt: now}
+		r.entries[codexModelsETagKey{groupID: groupID, apiKeyID: apiKeyID, upstream: upstream}] = codexModelsETagEntry{served: served, recordedAt: now}
 	}
 	r.evictLocked(now)
 }
 
-// clearGroup drops every mapping of a group.
-func (r *codexModelsETagRegistry) clearGroup(groupID int64) {
+// clearScope drops every upstream mapping of one scope: the group-wide entries
+// when apiKeyID is 0, otherwise only that key's entries.
+func (r *codexModelsETagRegistry) clearScope(groupID, apiKeyID int64) {
 	if r == nil || groupID <= 0 {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for key := range r.entries {
-		if key.groupID == groupID {
+		if key.groupID == groupID && key.apiKeyID == apiKeyID {
 			delete(r.entries, key)
 		}
 	}
 }
 
-func (r *codexModelsETagRegistry) lookup(groupID int64, upstream string, now time.Time) (string, bool) {
+func (r *codexModelsETagRegistry) lookup(groupID, apiKeyID int64, upstream string, now time.Time) (string, bool) {
 	upstream = normalizeCodexModelsETag(upstream)
 	if r == nil || groupID <= 0 || upstream == "" {
 		return "", false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	key := codexModelsETagKey{groupID: groupID, upstream: upstream}
+	key := codexModelsETagKey{groupID: groupID, apiKeyID: apiKeyID, upstream: upstream}
 	entry, ok := r.entries[key]
 	if !ok {
 		return "", false
@@ -170,35 +177,48 @@ func (r *OpenAIModelsResponse) upstreamCatalogETags() []string {
 	return nil
 }
 
-// RecordCodexModelsManifestETag remembers which ETag a group's Codex manifest
-// was served with for every upstream catalog ETag it was derived from. The
-// mapping lets codex.response.metadata events carry an ETag the client
-// recognizes. Verbatim manifests are recorded too, so their ETag is kept.
+// CodexModelsETagScope returns the registry scope of the manifest served to a
+// key: the key ID when key-level allowlisting makes that manifest key-specific,
+// otherwise 0 for the shared group-wide manifest. Recording and lookup must
+// agree on this value or the translation silently degrades.
+func CodexModelsETagScope(apiKey *APIKey) int64 {
+	if apiKey == nil || !apiKey.ModelAllowlist.Enabled {
+		return 0
+	}
+	return apiKey.ID
+}
+
+// RecordCodexModelsManifestETag remembers which ETag a manifest was served
+// with for every upstream catalog ETag it was derived from. apiKeyID is the
+// scope from CodexModelsETagScope: 0 records the group-wide mapping, otherwise
+// the mapping belongs to that key alone. The mapping lets
+// codex.response.metadata events carry an ETag the client recognizes.
+// Verbatim manifests are recorded too, so their ETag is kept.
 // A manifest without any upstream ETag (for example one built from group
-// configuration alone) invalidates the group's earlier mappings: they describe
-// a catalog the group no longer serves, so later metadata events lose the
+// configuration alone) invalidates that scope's earlier mappings: they describe
+// a catalog the scope no longer serves, so later metadata events lose the
 // header instead of reporting a stale ETag.
-func (s *OpenAIGatewayService) RecordCodexModelsManifestETag(groupID int64, manifest *OpenAIModelsResponse) {
+func (s *OpenAIGatewayService) RecordCodexModelsManifestETag(groupID, apiKeyID int64, manifest *OpenAIModelsResponse) {
 	if manifest == nil {
 		return
 	}
 	upstreamETags := manifest.upstreamCatalogETags()
 	if len(upstreamETags) == 0 {
-		codexModelsETags.clearGroup(groupID)
+		codexModelsETags.clearScope(groupID, apiKeyID)
 		return
 	}
-	codexModelsETags.record(groupID, upstreamETags, manifest.ETag, time.Now())
+	codexModelsETags.record(groupID, apiKeyID, upstreamETags, manifest.ETag, time.Now())
 }
 
 // rewriteCodexResponseMetadataModelsETag translates the x-models-etag header of
 // a codex.response.metadata event into the ETag the gateway served for the
-// group, or removes it when no mapping is known. Other messages are returned
+// scope, or removes it when no mapping is known. Other messages are returned
 // unchanged.
-func rewriteCodexResponseMetadataModelsETag(groupID int64, message []byte) []byte {
-	return rewriteCodexResponseMetadataModelsETagWith(codexModelsETags, groupID, message, time.Now())
+func rewriteCodexResponseMetadataModelsETag(groupID, apiKeyID int64, message []byte) []byte {
+	return rewriteCodexResponseMetadataModelsETagWith(codexModelsETags, groupID, apiKeyID, message, time.Now())
 }
 
-func rewriteCodexResponseMetadataModelsETagWith(registry *codexModelsETagRegistry, groupID int64, message []byte, now time.Time) []byte {
+func rewriteCodexResponseMetadataModelsETagWith(registry *codexModelsETagRegistry, groupID, apiKeyID int64, message []byte, now time.Time) []byte {
 	if len(message) == 0 || !bytes.Contains(message, []byte(codexResponseMetadataEventType)) {
 		return message
 	}
@@ -226,7 +246,7 @@ func rewriteCodexResponseMetadataModelsETagWith(registry *codexModelsETagRegistr
 	if upstream.IsArray() {
 		upstreamValue = upstream.Get("0").String()
 	}
-	if served, ok := registry.lookup(groupID, upstreamValue, now); ok {
+	if served, ok := registry.lookup(groupID, apiKeyID, upstreamValue, now); ok {
 		if upstream.Type == gjson.String && upstreamValue == served {
 			return message
 		}

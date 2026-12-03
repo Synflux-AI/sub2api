@@ -11,10 +11,15 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func (h *GatewayHandler) pinnedOpenAIModels(c *gin.Context, group *service.Group) {
+func (h *GatewayHandler) pinnedOpenAIModels(c *gin.Context, apiKey *service.APIKey) {
 	if c.Request.Context().Err() != nil {
 		return
 	}
+	if apiKey == nil || apiKey.Group == nil {
+		writeOpenAIModelsError(c, http.StatusUnauthorized, "invalid_request_error", "API key group is required")
+		return
+	}
+	group := apiKey.Group
 	if h.openAIGatewayService == nil {
 		writeOpenAIModelsError(c, http.StatusInternalServerError, "api_error", "OpenAI model discovery is not configured")
 		return
@@ -24,7 +29,7 @@ func (h *GatewayHandler) pinnedOpenAIModels(c *gin.Context, group *service.Group
 		etag = "" // A collection ETag cannot validate a single-model representation.
 	}
 	response, account, err := h.openAIGatewayService.FetchPinnedOpenAIModelsList(
-		c.Request.Context(), group, h.maxAccountSwitches, etag,
+		c.Request.Context(), group, apiKey.ModelAllowlist, h.maxAccountSwitches, etag,
 	)
 	if c.Request.Context().Err() != nil {
 		return

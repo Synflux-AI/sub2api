@@ -50,21 +50,29 @@ const (
 
 // FilterCodexModelIDsForGroup removes dedicated media-generation models,
 // wildcard mapping keys, and Codex automatic modes from a client catalog.
-// Automatic modes are retained only when the group's enabled model allowlist
-// explicitly selects the exact slug; account model mappings describe routing
-// and are not feature opt-ins. Wildcard keys such as "foo-*" are routing
-// patterns, not concrete Codex models. When the allowlist is enabled the
+// Automatic modes are retained only when an enabled model allowlist — the
+// group's or the API key's — explicitly selects the exact slug; account model
+// mappings describe routing and are not feature opt-ins. Both allowlists must
+// opt in the same way admission does, otherwise a key-allowlisted auto mode is
+// admitted but never listed. Wildcard keys such as "foo-*" are routing
+// patterns, not concrete Codex models. When the group allowlist is enabled the
 // catalog is additionally restricted by FilterForListing (wildcard entries
-// expand against the catalog).
-func FilterCodexModelIDsForGroup(modelIDs []string, group *Group) []string {
+// expand against the catalog); the key allowlist is applied by the caller.
+func FilterCodexModelIDsForGroup(modelIDs []string, group *Group, keyAllowlist GroupModelAllowlist) []string {
 	explicitlyEnabled := make(map[string]struct{})
-	if group != nil && group.ModelAllowlistEnabled() {
-		for _, modelID := range group.ModelAllowlist.Models {
+	collect := func(models []string) {
+		for _, modelID := range models {
 			modelID = strings.TrimSpace(modelID)
 			if strings.HasPrefix(modelID, codexAutoModelPrefix) {
 				explicitlyEnabled[modelID] = struct{}{}
 			}
 		}
+	}
+	if group != nil && group.ModelAllowlistEnabled() {
+		collect(group.ModelAllowlist.Models)
+	}
+	if keyAllowlist.Enabled {
+		collect(keyAllowlist.Models)
 	}
 
 	filtered := make([]string, 0, len(modelIDs))

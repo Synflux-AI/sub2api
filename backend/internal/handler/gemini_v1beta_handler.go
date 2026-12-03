@@ -47,14 +47,14 @@ func (h *GatewayHandler) GeminiV1BetaListModels(c *gin.Context) {
 		return
 	}
 
-	// 分组级模型白名单开启时过滤 models[].name（名字形如 models/xxx）。
+	// 分组级 / Key 级模型白名单开启时过滤 models[].name（名字形如 models/xxx）。
 	filterGeminiModels := func(models []gemini.Model) []gemini.Model {
-		if apiKey.Group == nil || !apiKey.Group.ModelAllowlistEnabled() {
+		if !apiKey.ModelAllowlistEnabled() {
 			return models
 		}
 		filtered := make([]gemini.Model, 0, len(models))
 		for _, model := range models {
-			if apiKey.Group.ModelAllowlist.Allows(model.Name) {
+			if apiKey.AllowsModel(model.Name) {
 				filtered = append(filtered, model)
 			}
 		}
@@ -83,8 +83,8 @@ func (h *GatewayHandler) GeminiV1BetaListModels(c *gin.Context) {
 				ids = append(ids, id)
 			}
 		}
-		if apiKey.Group != nil && apiKey.Group.ModelAllowlistEnabled() {
-			ids = apiKey.Group.ModelAllowlist.FilterForListing(ids)
+		if apiKey.ModelAllowlistEnabled() {
+			ids = apiKey.FilterModelsForListing(ids)
 		}
 		declaredModels := make([]gemini.Model, 0, len(ids))
 		for _, id := range ids {
@@ -120,11 +120,21 @@ func (h *GatewayHandler) GeminiV1BetaListModels(c *gin.Context) {
 		}
 	}
 
-	if apiKey.Group != nil && apiKey.Group.ModelAllowlistEnabled() {
-		if filtered, dropped, ok := filterUpstreamGeminiModelsBody(res.Body, apiKey.Group.ModelAllowlist); ok && dropped {
-			// 只在确有条目被过滤时替换响应体；全命中或解析失败时保持原始响应，
-			// 统一经 writeUpstreamResponse 写出（保留全部上游响应头）。
-			res.Body = filtered
+	if apiKey.ModelAllowlistEnabled() {
+		// 先按 Key 级白名单过滤，再按分组级过滤，保证列表与准入的交集口径一致。
+		allowlists := []service.GroupModelAllowlist{apiKey.ModelAllowlist}
+		if apiKey.Group != nil {
+			allowlists = append(allowlists, apiKey.Group.ModelAllowlist)
+		}
+		for _, allowlist := range allowlists {
+			if !allowlist.Enabled {
+				continue
+			}
+			if filtered, dropped, ok := filterUpstreamGeminiModelsBody(res.Body, allowlist); ok && dropped {
+				// 只在确有条目被过滤时替换响应体；全命中或解析失败时保持原始响应，
+				// 统一经 writeUpstreamResponse 写出（保留全部上游响应头）。
+				res.Body = filtered
+			}
 		}
 	}
 	writeUpstreamResponse(c, res)

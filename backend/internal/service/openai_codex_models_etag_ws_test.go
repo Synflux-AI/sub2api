@@ -142,7 +142,7 @@ func TestCodexResponseMetadataModelsETagIsTranslatedOverWebSocket(t *testing.T) 
 		{name: "passthrough", passthrough: true, groupID: 96_012},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			(&OpenAIGatewayService{}).RecordCodexModelsManifestETag(tc.groupID, &OpenAIModelsResponse{
+			(&OpenAIGatewayService{}).RecordCodexModelsManifestETag(tc.groupID, 0, &OpenAIModelsResponse{
 				ETag:         `W/"gateway-manifest"`,
 				upstreamETag: `W/"upstream-catalog"`,
 			})
@@ -181,12 +181,12 @@ func TestCodexResponseMetadataUnknownModelsETagIsRemovedOverWebSocket(t *testing
 func TestCodexResponseMetadataETagNotRewrittenAfterConfiguredManifestOverWebSocket(t *testing.T) {
 	const groupID int64 = 96_031
 	svc := &OpenAIGatewayService{}
-	svc.RecordCodexModelsManifestETag(groupID, &OpenAIModelsResponse{
+	svc.RecordCodexModelsManifestETag(groupID, 0, &OpenAIModelsResponse{
 		ETag:         `W/"scheduled-manifest"`,
 		upstreamETag: `W/"upstream-catalog"`,
 	})
 	// The group is now served from its configuration: no upstream ETag.
-	svc.RecordCodexModelsManifestETag(groupID, &OpenAIModelsResponse{ETag: `W/"configured-manifest"`})
+	svc.RecordCodexModelsManifestETag(groupID, 0, &OpenAIModelsResponse{ETag: `W/"configured-manifest"`})
 
 	events := runCodexMetadataWSTurn(t, false, groupID, [][]byte{
 		[]byte(`{"type":"codex.response.metadata","headers":{"x-models-etag":"W/\"upstream-catalog\"","x-codex-other":"kept"}}`),

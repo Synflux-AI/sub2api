@@ -35,6 +35,11 @@ func (h *OpenAIGatewayHandler) CodexModels(c *gin.Context) {
 	}
 
 	ifNoneMatch := c.GetHeader("If-None-Match")
+	// Key 级白名单会改写响应体，不能复用分组级 ETag 的 304，否则客户端会拿到
+	// 未按 Key 过滤的旧列表。开启时强制取完整体，过滤后重新计算 ETag。
+	if apiKey.ModelAllowlist.Enabled {
+		ifNoneMatch = ""
+	}
 	// 固定账号分支：开启后只用选定账号拉取 manifest，不经过调度器；
 	// 全部不可用/全部失败时按 FallbackToScheduler 决定回退调度器或返回错误。
 	if apiKey.Group.Platform == service.PlatformOpenAI &&
@@ -43,6 +48,7 @@ func (h *OpenAIGatewayHandler) CodexModels(c *gin.Context) {
 			c.Request.Context(),
 			apiKey.Group,
 			c.Query("client_version"),
+			apiKey.ModelAllowlist,
 		)
 		if pinnedErr != nil {
 			if c.Request.Context().Err() != nil {
@@ -67,7 +73,7 @@ func (h *OpenAIGatewayHandler) CodexModels(c *gin.Context) {
 			if c.Request.Context().Err() != nil {
 				return
 			}
-			h.writeCodexModelsResponse(c, apiKey.Group, pinnedManifest)
+			h.writeCodexModelsResponse(c, apiKey, pinnedManifest)
 			return
 		}
 	}
@@ -86,7 +92,7 @@ func (h *OpenAIGatewayHandler) CodexModels(c *gin.Context) {
 			return
 		}
 		if configured {
-			h.writeCodexModelsResponse(c, apiKey.Group, configuredManifest)
+			h.writeCodexModelsResponse(c, apiKey, configuredManifest)
 			return
 		}
 	}
@@ -135,7 +141,7 @@ func (h *OpenAIGatewayHandler) CodexModels(c *gin.Context) {
 			h.errorResponse(c, http.StatusInternalServerError, "api_error", "Failed to complete Codex models manifest")
 			return
 		}
-		if err := service.ApplyPinnedCodexModelsMapping(manifest, account, apiKey.Group); err != nil {
+		if err := service.ApplyPinnedCodexModelsMapping(manifest, account, apiKey.Group, apiKey.ModelAllowlist); err != nil {
 			h.errorResponse(c, http.StatusInternalServerError, "api_error", "Failed to apply model mappings")
 			return
 		}
@@ -147,17 +153,26 @@ func (h *OpenAIGatewayHandler) CodexModels(c *gin.Context) {
 			return
 		}
 
-		h.writeCodexModelsResponse(c, apiKey.Group, manifest)
+		h.writeCodexModelsResponse(c, apiKey, manifest)
 		return
 	}
 }
 
 // writeCodexModelsResponse records the ETag the group's manifest is served with,
 // so codex.response.metadata events can be translated to it, and writes the
-// manifest response.
-func (h *OpenAIGatewayHandler) writeCodexModelsResponse(c *gin.Context, group *service.Group, manifest *service.OpenAIModelsResponse) {
-	if group != nil && h.gatewayService != nil {
-		h.gatewayService.RecordCodexModelsManifestETag(group.ID, manifest)
+// manifest response. Key 级白名单开启时先裁剪 models 数组并重新计算 ETag。
+func (h *OpenAIGatewayHandler) writeCodexModelsResponse(c *gin.Context, apiKey *service.APIKey, manifest *service.OpenAIModelsResponse) {
+	if apiKey != nil && apiKey.ModelAllowlist.Enabled && manifest != nil && len(manifest.Body) > 0 {
+		filtered, err := service.FilterCodexModelsManifestByAllowlist(manifest.Body, apiKey.ModelAllowlist)
+		if err != nil {
+			h.errorResponse(c, http.StatusInternalServerError, "api_error", "Failed to filter Codex models manifest by API key allowlist")
+			return
+		}
+		manifest.Body = filtered
+		manifest.ETag = service.CodexModelsManifestETag(filtered)
+	}
+	if apiKey != nil && apiKey.Group != nil && h.gatewayService != nil {
+		h.gatewayService.RecordCodexModelsManifestETag(apiKey.Group.ID, service.CodexModelsETagScope(apiKey), manifest)
 	}
 	writeOpenAIModelsResponse(c, manifest)
 }

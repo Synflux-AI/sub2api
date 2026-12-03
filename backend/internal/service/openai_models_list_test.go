@@ -204,7 +204,7 @@ func TestProjectAccountModelsPassthroughIgnoresStaleMappings(t *testing.T) {
 	account.Extra = map[string]any{"openai_passthrough": true}
 	account.Credentials["model_mapping"] = map[string]any{"obsolete": "missing"}
 	body := []byte(`{"object":"list","data":[{"id":"live-model"}]}`)
-	projected, err := projectAccountModelsBody(body, account, nil, false)
+	projected, err := projectAccountModelsBody(body, account, nil, GroupModelAllowlist{}, false)
 	require.NoError(t, err)
 	require.JSONEq(t, string(body), string(projected))
 }
@@ -223,7 +223,7 @@ func TestProjectAccountModelsPassthroughFilterKeepsSourceNames(t *testing.T) {
 				body = strings.NewReplacer(`"data"`, `"models"`, `"id"`, `"slug"`).Replace(body)
 				want = strings.NewReplacer(`"data"`, `"models"`, `"id"`, `"slug"`).Replace(want)
 			}
-			projected, err := projectAccountModelsBody([]byte(body), account, nil, codex)
+			projected, err := projectAccountModelsBody([]byte(body), account, nil, GroupModelAllowlist{}, codex)
 			require.NoError(t, err)
 			require.JSONEq(t, want, string(projected))
 		})
@@ -283,7 +283,7 @@ func TestPinnedOpenAIModelsListMixedAccountsShareColdCacheAcrossGroups(t *testin
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			results[i].response, results[i].account, results[i].err = s.FetchPinnedOpenAIModelsList(context.Background(), group, 3, "")
+			results[i].response, results[i].account, results[i].err = s.FetchPinnedOpenAIModelsList(context.Background(), group, GroupModelAllowlist{}, 3, "")
 		}()
 	}
 	wait.Wait()
@@ -329,7 +329,7 @@ func TestProjectAccountModelsCannotExposeCodexMediaThroughAlias(t *testing.T) {
 	account := newCodexModelsAPIKeyTestAccount("https://models.example/v1")
 	account.Credentials["model_mapping"] = map[string]any{"image-alias": "gpt-image-1", "auto-alias": "codex-auto-fast"}
 	body := []byte(`{"models":[{"slug":"gpt-image-1"},{"slug":"codex-auto-fast"}]}`)
-	projected, err := projectAccountModelsBody(body, account, &Group{}, true)
+	projected, err := projectAccountModelsBody(body, account, &Group{}, GroupModelAllowlist{}, true)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"models":[]}`, string(projected))
 }
@@ -377,7 +377,7 @@ func TestApplyCodexModelsMappingPreservesUnchangedBodyAndETag(t *testing.T) {
 			body := []byte(`{ "unknown": { "keep": true }, "models": [ { "slug": "gpt-5.4", "custom": 123 } ] }`)
 			response := &OpenAIModelsResponse{Body: body, ETag: `W/"upstream-validator"`}
 			group := &Group{Platform: PlatformOpenAI, CodexModelsManifestConfig: GroupCodexModelsManifestConfig{Enabled: pinned}}
-			require.NoError(t, ApplyPinnedCodexModelsMapping(response, account, group))
+			require.NoError(t, ApplyPinnedCodexModelsMapping(response, account, group, GroupModelAllowlist{}))
 			require.Equal(t, body, response.Body)
 			require.Equal(t, `W/"upstream-validator"`, response.ETag)
 		})

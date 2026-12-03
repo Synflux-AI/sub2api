@@ -198,7 +198,7 @@ func (s *AccountTestService) FetchOpenAIAccountModels(ctx context.Context, accou
 	// The shared discovery response is the raw upstream catalog. Project it
 	// through the account mapping before exposing it in the admin picker so
 	// configured aliases remain public names and unconfigured models stay out.
-	projectedBody, err := projectAccountModelsBody(response.Body, account, nil, false)
+	projectedBody, err := projectAccountModelsBody(response.Body, account, nil, GroupModelAllowlist{}, false)
 	if err != nil {
 		return nil, fmt.Errorf("project OpenAI account models: %w", err)
 	}

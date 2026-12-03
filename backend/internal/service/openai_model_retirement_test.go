@@ -107,7 +107,7 @@ func TestGPT55RetirementAccountProjection(t *testing.T) {
 	body := []byte(`{"object":"list","data":[{"id":"gpt-5.5"},{"id":"gpt-6.1-sol","unknown":true}],"unknown_top":true}`)
 	for _, typ := range []string{AccountTypeOAuth, AccountTypeAPIKey} {
 		account := &Account{Platform: PlatformOpenAI, Type: typ}
-		got, err := projectAccountModelsBody(body, account, nil, false)
+		got, err := projectAccountModelsBody(body, account, nil, GroupModelAllowlist{}, false)
 		require.NoError(t, err)
 		require.Equal(t, typ == AccountTypeAPIKey, strings.Contains(string(got), "gpt-5.5"))
 		require.True(t, gjson.GetBytes(got, "unknown_top").Bool())
@@ -146,7 +146,7 @@ func TestGPT55RetirementProjectionUsesPublicNames(t *testing.T) {
 				}, "unknown_top": true})
 				require.NoError(t, err)
 				original := string(body)
-				got, err := projectAccountModelsBody(body, account, group, codex)
+				got, err := projectAccountModelsBody(body, account, group, GroupModelAllowlist{}, codex)
 				require.NoError(t, err)
 				require.Equal(t, original, string(body), "shared upstream cache must remain unchanged")
 				require.True(t, gjson.GetBytes(got, "unknown_top").Bool())
@@ -160,7 +160,7 @@ func TestGPT55RetirementProjectionUsesPublicNames(t *testing.T) {
 				}
 				if codex {
 					response := &OpenAIModelsResponse{Body: body, ETag: CodexModelsManifestETag(body)}
-					require.NoError(t, ApplyPinnedCodexModelsMapping(response, account, group))
+					require.NoError(t, ApplyPinnedCodexModelsMapping(response, account, group, GroupModelAllowlist{}))
 					require.JSONEq(t, string(got), string(response.Body))
 					require.Equal(t, codexModelsManifestBodyETag(response.Body), response.ETag)
 					group.ID = 1

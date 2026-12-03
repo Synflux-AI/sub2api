@@ -12,13 +12,14 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// GroupModelAllowlist 是分组级模型白名单准入中间件。
+// ModelAllowlist 是模型白名单准入中间件，同时覆盖分组级与 Key 级白名单。
 //
 // 挂载位置：每条网关链的 apiKeyAuth 之后、compositeTarget 之前——
 // 保证校验发生在合成路由改写与调度之前，且只看客户端书写的公开模型名。
 //
 // 行为：
-//   - 快速路径：未绑定分组或白名单未开启时直接放行，不读请求体。
+//   - 快速路径：Key 与分组白名单都未开启时直接放行，不读请求体。
+//   - 两层白名单逐层校验：Key 级与分组级都通过才允许，天然取交集。
 //   - Responses WebSocket 入口跳过（首帧与后续 turn 由 ResponsesWebSocket 逐帧
 //     校验）；Grok Realtime 的升级请求模型固定在查询参数里，仍走中间件校验，
 //     其他路由伪造 Upgrade 头不得绕过校验。
@@ -28,14 +29,13 @@ import (
 //     `model`/`session.model` 或 multipart `model`/`session` 后回填请求体。
 //   - 拒绝：按入口协议格式返回 404，并标记运维业务限流原因
 //     local_model_configuration 与 ingress 拒绝原因 model_not_allowed。
-func GroupModelAllowlist() gin.HandlerFunc {
+func ModelAllowlist() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		apiKey, ok := GetAPIKeyFromContext(c)
-		if !ok || apiKey == nil || apiKey.Group == nil || !apiKey.Group.ModelAllowlistEnabled() {
+		if !ok || apiKey == nil || !apiKey.ModelAllowlistEnabled() {
 			c.Next()
 			return
 		}
-		allowlist := apiKey.Group.ModelAllowlist
 		if c.Request == nil {
 			c.Next()
 			return
@@ -70,8 +70,14 @@ func GroupModelAllowlist() gin.HandlerFunc {
 		}
 
 		blocked := ""
+		blockedByKey := false
 		for _, candidate := range models {
-			if !allowlist.Allows(candidate) {
+			if apiKey.ModelAllowlist.Enabled && !apiKey.ModelAllowlist.Allows(candidate) {
+				blocked = candidate
+				blockedByKey = true
+				break
+			}
+			if apiKey.Group != nil && apiKey.Group.ModelAllowlist.Enabled && !apiKey.Group.ModelAllowlist.Allows(candidate) {
 				blocked = candidate
 				break
 			}
@@ -83,7 +89,11 @@ func GroupModelAllowlist() gin.HandlerFunc {
 
 		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalModelConfiguration)
 		MarkIngressRejected(c, IngressRejectModelNotAllowed)
-		groupModelAllowlistErrorWriter(c)(c, http.StatusNotFound, fmt.Sprintf("Model %q is not available for this group", blocked))
+		message := fmt.Sprintf("Model %q is not available for this group", blocked)
+		if blockedByKey {
+			message = fmt.Sprintf("Model %q is not available for this API key", blocked)
+		}
+		groupModelAllowlistErrorWriter(c)(c, http.StatusNotFound, message)
 		c.Abort()
 	}
 }
