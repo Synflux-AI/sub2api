@@ -9,6 +9,7 @@ import {
   imagePricingPlatforms,
   imagePricingI18nKey,
   supportsImagePricingPlatform,
+  supportsVideoModelOverridesPlatform,
   supportsVideoPricingPlatform,
   videoPricingI18nKey,
 } from "../groupsImagePricing";
@@ -19,9 +20,15 @@ describe("groups image pricing platform support", () => {
     expect(imagePricingPlatforms.has("grok")).toBe(true);
   });
 
-  it("enables video pricing controls for Grok only", () => {
+  it("enables video pricing controls for Grok and OpenAI", () => {
     expect(supportsVideoPricingPlatform("grok")).toBe(true);
-    expect(supportsVideoPricingPlatform("openai")).toBe(false);
+    expect(supportsVideoPricingPlatform("openai")).toBe(true);
+    expect(supportsVideoPricingPlatform("anthropic")).toBe(false);
+  });
+
+  it("keeps per-model video overrides for Grok only", () => {
+    expect(supportsVideoModelOverridesPlatform("grok")).toBe(true);
+    expect(supportsVideoModelOverridesPlatform("openai")).toBe(false);
   });
 
   it("keeps non-media group platforms out of the image pricing controls", () => {
@@ -46,6 +53,10 @@ describe("groups image pricing platform support", () => {
       "admin.groups.imagePricing.title",
     );
     expect(videoPricingI18nKey("title")).toBe("admin.groups.videoPricing.title");
+    expect(videoPricingI18nKey("description", "grok")).toBe("admin.groups.videoPricing.description");
+    expect(videoPricingI18nKey("description", "openai")).toBe("admin.groups.videoPricing.openai.description");
+    expect(videoPricingI18nKey("modeHint", "openai")).toBe("admin.groups.videoPricing.openai.modeHint");
+    expect(videoPricingI18nKey("title", "openai")).toBe("admin.groups.videoPricing.title");
   });
 
   it("uses Grok media defaults instead of generic image fallback placeholders", () => {

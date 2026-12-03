@@ -15,14 +15,24 @@ const imageGenerationDefaultPlatforms = new Set(["antigravity", "gemini", "grok"
 export const defaultAllowImageGenerationForPlatform = (platform: string): boolean =>
   imageGenerationDefaultPlatforms.has(platform);
 
+// OpenAI 分组的 /v1/videos 同样按分组每秒价计费（calculateOpenAIVideoCost），与 Grok 共用这一块。
 export const supportsVideoPricingPlatform = (platform: string): boolean =>
+  platform === "grok" || platform === "openai";
+
+// 「按模型覆盖视频价格」只列 Grok 视频模型族；OpenAI 分组按模型定价用分组逐模型定价的「视频（按秒）」。
+export const supportsVideoModelOverridesPlatform = (platform: string): boolean =>
   platform === "grok";
 
 export const imagePricingI18nKey = (_platform: string, key: string): string =>
   `admin.groups.imagePricing.${key}`;
 
-export const videoPricingI18nKey = (key: string): string =>
-  `admin.groups.videoPricing.${key}`;
+// 说明与计费提示里的默认价、1-15 秒时长只对 Grok 成立，OpenAI 分组用自己的文案。
+const openAIVideoPricingKeys = new Set(["description", "modeHint"]);
+
+export const videoPricingI18nKey = (key: string, platform = "grok"): string =>
+  platform === "openai" && openAIVideoPricingKeys.has(key)
+    ? `admin.groups.videoPricing.openai.${key}`
+    : `admin.groups.videoPricing.${key}`;
 
 type ImagePricingTierKey = "image_price_1k" | "image_price_2k" | "image_price_4k";
 type VideoPricingTierKey =

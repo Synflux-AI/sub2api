@@ -611,7 +611,7 @@ func TestProfitControl_ModelRateRules(t *testing.T) {
 }
 
 func TestAPIKeyAuthSnapshot_ModelRateRulesRoundtripAndVersion(t *testing.T) {
-	require.Equal(t, 30, apiKeyAuthSnapshotVersion)
+	require.GreaterOrEqual(t, apiKeyAuthSnapshotVersion, 30, "model_rate_rules 进入快照时升到 v30，之后只增不减")
 
 	apiKey := profitAuthTestAPIKey()
 	apiKey.Group.Name = "group-alpha"
