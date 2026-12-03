@@ -453,6 +453,13 @@ func ProvideUsageCleanupService(repo UsageCleanupRepository, timingWheel *Timing
 	return svc
 }
 
+// ProvideProxyBandwidthHistoryService 创建并启动代理带宽分钟聚合服务。
+func ProvideProxyBandwidthHistoryService(db *sql.DB, cfg *config.Config) *ProxyBandwidthHistoryService {
+	svc := NewProxyBandwidthHistoryService(db, cfg)
+	svc.Start()
+	return svc
+}
+
 // ProvideAccountExpiryService creates and starts AccountExpiryService.
 func ProvideAccountExpiryService(accountRepo AccountRepository) *AccountExpiryService {
 	svc := NewAccountExpiryService(accountRepo, time.Minute)
@@ -1087,6 +1094,7 @@ var ProviderSet = wire.NewSet(
 	ProvideTimingWheelService,
 	ProvideDashboardAggregationService,
 	ProvideUsageCleanupService,
+	ProvideProxyBandwidthHistoryService,
 	ProvideDeferredService,
 	NewAntigravityQuotaFetcher,
 	NewGrokQuotaFetcher,

@@ -105,6 +105,7 @@ func provideCleanup(
 	proxyExpiry *service.ProxyExpiryService,
 	subscriptionExpiry *service.SubscriptionExpiryService,
 	usageCleanup *service.UsageCleanupService,
+	proxyBandwidthHistory *service.ProxyBandwidthHistoryService,
 	idempotencyCleanup *service.IdempotencyCleanupService,
 	usageBillingRetry *service.UsageBillingRetryService,
 	geminiCachedContent *service.GeminiCachedContentService,
@@ -274,6 +275,12 @@ func provideCleanup(
 			{"SchedulerSnapshotService", func() error {
 				if schedulerSnapshot != nil {
 					schedulerSnapshot.Stop()
+				}
+				return nil
+			}},
+			{"ProxyBandwidthHistoryService", func() error {
+				if proxyBandwidthHistory != nil {
+					proxyBandwidthHistory.Stop()
 				}
 				return nil
 			}},

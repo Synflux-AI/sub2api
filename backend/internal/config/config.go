@@ -99,6 +99,7 @@ type Config struct {
 	Dashboard               DashboardCacheConfig          `mapstructure:"dashboard_cache"`
 	DashboardAgg            DashboardAggregationConfig    `mapstructure:"dashboard_aggregation"`
 	UsageCleanup            UsageCleanupConfig            `mapstructure:"usage_cleanup"`
+	ProxyBandwidth          ProxyBandwidthConfig          `mapstructure:"proxy_bandwidth"`
 	Concurrency             ConcurrencyConfig             `mapstructure:"concurrency"`
 	TokenRefresh            TokenRefreshConfig            `mapstructure:"token_refresh"`
 	SimpleMode              SimpleModeConfig              `mapstructure:"simple_mode" yaml:"simple_mode"`
@@ -2009,6 +2010,14 @@ type UsageCleanupConfig struct {
 	TaskTimeoutSeconds int `mapstructure:"task_timeout_seconds"`
 }
 
+// ProxyBandwidthConfig 上游代理带宽的分钟级历史配置。
+type ProxyBandwidthConfig struct {
+	// HistoryEnabled: 是否把每分钟聚合写入 proxy_bandwidth_1m
+	HistoryEnabled bool `mapstructure:"history_enabled"`
+	// HistoryRetentionDays: 分钟级历史的保留天数，最小 1 天
+	HistoryRetentionDays int `mapstructure:"history_retention_days"`
+}
+
 func NormalizeRunMode(value string) string {
 	normalized := strings.ToLower(strings.TrimSpace(value))
 	switch normalized {
@@ -2632,6 +2641,10 @@ func setDefaults() {
 	viper.SetDefault("usage_cleanup.batch_size", 5000)
 	viper.SetDefault("usage_cleanup.worker_interval_seconds", 10)
 	viper.SetDefault("usage_cleanup.task_timeout_seconds", 1800)
+
+	// Proxy bandwidth minute history
+	viper.SetDefault("proxy_bandwidth.history_enabled", true)
+	viper.SetDefault("proxy_bandwidth.history_retention_days", 30)
 
 	// Idempotency
 	viper.SetDefault("idempotency.observe_only", true)

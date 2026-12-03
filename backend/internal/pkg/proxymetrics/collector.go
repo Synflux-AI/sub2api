@@ -59,6 +59,8 @@ type secondBucket struct {
 	sec     int64
 	txBytes int64
 	rxBytes int64
+	// connsMax 是这一秒内的活跃连接高水位，用于分钟聚合的 active_conns_max。
+	connsMax int64
 }
 
 type uploadSample struct {
@@ -184,8 +186,26 @@ func (c *Collector) AcquireConn(proxyID int64) {
 		return
 	}
 	e := c.entryFor(proxyID)
-	e.activeConns.Add(1)
-	e.lastActiveUnixNano.Store(c.now().UnixNano())
+	n := e.activeConns.Add(1)
+	now := c.now()
+	e.lastActiveUnixNano.Store(now.UnixNano())
+	e.mu.Lock()
+	touchConnBucketLocked(e, now.Unix(), n)
+	e.mu.Unlock()
+}
+
+// touchConnBucketLocked 把当前活跃连接数记入这一秒的桶高水位。
+func touchConnBucketLocked(e *proxyEntry, sec, conns int64) {
+	b := &e.buckets[bucketIndex(sec)]
+	if b.sec != sec {
+		b.sec = sec
+		b.txBytes = 0
+		b.rxBytes = 0
+		b.connsMax = 0
+	}
+	if conns > b.connsMax {
+		b.connsMax = conns
+	}
 }
 
 // ReleaseConn 释放一个活跃连接，计数不会降到 0 以下。
@@ -205,7 +225,11 @@ func (c *Collector) ReleaseConn(proxyID int64) {
 			return
 		}
 		if e.activeConns.CompareAndSwap(cur, cur-1) {
-			e.lastActiveUnixNano.Store(c.now().UnixNano())
+			now := c.now()
+			e.lastActiveUnixNano.Store(now.UnixNano())
+			e.mu.Lock()
+			touchConnBucketLocked(e, now.Unix(), cur-1)
+			e.mu.Unlock()
 			return
 		}
 	}
@@ -241,11 +265,16 @@ func (c *Collector) record(proxyID, n int64, tx bool) {
 		b.sec = nowSec
 		b.txBytes = 0
 		b.rxBytes = 0
+		b.connsMax = 0
 	}
 	if tx {
 		b.txBytes += n
 	} else {
 		b.rxBytes += n
+	}
+	// 有流量的秒同时刷新连接高水位，保证时长连接（无增减事件）也能被分钟聚合看到。
+	if conns := e.activeConns.Load(); conns > b.connsMax {
+		b.connsMax = conns
 	}
 	e.mu.Unlock()
 }
@@ -399,6 +428,91 @@ func (c *Collector) SnapshotAllAt(now time.Time) []ProxyMetricsSnapshot {
 	out := make([]ProxyMetricsSnapshot, 0, len(ids))
 	for _, id := range ids {
 		out = append(out, c.SnapshotAt(id, now))
+	}
+	return out
+}
+
+// MinuteSnapshot 是单个代理在一个已闭合自然分钟内的聚合值。
+type MinuteSnapshot struct {
+	ProxyID           int64
+	BucketTS          time.Time // 分钟起点，UTC
+	TxBytes           int64
+	RxBytes           int64
+	PeakTxBps         int64
+	PeakRxBps         int64
+	ActiveConnsMax    int64
+	UploadP50Ms       *int64
+	UploadP95Ms       *int64
+	UploadSampleCount int64
+}
+
+// CollectMinute 返回 [start, start+1m) 内每个代理的聚合值，按 proxy_id 升序。
+// 只返回该分钟内确有流量或上传样本的代理；完全空闲的代理不返回。
+// 读取是纯快照：同一分钟重复读取得到相同结果（秒桶环形窗口 300s 覆盖回看范围），
+// 调用方负责用「上次已落地的分钟」水位避免重复写库。
+func (c *Collector) CollectMinute(start time.Time) []MinuteSnapshot {
+	start = start.UTC().Truncate(time.Minute)
+	startSec := start.Unix()
+	endSec := startSec + 60
+	startNano := start.UnixNano()
+	endNano := start.Add(time.Minute).UnixNano()
+
+	c.mu.RLock()
+	ids := make([]int64, 0, len(c.entries))
+	for id := range c.entries {
+		ids = append(ids, id)
+	}
+	c.mu.RUnlock()
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+
+	out := make([]MinuteSnapshot, 0, len(ids))
+	for _, id := range ids {
+		c.mu.RLock()
+		e := c.entries[id]
+		c.mu.RUnlock()
+		if e == nil {
+			continue
+		}
+
+		snap := MinuteSnapshot{ProxyID: id, BucketTS: start}
+		var samples []int64
+		e.mu.Lock()
+		for i := range e.buckets {
+			b := &e.buckets[i]
+			if b.sec < startSec || b.sec >= endSec {
+				continue
+			}
+			snap.TxBytes += b.txBytes
+			snap.RxBytes += b.rxBytes
+			if b.txBytes > snap.PeakTxBps {
+				snap.PeakTxBps = b.txBytes
+			}
+			if b.rxBytes > snap.PeakRxBps {
+				snap.PeakRxBps = b.rxBytes
+			}
+			if b.connsMax > snap.ActiveConnsMax {
+				snap.ActiveConnsMax = b.connsMax
+			}
+		}
+		for _, s := range e.uploadSamples {
+			if s.atUnixNano >= startNano && s.atUnixNano < endNano {
+				samples = append(samples, s.durationMs)
+			}
+		}
+		e.mu.Unlock()
+
+		if snap.TxBytes == 0 && snap.RxBytes == 0 && len(samples) == 0 {
+			continue
+		}
+		if len(samples) > 0 {
+			sort.Slice(samples, func(i, j int) bool { return samples[i] < samples[j] })
+			p50 := quantile(samples, 0.50)
+			p95 := quantile(samples, 0.95)
+			snap.UploadP50Ms = &p50
+			snap.UploadP95Ms = &p95
+			snap.UploadSampleCount = int64(len(samples))
+		}
+		out = append(out, snap)
 	}
 	return out
 }
