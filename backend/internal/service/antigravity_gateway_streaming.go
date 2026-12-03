@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/gin-gonic/gin"
@@ -1047,6 +1048,45 @@ func (s *AntigravityGatewayService) handleClaudeStreamToNonStreaming(c *gin.Cont
 func (s *AntigravityGatewayService) handleClaudeStreamingResponse(c *gin.Context, resp *http.Response, startTime time.Time, originalModel string, options ...antigravityStreamRuleOptions) (*antigravityStreamResult, error) {
 	ruleOptions := resolveAntigravityStreamRuleOptions(c, options)
 	ctx, account := ruleOptions.ctx, ruleOptions.account
+	return streamGeminiSSEAsClaude(c, resp, startTime, originalModel, s.antigravitySSEConfig(), geminiSSEAsClaudeHooks{
+		ctx: ctx,
+		observeLine: func(line string) {
+			s.observeAntigravityGeminiSSELine(c, line)
+		},
+		ruleOverride: func(statusCode int, body []byte, message string, syntheticStatus, semanticEventForwarded bool) *UpstreamFailoverError {
+			return s.antigravityStreamErrorHandlingRuleOverride(
+				ctx, c, account, resp.Header, statusCode, body, originalModel, message, syntheticStatus, semanticEventForwarded,
+			)
+		},
+	}, antigravity.ResponseTransformOptions{})
+}
+
+// geminiSSEAsClaudeHooks 是 streamGeminiSSEAsClaude 的调用方钩子。
+// ruleOverride 为 nil 时不接错误处理规则引擎（流内错误、缺终止事件、读错误、间隔超时均走内置兜底）。
+type geminiSSEAsClaudeHooks struct {
+	ctx          context.Context
+	observeLine  func(line string)
+	ruleOverride func(statusCode int, body []byte, message string, syntheticStatus, semanticEventForwarded bool) *UpstreamFailoverError
+}
+
+func (h geminiSSEAsClaudeHooks) consultRules(statusCode int, body []byte, message string, syntheticStatus, semanticEventForwarded bool) *UpstreamFailoverError {
+	if h.ruleOverride == nil {
+		return nil
+	}
+	return h.ruleOverride(statusCode, body, message, syntheticStatus, semanticEventForwarded)
+}
+
+// streamGeminiSSEAsClaude 把上游 Gemini SSE 转换为 Claude SSE 写给客户端。
+// 每读到一行上游 SSE 先交给 hooks.observeLine，由调用方记录它需要的上游信息。
+// opts 与非流式 antigravity.TransformGeminiToClaudeWithOptions 的选项含义相同；零值不改变输出。
+func streamGeminiSSEAsClaude(c *gin.Context, resp *http.Response, startTime time.Time, originalModel string, cfg *config.Config, hooks geminiSSEAsClaudeHooks, opts antigravity.ResponseTransformOptions) (*antigravityStreamResult, error) {
+	ctx := hooks.ctx
+	if ctx == nil {
+		ctx = context.Background()
+		if c != nil && c.Request != nil {
+			ctx = c.Request.Context()
+		}
+	}
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Cache-Control", "no-cache")
 	c.Header("Connection", "keep-alive")
@@ -1059,18 +1099,20 @@ func (s *AntigravityGatewayService) handleClaudeStreamingResponse(c *gin.Context
 	}
 
 	processor := antigravity.NewStreamingProcessor(originalModel)
+	processor.SetThinkingSignaturePrefix(opts.ThinkingSignaturePrefix)
+	processor.SetDropTextSignatures(opts.DropTextSignatures)
 	var firstTokenMs *int
 	failoverUnsafeOutputForwarded := false
 	sawTerminalEvent := false
 	// 使用 Scanner 并限制单行大小，避免 ReadString 无上限导致 OOM
 	scanner := bufio.NewScanner(resp.Body)
 	maxLineSize := defaultMaxLineSize
-	if s.settingService != nil && s.settingService.cfg != nil && s.settingService.cfg.Gateway.MaxLineSize > 0 {
-		maxLineSize = s.settingService.cfg.Gateway.MaxLineSize
+	if cfg != nil && cfg.Gateway.MaxLineSize > 0 {
+		maxLineSize = cfg.Gateway.MaxLineSize
 	}
 	scanBuf := getSSEScannerBuf64K()
 	scanner.Buffer(scanBuf[:0], maxLineSize)
-	scanner.Split(newBoundedSSESplit(s.antigravitySSEConfig(), maxLineSize, nil))
+	scanner.Split(newBoundedSSESplit(cfg, maxLineSize, nil))
 
 	// 辅助函数：转换 antigravity.ClaudeUsage 到 service.ClaudeUsage
 	convertUsage := func(agUsage *antigravity.ClaudeUsage) *ClaudeUsage {
@@ -1092,7 +1134,7 @@ func (s *AntigravityGatewayService) handleClaudeStreamingResponse(c *gin.Context
 	// 独立 goroutine 读取上游，避免读取阻塞影响超时处理
 	events := make(chan scanEvent, 16)
 	done := make(chan struct{})
-	queueBudget := newSSEQueueBudget(s.antigravitySSEConfig())
+	queueBudget := newSSEQueueBudget(cfg)
 	sendEvent := func(ev scanEvent) bool {
 		if !queueBudget.acquire(len(ev.line), done) {
 			return false
@@ -1123,8 +1165,8 @@ func (s *AntigravityGatewayService) handleClaudeStreamingResponse(c *gin.Context
 	defer close(done)
 
 	streamInterval := time.Duration(0)
-	if s.settingService != nil && s.settingService.cfg != nil && s.settingService.cfg.Gateway.StreamDataIntervalTimeout > 0 {
-		streamInterval = time.Duration(s.settingService.cfg.Gateway.StreamDataIntervalTimeout) * time.Second
+	if cfg != nil && cfg.Gateway.StreamDataIntervalTimeout > 0 {
+		streamInterval = time.Duration(cfg.Gateway.StreamDataIntervalTimeout) * time.Second
 	}
 	var intervalTicker *time.Ticker
 	if streamInterval > 0 {
@@ -1138,8 +1180,8 @@ func (s *AntigravityGatewayService) handleClaudeStreamingResponse(c *gin.Context
 
 	// 下游 keepalive：防止代理/Cloudflare Tunnel 因连接空闲而断开
 	keepaliveInterval := time.Duration(0)
-	if s.settingService != nil && s.settingService.cfg != nil && s.settingService.cfg.Gateway.StreamKeepaliveInterval > 0 {
-		keepaliveInterval = time.Duration(s.settingService.cfg.Gateway.StreamKeepaliveInterval) * time.Second
+	if cfg != nil && cfg.Gateway.StreamKeepaliveInterval > 0 {
+		keepaliveInterval = time.Duration(cfg.Gateway.StreamKeepaliveInterval) * time.Second
 	}
 	var keepaliveTicker *time.Ticker
 	if keepaliveInterval > 0 {
@@ -1182,8 +1224,8 @@ func (s *AntigravityGatewayService) handleClaudeStreamingResponse(c *gin.Context
 			if !ok {
 				if !sawTerminalEvent && ctx.Err() == nil && !cw.Disconnected() {
 					message := "Antigravity Claude stream ended before a terminal event"
-					if ruleErr := s.antigravityStreamErrorHandlingRuleOverride(
-						ctx, c, account, resp.Header, 0, nil, originalModel, message, true, failoverUnsafeOutputForwarded,
+					if ruleErr := hooks.consultRules(
+						0, nil, message, true, failoverUnsafeOutputForwarded,
 					); ruleErr != nil {
 						return &antigravityStreamResult{usage: finishUsage(), firstTokenMs: firstTokenMs}, ruleErr
 					}
@@ -1217,8 +1259,8 @@ func (s *AntigravityGatewayService) handleClaudeStreamingResponse(c *gin.Context
 				if disconnect, handled := handleStreamReadError(ev.err, cw.Disconnected(), "antigravity claude"); handled {
 					return &antigravityStreamResult{usage: finishUsage(), firstTokenMs: firstTokenMs, clientDisconnect: disconnect}, nil
 				}
-				if ruleErr := s.antigravityStreamErrorHandlingRuleOverride(
-					ctx, c, account, resp.Header, 0, nil, originalModel,
+				if ruleErr := hooks.consultRules(
+					0, nil,
 					"Antigravity Claude stream read error: "+ev.err.Error(), true, failoverUnsafeOutputForwarded,
 				); ruleErr != nil {
 					return &antigravityStreamResult{usage: finishUsage(), firstTokenMs: firstTokenMs}, ruleErr
@@ -1233,15 +1275,17 @@ func (s *AntigravityGatewayService) handleClaudeStreamingResponse(c *gin.Context
 			}
 
 			lastDataAt = time.Now()
-			s.observeAntigravityGeminiSSELine(c, ev.line)
+			if hooks.observeLine != nil {
+				hooks.observeLine(ev.line)
+			}
 			if data, ok := extractOpenAISSEDataLine(ev.line); ok {
 				payload := []byte(strings.TrimSpace(data))
-				if inner, err := s.unwrapV1InternalResponse(payload); err == nil && len(inner) > 0 {
+				if inner, err := unwrapAntigravityV1InternalResponse(payload); err == nil && len(inner) > 0 {
 					payload = inner
 				}
 				if statusCode, errorBody, message, isError := antigravityStreamErrorPayload(payload); isError {
-					if ruleErr := s.antigravityStreamErrorHandlingRuleOverride(
-						ctx, c, account, resp.Header, statusCode, errorBody, originalModel, message, false, failoverUnsafeOutputForwarded,
+					if ruleErr := hooks.consultRules(
+						statusCode, errorBody, message, false, failoverUnsafeOutputForwarded,
 					); ruleErr != nil {
 						return &antigravityStreamResult{usage: finishUsage(), firstTokenMs: firstTokenMs}, ruleErr
 					}
@@ -1277,8 +1321,8 @@ func (s *AntigravityGatewayService) handleClaudeStreamingResponse(c *gin.Context
 				return &antigravityStreamResult{usage: finishUsage(), firstTokenMs: firstTokenMs, clientDisconnect: true}, nil
 			}
 			logger.LegacyPrintf("service.antigravity_gateway", "Stream data interval timeout (antigravity)")
-			if ruleErr := s.antigravityStreamErrorHandlingRuleOverride(
-				ctx, c, account, resp.Header, 0, nil, originalModel,
+			if ruleErr := hooks.consultRules(
+				0, nil,
 				"Antigravity Claude stream data interval timeout", true, failoverUnsafeOutputForwarded,
 			); ruleErr != nil {
 				return &antigravityStreamResult{usage: finishUsage(), firstTokenMs: firstTokenMs}, ruleErr
