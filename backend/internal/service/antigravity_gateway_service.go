@@ -763,6 +763,10 @@ func (s *AntigravityGatewayService) wrapV1InternalRequest(projectID, model strin
 // unwrapV1InternalResponse 解包 v1internal 响应
 // 使用 gjson 零拷贝提取 response 字段，避免 Unmarshal+Marshal 双重开销
 func (s *AntigravityGatewayService) unwrapV1InternalResponse(body []byte) ([]byte, error) {
+	return unwrapAntigravityV1InternalResponse(body)
+}
+
+func unwrapAntigravityV1InternalResponse(body []byte) ([]byte, error) {
 	result := gjson.GetBytes(body, "response")
 	if result.Exists() {
 		return []byte(result.Raw), nil
