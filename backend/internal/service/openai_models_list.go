@@ -311,7 +311,6 @@ func (s *OpenAIGatewayService) FetchPinnedOpenAIModelsList(ctx context.Context, 
 	if err != nil {
 		return nil, nil, err
 	}
-	models := make([]json.RawMessage, 0)
 	modelIDs := make([]string, 0)
 	byID := make(map[string]json.RawMessage)
 	for _, result := range results {
@@ -329,7 +328,6 @@ func (s *OpenAIGatewayService) FetchPinnedOpenAIModelsList(ctx context.Context, 
 			if _, exists := byID[model.ID]; !exists {
 				byID[model.ID] = raw
 				modelIDs = append(modelIDs, model.ID)
-				models = append(models, raw)
 			}
 		}
 	}
@@ -340,7 +338,7 @@ func (s *OpenAIGatewayService) FetchPinnedOpenAIModelsList(ctx context.Context, 
 	if keyAllowlist.Enabled {
 		selected = keyAllowlist.FilterForListing(selected)
 	}
-	models = selectModelCatalogEntries(byID, selected)
+	models := selectModelCatalogEntries(byID, selected)
 	body, err := json.Marshal(struct {
 		Object string            `json:"object"`
 		Data   []json.RawMessage `json:"data"`
