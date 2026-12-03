@@ -107,6 +107,8 @@ func TestProxyBandwidthHistoryPersistFailureDoesNotAdvanceWatermark(t *testing.T
 
 	mock.ExpectExec("INSERT INTO proxy_bandwidth_1m").
 		WillReturnError(sql.ErrConnDone)
+	mock.ExpectExec("DELETE FROM proxy_bandwidth_1m").
+		WillReturnResult(sqlmock.NewResult(0, 0))
 
 	svc.RunOnce(context.Background(), runAt)
 
