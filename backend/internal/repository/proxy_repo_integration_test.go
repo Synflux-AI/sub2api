@@ -4,6 +4,7 @@ package repository
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
@@ -152,6 +153,62 @@ func (s *ProxyRepoSuite) TestListWithFilters_Search() {
 	s.Require().NoError(err)
 	s.Require().Len(withCountsByName, 1)
 	s.Require().Equal("dev-proxy", withCountsByName[0].Name)
+}
+
+func (s *ProxyRepoSuite) TestListWithFilters_SearchByBoundAccount() {
+	p1 := s.mustCreateProxy(&service.Proxy{Name: "edge-a", Protocol: "http", Host: "edge-alpha.example.net", Port: 8080, Status: service.StatusActive})
+	p2 := s.mustCreateProxy(&service.Proxy{Name: "edge-b", Protocol: "http", Host: "edge-beta.example.net", Port: 8081, Status: service.StatusActive})
+
+	activeAcc, err := s.tx.Client().Account.Create().
+		SetName("Bound-Channel-One").
+		SetNotes("Primary-Route-Note").
+		SetPlatform(service.PlatformOpenAI).
+		SetType(service.AccountTypeAPIKey).
+		SetStatus(service.StatusActive).
+		SetProxyID(p1.ID).
+		Save(s.ctx)
+	s.Require().NoError(err)
+	activeAccID := activeAcc.ID
+
+	deletedAcc, err := s.tx.Client().Account.Create().
+		SetName("Deleted-Bound-Channel").
+		SetNotes("Deleted-Route-Note").
+		SetPlatform(service.PlatformOpenAI).
+		SetType(service.AccountTypeAPIKey).
+		SetStatus(service.StatusActive).
+		SetProxyID(p2.ID).
+		SetDeletedAt(time.Now().UTC()).
+		Save(s.ctx)
+	s.Require().NoError(err)
+	deletedAccID := deletedAcc.ID
+
+	byName, pageByName, err := s.repo.ListWithFilters(s.ctx, pagination.PaginationParams{Page: 1, PageSize: 10}, "", "", "channel-one")
+	s.Require().NoError(err)
+	s.Require().Equal(int64(1), pageByName.Total)
+	s.Require().Len(byName, 1)
+	s.Require().Equal(p1.ID, byName[0].ID)
+
+	byNotes, pageByNotes, err := s.repo.ListWithFiltersAndAccountCount(s.ctx, pagination.PaginationParams{Page: 1, PageSize: 10}, "", "", "route-note")
+	s.Require().NoError(err)
+	s.Require().Equal(int64(1), pageByNotes.Total)
+	s.Require().Len(byNotes, 1)
+	s.Require().Equal(p1.ID, byNotes[0].ID)
+
+	byID, pageByID, err := s.repo.ListWithFilters(s.ctx, pagination.PaginationParams{Page: 1, PageSize: 10}, "", "", strconv.FormatInt(activeAccID, 10))
+	s.Require().NoError(err)
+	s.Require().Equal(int64(1), pageByID.Total)
+	s.Require().Len(byID, 1)
+	s.Require().Equal(p1.ID, byID[0].ID)
+
+	deletedByName, deletedPage, err := s.repo.ListWithFilters(s.ctx, pagination.PaginationParams{Page: 1, PageSize: 10}, "", "", "Deleted-Bound-Channel")
+	s.Require().NoError(err)
+	s.Require().Zero(deletedPage.Total)
+	s.Require().Empty(deletedByName)
+
+	deletedByID, deletedIDPage, err := s.repo.ListWithFilters(s.ctx, pagination.PaginationParams{Page: 1, PageSize: 10}, "", "", strconv.FormatInt(deletedAccID, 10))
+	s.Require().NoError(err)
+	s.Require().Zero(deletedIDPage.Total)
+	s.Require().Empty(deletedByID)
 }
 
 // --- ListActive ---

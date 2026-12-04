@@ -362,7 +362,32 @@ type AccountSchedulerGroupScore struct {
 	AccountSchedulerScore
 }
 
-const accountListGroupUngroupedQueryValue = "ungrouped"
+const (
+	accountListGroupUngroupedQueryValue = "ungrouped"
+	accountListProxyDirectQueryValue    = "direct"
+	accountListProxyNoneQueryValue      = "none"
+)
+
+// parseAccountProxyIDFilter 解析账号列表的 proxy_id 过滤参数：
+// - 未传或空白字符串：返回 (nil, nil)，表示不按代理过滤；
+// - "0" / "direct" / "none"（忽略大小写）：返回 (&0, nil)，表示筛选直连账号（proxy_id IS NULL）；
+// - 正整数（> 0）：返回 (&id, nil)，表示精确筛选绑定该代理的账号；
+// - 负数或其它非法字符串：返回 INVALID_PROXY_FILTER (400 Bad Request)。
+func parseAccountProxyIDFilter(raw string) (*int64, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	if strings.EqualFold(trimmed, accountListProxyDirectQueryValue) || strings.EqualFold(trimmed, accountListProxyNoneQueryValue) {
+		zero := int64(0)
+		return &zero, nil
+	}
+	parsed, err := strconv.ParseInt(trimmed, 10, 64)
+	if err != nil || parsed < 0 {
+		return nil, infraerrors.BadRequest("INVALID_PROXY_FILTER", "invalid proxy filter")
+	}
+	return &parsed, nil
+}
 
 func (h *AccountHandler) accountResponseFromService(account *service.Account) *dto.Account {
 	out := dto.AccountFromService(account)
@@ -646,13 +671,14 @@ func (h *AccountHandler) listAccountSchedulerScoreFilterPool(
 	platform, accountType, status, search string,
 	groupID int64,
 	privacyMode string,
+	proxyID *int64,
 ) []service.Account {
 	if h.adminService == nil || (platform != "" && platform != service.PlatformOpenAI) {
 		return nil
 	}
 	// 池只用于 OpenAI 分数计算（非 OpenAI 账号会在打分时被丢弃），
 	// 无论列表页平台过滤为何，查询一律限定 openai，避免无过滤时全表扫描。
-	accounts, err := h.adminService.ListAccountsForSchedulerScoreFilter(ctx, service.PlatformOpenAI, accountType, status, search, groupID, privacyMode)
+	accounts, err := h.adminService.ListAccountsForSchedulerScoreFilter(ctx, service.PlatformOpenAI, accountType, status, search, groupID, privacyMode, proxyID)
 	if err != nil {
 		slog.Warn("openai_scheduler_filter_score_pool_failed", "error", err)
 		return nil
@@ -698,7 +724,13 @@ func (h *AccountHandler) List(c *gin.Context) {
 		}
 	}
 
-	accounts, total, err := h.adminService.ListAccounts(c.Request.Context(), page, pageSize, platform, accountType, status, search, groupID, privacyMode, sortBy, sortOrder)
+	proxyID, err := parseAccountProxyIDFilter(c.Query("proxy_id"))
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+
+	accounts, total, err := h.adminService.ListAccounts(c.Request.Context(), page, pageSize, platform, accountType, status, search, groupID, privacyMode, sortBy, sortOrder, proxyID)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -743,7 +775,7 @@ func (h *AccountHandler) List(c *gin.Context) {
 		}
 	}
 	if includeSchedulerScore && pageHasOpenAIAccounts {
-		schedulerFilterPool := h.listAccountSchedulerScoreFilterPool(c.Request.Context(), platform, accountType, status, search, groupID, privacyMode)
+		schedulerFilterPool := h.listAccountSchedulerScoreFilterPool(c.Request.Context(), platform, accountType, status, search, groupID, privacyMode, proxyID)
 		schedulerScores, schedulerGroupScores = h.buildOpenAIAccountSchedulerScores(c.Request.Context(), accounts, schedulerFilterPool)
 	}
 

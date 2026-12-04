@@ -61,9 +61,15 @@ func (h *AccountHandler) GetUpstreamBillingRates(c *gin.Context) {
 		}
 	}
 
+	proxyID, err := parseAccountProxyIDFilter(c.Query("proxy_id"))
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+
 	accounts, total, err := h.adminService.ListAccounts(
 		c.Request.Context(), page, pageSize, platform, accountType, status,
-		search, groupID, privacyMode, sortBy, sortOrder,
+		search, groupID, privacyMode, sortBy, sortOrder, proxyID,
 	)
 	if err != nil {
 		response.ErrorFrom(c, err)

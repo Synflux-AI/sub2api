@@ -58,6 +58,7 @@ type stubAdminService struct {
 		search      string
 		groupID     int64
 		privacyMode string
+		proxyID     *int64
 		sortBy      string
 		sortOrder   string
 		calls       int
@@ -432,17 +433,35 @@ func (s *stubAdminService) BatchSetGroupRPMOverrides(_ context.Context, _ int64,
 	return nil
 }
 
-func (s *stubAdminService) ListAccounts(ctx context.Context, page, pageSize int, platform, accountType, status, search string, groupID int64, privacyMode string, sortBy, sortOrder string) ([]service.Account, int64, error) {
+func (s *stubAdminService) ListAccounts(ctx context.Context, page, pageSize int, platform, accountType, status, search string, groupID int64, privacyMode string, sortBy, sortOrder string, proxyID ...*int64) ([]service.Account, int64, error) {
+	var filterProxyID *int64
+	if len(proxyID) > 0 {
+		filterProxyID = proxyID[0]
+	}
 	s.lastListAccounts.platform = platform
 	s.lastListAccounts.accountType = accountType
 	s.lastListAccounts.status = status
 	s.lastListAccounts.search = search
 	s.lastListAccounts.groupID = groupID
 	s.lastListAccounts.privacyMode = privacyMode
+	s.lastListAccounts.proxyID = filterProxyID
 	s.lastListAccounts.sortBy = sortBy
 	s.lastListAccounts.sortOrder = sortOrder
 	s.lastListAccounts.calls++
 	accounts := s.accounts
+	if filterProxyID != nil {
+		filtered := make([]service.Account, 0, len(accounts))
+		for _, acc := range accounts {
+			if *filterProxyID == 0 {
+				if acc.ProxyID == nil {
+					filtered = append(filtered, acc)
+				}
+			} else if acc.ProxyID != nil && *acc.ProxyID == *filterProxyID {
+				filtered = append(filtered, acc)
+			}
+		}
+		accounts = filtered
+	}
 	total := len(accounts)
 	if page < 1 {
 		page = 1
@@ -461,7 +480,7 @@ func (s *stubAdminService) ListAccounts(ctx context.Context, page, pageSize int,
 	return accounts[start:end], int64(total), nil
 }
 
-func (s *stubAdminService) ListAccountsForSchedulerScoreFilter(_ context.Context, platform, accountType, status, search string, groupID int64, privacyMode string) ([]service.Account, error) {
+func (s *stubAdminService) ListAccountsForSchedulerScoreFilter(_ context.Context, platform, accountType, status, search string, groupID int64, privacyMode string, proxyID ...*int64) ([]service.Account, error) {
 	s.schedulerScoreFilterCalls++
 	if s.accountSchedulerScoreFilterAccounts != nil {
 		return s.accountSchedulerScoreFilterAccounts, nil

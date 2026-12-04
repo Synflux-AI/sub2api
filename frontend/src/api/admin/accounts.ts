@@ -50,6 +50,7 @@ export async function list(
     type?: string
     status?: string
     group?: string
+    proxy_id?: number | string
     search?: string
     privacy_mode?: string
     lite?: string
@@ -92,6 +93,7 @@ export async function getUpstreamBillingRatesWithEtag(
     type?: string
     status?: string
     group?: string
+    proxy_id?: number | string
     search?: string
     privacy_mode?: string
     sort_by?: string
@@ -125,6 +127,7 @@ export async function listWithEtag(
     type?: string
     status?: string
     group?: string
+    proxy_id?: number | string
     search?: string
     privacy_mode?: string
     lite?: string

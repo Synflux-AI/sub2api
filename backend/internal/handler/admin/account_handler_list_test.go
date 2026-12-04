@@ -405,3 +405,136 @@ func TestAccountHandlerListSchedulerScoreIgnoresPagination(t *testing.T) {
 	require.Less(t, payload.Data.Items[0].SchedulerScore.BaseScore, 3.75)
 	require.Empty(t, payload.Data.Items[0].SchedulerScores)
 }
+
+func TestAccountHandlerListProxyIDFilter(t *testing.T) {
+	router, adminSvc := setupAccountListRouter()
+	handler := NewAccountHandler(adminSvc, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	router.GET("/api/v1/admin/accounts/upstream-billing-rates", handler.GetUpstreamBillingRates)
+
+	now := time.Now().UTC()
+	proxy12ID := int64(12)
+	proxy12 := &service.Proxy{
+		ID:       proxy12ID,
+		Name:     "node-tokyo",
+		Protocol: "socks5",
+		Host:     "192.0.2.12",
+		Port:     1080,
+		Status:   service.StatusActive,
+	}
+	adminSvc.accounts = []service.Account{
+		{
+			ID: 1, Name: "bound-12", Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
+			Status: service.StatusActive, Schedulable: true, ProxyID: &proxy12ID, Proxy: proxy12,
+			CreatedAt: now, UpdatedAt: now,
+		},
+		{
+			ID: 2, Name: "direct-acc", Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
+			Status: service.StatusActive, Schedulable: true, ProxyID: nil, Proxy: nil,
+			CreatedAt: now, UpdatedAt: now,
+		},
+	}
+
+	t.Run("omitted proxy_id returns all accounts", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/accounts?page=1&page_size=20", nil)
+		router.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Nil(t, adminSvc.lastListAccounts.proxyID)
+		var payload struct {
+			Data struct {
+				Total int64            `json:"total"`
+				Items []map[string]any `json:"items"`
+			} `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+		require.Equal(t, int64(2), payload.Data.Total)
+		require.Len(t, payload.Data.Items, 2)
+	})
+
+	t.Run("positive proxy_id filters bound accounts and includes proxy summary in full and lite modes", func(t *testing.T) {
+		for _, path := range []string{
+			"/api/v1/admin/accounts?page=1&page_size=20&proxy_id=12",
+			"/api/v1/admin/accounts?page=1&page_size=20&proxy_id=12&lite=1",
+		} {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			router.ServeHTTP(rec, req)
+
+			require.Equal(t, http.StatusOK, rec.Code)
+			require.NotNil(t, adminSvc.lastListAccounts.proxyID)
+			require.Equal(t, int64(12), *adminSvc.lastListAccounts.proxyID)
+
+			var payload struct {
+				Data struct {
+					Total int64            `json:"total"`
+					Items []map[string]any `json:"items"`
+				} `json:"data"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+			require.Equal(t, int64(1), payload.Data.Total)
+			require.Len(t, payload.Data.Items, 1)
+			item := payload.Data.Items[0]
+			require.Equal(t, float64(1), item["id"])
+			require.Equal(t, float64(12), item["proxy_id"])
+			proxyObj, ok := item["proxy"].(map[string]any)
+			require.True(t, ok, "expected proxy summary object on account list item")
+			require.Equal(t, float64(12), proxyObj["id"])
+			require.Equal(t, "node-tokyo", proxyObj["name"])
+			require.Equal(t, "socks5", proxyObj["protocol"])
+			require.Equal(t, "192.0.2.12", proxyObj["host"])
+			require.Equal(t, float64(1080), proxyObj["port"])
+		}
+	})
+
+	for _, directVal := range []string{"0", "direct", "NONE"} {
+		t.Run("direct sentinel proxy_id="+directVal+" filters direct accounts", func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/accounts?page=1&page_size=20&proxy_id="+directVal, nil)
+			router.ServeHTTP(rec, req)
+
+			require.Equal(t, http.StatusOK, rec.Code)
+			require.NotNil(t, adminSvc.lastListAccounts.proxyID)
+			require.Equal(t, int64(0), *adminSvc.lastListAccounts.proxyID)
+
+			var payload struct {
+				Data struct {
+					Total int64            `json:"total"`
+					Items []map[string]any `json:"items"`
+				} `json:"data"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+			require.Equal(t, int64(1), payload.Data.Total)
+			require.Len(t, payload.Data.Items, 1)
+			require.Equal(t, float64(2), payload.Data.Items[0]["id"])
+			require.Nil(t, payload.Data.Items[0]["proxy_id"])
+		})
+	}
+
+	for _, invalidVal := range []string{"-1", "abc"} {
+		t.Run("invalid proxy_id="+invalidVal+" returns 400", func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/accounts?page=1&page_size=20&proxy_id="+invalidVal, nil)
+			router.ServeHTTP(rec, req)
+
+			require.Equal(t, http.StatusBadRequest, rec.Code)
+			var payload map[string]any
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+			require.Equal(t, "INVALID_PROXY_FILTER", payload["reason"])
+		})
+	}
+
+	t.Run("upstream-billing-rates validates and forwards proxy_id", func(t *testing.T) {
+		recBad := httptest.NewRecorder()
+		reqBad := httptest.NewRequest(http.MethodGet, "/api/v1/admin/accounts/upstream-billing-rates?proxy_id=bad", nil)
+		router.ServeHTTP(recBad, reqBad)
+		require.Equal(t, http.StatusBadRequest, recBad.Code)
+
+		recOK := httptest.NewRecorder()
+		reqOK := httptest.NewRequest(http.MethodGet, "/api/v1/admin/accounts/upstream-billing-rates?proxy_id=12", nil)
+		router.ServeHTTP(recOK, reqOK)
+		require.Equal(t, http.StatusOK, recOK.Code)
+		require.NotNil(t, adminSvc.lastListAccounts.proxyID)
+		require.Equal(t, int64(12), *adminSvc.lastListAccounts.proxyID)
+	})
+}
