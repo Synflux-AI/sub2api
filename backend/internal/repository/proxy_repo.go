@@ -4,10 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
+	dbaccount "github.com/Wei-Shaw/sub2api/ent/account"
+	dbpredicate "github.com/Wei-Shaw/sub2api/ent/predicate"
 	"github.com/Wei-Shaw/sub2api/ent/proxy"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
@@ -358,9 +361,20 @@ func (r *proxyRepository) filteredProxyQuery(protocol, status, search string) *d
 		q = q.Where(proxy.StatusEQ(status))
 	}
 	if search = strings.TrimSpace(search); search != "" {
+		accountPreds := []dbpredicate.Account{
+			dbaccount.NameContainsFold(search),
+			dbaccount.NotesContainsFold(search),
+		}
+		if accountID, err := strconv.ParseInt(search, 10, 64); err == nil && accountID > 0 {
+			accountPreds = append(accountPreds, dbaccount.IDEQ(accountID))
+		}
 		q = q.Where(proxy.Or(
 			proxy.NameContainsFold(search),
 			proxy.HostContainsFold(search),
+			proxy.HasAccountsWith(
+				dbaccount.DeletedAtIsNil(),
+				dbaccount.Or(accountPreds...),
+			),
 		))
 	}
 	return q

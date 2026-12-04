@@ -20,16 +20,17 @@ type accountRepoStubForAdminList struct {
 	listWithFiltersStatus   string
 	listWithFiltersSearch   string
 	listWithFiltersPrivacy  string
+	listWithFiltersProxyID  *int64
 	listWithFiltersAccounts []Account
 	listWithFiltersResult   *pagination.PaginationResult
 	listWithFiltersErr      error
 }
 
-func (s *accountRepoStubForAdminList) ListAllWithFilters(context.Context, string, string, string, string, int64, string) ([]Account, error) {
+func (s *accountRepoStubForAdminList) ListAllWithFilters(context.Context, string, string, string, string, int64, string, ...*int64) ([]Account, error) {
 	return nil, nil
 }
 
-func (s *accountRepoStubForAdminList) ListWithFilters(_ context.Context, params pagination.PaginationParams, platform, accountType, status, search string, groupID int64, privacyMode string) ([]Account, *pagination.PaginationResult, error) {
+func (s *accountRepoStubForAdminList) ListWithFilters(_ context.Context, params pagination.PaginationParams, platform, accountType, status, search string, groupID int64, privacyMode string, proxyID ...*int64) ([]Account, *pagination.PaginationResult, error) {
 	s.listWithFiltersCalls++
 	s.listWithFiltersParams = params
 	s.listWithFiltersPlatform = platform
@@ -37,6 +38,11 @@ func (s *accountRepoStubForAdminList) ListWithFilters(_ context.Context, params 
 	s.listWithFiltersStatus = status
 	s.listWithFiltersSearch = search
 	s.listWithFiltersPrivacy = privacyMode
+	if len(proxyID) > 0 {
+		s.listWithFiltersProxyID = proxyID[0]
+	} else {
+		s.listWithFiltersProxyID = nil
+	}
 
 	if s.listWithFiltersErr != nil {
 		return nil, nil, s.listWithFiltersErr
@@ -201,6 +207,41 @@ func TestAdminService_ListAccounts_WithPrivacyMode(t *testing.T) {
 		require.Equal(t, int64(1), total)
 		require.Equal(t, []Account{{ID: 2, Name: "acc2"}}, accounts)
 		require.Equal(t, PrivacyModeCFBlocked, repo.listWithFiltersPrivacy)
+	})
+}
+
+func TestAdminService_ListAccounts_WithProxyID(t *testing.T) {
+	t.Run("omitted proxy_id 传 nil", func(t *testing.T) {
+		repo := &accountRepoStubForAdminList{
+			listWithFiltersAccounts: []Account{{ID: 1, Name: "acc1"}},
+			listWithFiltersResult:   &pagination.PaginationResult{Total: 1},
+		}
+		svc := &adminServiceImpl{accountRepo: repo}
+
+		_, total, err := svc.ListAccounts(context.Background(), 1, 20, "", "", "", "", 0, "", "", "")
+		require.NoError(t, err)
+		require.Equal(t, int64(1), total)
+		require.Nil(t, repo.listWithFiltersProxyID)
+	})
+
+	t.Run("指定 proxy_id 与直连 0 均透传到 repository 层", func(t *testing.T) {
+		repo := &accountRepoStubForAdminList{
+			listWithFiltersAccounts: []Account{{ID: 2, Name: "acc2"}},
+			listWithFiltersResult:   &pagination.PaginationResult{Total: 1},
+		}
+		svc := &adminServiceImpl{accountRepo: repo}
+
+		proxyID := int64(12)
+		_, _, err := svc.ListAccounts(context.Background(), 1, 20, "", "", "", "", 0, "", "", "", &proxyID)
+		require.NoError(t, err)
+		require.NotNil(t, repo.listWithFiltersProxyID)
+		require.Equal(t, int64(12), *repo.listWithFiltersProxyID)
+
+		zero := int64(0)
+		_, _, err = svc.ListAccounts(context.Background(), 1, 20, "", "", "", "", 0, "", "", "", &zero)
+		require.NoError(t, err)
+		require.NotNil(t, repo.listWithFiltersProxyID)
+		require.Equal(t, int64(0), *repo.listWithFiltersProxyID)
 	})
 }
 

@@ -416,6 +416,7 @@ func (s *AccountRepoSuite) TestListWithFilters() {
 		search      string
 		groupID     int64
 		privacyMode string
+		proxyID     *int64
 		wantCount   int
 		validate    func(accounts []service.Account)
 	}{
@@ -603,6 +604,18 @@ func (s *AccountRepoSuite) TestListWithFilters() {
 				s.ElementsMatch([]string{"privacy-unset", "privacy-empty"}, names)
 			},
 		},
+		{
+			name: "filter_by_proxy_id",
+			setup: func(client *dbent.Client) {
+				p1 := mustCreateProxy(s.T(), client, &service.Proxy{Name: "p-filter-1", Protocol: "http", Host: "192.0.2.11", Port: 8080})
+				p2 := mustCreateProxy(s.T(), client, &service.Proxy{Name: "p-filter-2", Protocol: "http", Host: "192.0.2.12", Port: 8081})
+				mustCreateAccount(s.T(), client, &service.Account{Name: "bound-p1", ProxyID: &p1.ID})
+				mustCreateAccount(s.T(), client, &service.Account{Name: "bound-p2", ProxyID: &p2.ID})
+				mustCreateAccount(s.T(), client, &service.Account{Name: "direct-acc"})
+			},
+			// proxyID is resolved inside setup via DB; tested separately below when dynamic ID is needed.
+			wantCount: 3,
+		},
 	}
 
 	for _, tt := range tests {
@@ -615,7 +628,7 @@ func (s *AccountRepoSuite) TestListWithFilters() {
 
 			tt.setup(client)
 
-			accounts, page, err := repo.ListWithFilters(ctx, pagination.PaginationParams{Page: 1, PageSize: 10}, tt.platform, tt.accType, tt.status, tt.search, tt.groupID, tt.privacyMode)
+			accounts, page, err := repo.ListWithFilters(ctx, pagination.PaginationParams{Page: 1, PageSize: 10}, tt.platform, tt.accType, tt.status, tt.search, tt.groupID, tt.privacyMode, tt.proxyID)
 			s.Require().NoError(err)
 			s.Require().Len(accounts, tt.wantCount)
 			// Regression guard for issue #3601: when the whole result set fits on a single page,
@@ -628,6 +641,35 @@ func (s *AccountRepoSuite) TestListWithFilters() {
 			}
 		})
 	}
+
+	s.Run("filter_by_proxy_id_and_direct", func() {
+		tx := testEntTx(s.T())
+		client := tx.Client()
+		repo := newAccountRepositoryWithSQL(client, tx, nil)
+		ctx := context.Background()
+
+		p1 := mustCreateProxy(s.T(), client, &service.Proxy{Name: "p-bound-1", Protocol: "http", Host: "192.0.2.21", Port: 8080})
+		p2 := mustCreateProxy(s.T(), client, &service.Proxy{Name: "p-bound-2", Protocol: "http", Host: "192.0.2.22", Port: 8081})
+		mustCreateAccount(s.T(), client, &service.Account{Name: "bound-p1", ProxyID: &p1.ID})
+		mustCreateAccount(s.T(), client, &service.Account{Name: "bound-p2", ProxyID: &p2.ID})
+		mustCreateAccount(s.T(), client, &service.Account{Name: "direct-acc"})
+
+		bound, boundPage, err := repo.ListWithFilters(ctx, pagination.PaginationParams{Page: 1, PageSize: 10}, "", "", "", "", 0, "", &p1.ID)
+		s.Require().NoError(err)
+		s.Require().Equal(int64(1), boundPage.Total)
+		s.Require().Len(bound, 1)
+		s.Require().Equal("bound-p1", bound[0].Name)
+		s.Require().NotNil(bound[0].Proxy)
+		s.Require().Equal(p1.ID, bound[0].Proxy.ID)
+
+		zero := int64(0)
+		direct, directPage, err := repo.ListWithFilters(ctx, pagination.PaginationParams{Page: 1, PageSize: 10}, "", "", "", "", 0, "", &zero)
+		s.Require().NoError(err)
+		s.Require().Equal(int64(1), directPage.Total)
+		s.Require().Len(direct, 1)
+		s.Require().Equal("direct-acc", direct[0].Name)
+		s.Require().Nil(direct[0].ProxyID)
+	})
 }
 
 // --- ListByGroup / ListActive / ListByPlatform ---
