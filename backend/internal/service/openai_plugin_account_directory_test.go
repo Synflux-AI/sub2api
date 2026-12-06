@@ -94,6 +94,8 @@ func TestAccountReadableSnapshot_DenylistTripwire(t *testing.T) {
 		"Credentials": {}, "Groups": {}, "AccountGroups": {},
 		// CustomHeaders 可能携带鉴权类 header。
 		"CustomHeaders": {},
+		// 保留用户名单只对管理员可见。
+		"ReservedUserIDs": {},
 	}
 	// Fields intentionally exposed as readable metadata (incl. Extra and Proxy —
 	// the proxy password is already handed out via ResolveOutboundIdentity's URL).

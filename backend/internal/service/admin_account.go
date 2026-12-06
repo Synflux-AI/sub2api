@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -338,6 +339,8 @@ func (s *adminServiceImpl) DuplicateAccount(ctx context.Context, id int64, actor
 	}
 	// A copied credential must be reviewed before it can share live traffic with its source.
 	duplicate.Schedulable = false
+	// 保留用户名单原样带过去，由 CreateWithAccountGroups 在同一个事务里写入。
+	duplicate.ReservedUserIDs = slices.Clone(source.ReservedUserIDs)
 	if s.accountDuplicateRepo == nil {
 		return nil, errors.New("account duplicate repository is not configured")
 	}
@@ -564,6 +567,26 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	}
 	if err := s.ValidateAccountGroupBindings(ctx, groupIDs); err != nil {
 		return nil, err
+	}
+	var reservedUserIDs []int64
+	if input.DropMissingReservedUsers {
+		reservedUserIDs, err = s.dropMissingReservedUserIDs(ctx, input.ReservedUserIDs)
+	} else {
+		reservedUserIDs, err = s.normalizeReservedUserIDs(ctx, input.ReservedUserIDs)
+	}
+	if err != nil {
+		return nil, err
+	}
+	// 名单随账号在同一个事务里写入（见仓储 Create），账号一出现就带着名单，不会有对所有人开放的窗口。
+	account.ReservedUserIDs = reservedUserIDs
+	if input.DropMissingReservedUsers && len(input.ReservedUserIDs) > 0 && len(reservedUserIDs) == 0 {
+		// 导入时名单里的用户在本实例都不存在：名单为空会对所有人开放，先暂停调度，等管理员重新配置。
+		account.Schedulable = false
+	}
+	if len(reservedUserIDs) > 0 {
+		if _, ok := s.reservedUsersRepo(); !ok {
+			return nil, errReservedUsersRepoUnavailable
+		}
 	}
 	if err := s.accountRepo.Create(ctx, account); err != nil {
 		return nil, err
@@ -916,6 +939,18 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		account.AutoPauseOnExpired = *input.AutoPauseOnExpired
 	}
 
+	var reservedUserIDsUpdate []int64
+	if input.ReservedUserIDs != nil {
+		if account.IsCredentialShadow() {
+			return nil, infraerrors.BadRequest("ACCOUNT_RESERVED_USERS_SHADOW",
+				"shadow accounts inherit reserved users from the parent account")
+		}
+		reservedUserIDsUpdate, err = s.normalizeReservedUserIDs(ctx, *input.ReservedUserIDs, account.ReservedUserIDs...)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	// 先验证分组是否存在（在任何写操作之前）
 	if input.GroupIDs != nil {
 		if err := s.validateGroupIDsExist(ctx, *input.GroupIDs); err != nil {
@@ -979,6 +1014,12 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	// 影子自身 proxy 不可独立编辑(见上),故对影子的更新不触发传播。
 	if input.ProxyID != nil && !account.IsCredentialShadow() {
 		if err := s.propagateProxyToShadows(ctx, id, account.ProxyID); err != nil {
+			return nil, err
+		}
+	}
+
+	if input.ReservedUserIDs != nil {
+		if err := s.replaceReservedUsers(ctx, account.ID, reservedUserIDsUpdate); err != nil {
 			return nil, err
 		}
 	}

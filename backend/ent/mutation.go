@@ -14,6 +14,7 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"github.com/Wei-Shaw/sub2api/ent/account"
 	"github.com/Wei-Shaw/sub2api/ent/accountgroup"
+	"github.com/Wei-Shaw/sub2api/ent/accountreserveduser"
 	"github.com/Wei-Shaw/sub2api/ent/announcement"
 	"github.com/Wei-Shaw/sub2api/ent/announcementread"
 	"github.com/Wei-Shaw/sub2api/ent/apikey"
@@ -68,6 +69,7 @@ const (
 	TypeAPIKey                        = "APIKey"
 	TypeAccount                       = "Account"
 	TypeAccountGroup                  = "AccountGroup"
+	TypeAccountReservedUser           = "AccountReservedUser"
 	TypeAnnouncement                  = "Announcement"
 	TypeAnnouncementRead              = "AnnouncementRead"
 	TypeAuthIdentity                  = "AuthIdentity"
@@ -2381,6 +2383,9 @@ type AccountMutation struct {
 	groups                      map[int64]struct{}
 	removedgroups               map[int64]struct{}
 	clearedgroups               bool
+	reserved_users              map[int64]struct{}
+	removedreserved_users       map[int64]struct{}
+	clearedreserved_users       bool
 	proxy                       *int64
 	clearedproxy                bool
 	parent                      *int64
@@ -4059,6 +4064,60 @@ func (m *AccountMutation) ResetGroups() {
 	m.removedgroups = nil
 }
 
+// AddReservedUserIDs adds the "reserved_users" edge to the User entity by ids.
+func (m *AccountMutation) AddReservedUserIDs(ids ...int64) {
+	if m.reserved_users == nil {
+		m.reserved_users = make(map[int64]struct{})
+	}
+	for i := range ids {
+		m.reserved_users[ids[i]] = struct{}{}
+	}
+}
+
+// ClearReservedUsers clears the "reserved_users" edge to the User entity.
+func (m *AccountMutation) ClearReservedUsers() {
+	m.clearedreserved_users = true
+}
+
+// ReservedUsersCleared reports if the "reserved_users" edge to the User entity was cleared.
+func (m *AccountMutation) ReservedUsersCleared() bool {
+	return m.clearedreserved_users
+}
+
+// RemoveReservedUserIDs removes the "reserved_users" edge to the User entity by IDs.
+func (m *AccountMutation) RemoveReservedUserIDs(ids ...int64) {
+	if m.removedreserved_users == nil {
+		m.removedreserved_users = make(map[int64]struct{})
+	}
+	for i := range ids {
+		delete(m.reserved_users, ids[i])
+		m.removedreserved_users[ids[i]] = struct{}{}
+	}
+}
+
+// RemovedReservedUsers returns the removed IDs of the "reserved_users" edge to the User entity.
+func (m *AccountMutation) RemovedReservedUsersIDs() (ids []int64) {
+	for id := range m.removedreserved_users {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// ReservedUsersIDs returns the "reserved_users" edge IDs in the mutation.
+func (m *AccountMutation) ReservedUsersIDs() (ids []int64) {
+	for id := range m.reserved_users {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// ResetReservedUsers resets all changes to the "reserved_users" edge.
+func (m *AccountMutation) ResetReservedUsers() {
+	m.reserved_users = nil
+	m.clearedreserved_users = false
+	m.removedreserved_users = nil
+}
+
 // ClearProxy clears the "proxy" edge to the Proxy entity.
 func (m *AccountMutation) ClearProxy() {
 	m.clearedproxy = true
@@ -5079,9 +5138,12 @@ func (m *AccountMutation) ResetField(name string) error {
 
 // AddedEdges returns all edge names that were set/added in this mutation.
 func (m *AccountMutation) AddedEdges() []string {
-	edges := make([]string, 0, 5)
+	edges := make([]string, 0, 6)
 	if m.groups != nil {
 		edges = append(edges, account.EdgeGroups)
+	}
+	if m.reserved_users != nil {
+		edges = append(edges, account.EdgeReservedUsers)
 	}
 	if m.proxy != nil {
 		edges = append(edges, account.EdgeProxy)
@@ -5105,6 +5167,12 @@ func (m *AccountMutation) AddedIDs(name string) []ent.Value {
 	case account.EdgeGroups:
 		ids := make([]ent.Value, 0, len(m.groups))
 		for id := range m.groups {
+			ids = append(ids, id)
+		}
+		return ids
+	case account.EdgeReservedUsers:
+		ids := make([]ent.Value, 0, len(m.reserved_users))
+		for id := range m.reserved_users {
 			ids = append(ids, id)
 		}
 		return ids
@@ -5134,9 +5202,12 @@ func (m *AccountMutation) AddedIDs(name string) []ent.Value {
 
 // RemovedEdges returns all edge names that were removed in this mutation.
 func (m *AccountMutation) RemovedEdges() []string {
-	edges := make([]string, 0, 5)
+	edges := make([]string, 0, 6)
 	if m.removedgroups != nil {
 		edges = append(edges, account.EdgeGroups)
+	}
+	if m.removedreserved_users != nil {
+		edges = append(edges, account.EdgeReservedUsers)
 	}
 	if m.removedchildren != nil {
 		edges = append(edges, account.EdgeChildren)
@@ -5154,6 +5225,12 @@ func (m *AccountMutation) RemovedIDs(name string) []ent.Value {
 	case account.EdgeGroups:
 		ids := make([]ent.Value, 0, len(m.removedgroups))
 		for id := range m.removedgroups {
+			ids = append(ids, id)
+		}
+		return ids
+	case account.EdgeReservedUsers:
+		ids := make([]ent.Value, 0, len(m.removedreserved_users))
+		for id := range m.removedreserved_users {
 			ids = append(ids, id)
 		}
 		return ids
@@ -5175,9 +5252,12 @@ func (m *AccountMutation) RemovedIDs(name string) []ent.Value {
 
 // ClearedEdges returns all edge names that were cleared in this mutation.
 func (m *AccountMutation) ClearedEdges() []string {
-	edges := make([]string, 0, 5)
+	edges := make([]string, 0, 6)
 	if m.clearedgroups {
 		edges = append(edges, account.EdgeGroups)
+	}
+	if m.clearedreserved_users {
+		edges = append(edges, account.EdgeReservedUsers)
 	}
 	if m.clearedproxy {
 		edges = append(edges, account.EdgeProxy)
@@ -5200,6 +5280,8 @@ func (m *AccountMutation) EdgeCleared(name string) bool {
 	switch name {
 	case account.EdgeGroups:
 		return m.clearedgroups
+	case account.EdgeReservedUsers:
+		return m.clearedreserved_users
 	case account.EdgeProxy:
 		return m.clearedproxy
 	case account.EdgeParent:
@@ -5232,6 +5314,9 @@ func (m *AccountMutation) ResetEdge(name string) error {
 	switch name {
 	case account.EdgeGroups:
 		m.ResetGroups()
+		return nil
+	case account.EdgeReservedUsers:
+		m.ResetReservedUsers()
 		return nil
 	case account.EdgeProxy:
 		m.ResetProxy()
@@ -5732,6 +5817,423 @@ func (m *AccountGroupMutation) ResetEdge(name string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown AccountGroup edge %s", name)
+}
+
+// AccountReservedUserMutation represents an operation that mutates the AccountReservedUser nodes in the graph.
+type AccountReservedUserMutation struct {
+	config
+	op             Op
+	typ            string
+	created_at     *time.Time
+	clearedFields  map[string]struct{}
+	account        *int64
+	clearedaccount bool
+	user           *int64
+	cleareduser    bool
+	done           bool
+	oldValue       func(context.Context) (*AccountReservedUser, error)
+	predicates     []predicate.AccountReservedUser
+}
+
+var _ ent.Mutation = (*AccountReservedUserMutation)(nil)
+
+// accountreserveduserOption allows management of the mutation configuration using functional options.
+type accountreserveduserOption func(*AccountReservedUserMutation)
+
+// newAccountReservedUserMutation creates new mutation for the AccountReservedUser entity.
+func newAccountReservedUserMutation(c config, op Op, opts ...accountreserveduserOption) *AccountReservedUserMutation {
+	m := &AccountReservedUserMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeAccountReservedUser,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m AccountReservedUserMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m AccountReservedUserMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetAccountID sets the "account_id" field.
+func (m *AccountReservedUserMutation) SetAccountID(i int64) {
+	m.account = &i
+}
+
+// AccountID returns the value of the "account_id" field in the mutation.
+func (m *AccountReservedUserMutation) AccountID() (r int64, exists bool) {
+	v := m.account
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetAccountID resets all changes to the "account_id" field.
+func (m *AccountReservedUserMutation) ResetAccountID() {
+	m.account = nil
+}
+
+// SetUserID sets the "user_id" field.
+func (m *AccountReservedUserMutation) SetUserID(i int64) {
+	m.user = &i
+}
+
+// UserID returns the value of the "user_id" field in the mutation.
+func (m *AccountReservedUserMutation) UserID() (r int64, exists bool) {
+	v := m.user
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetUserID resets all changes to the "user_id" field.
+func (m *AccountReservedUserMutation) ResetUserID() {
+	m.user = nil
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *AccountReservedUserMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *AccountReservedUserMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *AccountReservedUserMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// ClearAccount clears the "account" edge to the Account entity.
+func (m *AccountReservedUserMutation) ClearAccount() {
+	m.clearedaccount = true
+	m.clearedFields[accountreserveduser.FieldAccountID] = struct{}{}
+}
+
+// AccountCleared reports if the "account" edge to the Account entity was cleared.
+func (m *AccountReservedUserMutation) AccountCleared() bool {
+	return m.clearedaccount
+}
+
+// AccountIDs returns the "account" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// AccountID instead. It exists only for internal usage by the builders.
+func (m *AccountReservedUserMutation) AccountIDs() (ids []int64) {
+	if id := m.account; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetAccount resets all changes to the "account" edge.
+func (m *AccountReservedUserMutation) ResetAccount() {
+	m.account = nil
+	m.clearedaccount = false
+}
+
+// ClearUser clears the "user" edge to the User entity.
+func (m *AccountReservedUserMutation) ClearUser() {
+	m.cleareduser = true
+	m.clearedFields[accountreserveduser.FieldUserID] = struct{}{}
+}
+
+// UserCleared reports if the "user" edge to the User entity was cleared.
+func (m *AccountReservedUserMutation) UserCleared() bool {
+	return m.cleareduser
+}
+
+// UserIDs returns the "user" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// UserID instead. It exists only for internal usage by the builders.
+func (m *AccountReservedUserMutation) UserIDs() (ids []int64) {
+	if id := m.user; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetUser resets all changes to the "user" edge.
+func (m *AccountReservedUserMutation) ResetUser() {
+	m.user = nil
+	m.cleareduser = false
+}
+
+// Where appends a list predicates to the AccountReservedUserMutation builder.
+func (m *AccountReservedUserMutation) Where(ps ...predicate.AccountReservedUser) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the AccountReservedUserMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *AccountReservedUserMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.AccountReservedUser, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *AccountReservedUserMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *AccountReservedUserMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (AccountReservedUser).
+func (m *AccountReservedUserMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *AccountReservedUserMutation) Fields() []string {
+	fields := make([]string, 0, 3)
+	if m.account != nil {
+		fields = append(fields, accountreserveduser.FieldAccountID)
+	}
+	if m.user != nil {
+		fields = append(fields, accountreserveduser.FieldUserID)
+	}
+	if m.created_at != nil {
+		fields = append(fields, accountreserveduser.FieldCreatedAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *AccountReservedUserMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case accountreserveduser.FieldAccountID:
+		return m.AccountID()
+	case accountreserveduser.FieldUserID:
+		return m.UserID()
+	case accountreserveduser.FieldCreatedAt:
+		return m.CreatedAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *AccountReservedUserMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	return nil, errors.New("edge schema AccountReservedUser does not support getting old values")
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *AccountReservedUserMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case accountreserveduser.FieldAccountID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAccountID(v)
+		return nil
+	case accountreserveduser.FieldUserID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUserID(v)
+		return nil
+	case accountreserveduser.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown AccountReservedUser field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *AccountReservedUserMutation) AddedFields() []string {
+	var fields []string
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *AccountReservedUserMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *AccountReservedUserMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	}
+	return fmt.Errorf("unknown AccountReservedUser numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *AccountReservedUserMutation) ClearedFields() []string {
+	return nil
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *AccountReservedUserMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *AccountReservedUserMutation) ClearField(name string) error {
+	return fmt.Errorf("unknown AccountReservedUser nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *AccountReservedUserMutation) ResetField(name string) error {
+	switch name {
+	case accountreserveduser.FieldAccountID:
+		m.ResetAccountID()
+		return nil
+	case accountreserveduser.FieldUserID:
+		m.ResetUserID()
+		return nil
+	case accountreserveduser.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown AccountReservedUser field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *AccountReservedUserMutation) AddedEdges() []string {
+	edges := make([]string, 0, 2)
+	if m.account != nil {
+		edges = append(edges, accountreserveduser.EdgeAccount)
+	}
+	if m.user != nil {
+		edges = append(edges, accountreserveduser.EdgeUser)
+	}
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *AccountReservedUserMutation) AddedIDs(name string) []ent.Value {
+	switch name {
+	case accountreserveduser.EdgeAccount:
+		if id := m.account; id != nil {
+			return []ent.Value{*id}
+		}
+	case accountreserveduser.EdgeUser:
+		if id := m.user; id != nil {
+			return []ent.Value{*id}
+		}
+	}
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *AccountReservedUserMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 2)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *AccountReservedUserMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *AccountReservedUserMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 2)
+	if m.clearedaccount {
+		edges = append(edges, accountreserveduser.EdgeAccount)
+	}
+	if m.cleareduser {
+		edges = append(edges, accountreserveduser.EdgeUser)
+	}
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *AccountReservedUserMutation) EdgeCleared(name string) bool {
+	switch name {
+	case accountreserveduser.EdgeAccount:
+		return m.clearedaccount
+	case accountreserveduser.EdgeUser:
+		return m.cleareduser
+	}
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *AccountReservedUserMutation) ClearEdge(name string) error {
+	switch name {
+	case accountreserveduser.EdgeAccount:
+		m.ClearAccount()
+		return nil
+	case accountreserveduser.EdgeUser:
+		m.ClearUser()
+		return nil
+	}
+	return fmt.Errorf("unknown AccountReservedUser unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *AccountReservedUserMutation) ResetEdge(name string) error {
+	switch name {
+	case accountreserveduser.EdgeAccount:
+		m.ResetAccount()
+		return nil
+	case accountreserveduser.EdgeUser:
+		m.ResetUser()
+		return nil
+	}
+	return fmt.Errorf("unknown AccountReservedUser edge %s", name)
 }
 
 // AnnouncementMutation represents an operation that mutates the Announcement nodes in the graph.
@@ -51426,6 +51928,9 @@ type UserMutation struct {
 	allowed_groups                map[int64]struct{}
 	removedallowed_groups         map[int64]struct{}
 	clearedallowed_groups         bool
+	reserved_accounts             map[int64]struct{}
+	removedreserved_accounts      map[int64]struct{}
+	clearedreserved_accounts      bool
 	usage_logs                    map[int64]struct{}
 	removedusage_logs             map[int64]struct{}
 	clearedusage_logs             bool
@@ -52973,6 +53478,60 @@ func (m *UserMutation) ResetAllowedGroups() {
 	m.removedallowed_groups = nil
 }
 
+// AddReservedAccountIDs adds the "reserved_accounts" edge to the Account entity by ids.
+func (m *UserMutation) AddReservedAccountIDs(ids ...int64) {
+	if m.reserved_accounts == nil {
+		m.reserved_accounts = make(map[int64]struct{})
+	}
+	for i := range ids {
+		m.reserved_accounts[ids[i]] = struct{}{}
+	}
+}
+
+// ClearReservedAccounts clears the "reserved_accounts" edge to the Account entity.
+func (m *UserMutation) ClearReservedAccounts() {
+	m.clearedreserved_accounts = true
+}
+
+// ReservedAccountsCleared reports if the "reserved_accounts" edge to the Account entity was cleared.
+func (m *UserMutation) ReservedAccountsCleared() bool {
+	return m.clearedreserved_accounts
+}
+
+// RemoveReservedAccountIDs removes the "reserved_accounts" edge to the Account entity by IDs.
+func (m *UserMutation) RemoveReservedAccountIDs(ids ...int64) {
+	if m.removedreserved_accounts == nil {
+		m.removedreserved_accounts = make(map[int64]struct{})
+	}
+	for i := range ids {
+		delete(m.reserved_accounts, ids[i])
+		m.removedreserved_accounts[ids[i]] = struct{}{}
+	}
+}
+
+// RemovedReservedAccounts returns the removed IDs of the "reserved_accounts" edge to the Account entity.
+func (m *UserMutation) RemovedReservedAccountsIDs() (ids []int64) {
+	for id := range m.removedreserved_accounts {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// ReservedAccountsIDs returns the "reserved_accounts" edge IDs in the mutation.
+func (m *UserMutation) ReservedAccountsIDs() (ids []int64) {
+	for id := range m.reserved_accounts {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// ResetReservedAccounts resets all changes to the "reserved_accounts" edge.
+func (m *UserMutation) ResetReservedAccounts() {
+	m.reserved_accounts = nil
+	m.clearedreserved_accounts = false
+	m.removedreserved_accounts = nil
+}
+
 // AddUsageLogIDs adds the "usage_logs" edge to the UsageLog entity by ids.
 func (m *UserMutation) AddUsageLogIDs(ids ...int64) {
 	if m.usage_logs == nil {
@@ -54006,7 +54565,7 @@ func (m *UserMutation) ResetField(name string) error {
 
 // AddedEdges returns all edge names that were set/added in this mutation.
 func (m *UserMutation) AddedEdges() []string {
-	edges := make([]string, 0, 13)
+	edges := make([]string, 0, 14)
 	if m.api_keys != nil {
 		edges = append(edges, user.EdgeAPIKeys)
 	}
@@ -54024,6 +54583,9 @@ func (m *UserMutation) AddedEdges() []string {
 	}
 	if m.allowed_groups != nil {
 		edges = append(edges, user.EdgeAllowedGroups)
+	}
+	if m.reserved_accounts != nil {
+		edges = append(edges, user.EdgeReservedAccounts)
 	}
 	if m.usage_logs != nil {
 		edges = append(edges, user.EdgeUsageLogs)
@@ -54089,6 +54651,12 @@ func (m *UserMutation) AddedIDs(name string) []ent.Value {
 			ids = append(ids, id)
 		}
 		return ids
+	case user.EdgeReservedAccounts:
+		ids := make([]ent.Value, 0, len(m.reserved_accounts))
+		for id := range m.reserved_accounts {
+			ids = append(ids, id)
+		}
+		return ids
 	case user.EdgeUsageLogs:
 		ids := make([]ent.Value, 0, len(m.usage_logs))
 		for id := range m.usage_logs {
@@ -54137,7 +54705,7 @@ func (m *UserMutation) AddedIDs(name string) []ent.Value {
 
 // RemovedEdges returns all edge names that were removed in this mutation.
 func (m *UserMutation) RemovedEdges() []string {
-	edges := make([]string, 0, 13)
+	edges := make([]string, 0, 14)
 	if m.removedapi_keys != nil {
 		edges = append(edges, user.EdgeAPIKeys)
 	}
@@ -54155,6 +54723,9 @@ func (m *UserMutation) RemovedEdges() []string {
 	}
 	if m.removedallowed_groups != nil {
 		edges = append(edges, user.EdgeAllowedGroups)
+	}
+	if m.removedreserved_accounts != nil {
+		edges = append(edges, user.EdgeReservedAccounts)
 	}
 	if m.removedusage_logs != nil {
 		edges = append(edges, user.EdgeUsageLogs)
@@ -54220,6 +54791,12 @@ func (m *UserMutation) RemovedIDs(name string) []ent.Value {
 			ids = append(ids, id)
 		}
 		return ids
+	case user.EdgeReservedAccounts:
+		ids := make([]ent.Value, 0, len(m.removedreserved_accounts))
+		for id := range m.removedreserved_accounts {
+			ids = append(ids, id)
+		}
+		return ids
 	case user.EdgeUsageLogs:
 		ids := make([]ent.Value, 0, len(m.removedusage_logs))
 		for id := range m.removedusage_logs {
@@ -54268,7 +54845,7 @@ func (m *UserMutation) RemovedIDs(name string) []ent.Value {
 
 // ClearedEdges returns all edge names that were cleared in this mutation.
 func (m *UserMutation) ClearedEdges() []string {
-	edges := make([]string, 0, 13)
+	edges := make([]string, 0, 14)
 	if m.clearedapi_keys {
 		edges = append(edges, user.EdgeAPIKeys)
 	}
@@ -54286,6 +54863,9 @@ func (m *UserMutation) ClearedEdges() []string {
 	}
 	if m.clearedallowed_groups {
 		edges = append(edges, user.EdgeAllowedGroups)
+	}
+	if m.clearedreserved_accounts {
+		edges = append(edges, user.EdgeReservedAccounts)
 	}
 	if m.clearedusage_logs {
 		edges = append(edges, user.EdgeUsageLogs)
@@ -54327,6 +54907,8 @@ func (m *UserMutation) EdgeCleared(name string) bool {
 		return m.clearedannouncement_reads
 	case user.EdgeAllowedGroups:
 		return m.clearedallowed_groups
+	case user.EdgeReservedAccounts:
+		return m.clearedreserved_accounts
 	case user.EdgeUsageLogs:
 		return m.clearedusage_logs
 	case user.EdgeAttributeValues:
@@ -54374,6 +54956,9 @@ func (m *UserMutation) ResetEdge(name string) error {
 		return nil
 	case user.EdgeAllowedGroups:
 		m.ResetAllowedGroups()
+		return nil
+	case user.EdgeReservedAccounts:
+		m.ResetReservedAccounts()
 		return nil
 	case user.EdgeUsageLogs:
 		m.ResetUsageLogs()

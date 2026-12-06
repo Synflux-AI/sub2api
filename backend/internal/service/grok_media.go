@@ -355,7 +355,7 @@ func (s *OpenAIGatewayService) SelectGrokMediaVideoRequestAccount(
 	return s.SelectMediaVideoRequestAccount(ctx, groupID, sessionHash, accountID, requestedModel, PlatformGrok)
 }
 
-func (s *OpenAIGatewayService) SelectMediaVideoRequestAccount(
+func (s *OpenAIGatewayService) selectUnguardedMediaVideoRequestAccount(
 	ctx context.Context, groupID *int64, sessionHash string, accountID int64, requestedModel, platform string,
 ) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
 	decision := OpenAIAccountScheduleDecision{Layer: openAIAccountScheduleLayerSessionSticky}

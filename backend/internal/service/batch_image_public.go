@@ -236,6 +236,10 @@ func (s *BatchImagePublicService) Submit(ctx context.Context, owner BatchImageOw
 	if err != nil {
 		return nil, err
 	}
+	// 终检：提交上游前再按名单确认一次（候选已过滤，这里拦下说明有入口漏了过滤）。
+	if ReservedAccountGuardLatest(WithReservedAccountUser(ctx, owner.UserID), account, nil, "batch_image_submit") {
+		return nil, ErrBatchImageNoAccountAvailable
+	}
 	if err := checkAccountModerationHook(ctx, account.ID); err != nil {
 		return nil, err
 	}
@@ -635,7 +639,7 @@ func (s *BatchImagePublicService) ListModels(ctx context.Context, owner BatchIma
 		if !ok || provider == nil {
 			continue
 		}
-		accounts, err := s.listCandidateAccounts(ctx, owner.GroupID, batchImageProviderPlatform(providerName))
+		accounts, err := s.listCandidateAccounts(ctx, owner.UserID, owner.GroupID, batchImageProviderPlatform(providerName))
 		if err != nil {
 			return nil, err
 		}
@@ -944,7 +948,7 @@ func (s *BatchImagePublicService) selectProviderAndAccount(ctx context.Context, 
 		if !ok || provider == nil {
 			continue
 		}
-		accounts, err := s.listCandidateAccounts(ctx, owner.GroupID, batchImageProviderPlatform(providerName))
+		accounts, err := s.listCandidateAccounts(ctx, owner.UserID, owner.GroupID, batchImageProviderPlatform(providerName))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -971,7 +975,16 @@ func (s *BatchImagePublicService) selectProviderAndAccount(ctx context.Context, 
 	return nil, nil, ErrBatchImageNoAccountAvailable
 }
 
-func (s *BatchImagePublicService) listCandidateAccounts(ctx context.Context, groupID *int64, platform string) ([]Account, error) {
+// listCandidateAccounts 绕过调度器直接列账号，所以在这里单独剔除请求用户不能使用的保留账号。
+func (s *BatchImagePublicService) listCandidateAccounts(ctx context.Context, ownerUserID int64, groupID *int64, platform string) ([]Account, error) {
+	accounts, err := s.listCandidateAccountsUnreserved(ctx, groupID, platform)
+	if err != nil {
+		return accounts, err
+	}
+	return FilterReservedAccounts(WithReservedAccountUser(ctx, ownerUserID), accounts), nil
+}
+
+func (s *BatchImagePublicService) listCandidateAccountsUnreserved(ctx context.Context, groupID *int64, platform string) ([]Account, error) {
 	if s.AccountRepo == nil {
 		return nil, ErrBatchImageNoAccountAvailable
 	}

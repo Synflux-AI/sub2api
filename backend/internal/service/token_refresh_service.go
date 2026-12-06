@@ -1247,7 +1247,11 @@ func (s *TokenRefreshService) postRefreshStateSync(ctx context.Context, account 
 	}
 	// 同步更新调度器缓存，确保调度获取的 Account 对象包含最新的 credentials
 	if s.schedulerCache != nil {
-		if err := s.schedulerCache.SetAccount(ctx, account); err != nil {
+		cached, ok := withLatestReservedUsers(ctx, s.accountRepo, account)
+		if !ok {
+			return
+		}
+		if err := s.schedulerCache.SetAccount(ctx, cached); err != nil {
 			slog.Warn("token_refresh.sync_scheduler_cache_failed",
 				"account_id", account.ID,
 				"error", err,

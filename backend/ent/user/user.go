@@ -77,6 +77,8 @@ const (
 	EdgeAnnouncementReads = "announcement_reads"
 	// EdgeAllowedGroups holds the string denoting the allowed_groups edge name in mutations.
 	EdgeAllowedGroups = "allowed_groups"
+	// EdgeReservedAccounts holds the string denoting the reserved_accounts edge name in mutations.
+	EdgeReservedAccounts = "reserved_accounts"
 	// EdgeUsageLogs holds the string denoting the usage_logs edge name in mutations.
 	EdgeUsageLogs = "usage_logs"
 	// EdgeAttributeValues holds the string denoting the attribute_values edge name in mutations.
@@ -93,6 +95,8 @@ const (
 	EdgePlatformQuotas = "platform_quotas"
 	// EdgeUserAllowedGroups holds the string denoting the user_allowed_groups edge name in mutations.
 	EdgeUserAllowedGroups = "user_allowed_groups"
+	// EdgeAccountReservedUsers holds the string denoting the account_reserved_users edge name in mutations.
+	EdgeAccountReservedUsers = "account_reserved_users"
 	// Table holds the table name of the user in the database.
 	Table = "users"
 	// APIKeysTable is the table that holds the api_keys relation/edge.
@@ -135,6 +139,11 @@ const (
 	// AllowedGroupsInverseTable is the table name for the Group entity.
 	// It exists in this package in order to avoid circular dependency with the "group" package.
 	AllowedGroupsInverseTable = "groups"
+	// ReservedAccountsTable is the table that holds the reserved_accounts relation/edge. The primary key declared below.
+	ReservedAccountsTable = "account_reserved_users"
+	// ReservedAccountsInverseTable is the table name for the Account entity.
+	// It exists in this package in order to avoid circular dependency with the "account" package.
+	ReservedAccountsInverseTable = "accounts"
 	// UsageLogsTable is the table that holds the usage_logs relation/edge.
 	UsageLogsTable = "usage_logs"
 	// UsageLogsInverseTable is the table name for the UsageLog entity.
@@ -191,6 +200,13 @@ const (
 	UserAllowedGroupsInverseTable = "user_allowed_groups"
 	// UserAllowedGroupsColumn is the table column denoting the user_allowed_groups relation/edge.
 	UserAllowedGroupsColumn = "user_id"
+	// AccountReservedUsersTable is the table that holds the account_reserved_users relation/edge.
+	AccountReservedUsersTable = "account_reserved_users"
+	// AccountReservedUsersInverseTable is the table name for the AccountReservedUser entity.
+	// It exists in this package in order to avoid circular dependency with the "accountreserveduser" package.
+	AccountReservedUsersInverseTable = "account_reserved_users"
+	// AccountReservedUsersColumn is the table column denoting the account_reserved_users relation/edge.
+	AccountReservedUsersColumn = "user_id"
 )
 
 // Columns holds all SQL columns for user fields.
@@ -227,6 +243,9 @@ var (
 	// AllowedGroupsPrimaryKey and AllowedGroupsColumn2 are the table columns denoting the
 	// primary key for the allowed_groups relation (M2M).
 	AllowedGroupsPrimaryKey = []string{"user_id", "group_id"}
+	// ReservedAccountsPrimaryKey and ReservedAccountsColumn2 are the table columns denoting the
+	// primary key for the reserved_accounts relation (M2M).
+	ReservedAccountsPrimaryKey = []string{"account_id", "user_id"}
 )
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -514,6 +533,20 @@ func ByAllowedGroups(term sql.OrderTerm, terms ...sql.OrderTerm) OrderOption {
 	}
 }
 
+// ByReservedAccountsCount orders the results by reserved_accounts count.
+func ByReservedAccountsCount(opts ...sql.OrderTermOption) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborsCount(s, newReservedAccountsStep(), opts...)
+	}
+}
+
+// ByReservedAccounts orders the results by reserved_accounts terms.
+func ByReservedAccounts(term sql.OrderTerm, terms ...sql.OrderTerm) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborTerms(s, newReservedAccountsStep(), append([]sql.OrderTerm{term}, terms...)...)
+	}
+}
+
 // ByUsageLogsCount orders the results by usage_logs count.
 func ByUsageLogsCount(opts ...sql.OrderTermOption) OrderOption {
 	return func(s *sql.Selector) {
@@ -625,6 +658,20 @@ func ByUserAllowedGroups(term sql.OrderTerm, terms ...sql.OrderTerm) OrderOption
 		sqlgraph.OrderByNeighborTerms(s, newUserAllowedGroupsStep(), append([]sql.OrderTerm{term}, terms...)...)
 	}
 }
+
+// ByAccountReservedUsersCount orders the results by account_reserved_users count.
+func ByAccountReservedUsersCount(opts ...sql.OrderTermOption) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborsCount(s, newAccountReservedUsersStep(), opts...)
+	}
+}
+
+// ByAccountReservedUsers orders the results by account_reserved_users terms.
+func ByAccountReservedUsers(term sql.OrderTerm, terms ...sql.OrderTerm) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborTerms(s, newAccountReservedUsersStep(), append([]sql.OrderTerm{term}, terms...)...)
+	}
+}
 func newAPIKeysStep() *sqlgraph.Step {
 	return sqlgraph.NewStep(
 		sqlgraph.From(Table, FieldID),
@@ -665,6 +712,13 @@ func newAllowedGroupsStep() *sqlgraph.Step {
 		sqlgraph.From(Table, FieldID),
 		sqlgraph.To(AllowedGroupsInverseTable, FieldID),
 		sqlgraph.Edge(sqlgraph.M2M, false, AllowedGroupsTable, AllowedGroupsPrimaryKey...),
+	)
+}
+func newReservedAccountsStep() *sqlgraph.Step {
+	return sqlgraph.NewStep(
+		sqlgraph.From(Table, FieldID),
+		sqlgraph.To(ReservedAccountsInverseTable, FieldID),
+		sqlgraph.Edge(sqlgraph.M2M, true, ReservedAccountsTable, ReservedAccountsPrimaryKey...),
 	)
 }
 func newUsageLogsStep() *sqlgraph.Step {
@@ -721,5 +775,12 @@ func newUserAllowedGroupsStep() *sqlgraph.Step {
 		sqlgraph.From(Table, FieldID),
 		sqlgraph.To(UserAllowedGroupsInverseTable, UserAllowedGroupsColumn),
 		sqlgraph.Edge(sqlgraph.O2M, true, UserAllowedGroupsTable, UserAllowedGroupsColumn),
+	)
+}
+func newAccountReservedUsersStep() *sqlgraph.Step {
+	return sqlgraph.NewStep(
+		sqlgraph.From(Table, FieldID),
+		sqlgraph.To(AccountReservedUsersInverseTable, AccountReservedUsersColumn),
+		sqlgraph.Edge(sqlgraph.O2M, true, AccountReservedUsersTable, AccountReservedUsersColumn),
 	)
 }

@@ -463,7 +463,7 @@ func getOpenAICodexModelsETagScope(c *gin.Context) int64 {
 
 // SelectAccountByPreviousResponseID 按 previous_response_id 命中账号粘连。
 // 未命中或账号不可用时返回 (nil, nil)，由调用方继续走常规调度。
-func (s *OpenAIGatewayService) SelectAccountByPreviousResponseID(
+func (s *OpenAIGatewayService) selectUnguardedAccountByPreviousResponseID(
 	ctx context.Context,
 	groupID *int64,
 	previousResponseID string,
@@ -619,6 +619,9 @@ func (s *OpenAIGatewayService) resolveAccountByPreviousResponseIDForCapability(
 			return 0, nil, "", nil
 		}
 		if !s.openAIAccountMatchesSchedulingGroup(latest, groupID) {
+			return 0, nil, "", nil
+		}
+		if IsAccountReservedForOthers(ctx, latest) {
 			return 0, nil, "", nil
 		}
 		if s.openAIGroupRequiresPrivacySet(ctx, groupID) && !latest.IsPrivacySet() {

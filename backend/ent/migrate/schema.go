@@ -262,6 +262,39 @@ var (
 			},
 		},
 	}
+	// AccountReservedUsersColumns holds the columns for the "account_reserved_users" table.
+	AccountReservedUsersColumns = []*schema.Column{
+		{Name: "created_at", Type: field.TypeTime, SchemaType: map[string]string{"postgres": "timestamptz"}},
+		{Name: "account_id", Type: field.TypeInt64},
+		{Name: "user_id", Type: field.TypeInt64},
+	}
+	// AccountReservedUsersTable holds the schema information for the "account_reserved_users" table.
+	AccountReservedUsersTable = &schema.Table{
+		Name:       "account_reserved_users",
+		Columns:    AccountReservedUsersColumns,
+		PrimaryKey: []*schema.Column{AccountReservedUsersColumns[1], AccountReservedUsersColumns[2]},
+		ForeignKeys: []*schema.ForeignKey{
+			{
+				Symbol:     "account_reserved_users_accounts_account",
+				Columns:    []*schema.Column{AccountReservedUsersColumns[1]},
+				RefColumns: []*schema.Column{AccountsColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+			{
+				Symbol:     "account_reserved_users_users_user",
+				Columns:    []*schema.Column{AccountReservedUsersColumns[2]},
+				RefColumns: []*schema.Column{UsersColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+		},
+		Indexes: []*schema.Index{
+			{
+				Name:    "accountreserveduser_user_id",
+				Unique:  false,
+				Columns: []*schema.Column{AccountReservedUsersColumns[2]},
+			},
+		},
+	}
 	// AnnouncementsColumns holds the columns for the "announcements" table.
 	AnnouncementsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt64, Increment: true},
@@ -2156,6 +2189,7 @@ var (
 		APIKeysTable,
 		AccountsTable,
 		AccountGroupsTable,
+		AccountReservedUsersTable,
 		AnnouncementsTable,
 		AnnouncementReadsTable,
 		AuthIdentitiesTable,
@@ -2211,6 +2245,11 @@ func init() {
 	AccountGroupsTable.ForeignKeys[1].RefTable = GroupsTable
 	AccountGroupsTable.Annotation = &entsql.Annotation{
 		Table: "account_groups",
+	}
+	AccountReservedUsersTable.ForeignKeys[0].RefTable = AccountsTable
+	AccountReservedUsersTable.ForeignKeys[1].RefTable = UsersTable
+	AccountReservedUsersTable.Annotation = &entsql.Annotation{
+		Table: "account_reserved_users",
 	}
 	AnnouncementsTable.Annotation = &entsql.Annotation{
 		Table: "announcements",

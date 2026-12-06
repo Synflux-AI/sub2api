@@ -71,6 +71,9 @@ type Account struct {
 	AccountGroups []AccountGroup
 	GroupIDs      []int64
 	Groups        []*Group
+	// ReservedUserIDs 账号的保留用户名单（account_reserved_users）。为空表示不限用户；
+	// 不为空时只有名单内的用户能被调度到这个账号。影子账号读取时继承母账号的名单。
+	ReservedUserIDs []int64
 
 	// model_mapping 热路径缓存（非持久化字段）
 	modelMappingCache               map[string]string

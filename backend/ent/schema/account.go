@@ -226,6 +226,9 @@ func (Account) Edges() []ent.Edge {
 		// 一个账户可以属于多个分组，一个分组可以包含多个账户
 		edge.To("groups", Group.Type).
 			Through("account_groups", AccountGroup.Type),
+		// reserved_users: 保留用户名单（account_reserved_users）。名单不为空时只有这些用户能调度到这个账号。
+		edge.To("reserved_users", User.Type).
+			Through("account_reserved_users", AccountReservedUser.Type),
 		// proxy: 账户使用的代理配置（可选的一对一关系）
 		// 使用已有的 proxy_id 外键字段
 		edge.To("proxy", Proxy.Type).

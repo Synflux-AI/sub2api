@@ -433,6 +433,10 @@ type CreateAccountInput struct {
 	AutoPauseOnExpired *bool
 	ProbeEnabled       *bool
 	GroupSyncEnabled   *bool
+	// ReservedUserIDs 保留用户名单；空表示不限用户。
+	ReservedUserIDs []int64
+	// DropMissingReservedUsers 导入时用：名单里本实例不存在的用户直接丢弃，不报错。
+	DropMissingReservedUsers bool
 	// SkipDefaultGroupBind prevents auto-binding to platform default group when GroupIDs is empty.
 	SkipDefaultGroupBind bool
 	// SkipMixedChannelCheck skips the mixed channel risk check when binding groups.
@@ -459,19 +463,21 @@ type UpdateAccountInput struct {
 	// CustomHeadersEnabled 高级模式开关；nil 表示请求中未提供（保持当前值）。
 	CustomHeadersEnabled *bool
 	// CustomHeaders 自定义出站请求头键值对；nil 表示请求中未提供（保持当前值）。
-	CustomHeaders         map[string]string
-	ProxyID               *int64
-	Concurrency           *int     // 使用指针区分"未提供"和"设置为0"
-	Priority              *int     // 使用指针区分"未提供"和"设置为0"
-	RateMultiplier        *float64 // 账号计费倍率（>=0，允许 0）
-	LoadFactor            *int
-	Status                string
-	GroupIDs              *[]int64
-	ExpiresAt             *int64
-	AutoPauseOnExpired    *bool
-	ProbeEnabled          *bool
-	GroupSyncEnabled      *bool
-	RateSyncEnabled       *bool
+	CustomHeaders      map[string]string
+	ProxyID            *int64
+	Concurrency        *int     // 使用指针区分"未提供"和"设置为0"
+	Priority           *int     // 使用指针区分"未提供"和"设置为0"
+	RateMultiplier     *float64 // 账号计费倍率（>=0，允许 0）
+	LoadFactor         *int
+	Status             string
+	GroupIDs           *[]int64
+	ExpiresAt          *int64
+	AutoPauseOnExpired *bool
+	ProbeEnabled       *bool
+	GroupSyncEnabled   *bool
+	RateSyncEnabled    *bool
+	// ReservedUserIDs 保留用户名单；nil 表示不改，空切片表示清空（不限用户）。
+	ReservedUserIDs       *[]int64
 	SkipMixedChannelCheck bool // 跳过混合渠道检查（用户已确认风险）
 }
 
