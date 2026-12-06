@@ -70,6 +70,7 @@ var schedulerNeutralExtraKeys = map[string]struct{}{
 	"codex_credits_snapshot":     {},
 	"codex_referral_snapshot":    {},
 	"grok_billing_snapshot":      {},
+	"antigravity_usage_snapshot": {},
 	"session_window_utilization": {},
 }
 
@@ -517,6 +518,9 @@ func (r *accountRepository) updateAccount(
 	// 否则网关在 outbox worker 延迟或异常时仍可能读到旧配置。
 	if contextTx == nil {
 		r.syncSchedulerAccountSnapshot(baseCtx, account.ID)
+		if account.Type == service.AccountTypeOAuth {
+			service.NotifyAccountOAuthUsageChanged(account.ID)
+		}
 	}
 	return nil
 }
@@ -1542,6 +1546,9 @@ func (r *accountRepository) SetError(ctx context.Context, id int64, errorMsg str
 		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue set error failed: account=%d err=%v", id, err)
 	}
 	r.syncSchedulerAccountSnapshot(ctx, id)
+	if dbent.TxFromContext(ctx) == nil {
+		service.NotifyAccountOAuthUsageChanged(id)
+	}
 	return nil
 }
 
@@ -1590,6 +1597,9 @@ func (r *accountRepository) SetGrokCredentialErrorIfMatch(
 		return false, err
 	}
 	r.syncSchedulerAccountSnapshotDetached(ctx, id)
+	if dbent.TxFromContext(ctx) == nil {
+		service.NotifyAccountOAuthUsageChanged(id)
+	}
 	return true, nil
 }
 
@@ -1650,6 +1660,9 @@ func (r *accountRepository) SetGrokOAuthErrorIfCredentialsUnchanged(
 		return false, nil
 	}
 	r.syncSchedulerAccountSnapshotDetached(ctx, id)
+	if dbent.TxFromContext(ctx) == nil {
+		service.NotifyAccountOAuthUsageChanged(id)
+	}
 	return true, nil
 }
 
@@ -1796,6 +1809,9 @@ func (r *accountRepository) SetGrokOAuthRefreshErrorIfCredentialsUnchanged(
 		return false, nil
 	}
 	r.syncSchedulerAccountSnapshotDetached(ctx, id)
+	if dbent.TxFromContext(ctx) == nil {
+		service.NotifyAccountOAuthUsageChanged(id)
+	}
 	return true, nil
 }
 
@@ -1954,6 +1970,9 @@ func (r *accountRepository) ClearError(ctx context.Context, id int64) error {
 		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue clear error failed: account=%d err=%v", id, err)
 	}
 	r.syncSchedulerAccountSnapshot(ctx, id)
+	if dbent.TxFromContext(ctx) == nil {
+		service.NotifyAccountOAuthUsageChanged(id)
+	}
 	return nil
 }
 
@@ -2393,6 +2412,9 @@ func (r *accountRepository) SetRateLimited(ctx context.Context, id int64, resetA
 		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue rate limit failed: account=%d err=%v", id, err)
 	}
 	r.syncSchedulerAccountSnapshot(ctx, id)
+	if dbent.TxFromContext(ctx) == nil {
+		service.NotifyAccountOAuthUsageChanged(id)
+	}
 	return nil
 }
 
@@ -2425,6 +2447,9 @@ func (r *accountRepository) SetRateLimitedIfLater(ctx context.Context, id int64,
 		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue extended rate limit failed: account=%d err=%v", id, err)
 	}
 	r.syncSchedulerAccountSnapshot(ctx, id)
+	if dbent.TxFromContext(ctx) == nil {
+		service.NotifyAccountOAuthUsageChanged(id)
+	}
 	return nil
 }
 
@@ -2454,6 +2479,9 @@ func (r *accountRepository) ClearRateLimitIfObserved(ctx context.Context, id int
 		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue observed rate-limit clear failed: account=%d err=%v", id, err)
 	}
 	r.syncSchedulerAccountSnapshot(ctx, id)
+	if dbent.TxFromContext(ctx) == nil {
+		service.NotifyAccountOAuthUsageChanged(id)
+	}
 	return true, nil
 }
 
@@ -2509,6 +2537,9 @@ func (r *accountRepository) SetRateLimitedIfUnchanged(
 		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue rate limit failed: account=%d err=%v", id, err)
 	}
 	r.syncSchedulerAccountSnapshot(ctx, id)
+	if dbent.TxFromContext(ctx) == nil {
+		service.NotifyAccountOAuthUsageChanged(id)
+	}
 	return true, nil
 }
 
@@ -2562,6 +2593,9 @@ func (r *accountRepository) SetModelRateLimit(ctx context.Context, id int64, sco
 		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue model rate limit failed: account=%d err=%v", id, err)
 	}
 	r.syncSchedulerAccountSnapshot(ctx, id)
+	if dbent.TxFromContext(ctx) == nil {
+		service.NotifyAccountOAuthUsageChanged(id)
+	}
 	return nil
 }
 
@@ -2577,6 +2611,9 @@ func (r *accountRepository) SetOverloaded(ctx context.Context, id int64, until t
 		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue overload failed: account=%d err=%v", id, err)
 	}
 	r.syncSchedulerAccountSnapshot(ctx, id)
+	if dbent.TxFromContext(ctx) == nil {
+		service.NotifyAccountOAuthUsageChanged(id)
+	}
 	return nil
 }
 
@@ -2691,6 +2728,9 @@ func (r *accountRepository) ClearRateLimit(ctx context.Context, id int64) error 
 		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue clear rate limit failed: account=%d err=%v", id, err)
 	}
 	r.syncSchedulerAccountSnapshot(ctx, id)
+	if dbent.TxFromContext(ctx) == nil {
+		service.NotifyAccountOAuthUsageChanged(id)
+	}
 	return nil
 }
 
@@ -2717,6 +2757,9 @@ func (r *accountRepository) ClearAntigravityQuotaScopes(ctx context.Context, id 
 	}
 	if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountChanged, &id, nil, nil); err != nil {
 		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue clear quota scopes failed: account=%d err=%v", id, err)
+	}
+	if dbent.TxFromContext(ctx) == nil {
+		service.NotifyAccountOAuthUsageChanged(id)
 	}
 	return nil
 }
@@ -2746,6 +2789,9 @@ func (r *accountRepository) ClearModelRateLimits(ctx context.Context, id int64) 
 		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue clear model rate limit failed: account=%d err=%v", id, err)
 	}
 	r.syncSchedulerAccountSnapshot(ctx, id)
+	if dbent.TxFromContext(ctx) == nil {
+		service.NotifyAccountOAuthUsageChanged(id)
+	}
 	return nil
 }
 
@@ -2789,6 +2835,9 @@ func (r *accountRepository) ClearModelRateLimit(ctx context.Context, id int64, s
 		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue clear model rate limit scope failed: account=%d err=%v", id, err)
 	}
 	r.syncSchedulerAccountSnapshot(ctx, id)
+	if dbent.TxFromContext(ctx) == nil {
+		service.NotifyAccountOAuthUsageChanged(id)
+	}
 	return nil
 }
 
@@ -2812,6 +2861,9 @@ func (r *accountRepository) UpdateSessionWindow(ctx context.Context, id int64, s
 			logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue session window update failed: account=%d err=%v", id, err)
 		}
 	}
+	if dbent.TxFromContext(ctx) == nil {
+		service.NotifyAccountOAuthUsageChanged(id)
+	}
 	return nil
 }
 
@@ -2828,6 +2880,9 @@ func (r *accountRepository) UpdateSessionWindowEnd(ctx context.Context, id int64
 	}
 	if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountChanged, &id, nil, nil); err != nil {
 		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue session window end update failed: account=%d err=%v", id, err)
+	}
+	if dbent.TxFromContext(ctx) == nil {
+		service.NotifyAccountOAuthUsageChanged(id)
 	}
 	return nil
 }
@@ -2848,6 +2903,9 @@ func (r *accountRepository) SetSchedulable(ctx context.Context, id int64, schedu
 	}
 	if !schedulable {
 		r.syncSchedulerAccountSnapshot(ctx, id)
+	}
+	if dbent.TxFromContext(ctx) == nil {
+		service.NotifyAccountOAuthUsageChanged(id)
 	}
 	return nil
 }
@@ -2889,6 +2947,7 @@ func (r *accountRepository) AutoPauseExpiredAccounts(ctx context.Context, now ti
 		if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountBulkChanged, nil, nil, payload); err != nil {
 			logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue auto pause account changes failed: err=%v", err)
 		}
+		service.NotifyAccountOAuthUsageChanged(accountIDs...)
 	}
 	return int64(len(accountIDs)), nil
 }
@@ -2969,6 +3028,9 @@ func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates m
 		if dbent.TxFromContext(ctx) == nil {
 			r.syncSchedulerAccountSnapshot(ctx, id)
 		}
+	}
+	if contextTx == nil && service.IsOAuthUsageRelevantExtraUpdate(updates) {
+		service.NotifyAccountOAuthUsageChanged(id)
 	}
 	return nil
 }
@@ -3464,6 +3526,9 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 		}
 		if shouldSync {
 			r.syncSchedulerAccountSnapshots(baseCtx, ids)
+		}
+		if updates.Status != nil || updates.Schedulable != nil || service.IsOAuthUsageRelevantExtraUpdate(updates.Extra) {
+			service.NotifyAccountOAuthUsageChanged(ids...)
 		}
 	}
 	return rows, nil
@@ -4233,6 +4298,9 @@ func (r *accountRepository) ResetQuotaUsedAndClearRateLimitCooldown(ctx context.
 		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue quota reset failed: account=%d err=%v", id, err)
 	}
 	r.syncSchedulerAccountSnapshot(ctx, id)
+	if dbent.TxFromContext(ctx) == nil {
+		service.NotifyAccountOAuthUsageChanged(id)
+	}
 	return nil
 }
 

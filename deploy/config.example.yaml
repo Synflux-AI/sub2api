@@ -954,6 +954,19 @@ proxy_bandwidth:
   history_retention_days: 30
 
 # =============================================================================
+# Account OAuth Usage History
+# OAuth 账号使用百分比与状态分钟级历史配置（重启生效）
+# 持续将 type='oauth' 账号的 5h/7d 用量与调度/限流/过载状态写入 account_oauth_usage_1m。
+# =============================================================================
+account_oauth_usage:
+  # Persist per-minute and on-change OAuth usage snapshots to PostgreSQL
+  # 是否持续写入 account_oauth_usage_1m
+  history_enabled: true
+  # Retention window (days). Unset or 0 falls back to 30; explicit 1 means 1 day.
+  # 分钟级历史保留天数。未设置或 0 回落到默认 30 天，显式给 1 才是 1 天
+  history_retention_days: 30
+
+# =============================================================================
 # HTTP 写接口幂等配置
 # Idempotency Configuration
 # =============================================================================
