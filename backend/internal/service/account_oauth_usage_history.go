@@ -35,6 +35,12 @@ const (
 	accountOAuthUsageDBTimeout = 15 * time.Second
 	// accountOAuthUsageMaxPendingIDs 是待刷账号 ID 集合的保护上限，避免异常风暴无限膨胀。
 	accountOAuthUsageMaxPendingIDs = 20000
+	// accountOAuthUsagePurgeBatchSize 是单次分批 DELETE 过期记录的行数上限。
+	accountOAuthUsagePurgeBatchSize = 5000
+	// accountOAuthUsagePurgeMaxBatchesPerRun 是单轮保留清理最多执行的批次数，避免长事务阻塞。
+	accountOAuthUsagePurgeMaxBatchesPerRun = 20
+	// accountOAuthUsageStopFlushTimeout 是 Stop() 退出前最终尽力刷库的超时上限。
+	accountOAuthUsageStopFlushTimeout = 3 * time.Second
 	// antigravityUsageSnapshotExtraKey 存储 Antigravity 主动额度查询的持久化快照，供分钟表提取。
 	antigravityUsageSnapshotExtraKey = "antigravity_usage_snapshot"
 )
@@ -117,10 +123,13 @@ func IsOAuthUsageRelevantExtraUpdate(updates map[string]any) bool {
 //  1. 每分钟整点全量扫描所有未软删除的 type='oauth' 账号并 UPSERT 当前分钟桶；
 //  2. 账号状态、限流、过载或 Extra 用量快照变更时，通过非阻塞防抖队列触发即时增量 UPSERT。
 type AccountOAuthUsageHistoryService struct {
-	db            *sql.DB
-	cfg           *config.Config
-	now           func() time.Time
-	flushDebounce time.Duration
+	db               *sql.DB
+	cfg              *config.Config
+	now              func() time.Time
+	flushDebounce    time.Duration
+	purgeBatchSize   int
+	purgeMaxBatches  int
+	stopFlushTimeout time.Duration
 
 	mu            sync.Mutex
 	cancel        context.CancelFunc
@@ -195,6 +204,35 @@ func (s *AccountOAuthUsageHistoryService) drainPendingIDs() []int64 {
 	return ids
 }
 
+func (s *AccountOAuthUsageHistoryService) requeuePendingIDs(ctx context.Context, ids []int64) {
+	if s == nil || len(ids) == 0 {
+		return
+	}
+	enqueued := false
+	s.pendingMu.Lock()
+	if s.pendingIDs == nil {
+		s.pendingIDs = make(map[int64]struct{})
+	}
+	for _, id := range ids {
+		if id <= 0 {
+			continue
+		}
+		if _, exists := s.pendingIDs[id]; !exists && len(s.pendingIDs) >= accountOAuthUsageMaxPendingIDs {
+			continue
+		}
+		s.pendingIDs[id] = struct{}{}
+		enqueued = true
+	}
+	s.pendingMu.Unlock()
+
+	if enqueued && ctx != nil && ctx.Err() == nil && s.notifyCh != nil {
+		select {
+		case s.notifyCh <- struct{}{}:
+		default:
+		}
+	}
+}
+
 // Start 启动分钟级全量快照循环、变更防抖增量刷库循环与每小时保留清理。
 func (s *AccountOAuthUsageHistoryService) Start() {
 	if s == nil || s.db == nil || s.cfg == nil || !s.cfg.AccountOAuthUsage.HistoryEnabled {
@@ -223,9 +261,12 @@ func (s *AccountOAuthUsageHistoryService) Start() {
 	go func() {
 		defer close(s.done)
 
-		// 启动后立即采集一次当前 UTC 分钟桶，避免刚启动时出现整分钟空白。
-		_ = s.drainPendingIDs()
-		s.RunOnce(ctx, nowFn())
+		// 启动后立即采集一次当前 UTC 分钟桶，避免刚启动时出现整分钟空白；
+		// 若全量快照失败，则把本轮抽空的待刷 ID 放回队列由后续防抖继续兜底。
+		drained := s.drainPendingIDs()
+		if !s.runOnce(ctx, nowFn()) && len(drained) > 0 {
+			s.requeuePendingIDs(ctx, drained)
+		}
 
 		minuteTimer := time.NewTimer(oauthUsageNextMinuteDelay(nowFn()))
 		defer minuteTimer.Stop()
@@ -246,9 +287,12 @@ func (s *AccountOAuthUsageHistoryService) Start() {
 			case <-ctx.Done():
 				return
 			case <-minuteTimer.C:
-				// 在全量扫描前先清空待刷队列，这样扫描期间新到的变更仍会留在下次增量刷库中。
-				_ = s.drainPendingIDs()
-				s.RunOnce(ctx, nowFn())
+				// 在全量扫描前先清空待刷队列，这样扫描期间新到的变更仍会留在下次增量刷库中；
+				// 若全量扫描失败则放回待刷 ID，防止变更丢失。
+				drained := s.drainPendingIDs()
+				if !s.runOnce(ctx, nowFn()) && len(drained) > 0 {
+					s.requeuePendingIDs(ctx, drained)
+				}
 				minuteTimer.Reset(oauthUsageNextMinuteDelay(nowFn()))
 			case <-s.notifyCh:
 				if debounceTimer == nil {
@@ -266,7 +310,7 @@ func (s *AccountOAuthUsageHistoryService) Start() {
 	}()
 }
 
-// Stop 注销变更通知并停止后台循环，等待退出完成。
+// Stop 注销变更通知并停止后台循环，等待退出后使用独立短超时尽力刷新剩余待落库 ID。
 func (s *AccountOAuthUsageHistoryService) Stop() {
 	if s == nil {
 		return
@@ -276,6 +320,8 @@ func (s *AccountOAuthUsageHistoryService) Stop() {
 	s.mu.Lock()
 	cancel := s.cancel
 	done := s.done
+	nowFn := s.now
+	flushTimeout := s.stopFlushTimeout
 	s.cancel = nil
 	s.done = nil
 	s.mu.Unlock()
@@ -286,21 +332,43 @@ func (s *AccountOAuthUsageHistoryService) Stop() {
 	if done != nil {
 		<-done
 	}
+	if (cancel != nil || done != nil) && s.db != nil {
+		if ids := s.drainPendingIDs(); len(ids) > 0 {
+			if nowFn == nil {
+				nowFn = time.Now
+			}
+			if flushTimeout <= 0 {
+				flushTimeout = accountOAuthUsageStopFlushTimeout
+			}
+			flushCtx, flushCancel := context.WithTimeout(context.Background(), flushTimeout)
+			s.FlushAccounts(flushCtx, ids, nowFn())
+			flushCancel()
+		}
+	}
 }
 
 // RunOnce 执行一次全量 OAuth 账号分钟快照与按小时触发的保留清理。失败仅记日志。
 func (s *AccountOAuthUsageHistoryService) RunOnce(ctx context.Context, now time.Time) {
+	_ = s.runOnce(ctx, now)
+}
+
+func (s *AccountOAuthUsageHistoryService) runOnce(ctx context.Context, now time.Time) bool {
 	if s == nil || s.db == nil {
-		return
+		return true
 	}
+	snapshotOK := true
 	if err := s.snapshotAll(ctx, now); err != nil {
-		logger.L().Warn("account_oauth_usage.history_persist_failed", zap.Error(err))
+		snapshotOK = false
+		if ctx.Err() == nil {
+			logger.L().Warn("account_oauth_usage.history_persist_failed", zap.Error(err))
+		}
 	}
-	if s.retentionDue(now) {
-		if err := s.purgeExpired(ctx, now); err != nil {
+	if ctx.Err() == nil && s.retentionDue(now) {
+		if err := s.purgeExpired(ctx, now); err != nil && ctx.Err() == nil {
 			logger.L().Warn("account_oauth_usage.history_purge_failed", zap.Error(err))
 		}
 	}
+	return snapshotOK
 }
 
 // FlushAccounts 按账号 ID 增量查询未软删除的 OAuth 账号并 UPSERT 到当前 UTC 分钟桶。
@@ -316,6 +384,9 @@ func (s *AccountOAuthUsageHistoryService) FlushAccounts(ctx context.Context, acc
 	bucketTS := now.UTC().Truncate(time.Minute)
 	evalNow := now.UTC()
 	for start := 0; start < len(uniqueIDs); start += accountOAuthUsageQueryBatchSize {
+		if ctx.Err() != nil {
+			return
+		}
 		end := start + accountOAuthUsageQueryBatchSize
 		if end > len(uniqueIDs) {
 			end = len(uniqueIDs)
@@ -324,6 +395,9 @@ func (s *AccountOAuthUsageHistoryService) FlushAccounts(ctx context.Context, acc
 		sources, err := s.loadOAuthAccountsByIDs(dbCtx, uniqueIDs[start:end])
 		if err != nil {
 			cancel()
+			if ctx.Err() != nil {
+				return
+			}
 			logger.L().Warn("account_oauth_usage.flush_load_failed", zap.Error(err))
 			continue
 		}
@@ -333,7 +407,12 @@ func (s *AccountOAuthUsageHistoryService) FlushAccounts(ctx context.Context, acc
 				rows = append(rows, buildAccountOAuthUsageSnapshotRow(src, bucketTS, evalNow))
 			}
 			if err := s.upsert(dbCtx, rows); err != nil {
+				cancel()
+				if ctx.Err() != nil {
+					return
+				}
 				logger.L().Warn("account_oauth_usage.flush_upsert_failed", zap.Error(err))
+				continue
 			}
 		}
 		cancel()
@@ -582,16 +661,37 @@ func (s *AccountOAuthUsageHistoryService) retentionDue(now time.Time) bool {
 }
 
 func (s *AccountOAuthUsageHistoryService) purgeExpired(ctx context.Context, now time.Time) error {
-	dbCtx, cancel := context.WithTimeout(ctx, accountOAuthUsageDBTimeout)
-	defer cancel()
+	const purgeSQL = `DELETE FROM account_oauth_usage_1m WHERE ctid IN (SELECT ctid FROM account_oauth_usage_1m WHERE bucket_ts < $1 LIMIT $2)`
+
+	batchSize := s.purgeBatchSize
+	if batchSize <= 0 {
+		batchSize = accountOAuthUsagePurgeBatchSize
+	}
+	maxBatches := s.purgeMaxBatches
+	if maxBatches <= 0 {
+		maxBatches = accountOAuthUsagePurgeMaxBatchesPerRun
+	}
 
 	cutoff := now.UTC().Add(-s.retention())
-	if _, err := s.db.ExecContext(dbCtx, "DELETE FROM account_oauth_usage_1m WHERE bucket_ts < $1", cutoff); err != nil {
-		return err
+	for batch := 0; batch < maxBatches; batch++ {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		dbCtx, cancel := context.WithTimeout(ctx, accountOAuthUsageDBTimeout)
+		res, err := s.db.ExecContext(dbCtx, purgeSQL, cutoff, batchSize)
+		cancel()
+		if err != nil {
+			return err
+		}
+		affected, affErr := res.RowsAffected()
+		if affErr != nil || affected < int64(batchSize) {
+			s.mu.Lock()
+			s.lastRetention = now
+			s.mu.Unlock()
+			return nil
+		}
 	}
-	s.mu.Lock()
-	s.lastRetention = now
-	s.mu.Unlock()
+	// 仍有更多历史积压未删完：不推进 lastRetention，允许下一分钟继续平滑清理。
 	return nil
 }
 
@@ -645,7 +745,7 @@ func oauthUsageTruncateVarchar(s string, maxRunes int) string {
 }
 
 func buildAccountOAuthUsageSnapshotRow(src accountOAuthUsageSourceRow, bucketTS, now time.Time) accountOAuthUsageSnapshotRow {
-	used5h, used7d, reset5h, reset7d := extractOAuthUsageWindows(src)
+	used5h, used7d, reset5h, reset7d := extractOAuthUsageWindows(src, now)
 	usageRaw := oauthUsageMarshalRawMap(src)
 	return accountOAuthUsageSnapshotRow{
 		BucketTS:      bucketTS.UTC().Truncate(time.Minute),
@@ -663,7 +763,7 @@ func buildAccountOAuthUsageSnapshotRow(src accountOAuthUsageSourceRow, bucketTS,
 	}
 }
 
-func extractOAuthUsageWindows(src accountOAuthUsageSourceRow) (used5h, used7d *float64, reset5h, reset7d *time.Time) {
+func extractOAuthUsageWindows(src accountOAuthUsageSourceRow, now time.Time) (used5h, used7d *float64, reset5h, reset7d *time.Time) {
 	platform := strings.ToLower(strings.TrimSpace(src.Platform))
 	extra := src.Extra
 
@@ -675,7 +775,7 @@ func extractOAuthUsageWindows(src accountOAuthUsageSourceRow) (used5h, used7d *f
 	case PlatformGrok:
 		used5h, used7d, reset5h, reset7d = extractGrokOAuthUsageWindows(extra)
 	case PlatformAntigravity:
-		used5h, used7d, reset5h, reset7d = extractAntigravityOAuthUsageWindows(extra)
+		used5h, used7d, reset5h, reset7d = extractAntigravityOAuthUsageWindows(extra, now)
 	default:
 		used5h, used7d, reset5h, reset7d = extractPlatformGenericOAuthUsageWindows(platform, extra)
 	}
@@ -700,7 +800,22 @@ func extractOAuthUsageWindows(src accountOAuthUsageSourceRow) (used5h, used7d *f
 		}
 	}
 
+	// 若窗口重置时间已过期（<= now），把旧高占比归零为 0.0（不置 nil，防止下游 argMaxIf 回溯到旧 100%），并清空已过期重置时间。
+	used5h, reset5h = oauthUsageNormalizeExpiredWindow(used5h, reset5h, now)
+	used7d, reset7d = oauthUsageNormalizeExpiredWindow(used7d, reset7d, now)
+
 	return used5h, used7d, reset5h, reset7d
+}
+
+func oauthUsageNormalizeExpiredWindow(used *float64, resetAt *time.Time, now time.Time) (*float64, *time.Time) {
+	if resetAt == nil || now.Before(*resetAt) {
+		return used, resetAt
+	}
+	if used != nil {
+		zero := 0.0
+		return &zero, nil
+	}
+	return nil, nil
 }
 
 func extractOpenAIOAuthUsageWindows(extra map[string]any) (used5h, used7d *float64, reset5h, reset7d *time.Time) {
@@ -802,46 +917,48 @@ func extractGrokOAuthUsageWindows(extra map[string]any) (used5h, used7d *float64
 		return nil, nil, nil, nil
 	}
 	billing, err := grokBillingSnapshotFromExtra(extra)
-	if err == nil && billing != nil && billing.UsagePercent != nil {
+	if err == nil && billing != nil && billing.UsagePercent != nil &&
+		strings.EqualFold(strings.TrimSpace(billing.PeriodType), "weekly") {
 		used7d = oauthUsageNormalizePercent(*billing.UsagePercent, false)
-		if billing.PeriodType != "monthly" {
-			reset7d = oauthUsageParseResetAt(billing.PeriodEnd)
-		}
+		reset7d = oauthUsageParseResetAt(billing.PeriodEnd)
 	}
 	return nil, used7d, nil, reset7d
 }
 
-func extractAntigravityOAuthUsageWindows(extra map[string]any) (used5h, used7d *float64, reset5h, reset7d *time.Time) {
+func extractAntigravityOAuthUsageWindows(extra map[string]any, now time.Time) (used5h, used7d *float64, reset5h, reset7d *time.Time) {
 	if len(extra) == 0 {
 		return nil, nil, nil, nil
 	}
 
 	if snapRaw, ok := extra[antigravityUsageSnapshotExtraKey]; ok {
 		if snap, ok := snapRaw.(map[string]any); ok {
-			used5h, reset5h = oauthUsageExtractWindowMap(snap["five_hour"])
-			used7d, reset7d = oauthUsageExtractWindowMap(snap["seven_day"])
+			if m5h, ok := snap["five_hour"].(map[string]any); ok {
+				used5h, reset5h = oauthUsageExtractAntigravityWindowMap(m5h)
+				used5h, reset5h = oauthUsageNormalizeExpiredWindow(used5h, reset5h, now)
+			}
+			if m7d, ok := snap["seven_day"].(map[string]any); ok {
+				used7d, reset7d = oauthUsageExtractAntigravityWindowMap(m7d)
+				used7d, reset7d = oauthUsageNormalizeExpiredWindow(used7d, reset7d, now)
+			}
 
 			for _, groupMap := range oauthUsageSliceOfMaps(snap["quota_groups"]) {
 				for _, wMap := range oauthUsageSliceOfMaps(groupMap["windows"]) {
 					winName, _ := wMap["window"].(string)
 					winName = strings.ToLower(strings.TrimSpace(winName))
 					pct, resetAt := oauthUsageExtractAntigravityWindowMap(wMap)
+					pct, resetAt = oauthUsageNormalizeExpiredWindow(pct, resetAt, now)
 					switch winName {
 					case "5h":
 						if pct != nil && (used5h == nil || *pct > *used5h) {
 							used5h = pct
-							if resetAt != nil {
-								reset5h = resetAt
-							}
+							reset5h = resetAt
 						} else if reset5h == nil && resetAt != nil {
 							reset5h = resetAt
 						}
 					case "weekly", "7d":
 						if pct != nil && (used7d == nil || *pct > *used7d) {
 							used7d = pct
-							if resetAt != nil {
-								reset7d = resetAt
-							}
+							reset7d = resetAt
 						} else if reset7d == nil && resetAt != nil {
 							reset7d = resetAt
 						}
@@ -978,7 +1095,7 @@ func oauthUsageNormalizePercent(raw any, ratioScale bool) *float64 {
 	if !ok {
 		return nil
 	}
-	if ratioScale && v >= 0 && v <= 1 {
+	if ratioScale {
 		v *= 100
 	}
 	clamped := oauthUsageClampPercent(v)

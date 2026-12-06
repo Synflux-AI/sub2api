@@ -183,6 +183,38 @@ func TestExtractOAuthUsage_Anthropic(t *testing.T) {
 	require.Nil(t, zeroRow.Used7dPct)
 	require.Nil(t, zeroRow.Reset5hAt)
 	require.Nil(t, zeroRow.Reset7dAt)
+
+	// 429 超限场景：ratioScale 必须无条件乘 100 再钳制到 100.0，避免 >1.0 被误写为 1.05%。
+	overLimitRow := buildAccountOAuthUsageSnapshotRow(accountOAuthUsageSourceRow{
+		ID:               203,
+		Platform:         PlatformAnthropic,
+		Status:           StatusActive,
+		SessionWindowEnd: &winEnd,
+		Extra: map[string]any{
+			"session_window_utilization":   float64(1.05),
+			"passive_usage_7d_utilization": float64(1.02),
+			"passive_usage_7d_reset":       float64(reset7d.Unix()),
+		},
+	}, now, now)
+	require.NotNil(t, overLimitRow.Used5hPct)
+	require.Equal(t, 100.0, *overLimitRow.Used5hPct)
+	require.NotNil(t, overLimitRow.Used7dPct)
+	require.Equal(t, 100.0, *overLimitRow.Used7dPct)
+
+	// 通用 five_hour map 中的比例超限（>1.0）同样应归一化并钳制为 100.0。
+	genericOverRow := buildAccountOAuthUsageSnapshotRow(accountOAuthUsageSourceRow{
+		ID:       204,
+		Platform: PlatformGemini,
+		Status:   StatusActive,
+		Extra: map[string]any{
+			"five_hour": map[string]any{
+				"utilization": 1.08,
+				"resets_at":   winEnd.Format(time.RFC3339),
+			},
+		},
+	}, now, now)
+	require.NotNil(t, genericOverRow.Used5hPct)
+	require.Equal(t, 100.0, *genericOverRow.Used5hPct)
 }
 
 func TestExtractOAuthUsage_Grok(t *testing.T) {
@@ -221,22 +253,23 @@ func TestExtractOAuthUsage_Grok(t *testing.T) {
 	require.Contains(t, rawMap, "grok_sched_utilization")
 	require.Contains(t, rawMap, "grok_usage_snapshot")
 
-	// 月度账单窗口不应写进 reset_7d_at。
-	monthlyRow := buildAccountOAuthUsageSnapshotRow(accountOAuthUsageSourceRow{
-		ID:       302,
-		Platform: PlatformGrok,
-		Status:   StatusActive,
-		Extra: map[string]any{
-			"grok_billing_snapshot": map[string]any{
-				"period_type":   "monthly",
-				"usage_percent": float64(12.5),
-				"period_end":    now.Add(20 * 24 * time.Hour).Format(time.RFC3339),
+	// 月度账单与非 weekly 口径不应写入 used_7d_pct 或 reset_7d_at。
+	for _, pt := range []string{"monthly", "daily", ""} {
+		nonWeeklyRow := buildAccountOAuthUsageSnapshotRow(accountOAuthUsageSourceRow{
+			ID:       302,
+			Platform: PlatformGrok,
+			Status:   StatusActive,
+			Extra: map[string]any{
+				"grok_billing_snapshot": map[string]any{
+					"period_type":   pt,
+					"usage_percent": float64(12.5),
+					"period_end":    now.Add(20 * 24 * time.Hour).Format(time.RFC3339),
+				},
 			},
-		},
-	}, now, now)
-	require.NotNil(t, monthlyRow.Used7dPct)
-	require.Equal(t, 12.5, *monthlyRow.Used7dPct)
-	require.Nil(t, monthlyRow.Reset7dAt)
+		}, now, now)
+		require.Nil(t, nonWeeklyRow.Used7dPct, "period_type=%q should not populate used_7d_pct", pt)
+		require.Nil(t, nonWeeklyRow.Reset7dAt, "period_type=%q should not populate reset_7d_at", pt)
+	}
 }
 
 func TestExtractOAuthUsage_AntigravityAndBuilder(t *testing.T) {
@@ -468,8 +501,8 @@ func TestAccountOAuthUsageHistoryRunOnce(t *testing.T) {
 		).
 		WillReturnResult(sqlmock.NewResult(0, 2))
 
-	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM account_oauth_usage_1m WHERE bucket_ts < $1")).
-		WithArgs(now.UTC().Add(-30 * 24 * time.Hour)).
+	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM account_oauth_usage_1m WHERE ctid IN (SELECT ctid FROM account_oauth_usage_1m WHERE bucket_ts < $1 LIMIT $2)")).
+		WithArgs(now.UTC().Add(-30*24*time.Hour), accountOAuthUsagePurgeBatchSize).
 		WillReturnResult(sqlmock.NewResult(0, 0))
 
 	svc.RunOnce(context.Background(), now)
@@ -630,8 +663,8 @@ func TestAccountOAuthUsageHistoryRetentionHourly(t *testing.T) {
 	svc.lastRetention = now.Add(-time.Hour)
 	mock.ExpectQuery("SELECT .* FROM accounts WHERE deleted_at IS NULL AND type = 'oauth'").
 		WillReturnRows(sqlmock.NewRows(cols))
-	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM account_oauth_usage_1m WHERE bucket_ts < $1")).
-		WithArgs(now.Add(-30 * 24 * time.Hour)).
+	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM account_oauth_usage_1m WHERE ctid IN (SELECT ctid FROM account_oauth_usage_1m WHERE bucket_ts < $1 LIMIT $2)")).
+		WithArgs(now.Add(-30*24*time.Hour), accountOAuthUsagePurgeBatchSize).
 		WillReturnResult(sqlmock.NewResult(0, 3))
 	svc.RunOnce(context.Background(), now)
 
@@ -681,4 +714,224 @@ func TestIsOAuthUsageRelevantExtraUpdate(t *testing.T) {
 	require.False(t, IsOAuthUsageRelevantExtraUpdate(map[string]any{}))
 	require.False(t, IsOAuthUsageRelevantExtraUpdate(map[string]any{"codex_fingerprint_seed": "uuid"}))
 	require.False(t, IsOAuthUsageRelevantExtraUpdate(map[string]any{"openai_compact_checked_at": "2026-05-01T00:00:00Z"}))
+}
+
+func TestExtractOAuthUsage_ExpiredWindowsResetToZero(t *testing.T) {
+	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	expired := now.Add(-time.Minute)
+	equalNow := now
+	future := now.Add(2 * time.Hour)
+
+	// OpenAI: 已过期 5h 归零为 0.0 且清空 reset；未过期 7d 保持原值；边界 == now 也算过期。
+	openAIRow := buildAccountOAuthUsageSnapshotRow(accountOAuthUsageSourceRow{
+		ID:       701,
+		Platform: PlatformOpenAI,
+		Status:   StatusActive,
+		Extra: map[string]any{
+			"codex_5h_used_percent": 95.0,
+			"codex_5h_reset_at":     expired.Format(time.RFC3339),
+			"codex_7d_used_percent": 40.0,
+			"codex_7d_reset_at":     future.Format(time.RFC3339),
+		},
+	}, now, now)
+	require.NotNil(t, openAIRow.Used5hPct)
+	require.Equal(t, 0.0, *openAIRow.Used5hPct)
+	require.Nil(t, openAIRow.Reset5hAt)
+	require.NotNil(t, openAIRow.Used7dPct)
+	require.Equal(t, 40.0, *openAIRow.Used7dPct)
+	require.NotNil(t, openAIRow.Reset7dAt)
+
+	// Anthropic: reset == now 的 5h 与过期 7d 均归零为 0.0 并清空 reset。
+	anthropicRow := buildAccountOAuthUsageSnapshotRow(accountOAuthUsageSourceRow{
+		ID:               702,
+		Platform:         PlatformAnthropic,
+		Status:           StatusActive,
+		SessionWindowEnd: &equalNow,
+		Extra: map[string]any{
+			"session_window_utilization":   0.98,
+			"passive_usage_7d_utilization": 0.77,
+			"passive_usage_7d_reset":       float64(expired.Unix()),
+		},
+	}, now, now)
+	require.NotNil(t, anthropicRow.Used5hPct)
+	require.Equal(t, 0.0, *anthropicRow.Used5hPct)
+	require.Nil(t, anthropicRow.Reset5hAt)
+	require.NotNil(t, anthropicRow.Used7dPct)
+	require.Equal(t, 0.0, *anthropicRow.Used7dPct)
+	require.Nil(t, anthropicRow.Reset7dAt)
+
+	// Grok: weekly 已过期时 7d 归零并清空 reset。
+	grokRow := buildAccountOAuthUsageSnapshotRow(accountOAuthUsageSourceRow{
+		ID:       703,
+		Platform: PlatformGrok,
+		Status:   StatusActive,
+		Extra: map[string]any{
+			"grok_billing_snapshot": map[string]any{
+				"period_type":   "weekly",
+				"usage_percent": 88.0,
+				"period_end":    expired.Format(time.RFC3339),
+			},
+		},
+	}, now, now)
+	require.NotNil(t, grokRow.Used7dPct)
+	require.Equal(t, 0.0, *grokRow.Used7dPct)
+	require.Nil(t, grokRow.Reset7dAt)
+
+	// Antigravity: 混合过期高占用组与未过期低占用组时，过期组归零，不应掩盖未过期组。
+	antigravityMixed := buildAccountOAuthUsageSnapshotRow(accountOAuthUsageSourceRow{
+		ID:       704,
+		Platform: PlatformAntigravity,
+		Status:   StatusActive,
+		Extra: map[string]any{
+			antigravityUsageSnapshotExtraKey: map[string]any{
+				"five_hour": map[string]any{
+					"used_percent": 99.0,
+					"resets_at":    expired.Format(time.RFC3339),
+				},
+				"quota_groups": []any{
+					map[string]any{
+						"key": "expired-group",
+						"windows": []any{
+							map[string]any{"window": "5h", "used_percent": 90.0, "resets_at": expired.Format(time.RFC3339)},
+							map[string]any{"window": "weekly", "used_percent": 80.0, "resets_at": expired.Format(time.RFC3339)},
+						},
+					},
+					map[string]any{
+						"key": "active-group",
+						"windows": []any{
+							map[string]any{"window": "5h", "used_percent": 30.0, "resets_at": future.Format(time.RFC3339)},
+						},
+					},
+				},
+			},
+		},
+	}, now, now)
+	require.NotNil(t, antigravityMixed.Used5hPct)
+	require.Equal(t, 30.0, *antigravityMixed.Used5hPct)
+	require.NotNil(t, antigravityMixed.Reset5hAt)
+	require.True(t, antigravityMixed.Reset5hAt.Equal(future))
+	require.NotNil(t, antigravityMixed.Used7dPct)
+	require.Equal(t, 0.0, *antigravityMixed.Used7dPct)
+	require.Nil(t, antigravityMixed.Reset7dAt)
+
+	// 仅存在过期 reset 但 used 缺失时，仍保留 nil，不得凭空造出 0.0。
+	missingUsed := buildAccountOAuthUsageSnapshotRow(accountOAuthUsageSourceRow{
+		ID:       705,
+		Platform: PlatformOpenAI,
+		Status:   StatusActive,
+		Extra: map[string]any{
+			"codex_5h_reset_at": expired.Format(time.RFC3339),
+		},
+	}, now, now)
+	require.Nil(t, missingUsed.Used5hPct)
+	require.Nil(t, missingUsed.Reset5hAt)
+}
+
+func TestAccountOAuthUsageHistoryPurgeBatched(t *testing.T) {
+	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	cutoff := now.Add(-30 * 24 * time.Hour)
+	deleteSQL := regexp.QuoteMeta("DELETE FROM account_oauth_usage_1m WHERE ctid IN (SELECT ctid FROM account_oauth_usage_1m WHERE bucket_ts < $1 LIMIT $2)")
+
+	// 1. 多批删除直到不足 batchSize 时完成并推进 lastRetention
+	svc, mock := newAccountOAuthUsageHistoryTestService(t, 30)
+	svc.purgeBatchSize = 2
+	svc.purgeMaxBatches = 5
+	mock.ExpectExec(deleteSQL).WithArgs(cutoff, 2).WillReturnResult(sqlmock.NewResult(0, 2))
+	mock.ExpectExec(deleteSQL).WithArgs(cutoff, 2).WillReturnResult(sqlmock.NewResult(0, 2))
+	mock.ExpectExec(deleteSQL).WithArgs(cutoff, 2).WillReturnResult(sqlmock.NewResult(0, 1))
+
+	require.NoError(t, svc.purgeExpired(context.Background(), now))
+	require.Equal(t, now, svc.lastRetention)
+	require.NoError(t, mock.ExpectationsWereMet())
+
+	// 2. 达到单轮最大批数上限时暂停，不推进 lastRetention 以便下一轮继续清理
+	svcCap, mockCap := newAccountOAuthUsageHistoryTestService(t, 30)
+	svcCap.purgeBatchSize = 2
+	svcCap.purgeMaxBatches = 2
+	mockCap.ExpectExec(deleteSQL).WithArgs(cutoff, 2).WillReturnResult(sqlmock.NewResult(0, 2))
+	mockCap.ExpectExec(deleteSQL).WithArgs(cutoff, 2).WillReturnResult(sqlmock.NewResult(0, 2))
+
+	require.NoError(t, svcCap.purgeExpired(context.Background(), now))
+	require.True(t, svcCap.lastRetention.IsZero())
+	require.NoError(t, mockCap.ExpectationsWereMet())
+
+	// 3. 中途某批失败返回错误且不推进 lastRetention，此前已提交批不回滚
+	svcErr, mockErr := newAccountOAuthUsageHistoryTestService(t, 30)
+	svcErr.purgeBatchSize = 2
+	svcErr.purgeMaxBatches = 5
+	mockErr.ExpectExec(deleteSQL).WithArgs(cutoff, 2).WillReturnResult(sqlmock.NewResult(0, 2))
+	mockErr.ExpectExec(deleteSQL).WithArgs(cutoff, 2).WillReturnError(sql.ErrConnDone)
+
+	require.ErrorIs(t, svcErr.purgeExpired(context.Background(), now), sql.ErrConnDone)
+	require.True(t, svcErr.lastRetention.IsZero())
+	require.NoError(t, mockErr.ExpectationsWereMet())
+}
+
+func TestAccountOAuthUsageHistoryStopFinalFlush(t *testing.T) {
+	svc, mock := newAccountOAuthUsageHistoryTestService(t, 30)
+	fixedNow := time.Date(2026, 5, 1, 12, 0, 10, 0, time.UTC)
+	svc.now = func() time.Time { return fixedNow }
+	svc.flushDebounce = time.Hour // 长防抖窗口，确保只能靠 Stop() 触发最终 flush
+	svc.stopFlushTimeout = time.Second
+
+	cols := []string{
+		"id", "platform", "status", "schedulable",
+		"rate_limit_reset_at", "overload_until",
+		"session_window_start", "session_window_end",
+		"session_window_status", "extra",
+	}
+	mock.ExpectQuery("SELECT .* FROM accounts WHERE deleted_at IS NULL AND type = 'oauth'").
+		WillReturnRows(sqlmock.NewRows(cols))
+	mock.ExpectExec("DELETE FROM account_oauth_usage_1m").
+		WillReturnResult(sqlmock.NewResult(0, 0))
+
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT id, platform, status, schedulable, rate_limit_reset_at, overload_until, session_window_start, session_window_end, COALESCE(session_window_status, ''), COALESCE(extra, '{}'::jsonb) FROM accounts WHERE id IN ($1) AND deleted_at IS NULL AND type = 'oauth' ORDER BY id ASC")).
+		WithArgs(int64(42)).
+		WillReturnRows(sqlmock.NewRows(cols).AddRow(
+			int64(42), "openai", "active", true,
+			nil, nil, nil, nil, "", []byte(`{"codex_5h_used_percent":19}`),
+		))
+	mock.ExpectExec(`INSERT INTO account_oauth_usage_1m .* ON CONFLICT \(bucket_ts, account_id\) DO UPDATE SET .* updated_at = NOW\(\)$`).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	svc.Start()
+	require.Eventually(t, func() bool {
+		svc.mu.Lock()
+		done := !svc.lastRetention.IsZero()
+		svc.mu.Unlock()
+		return done
+	}, 2*time.Second, 5*time.Millisecond)
+
+	NotifyAccountOAuthUsageChanged(42)
+	svc.Stop()
+
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestAccountOAuthUsageHistorySnapshotFailurePreservesPendingIDs(t *testing.T) {
+	svc, mock := newAccountOAuthUsageHistoryTestService(t, 30)
+	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+
+	svc.Notify(88, 99)
+	drained := svc.drainPendingIDs()
+
+	mock.ExpectQuery("SELECT .* FROM accounts").WillReturnError(sql.ErrConnDone)
+	mock.ExpectExec("DELETE FROM account_oauth_usage_1m").WillReturnResult(sqlmock.NewResult(0, 0))
+
+	ok := svc.runOnce(context.Background(), now)
+	require.False(t, ok)
+	svc.requeuePendingIDs(context.Background(), drained)
+
+	got := svc.drainPendingIDs()
+	require.Equal(t, []int64{88, 99}, got)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestAccountOAuthUsageHistoryFlushAccountsStopsOnCanceledContext(t *testing.T) {
+	svc, mock := newAccountOAuthUsageHistoryTestService(t, 30)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	svc.FlushAccounts(ctx, []int64{1, 2, 3}, time.Now().UTC())
+	require.NoError(t, mock.ExpectationsWereMet())
 }
