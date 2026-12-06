@@ -460,6 +460,13 @@ func ProvideProxyBandwidthHistoryService(db *sql.DB, cfg *config.Config) *ProxyB
 	return svc
 }
 
+// ProvideAccountOAuthUsageHistoryService 创建并启动 OAuth 账号分钟级用量与状态历史记录服务。
+func ProvideAccountOAuthUsageHistoryService(db *sql.DB, cfg *config.Config) *AccountOAuthUsageHistoryService {
+	svc := NewAccountOAuthUsageHistoryService(db, cfg)
+	svc.Start()
+	return svc
+}
+
 // ProvideAccountExpiryService creates and starts AccountExpiryService.
 func ProvideAccountExpiryService(accountRepo AccountRepository) *AccountExpiryService {
 	svc := NewAccountExpiryService(accountRepo, time.Minute)
@@ -1095,6 +1102,7 @@ var ProviderSet = wire.NewSet(
 	ProvideDashboardAggregationService,
 	ProvideUsageCleanupService,
 	ProvideProxyBandwidthHistoryService,
+	ProvideAccountOAuthUsageHistoryService,
 	ProvideDeferredService,
 	NewAntigravityQuotaFetcher,
 	NewGrokQuotaFetcher,

@@ -100,6 +100,7 @@ type Config struct {
 	DashboardAgg            DashboardAggregationConfig    `mapstructure:"dashboard_aggregation"`
 	UsageCleanup            UsageCleanupConfig            `mapstructure:"usage_cleanup"`
 	ProxyBandwidth          ProxyBandwidthConfig          `mapstructure:"proxy_bandwidth"`
+	AccountOAuthUsage       AccountOAuthUsageConfig       `mapstructure:"account_oauth_usage"`
 	Concurrency             ConcurrencyConfig             `mapstructure:"concurrency"`
 	TokenRefresh            TokenRefreshConfig            `mapstructure:"token_refresh"`
 	SimpleMode              SimpleModeConfig              `mapstructure:"simple_mode" yaml:"simple_mode"`
@@ -2019,6 +2020,15 @@ type ProxyBandwidthConfig struct {
 	HistoryRetentionDays int `mapstructure:"history_retention_days"`
 }
 
+// AccountOAuthUsageConfig OAuth 上游账号使用百分比与状态的分钟级历史配置。
+type AccountOAuthUsageConfig struct {
+	// HistoryEnabled: 是否把每分钟及变更快照写入 account_oauth_usage_1m
+	HistoryEnabled bool `mapstructure:"history_enabled"`
+	// HistoryRetentionDays: 分钟级历史的保留天数。零值（未设置）或负值回落到默认 30 天，
+	// 显式给 1 才是 1 天，上限 3650 天。
+	HistoryRetentionDays int `mapstructure:"history_retention_days"`
+}
+
 func NormalizeRunMode(value string) string {
 	normalized := strings.ToLower(strings.TrimSpace(value))
 	switch normalized {
@@ -2646,6 +2656,10 @@ func setDefaults() {
 	// Proxy bandwidth minute history
 	viper.SetDefault("proxy_bandwidth.history_enabled", true)
 	viper.SetDefault("proxy_bandwidth.history_retention_days", 30)
+
+	// Account OAuth usage minute history
+	viper.SetDefault("account_oauth_usage.history_enabled", true)
+	viper.SetDefault("account_oauth_usage.history_retention_days", 30)
 
 	// Idempotency
 	viper.SetDefault("idempotency.observe_only", true)

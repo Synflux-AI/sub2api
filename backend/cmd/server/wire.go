@@ -106,6 +106,7 @@ func provideCleanup(
 	subscriptionExpiry *service.SubscriptionExpiryService,
 	usageCleanup *service.UsageCleanupService,
 	proxyBandwidthHistory *service.ProxyBandwidthHistoryService,
+	accountOAuthUsageHistory *service.AccountOAuthUsageHistoryService,
 	idempotencyCleanup *service.IdempotencyCleanupService,
 	usageBillingRetry *service.UsageBillingRetryService,
 	geminiCachedContent *service.GeminiCachedContentService,
@@ -281,6 +282,12 @@ func provideCleanup(
 			{"ProxyBandwidthHistoryService", func() error {
 				if proxyBandwidthHistory != nil {
 					proxyBandwidthHistory.Stop()
+				}
+				return nil
+			}},
+			{"AccountOAuthUsageHistoryService", func() error {
+				if accountOAuthUsageHistory != nil {
+					accountOAuthUsageHistory.Stop()
 				}
 				return nil
 			}},

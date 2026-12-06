@@ -1222,6 +1222,7 @@ func (s *AccountUsageService) getAntigravityUsage(ctx context.Context, account *
 			usageInfo: fetchResult.UsageInfo,
 			timestamp: time.Now(),
 		})
+		s.persistAntigravityUsageSnapshot(fetchCtx, account, fetchResult.UsageInfo)
 		return fetchResult.UsageInfo, nil
 	})
 
@@ -2062,4 +2063,162 @@ func buildGeminiUsageProgress(used, limit int64, resetAt time.Time, tokens int64
 // 用于账号列表页面显示当前窗口费用
 func (s *AccountUsageService) GetAccountWindowStats(ctx context.Context, accountID int64, startTime time.Time) (*usagestats.AccountStats, error) {
 	return s.usageLogRepo.GetAccountWindowStats(ctx, accountID, startTime)
+}
+
+func (s *AccountUsageService) persistAntigravityUsageSnapshot(ctx context.Context, account *Account, usage *UsageInfo) {
+	if s == nil || s.accountRepo == nil || account == nil || account.ID <= 0 || account.Type != AccountTypeOAuth {
+		return
+	}
+	if usage == nil || usage.IsForbidden || usage.Error != "" {
+		return
+	}
+	snapshot := buildAntigravityUsageSnapshotExtra(usage, time.Now())
+	if len(snapshot) == 0 {
+		return
+	}
+	accountID := account.ID
+	go func() {
+		updateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := scopedAccountIDAccess(updateCtx, s.accountRepo, accountID, "accounts.usage.read", true); err != nil {
+			return
+		}
+		if err := s.accountRepo.UpdateExtra(updateCtx, accountID, map[string]any{
+			antigravityUsageSnapshotExtraKey: snapshot,
+		}); err != nil {
+			slog.Warn("antigravity_usage_snapshot_persist_failed", "account_id", accountID, "error", err)
+		}
+	}()
+}
+
+func buildAntigravityUsageSnapshotExtra(usage *UsageInfo, now time.Time) map[string]any {
+	if usage == nil {
+		return nil
+	}
+
+	var fiveHourMap map[string]any
+	if usage.FiveHour != nil && !usage.FiveHour.UtilizationUnknown {
+		fiveHourMap = map[string]any{
+			"used_percent": oauthUsageClampPercent(usage.FiveHour.Utilization),
+		}
+		if usage.FiveHour.ResetsAt != nil && !usage.FiveHour.ResetsAt.IsZero() {
+			fiveHourMap["resets_at"] = usage.FiveHour.ResetsAt.UTC().Format(time.RFC3339)
+		}
+	}
+
+	var (
+		hasMax5h    bool
+		max5hPct    float64
+		max5hReset  *time.Time
+		hasMax7d    bool
+		max7dPct    float64
+		max7dReset  *time.Time
+		groupsSlice []map[string]any
+	)
+	for _, group := range usage.AntigravityQuotaGroups {
+		if group == nil || len(group.Windows) == 0 {
+			continue
+		}
+		winMaps := make([]map[string]any, 0, len(group.Windows))
+		for _, w := range group.Windows {
+			if w == nil {
+				continue
+			}
+			pct := oauthUsageClampPercent(w.Utilization)
+			wm := map[string]any{
+				"window":       w.Window,
+				"used_percent": pct,
+			}
+			if w.ResetsAt != nil && !w.ResetsAt.IsZero() {
+				wm["resets_at"] = w.ResetsAt.UTC().Format(time.RFC3339)
+			}
+			winMaps = append(winMaps, wm)
+
+			switch strings.ToLower(strings.TrimSpace(w.Window)) {
+			case "5h":
+				if !hasMax5h || pct > max5hPct {
+					hasMax5h = true
+					max5hPct = pct
+					max5hReset = w.ResetsAt
+				}
+			case "weekly", "7d":
+				if !hasMax7d || pct > max7dPct {
+					hasMax7d = true
+					max7dPct = pct
+					max7dReset = w.ResetsAt
+				}
+			}
+		}
+		if len(winMaps) > 0 {
+			gMap := map[string]any{
+				"key":     group.Key,
+				"name":    group.Name,
+				"windows": winMaps,
+			}
+			groupsSlice = append(groupsSlice, gMap)
+		}
+	}
+	if hasMax5h {
+		fiveHourMap = map[string]any{
+			"used_percent": max5hPct,
+		}
+		if max5hReset != nil && !max5hReset.IsZero() {
+			fiveHourMap["resets_at"] = max5hReset.UTC().Format(time.RFC3339)
+		}
+	}
+
+	var sevenDayMap map[string]any
+	if hasMax7d {
+		sevenDayMap = map[string]any{
+			"used_percent": max7dPct,
+		}
+		if max7dReset != nil && !max7dReset.IsZero() {
+			sevenDayMap["resets_at"] = max7dReset.UTC().Format(time.RFC3339)
+		}
+	}
+
+	var modelsMap map[string]any
+	if len(usage.AntigravityQuota) > 0 {
+		modelsMap = make(map[string]any, len(usage.AntigravityQuota))
+		for modelName, q := range usage.AntigravityQuota {
+			if q == nil {
+				continue
+			}
+			entry := map[string]any{
+				"used_percent": oauthUsageClampPercent(q.Utilization),
+			}
+			if q.ResetTime != "" {
+				entry["reset_time"] = q.ResetTime
+			}
+			modelsMap[modelName] = entry
+		}
+	}
+
+	if fiveHourMap == nil && sevenDayMap == nil && len(groupsSlice) == 0 && len(modelsMap) == 0 {
+		return nil
+	}
+
+	updatedAt := now.UTC()
+	if usage.UpdatedAt != nil && !usage.UpdatedAt.IsZero() {
+		updatedAt = usage.UpdatedAt.UTC()
+	}
+	snapshot := map[string]any{
+		"updated_at": updatedAt.Format(time.RFC3339),
+	}
+	if fiveHourMap != nil {
+		snapshot["five_hour"] = fiveHourMap
+	}
+	if sevenDayMap != nil {
+		snapshot["seven_day"] = sevenDayMap
+	}
+	if len(groupsSlice) > 0 {
+		snapshot["quota_groups"] = groupsSlice
+	}
+	if len(modelsMap) > 0 {
+		snapshot["models"] = modelsMap
+	}
+	if usage.SubscriptionTier != "" {
+		snapshot["subscription_tier"] = usage.SubscriptionTier
+	}
+	return snapshot
 }
