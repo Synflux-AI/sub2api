@@ -131,6 +131,10 @@ func (r *accountRepository) Create(ctx context.Context, account *service.Account
 	if scoped := r.accountTransactionScope(ctx); scoped != r {
 		return scoped.Create(ctx, account)
 	}
+	if account != nil && len(account.ReservedUserIDs) > 0 {
+		// 带保留用户名单的账号必须和名单一起落库，否则中间会有一段对所有人开放的窗口。
+		return r.CreateWithAccountGroups(ctx, account, nil)
+	}
 	if err := createAccountRecord(ctx, r.client, account); err != nil {
 		return err
 	}
@@ -240,6 +244,9 @@ func (r *accountRepository) CreateWithAccountGroups(ctx context.Context, account
 	}
 
 	if err := createAccountRecord(ctx, txClient, account); err != nil {
+		return err
+	}
+	if err := insertAccountReservedUsers(ctx, txClient, account.ID, account.ReservedUserIDs); err != nil {
 		return err
 	}
 	if len(groups) > 0 {
@@ -357,6 +364,14 @@ func (r *accountRepository) GetByIDs(ctx context.Context, ids []int64) ([]*servi
 			out.AccountGroups = ags
 		}
 		outByID[entAcc.ID] = out
+	}
+
+	loaded := make([]*service.Account, 0, len(outByID))
+	for _, acc := range outByID {
+		loaded = append(loaded, acc)
+	}
+	if err := r.loadAccountReservedUsers(ctx, loaded); err != nil {
+		return nil, err
 	}
 
 	// Preserve input order (first occurrence), and ignore missing IDs.
@@ -3659,6 +3674,14 @@ func (r *accountRepository) accountsToService(ctx context.Context, accounts []*d
 			out.AccountGroups = ags
 		}
 		outAccounts = append(outAccounts, *out)
+	}
+
+	ptrs := make([]*service.Account, len(outAccounts))
+	for i := range outAccounts {
+		ptrs[i] = &outAccounts[i]
+	}
+	if err := r.loadAccountReservedUsers(ctx, ptrs); err != nil {
+		return nil, err
 	}
 
 	return outAccounts, nil

@@ -51,6 +51,7 @@ func (s *OpenAIGatewayService) DiagnoseModelAvailabilityForPlatform(
 		// want a transient lookup failure to flip into 404 model_not_found.
 		return ModelAvailabilityDiagnosis{HasAccountsInPool: true, HasModelSupport: true}
 	}
+	accounts = FilterReservedAccounts(ctx, accounts)
 
 	diag := ModelAvailabilityDiagnosis{}
 	var earliestRecovery time.Duration

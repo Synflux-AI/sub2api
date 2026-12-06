@@ -70,6 +70,8 @@ type DataAccount struct {
 	RateMultiplier     *float64       `json:"rate_multiplier,omitempty"`
 	ExpiresAt          *int64         `json:"expires_at,omitempty"`
 	AutoPauseOnExpired *bool          `json:"auto_pause_on_expired,omitempty"`
+	// ReservedUserIDs 保留用户名单。导入时本实例不存在的用户直接丢弃，不因此拒绝导入。
+	ReservedUserIDs []int64 `json:"reserved_user_ids,omitempty"`
 }
 
 type DataImportRequest struct {
@@ -212,6 +214,7 @@ func (h *AccountHandler) ExportData(c *gin.Context) {
 			RateMultiplier:     acc.RateMultiplier,
 			ExpiresAt:          expiresAt,
 			AutoPauseOnExpired: &acc.AutoPauseOnExpired,
+			ReservedUserIDs:    acc.ReservedUserIDs,
 		})
 	}
 
@@ -448,6 +451,9 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 			ExpiresAt:            item.ExpiresAt,
 			AutoPauseOnExpired:   item.AutoPauseOnExpired,
 			SkipDefaultGroupBind: skipDefaultGroupBind,
+
+			ReservedUserIDs:          item.ReservedUserIDs,
+			DropMissingReservedUsers: true,
 		}
 
 		created, err := h.adminService.CreateAccount(ctx, accountInput)

@@ -113,6 +113,8 @@ func accountReadableSnapshotJSON(account *Account) []byte {
 	clone.CustomHeaders = nil
 	clone.Groups = nil
 	clone.AccountGroups = nil
+	// 保留用户名单是管理端配置，只对管理员可见，不交给插件。
+	clone.ReservedUserIDs = nil
 	data, err := json.Marshal(&clone)
 	if err != nil {
 		return nil

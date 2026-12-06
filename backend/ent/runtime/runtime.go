@@ -7,6 +7,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/ent/account"
 	"github.com/Wei-Shaw/sub2api/ent/accountgroup"
+	"github.com/Wei-Shaw/sub2api/ent/accountreserveduser"
 	"github.com/Wei-Shaw/sub2api/ent/announcement"
 	"github.com/Wei-Shaw/sub2api/ent/announcementread"
 	"github.com/Wei-Shaw/sub2api/ent/apikey"
@@ -279,6 +280,12 @@ func init() {
 	accountgroupDescCreatedAt := accountgroupFields[3].Descriptor()
 	// accountgroup.DefaultCreatedAt holds the default value on creation for the created_at field.
 	accountgroup.DefaultCreatedAt = accountgroupDescCreatedAt.Default.(func() time.Time)
+	accountreserveduserFields := schema.AccountReservedUser{}.Fields()
+	_ = accountreserveduserFields
+	// accountreserveduserDescCreatedAt is the schema descriptor for created_at field.
+	accountreserveduserDescCreatedAt := accountreserveduserFields[2].Descriptor()
+	// accountreserveduser.DefaultCreatedAt holds the default value on creation for the created_at field.
+	accountreserveduser.DefaultCreatedAt = accountreserveduserDescCreatedAt.Default.(func() time.Time)
 	announcementFields := schema.Announcement{}.Fields()
 	_ = announcementFields
 	// announcementDescTitle is the schema descriptor for title field.

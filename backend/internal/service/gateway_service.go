@@ -1563,7 +1563,16 @@ func mixedListingModelAllowed(groupPlatform, model string) bool {
 	return groupPlatform == PlatformGemini && isAntigravityGeminiModel(model)
 }
 
+// listModelCatalogAccounts 列出模型目录用的账号，并剔除当前请求用户不能使用的保留账号。
 func (s *GatewayService) listModelCatalogAccounts(ctx context.Context, groupID *int64) ([]Account, error) {
+	accounts, err := s.listModelCatalogAccountsUnreserved(ctx, groupID)
+	if err != nil {
+		return accounts, err
+	}
+	return FilterReservedAccountsCopy(ctx, accounts), nil
+}
+
+func (s *GatewayService) listModelCatalogAccountsUnreserved(ctx context.Context, groupID *int64) ([]Account, error) {
 	if groupID != nil {
 		return s.accountRepo.ListSchedulableByGroupID(ctx, *groupID)
 	}
@@ -1574,20 +1583,24 @@ func (s *GatewayService) listModelCatalogAccounts(ctx context.Context, groupID *
 }
 
 func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64, platform string) []string {
-	cacheKey := modelsListCacheKey(groupID, platform)
+	baseCacheKey := modelsListCacheKey(groupID, platform)
+	cacheKey := baseCacheKey
 	if s.modelsListCache != nil {
-		if cached, found := s.modelsListCache.Get(cacheKey); found {
-			if models, ok := cached.([]string); ok {
-				modelsListCacheHitTotal.Add(1)
-				return cloneStringSlice(models)
-			}
+		if models, ok, scopedKey := s.lookupModelsListCache(ctx, baseCacheKey); ok {
+			modelsListCacheHitTotal.Add(1)
+			return models
+		} else if scopedKey != "" {
+			cacheKey = scopedKey
 		}
 	}
 	modelsListCacheMissTotal.Add(1)
 
-	accounts, err := s.listModelCatalogAccounts(ctx, groupID)
-
-	if err != nil || len(accounts) == 0 {
+	accounts, err := s.listModelCatalogAccountsUnreserved(ctx, groupID)
+	if err != nil {
+		return nil
+	}
+	accounts, cacheKey = s.scopeModelsListToReservedUser(ctx, accounts, baseCacheKey, cacheKey)
+	if len(accounts) == 0 {
 		return nil
 	}
 
@@ -1771,7 +1784,9 @@ func (s *GatewayService) InvalidateAvailableModelsCache(groupID *int64, platform
 	normalizedPlatform := strings.TrimSpace(platform)
 	// 完整匹配时精准失效；否则按维度批量失效。
 	if groupID != nil && normalizedPlatform != "" {
-		s.modelsListCache.Delete(modelsListCacheKey(groupID, normalizedPlatform))
+		baseKey := modelsListCacheKey(groupID, normalizedPlatform)
+		s.modelsListCache.Delete(baseKey)
+		s.deleteReservedScopedModelsCache(baseKey)
 		return
 	}
 
@@ -1788,7 +1803,8 @@ func (s *GatewayService) InvalidateAvailableModelsCache(groupID *int64, platform
 		if groupID != nil && groupPart != targetGroup {
 			continue
 		}
-		if normalizedPlatform != "" && parts[1] != normalizedPlatform {
+		platformPart, _, _ := strings.Cut(parts[1], "|") // 去掉按保留用户分出的后缀
+		if normalizedPlatform != "" && platformPart != normalizedPlatform {
 			continue
 		}
 		s.modelsListCache.Delete(key)

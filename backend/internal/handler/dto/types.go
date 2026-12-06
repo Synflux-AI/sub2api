@@ -345,6 +345,10 @@ type Account struct {
 	GroupIDs []int64  `json:"group_ids,omitempty"`
 	Groups   []*Group `json:"groups,omitempty"`
 
+	// 保留用户名单（仅管理端）。始终返回（空数组表示不限用户），前端据此判断后端是否支持这项功能。
+	ReservedUserIDs   []int64 `json:"reserved_user_ids"`
+	ReservedUserCount int     `json:"reserved_user_count"`
+
 	// 仅账号详情填充。列表和公共 mapper 不计算，避免把目录诊断扩散到调度响应。
 	GrokModelDiagnostics *service.GrokModelDiagnostics `json:"grok_model_diagnostics,omitempty"`
 }
@@ -446,6 +450,8 @@ type AccountListItem struct {
 
 	Proxy    *Proxy  `json:"proxy,omitempty"`
 	GroupIDs []int64 `json:"group_ids,omitempty"`
+
+	ReservedUserCount int `json:"reserved_user_count"`
 }
 
 type AccountGroup struct {

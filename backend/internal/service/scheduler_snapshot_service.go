@@ -418,7 +418,11 @@ func (s *SchedulerSnapshotService) UpdateAccountInCache(ctx context.Context, acc
 	if s.cache == nil || account == nil {
 		return nil
 	}
-	return s.cache.SetAccount(ctx, account)
+	fresh, ok := withLatestReservedUsers(ctx, s.accountRepo, account)
+	if !ok {
+		return nil
+	}
+	return s.cache.SetAccount(ctx, fresh)
 }
 
 func (s *SchedulerSnapshotService) runInitialRebuild() {

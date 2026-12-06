@@ -213,6 +213,8 @@ func TestGrokCatalogCASRefreshesSingleAccountOutsideTransaction(t *testing.T) {
 		WillReturnRows(updatedAccountRows(25, `{"unrelated":"keep","grok_observed_models":{"models":["grok-4.7"],"fetched_at":"2026-10-25T02:00:01Z"}}`))
 	mock.ExpectQuery(`(?s)account_groups`).
 		WillReturnRows(sqlmock.NewRows([]string{"account_id", "group_id", "priority", "created_at"}))
+	mock.ExpectQuery(`(?s)account_reserved_users`).
+		WillReturnRows(sqlmock.NewRows([]string{"account_id", "user_id", "created_at"}))
 
 	applied, err := repo.CompareAndSwapGrokObservedModels(context.Background(), 25, nil, nextJSON)
 

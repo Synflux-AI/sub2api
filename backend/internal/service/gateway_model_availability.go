@@ -104,6 +104,7 @@ func (s *GatewayService) DiagnoseModelAvailabilityForPlatform(
 		// hiccup'd).
 		return ModelAvailabilityDiagnosis{HasAccountsInPool: true, HasModelSupport: true}
 	}
+	accounts = FilterReservedAccounts(ctx, accounts)
 
 	diag := ModelAvailabilityDiagnosis{}
 	var earliestRecovery time.Duration

@@ -939,6 +939,10 @@ func (s *GeminiCachedContentService) boundAccount(ctx context.Context, record *G
 	if !IsGeminiExplicitCacheAccount(account) {
 		return nil, errGeminiCachedContentAccountUnsupported
 	}
+	// 缓存建在保留账号上、请求用户已被移出名单：不能再借这个账号发上游请求。
+	if IsAccountReservedForOthers(ctx, account) {
+		return nil, errGeminiCachedContentAccountUnsupported
+	}
 	return account, nil
 }
 

@@ -255,14 +255,14 @@ func (s *OpenAIGatewayService) SelectAccountForModel(ctx context.Context, groupI
 
 // SelectAccountForModelWithExclusions selects an account supporting the requested model while excluding specified accounts.
 // SelectAccountForModelWithExclusions 选择支持指定模型的账号，同时排除指定的账号。
-func (s *OpenAIGatewayService) SelectAccountForModelWithExclusions(ctx context.Context, groupID *int64, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}) (*Account, error) {
+func (s *OpenAIGatewayService) selectUnguardedAccountForModelWithExclusions(ctx context.Context, groupID *int64, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}) (*Account, error) {
 	return s.selectAccountForModelWithExclusions(s.withOpenAIQuotaAutoPauseContext(ctx), groupID, PlatformOpenAI, sessionHash, requestedModel, excludedIDs, false, 0, "", false)
 }
 
 // SelectAccountForTokenCount selects an account for a non-billable token-count
 // request. It applies the normal platform, model, capability, and runtime
 // eligibility checks without acquiring or waiting for a generation slot.
-func (s *OpenAIGatewayService) SelectAccountForTokenCount(
+func (s *OpenAIGatewayService) selectUnguardedAccountForTokenCount(
 	ctx context.Context,
 	groupID *int64,
 	sessionHash string,
@@ -1130,7 +1130,7 @@ func (s *OpenAIGatewayService) isBetterAccount(candidate, current *Account) bool
 }
 
 // SelectAccountWithLoadAwareness selects an account with load-awareness and wait plan.
-func (s *OpenAIGatewayService) SelectAccountWithLoadAwareness(ctx context.Context, groupID *int64, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}) (*AccountSelectionResult, error) {
+func (s *OpenAIGatewayService) selectUnguardedAccountWithLoadAwareness(ctx context.Context, groupID *int64, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}) (*AccountSelectionResult, error) {
 	ctx = s.withOpenAIQuotaAutoPauseContext(ctx)
 	ctx = s.withOpenAIGroupPrivacyRequirement(ctx, groupID)
 	// 分组利润控制：legacy 公共入口同样装门，保证不经
@@ -1503,7 +1503,16 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 	return nil, ErrNoAvailableAccounts
 }
 
+// listSchedulableAccounts 在原有候选之上剔除当前请求用户不能使用的保留账号（见 account_reserved_users.go）。
 func (s *OpenAIGatewayService) listSchedulableAccounts(ctx context.Context, groupID *int64, platform string) ([]Account, error) {
+	accounts, err := s.listSchedulableAccountsUnreserved(ctx, groupID, platform)
+	if err != nil {
+		return accounts, err
+	}
+	return FilterReservedAccountsCopy(ctx, accounts), nil
+}
+
+func (s *OpenAIGatewayService) listSchedulableAccountsUnreserved(ctx context.Context, groupID *int64, platform string) ([]Account, error) {
 	platform = NormalizeOpenAICompatiblePlatform(platform)
 	if s.schedulerSnapshot != nil {
 		accounts, _, err := s.schedulerSnapshot.ListSchedulableAccounts(ctx, groupID, platform, false)
@@ -1605,6 +1614,9 @@ func (s *OpenAIGatewayService) recheckSelectedOpenAIAccountFromDB(ctx context.Co
 	if latest == nil {
 		return nil
 	}
+	if IsAccountReservedForOthers(ctx, latest) {
+		return nil
+	}
 	if vetoed, _ := openAIProfitControlVetoReason(ctx, latest); vetoed {
 		return nil
 	}
@@ -1670,7 +1682,19 @@ func (s *OpenAIGatewayService) openAIAccountMatchesSchedulingGroup(account *Acco
 	return account.matchesSchedulingGroup(groupID)
 }
 
+// getSchedulableAccount 在原有候选之上剔除当前请求用户不能使用的保留账号（见 account_reserved_users.go）。
 func (s *OpenAIGatewayService) getSchedulableAccount(ctx context.Context, accountID int64) (*Account, error) {
+	account, err := s.getSchedulableAccountUnreserved(ctx, accountID)
+	if err != nil || account == nil {
+		return account, err
+	}
+	if IsAccountReservedForOthers(ctx, account) {
+		return nil, nil
+	}
+	return account, nil
+}
+
+func (s *OpenAIGatewayService) getSchedulableAccountUnreserved(ctx context.Context, accountID int64) (*Account, error) {
 	var (
 		account *Account
 		err     error

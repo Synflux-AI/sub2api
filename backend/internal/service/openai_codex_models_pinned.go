@@ -183,6 +183,8 @@ func (s *OpenAIGatewayService) fetchPinnedOpenAIModels(ctx context.Context, grou
 	if err != nil {
 		return nil, fmt.Errorf("load pinned codex models manifest accounts: %w", err)
 	}
+	// 固定账号里的保留账号只给名单内用户拉清单，名单外用户当作该账号不可用。
+	members = FilterReservedAccounts(ctx, members)
 	memberByID := make(map[int64]Account, len(members))
 	for _, member := range members {
 		memberByID[member.ID] = member

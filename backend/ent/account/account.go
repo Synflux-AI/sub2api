@@ -84,6 +84,8 @@ const (
 	FieldQuotaDimension = "quota_dimension"
 	// EdgeGroups holds the string denoting the groups edge name in mutations.
 	EdgeGroups = "groups"
+	// EdgeReservedUsers holds the string denoting the reserved_users edge name in mutations.
+	EdgeReservedUsers = "reserved_users"
 	// EdgeProxy holds the string denoting the proxy edge name in mutations.
 	EdgeProxy = "proxy"
 	// EdgeParent holds the string denoting the parent edge name in mutations.
@@ -94,6 +96,8 @@ const (
 	EdgeUsageLogs = "usage_logs"
 	// EdgeAccountGroups holds the string denoting the account_groups edge name in mutations.
 	EdgeAccountGroups = "account_groups"
+	// EdgeAccountReservedUsers holds the string denoting the account_reserved_users edge name in mutations.
+	EdgeAccountReservedUsers = "account_reserved_users"
 	// Table holds the table name of the account in the database.
 	Table = "accounts"
 	// GroupsTable is the table that holds the groups relation/edge. The primary key declared below.
@@ -101,6 +105,11 @@ const (
 	// GroupsInverseTable is the table name for the Group entity.
 	// It exists in this package in order to avoid circular dependency with the "group" package.
 	GroupsInverseTable = "groups"
+	// ReservedUsersTable is the table that holds the reserved_users relation/edge. The primary key declared below.
+	ReservedUsersTable = "account_reserved_users"
+	// ReservedUsersInverseTable is the table name for the User entity.
+	// It exists in this package in order to avoid circular dependency with the "user" package.
+	ReservedUsersInverseTable = "users"
 	// ProxyTable is the table that holds the proxy relation/edge.
 	ProxyTable = "accounts"
 	// ProxyInverseTable is the table name for the Proxy entity.
@@ -130,6 +139,13 @@ const (
 	AccountGroupsInverseTable = "account_groups"
 	// AccountGroupsColumn is the table column denoting the account_groups relation/edge.
 	AccountGroupsColumn = "account_id"
+	// AccountReservedUsersTable is the table that holds the account_reserved_users relation/edge.
+	AccountReservedUsersTable = "account_reserved_users"
+	// AccountReservedUsersInverseTable is the table name for the AccountReservedUser entity.
+	// It exists in this package in order to avoid circular dependency with the "accountreserveduser" package.
+	AccountReservedUsersInverseTable = "account_reserved_users"
+	// AccountReservedUsersColumn is the table column denoting the account_reserved_users relation/edge.
+	AccountReservedUsersColumn = "account_id"
 )
 
 // Columns holds all SQL columns for account fields.
@@ -174,6 +190,9 @@ var (
 	// GroupsPrimaryKey and GroupsColumn2 are the table columns denoting the
 	// primary key for the groups relation (M2M).
 	GroupsPrimaryKey = []string{"account_id", "group_id"}
+	// ReservedUsersPrimaryKey and ReservedUsersColumn2 are the table columns denoting the
+	// primary key for the reserved_users relation (M2M).
+	ReservedUsersPrimaryKey = []string{"account_id", "user_id"}
 )
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -430,6 +449,20 @@ func ByGroups(term sql.OrderTerm, terms ...sql.OrderTerm) OrderOption {
 	}
 }
 
+// ByReservedUsersCount orders the results by reserved_users count.
+func ByReservedUsersCount(opts ...sql.OrderTermOption) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborsCount(s, newReservedUsersStep(), opts...)
+	}
+}
+
+// ByReservedUsers orders the results by reserved_users terms.
+func ByReservedUsers(term sql.OrderTerm, terms ...sql.OrderTerm) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborTerms(s, newReservedUsersStep(), append([]sql.OrderTerm{term}, terms...)...)
+	}
+}
+
 // ByProxyField orders the results by proxy field.
 func ByProxyField(field string, opts ...sql.OrderTermOption) OrderOption {
 	return func(s *sql.Selector) {
@@ -485,11 +518,32 @@ func ByAccountGroups(term sql.OrderTerm, terms ...sql.OrderTerm) OrderOption {
 		sqlgraph.OrderByNeighborTerms(s, newAccountGroupsStep(), append([]sql.OrderTerm{term}, terms...)...)
 	}
 }
+
+// ByAccountReservedUsersCount orders the results by account_reserved_users count.
+func ByAccountReservedUsersCount(opts ...sql.OrderTermOption) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborsCount(s, newAccountReservedUsersStep(), opts...)
+	}
+}
+
+// ByAccountReservedUsers orders the results by account_reserved_users terms.
+func ByAccountReservedUsers(term sql.OrderTerm, terms ...sql.OrderTerm) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborTerms(s, newAccountReservedUsersStep(), append([]sql.OrderTerm{term}, terms...)...)
+	}
+}
 func newGroupsStep() *sqlgraph.Step {
 	return sqlgraph.NewStep(
 		sqlgraph.From(Table, FieldID),
 		sqlgraph.To(GroupsInverseTable, FieldID),
 		sqlgraph.Edge(sqlgraph.M2M, false, GroupsTable, GroupsPrimaryKey...),
+	)
+}
+func newReservedUsersStep() *sqlgraph.Step {
+	return sqlgraph.NewStep(
+		sqlgraph.From(Table, FieldID),
+		sqlgraph.To(ReservedUsersInverseTable, FieldID),
+		sqlgraph.Edge(sqlgraph.M2M, false, ReservedUsersTable, ReservedUsersPrimaryKey...),
 	)
 }
 func newProxyStep() *sqlgraph.Step {
@@ -525,5 +579,12 @@ func newAccountGroupsStep() *sqlgraph.Step {
 		sqlgraph.From(Table, FieldID),
 		sqlgraph.To(AccountGroupsInverseTable, AccountGroupsColumn),
 		sqlgraph.Edge(sqlgraph.O2M, true, AccountGroupsTable, AccountGroupsColumn),
+	)
+}
+func newAccountReservedUsersStep() *sqlgraph.Step {
+	return sqlgraph.NewStep(
+		sqlgraph.From(Table, FieldID),
+		sqlgraph.To(AccountReservedUsersInverseTable, AccountReservedUsersColumn),
+		sqlgraph.Edge(sqlgraph.O2M, true, AccountReservedUsersTable, AccountReservedUsersColumn),
 	)
 }
