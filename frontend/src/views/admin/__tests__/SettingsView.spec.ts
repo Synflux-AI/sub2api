@@ -11,6 +11,8 @@ import SettingsView from "../SettingsView.vue";
 const {
   getSettings,
   updateSettings,
+  testSmtpConnection,
+  sendTestEmail,
   getWebSearchEmulationConfig,
   updateWebSearchEmulationConfig,
   getAdminApiKey,
@@ -40,6 +42,8 @@ const {
 } = vi.hoisted(() => ({
   getSettings: vi.fn(),
   updateSettings: vi.fn(),
+  testSmtpConnection: vi.fn(),
+  sendTestEmail: vi.fn(),
   getWebSearchEmulationConfig: vi.fn(),
   updateWebSearchEmulationConfig: vi.fn(),
   getAdminApiKey: vi.fn(),
@@ -88,6 +92,8 @@ vi.mock("@/api", () => ({
     settings: {
       getSettings,
       updateSettings,
+      testSmtpConnection,
+      sendTestEmail,
       getWebSearchEmulationConfig,
       updateWebSearchEmulationConfig,
       getAdminApiKey,
@@ -400,6 +406,10 @@ const baseSettingsResponse = {
   custom_menu_items: [],
   custom_endpoints: [],
   frontend_url: "",
+  email_transport: "smtp",
+  email_http_base_url: "",
+  email_http_account_id: "",
+  email_http_token_configured: false,
   smtp_host: "",
   smtp_port: 587,
   smtp_username: "",
@@ -625,6 +635,16 @@ async function openUsersTab(wrapper: ReturnType<typeof mountView>) {
   await flushPromises();
 }
 
+async function openEmailTab(wrapper: ReturnType<typeof mountView>) {
+  const emailTabButton = wrapper
+    .findAll("button")
+    .find((node) => node.text().includes("admin.settings.tabs.email"));
+
+  expect(emailTabButton).toBeDefined();
+  await emailTabButton?.trigger("click");
+  await flushPromises();
+}
+
 describe("admin SettingsView email domain quota copy", () => {
   it("documents the email domain quota and empty-whitelist behavior in both locales", () => {
     expect(zhCommon.auth.emailDomainRegistrationLimit).toContain("主流邮箱");
@@ -651,6 +671,8 @@ describe("admin SettingsView payment visible method controls", () => {
   beforeEach(() => {
     getSettings.mockReset();
     updateSettings.mockReset();
+    testSmtpConnection.mockReset();
+    sendTestEmail.mockReset();
     getWebSearchEmulationConfig.mockReset();
     updateWebSearchEmulationConfig.mockReset();
     getAdminApiKey.mockReset();
@@ -682,6 +704,8 @@ describe("admin SettingsView payment visible method controls", () => {
       ...baseSettingsResponse,
       ...payload,
     }));
+    testSmtpConnection.mockResolvedValue({ message: "ok" });
+    sendTestEmail.mockResolvedValue({ message: "ok" });
     getWebSearchEmulationConfig.mockResolvedValue({
       enabled: false,
       providers: [],
@@ -2051,6 +2075,8 @@ describe("admin SettingsView wechat connect controls", () => {
   beforeEach(() => {
     getSettings.mockReset();
     updateSettings.mockReset();
+    testSmtpConnection.mockReset();
+    sendTestEmail.mockReset();
     getWebSearchEmulationConfig.mockReset();
     updateWebSearchEmulationConfig.mockReset();
     getAdminApiKey.mockReset();
@@ -2300,6 +2326,8 @@ describe("admin SettingsView platform quota matrix", () => {
   beforeEach(() => {
     getSettings.mockReset();
     updateSettings.mockReset();
+    testSmtpConnection.mockReset();
+    sendTestEmail.mockReset();
     getWebSearchEmulationConfig.mockReset();
     updateWebSearchEmulationConfig.mockReset();
     getAdminApiKey.mockReset();
@@ -2327,6 +2355,8 @@ describe("admin SettingsView platform quota matrix", () => {
       ...baseSettingsResponse,
       ...payload,
     }));
+    testSmtpConnection.mockResolvedValue({ message: "ok" });
+    sendTestEmail.mockResolvedValue({ message: "ok" });
     getWebSearchEmulationConfig.mockResolvedValue({ enabled: false, providers: [] });
     updateWebSearchEmulationConfig.mockResolvedValue({ enabled: false, providers: [] });
     getAdminApiKey.mockResolvedValue({ exists: false, masked_key: "" });
@@ -2451,5 +2481,258 @@ describe("admin SettingsView platform quota matrix", () => {
     const quotas = payload["default_platform_quotas"] as Record<string, Record<string, unknown>>;
     // 不管输入是什么，提交值应为 null（而非 "" 或 NaN）
     expect(quotas["anthropic"]?.["daily"]).toBe(null);
+  });
+});
+
+describe("admin SettingsView email transport settings", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localeRef.value = "zh-CN";
+
+    getSettings.mockResolvedValue({ ...baseSettingsResponse });
+    updateSettings.mockImplementation(async (payload) => ({
+      ...baseSettingsResponse,
+      ...payload,
+    }));
+    testSmtpConnection.mockResolvedValue({ message: "ok" });
+    sendTestEmail.mockResolvedValue({ message: "ok" });
+    getWebSearchEmulationConfig.mockResolvedValue({
+      enabled: false,
+      providers: [],
+    });
+    updateWebSearchEmulationConfig.mockResolvedValue({
+      enabled: false,
+      providers: [],
+    });
+    getAdminApiKey.mockResolvedValue({
+      exists: false,
+      masked_key: "",
+    });
+    getOverloadCooldownSettings.mockResolvedValue({
+      enabled: true,
+      cooldown_minutes: 10,
+    });
+    getRateLimit429CooldownSettings.mockResolvedValue({
+      enabled: true,
+      cooldown_seconds: 5,
+    });
+    updateRateLimit429CooldownSettings.mockImplementation(async (payload) => payload);
+    getPanelRateLimitSettings.mockResolvedValue({
+      enabled: true,
+      user_rpm: 240,
+      heavy_rpm: 60,
+      exempt_admin: true,
+      public_ip_rpm: 300,
+    });
+    updatePanelRateLimitSettings.mockImplementation(async (payload) => payload);
+    getStreamTimeoutSettings.mockResolvedValue({
+      enabled: true,
+      action: "temp_unsched",
+      temp_unsched_minutes: 5,
+      threshold_count: 3,
+      threshold_window_minutes: 10,
+    });
+    getDisableTempUnschedSettings.mockResolvedValue({
+      enabled: false,
+    });
+    getRectifierSettings.mockResolvedValue({
+      enabled: true,
+      thinking_signature_enabled: true,
+      thinking_budget_enabled: true,
+      apikey_signature_enabled: false,
+    });
+    getBetaPolicySettings.mockResolvedValue({
+      rules: [],
+    });
+    getUpstreamBillingProbeSettings.mockResolvedValue({
+      enabled: true,
+      interval_minutes: 30,
+    });
+    updateUpstreamBillingProbeSettings.mockImplementation(async (payload) => payload);
+    getOllamaCloudUsageSettings.mockResolvedValue({
+      enabled: false,
+      interval_minutes: 60,
+      debounce_minutes: 1,
+    });
+    updateOllamaCloudUsageSettings.mockImplementation(async (payload) => payload);
+    getGroups.mockResolvedValue([]);
+    listProxies.mockResolvedValue({ items: [] });
+    getProviders.mockResolvedValue({ data: [] });
+    fetchPublicSettings.mockResolvedValue(undefined);
+    adminSettingsFetch.mockResolvedValue(undefined);
+  });
+
+  it("switches to HTTP (REST), hides SMTP fields, keeps shared sender fields, and clears token after save", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      email_verify_enabled: true,
+    });
+
+    const wrapper = mountView();
+    await flushPromises();
+    await openEmailTab(wrapper);
+
+    expect(wrapper.find('[data-testid="smtp-host"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="email-http-base-url"]').exists()).toBe(false);
+
+    await wrapper.find('[data-testid="email-transport-http"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="smtp-host"]').exists()).toBe(false);
+    const baseUrlInput = wrapper.find('[data-testid="email-http-base-url"]');
+    const accountIdInput = wrapper.find('[data-testid="email-http-account-id"]');
+    const tokenInput = wrapper.find('[data-testid="email-http-token"]');
+    const fromEmailInput = wrapper.find('[data-testid="smtp-from-email"]');
+    const fromNameInput = wrapper.find('[data-testid="smtp-from-name"]');
+
+    expect(baseUrlInput.exists()).toBe(true);
+    expect(accountIdInput.exists()).toBe(true);
+    expect(tokenInput.exists()).toBe(true);
+    expect(fromEmailInput.exists()).toBe(true);
+    expect(fromNameInput.exists()).toBe(true);
+
+    await baseUrlInput.setValue("https://mail.example.com/gateway");
+    await accountIdInput.setValue("default");
+    await tokenInput.setValue("http-secret-token");
+    await fromEmailInput.setValue("noreply@example.com");
+    await fromNameInput.setValue("Sub2API");
+
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(updateSettings).toHaveBeenCalledTimes(1);
+    const payload = updateSettings.mock.calls[0][0] as Record<string, unknown>;
+    expect(payload.email_transport).toBe("http");
+    expect(payload.email_http_base_url).toBe("https://mail.example.com/gateway");
+    expect(payload.email_http_account_id).toBe("default");
+    expect(payload.email_http_token).toBe("http-secret-token");
+    expect(payload.smtp_from_email).toBe("noreply@example.com");
+    expect(payload.smtp_from_name).toBe("Sub2API");
+    expect((tokenInput.element as HTMLInputElement).value).toBe("");
+  });
+
+  it("shows configured hint when HTTP token is saved and omits untouched token on save and test actions", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      email_verify_enabled: true,
+      email_transport: "http",
+      email_http_base_url: "https://mail.example.com/gateway",
+      email_http_account_id: "default",
+      email_http_token_configured: true,
+      smtp_from_email: "noreply@example.com",
+      smtp_from_name: "Sub2API",
+    });
+
+    const wrapper = mountView();
+    await flushPromises();
+    await openEmailTab(wrapper);
+
+    expect(wrapper.html()).toContain("admin.settings.smtp.httpTokenConfiguredHint");
+
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    const savePayload = updateSettings.mock.calls[0][0] as Record<string, unknown>;
+    expect(savePayload.email_transport).toBe("http");
+    expect(savePayload.email_http_token).toBeUndefined();
+
+    const testConnBtn = wrapper
+      .findAll("button")
+      .find((node) => node.text().includes("admin.settings.smtp.testConnection"));
+    expect(testConnBtn).toBeDefined();
+    await testConnBtn!.trigger("click");
+    await flushPromises();
+    expect(testSmtpConnection).toHaveBeenCalledWith({
+      email_transport: "http",
+      email_http_base_url: "https://mail.example.com/gateway",
+      email_http_account_id: "default",
+      email_http_token: "",
+      smtp_from_email: "noreply@example.com",
+    });
+
+    const recipientInput = wrapper.find('input[placeholder="admin.settings.testEmail.recipientEmailPlaceholder"]');
+    expect(recipientInput.exists()).toBe(true);
+    await recipientInput.setValue("test@example.com");
+    const sendBtn = wrapper
+      .findAll("button")
+      .find((node) => node.text().includes("admin.settings.testEmail.sendTestEmail"));
+    expect(sendBtn).toBeDefined();
+    await sendBtn!.trigger("click");
+    await flushPromises();
+    expect(sendTestEmail).toHaveBeenCalledWith({
+      email: "test@example.com",
+      email_transport: "http",
+      email_http_base_url: "https://mail.example.com/gateway",
+      email_http_account_id: "default",
+      email_http_token: "",
+      smtp_from_email: "noreply@example.com",
+      smtp_from_name: "Sub2API",
+    });
+  });
+
+  it("submits edited HTTP token and switches back to SMTP payloads cleanly", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      email_verify_enabled: true,
+      email_transport: "http",
+      email_http_base_url: "https://mail.example.com/gateway",
+      email_http_account_id: "default",
+      email_http_token_configured: true,
+      smtp_host: "smtp.example.com",
+      smtp_port: 587,
+      smtp_username: "mailer",
+      smtp_from_email: "noreply@example.com",
+      smtp_from_name: "Sub2API",
+      smtp_use_tls: true,
+    });
+
+    const wrapper = mountView();
+    await flushPromises();
+    await openEmailTab(wrapper);
+
+    await wrapper.find('[data-testid="email-http-token"]').setValue("new-token");
+    const testConnBtn = wrapper
+      .findAll("button")
+      .find((node) => node.text().includes("admin.settings.smtp.testConnection"));
+    await testConnBtn!.trigger("click");
+    await flushPromises();
+    expect(testSmtpConnection).toHaveBeenLastCalledWith({
+      email_transport: "http",
+      email_http_base_url: "https://mail.example.com/gateway",
+      email_http_account_id: "default",
+      email_http_token: "new-token",
+      smtp_from_email: "noreply@example.com",
+    });
+
+    await wrapper.find('[data-testid="email-transport-smtp"]').trigger("click");
+    await flushPromises();
+    await testConnBtn!.trigger("click");
+    await flushPromises();
+    expect(testSmtpConnection).toHaveBeenLastCalledWith({
+      email_transport: "smtp",
+      smtp_host: "smtp.example.com",
+      smtp_port: 587,
+      smtp_username: "mailer",
+      smtp_password: "",
+      smtp_use_tls: true,
+    });
+
+    const recipientInput = wrapper.find('input[placeholder="admin.settings.testEmail.recipientEmailPlaceholder"]');
+    await recipientInput.setValue("test@example.com");
+    const sendBtn = wrapper
+      .findAll("button")
+      .find((node) => node.text().includes("admin.settings.testEmail.sendTestEmail"));
+    await sendBtn!.trigger("click");
+    await flushPromises();
+    expect(sendTestEmail).toHaveBeenLastCalledWith({
+      email: "test@example.com",
+      email_transport: "smtp",
+      smtp_host: "smtp.example.com",
+      smtp_port: 587,
+      smtp_username: "mailer",
+      smtp_password: "",
+      smtp_from_email: "noreply@example.com",
+      smtp_from_name: "Sub2API",
+      smtp_use_tls: true,
+    });
   });
 });

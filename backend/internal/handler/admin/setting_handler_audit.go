@@ -80,6 +80,18 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	if !equalLoginAgreementDocuments(before.LoginAgreementDocuments, after.LoginAgreementDocuments) {
 		changed = append(changed, "login_agreement_documents")
 	}
+	if before.EmailTransport != after.EmailTransport {
+		changed = append(changed, "email_transport")
+	}
+	if before.EmailHTTPBaseURL != after.EmailHTTPBaseURL {
+		changed = append(changed, "email_http_base_url")
+	}
+	if before.EmailHTTPAccountID != after.EmailHTTPAccountID {
+		changed = append(changed, "email_http_account_id")
+	}
+	if req.EmailHTTPToken != "" {
+		changed = append(changed, "email_http_token")
+	}
 	if before.SMTPHost != after.SMTPHost {
 		changed = append(changed, "smtp_host")
 	}

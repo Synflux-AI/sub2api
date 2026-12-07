@@ -218,3 +218,81 @@ func TestUpdateSettingsSubscriptionEnabledIsWritableAndKeptWhenOmitted(t *testin
 	require.Equal(t, "false", repo.values[service.SettingKeySubscriptionEnabled],
 		"a payload without subscription_enabled must not flip the stored value back to true")
 }
+
+func TestUpdateSettingsPartialPayloadKeepsUnsentEmailHTTPFields(t *testing.T) {
+	h, repo := newStepUpSwitchTestHandler(t, map[string]string{
+		service.SettingKeyEmailTransport:     service.EmailTransportHTTP,
+		service.SettingKeyEmailHTTPBaseURL:   "https://mail.example.com/gateway",
+		service.SettingKeyEmailHTTPAccountID: "default",
+		service.SettingKeyEmailHTTPToken:     "stored-http-token",
+		service.SettingKeySMTPFrom:           "noreply@example.com",
+	})
+
+	rec := doUpdateSettings(t, h, map[string]any{"risk_control_enabled": true}, nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	require.Equal(t, service.EmailTransportHTTP, repo.values[service.SettingKeyEmailTransport])
+	require.Equal(t, "https://mail.example.com/gateway", repo.values[service.SettingKeyEmailHTTPBaseURL])
+	require.Equal(t, "default", repo.values[service.SettingKeyEmailHTTPAccountID])
+	require.Equal(t, "stored-http-token", repo.values[service.SettingKeyEmailHTTPToken])
+	require.Equal(t, "noreply@example.com", repo.values[service.SettingKeySMTPFrom])
+	require.NotContains(t, rec.Body.String(), "stored-http-token")
+}
+
+func TestUpdateSettingsHTTPTransportNormalizesAndRetainsTokenWhenEmpty(t *testing.T) {
+	h, repo := newStepUpSwitchTestHandler(t, map[string]string{
+		service.SettingKeySMTPHost:       "smtp.example.com",
+		service.SettingKeySMTPFrom:       "old@example.com",
+		service.SettingKeySMTPFromName:   "OldSender",
+		service.SettingKeyEmailHTTPToken: "stored-http-token",
+	})
+
+	// 1. 切换到 HTTP 通道时，更新发件人字段不应被旧 smtp_host 保护逻辑覆盖，空白 token 保留旧值。
+	rec := doUpdateSettings(t, h, map[string]any{
+		"email_transport":       " HTTP ",
+		"email_http_base_url":   "https://mail.example.com/gateway",
+		"email_http_account_id": "acct-1",
+		"email_http_token":      "",
+		"smtp_from_email":       "new@example.com",
+		"smtp_from_name":        "NewSender",
+	}, nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	require.Equal(t, service.EmailTransportHTTP, repo.values[service.SettingKeyEmailTransport])
+	require.Equal(t, "https://mail.example.com/gateway", repo.values[service.SettingKeyEmailHTTPBaseURL])
+	require.Equal(t, "acct-1", repo.values[service.SettingKeyEmailHTTPAccountID])
+	require.Equal(t, "stored-http-token", repo.values[service.SettingKeyEmailHTTPToken])
+	require.Equal(t, "new@example.com", repo.values[service.SettingKeySMTPFrom])
+	require.Equal(t, "NewSender", repo.values[service.SettingKeySMTPFromName])
+	require.Equal(t, "smtp.example.com", repo.values[service.SettingKeySMTPHost])
+	require.Contains(t, rec.Body.String(), `"email_http_token_configured":true`)
+	require.NotContains(t, rec.Body.String(), "stored-http-token")
+
+	// 2. 非法 email_transport 值应落回 smtp。
+	rec = doUpdateSettings(t, h, map[string]any{
+		"email_transport": "invalid-transport",
+	}, nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, service.EmailTransportSMTP, repo.values[service.SettingKeyEmailTransport])
+}
+
+func TestDiffSettingsIncludesEmailHTTPFieldsWithoutExposingToken(t *testing.T) {
+	before := &service.SystemSettings{
+		EmailTransport:     service.EmailTransportSMTP,
+		EmailHTTPBaseURL:   "",
+		EmailHTTPAccountID: "",
+	}
+	after := &service.SystemSettings{
+		EmailTransport:     service.EmailTransportHTTP,
+		EmailHTTPBaseURL:   "https://mail.example.com/gateway",
+		EmailHTTPAccountID: "default",
+	}
+	changed := diffSettings(before, after, &service.AuthSourceDefaultSettings{}, &service.AuthSourceDefaultSettings{}, UpdateSettingsRequest{
+		EmailHTTPToken: "secret-token",
+	})
+	require.Contains(t, changed, "email_transport")
+	require.Contains(t, changed, "email_http_base_url")
+	require.Contains(t, changed, "email_http_account_id")
+	require.Contains(t, changed, "email_http_token")
+	require.NotContains(t, changed, "secret-token")
+}

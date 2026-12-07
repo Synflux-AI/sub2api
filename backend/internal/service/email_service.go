@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"math/big"
 	"net"
+	"net/http"
 	"net/smtp"
 	"net/url"
 	"strconv"
@@ -93,15 +94,19 @@ const (
 	passwordResetEmailCooldown = 30 * time.Second
 )
 
-// SMTPConfig SMTP配置
+// SMTPConfig 邮件发信配置（兼容 SMTP 与 HTTP REST 通道）
 type SMTPConfig struct {
-	Host     string
-	Port     int
-	Username string
-	Password string
-	From     string
-	FromName string
-	UseTLS   bool
+	Transport     string
+	Host          string
+	Port          int
+	Username      string
+	Password      string
+	From          string
+	FromName      string
+	UseTLS        bool
+	HTTPBaseURL   string
+	HTTPAccountID string
+	HTTPToken     string
 }
 
 // EmailService 邮件服务
@@ -109,6 +114,7 @@ type EmailService struct {
 	settingRepo              SettingRepository
 	cache                    EmailCache
 	notificationEmailService *NotificationEmailService
+	httpClient               *http.Client
 }
 
 // NewEmailService 创建邮件服务实例
@@ -117,6 +123,13 @@ func NewEmailService(settingRepo SettingRepository, cache EmailCache) *EmailServ
 		settingRepo: settingRepo,
 		cache:       cache,
 	}
+}
+
+func (s *EmailService) getHTTPClient() *http.Client {
+	if s != nil && s.httpClient != nil {
+		return s.httpClient
+	}
+	return &http.Client{Timeout: emailHTTPTimeout}
 }
 
 func (s *EmailService) SetNotificationEmailService(notificationEmailService *NotificationEmailService) {
@@ -141,9 +154,13 @@ func emailRecipientName(email string) string {
 	return trimmed
 }
 
-// GetSMTPConfig 从数据库获取SMTP配置
-func (s *EmailService) GetSMTPConfig(ctx context.Context) (*SMTPConfig, error) {
+// GetSavedEmailConfig 从数据库读取已保存的邮件配置，不做必填完整性校验。
+func (s *EmailService) GetSavedEmailConfig(ctx context.Context) (*SMTPConfig, error) {
 	keys := []string{
+		SettingKeyEmailTransport,
+		SettingKeyEmailHTTPBaseURL,
+		SettingKeyEmailHTTPAccountID,
+		SettingKeyEmailHTTPToken,
 		SettingKeySMTPHost,
 		SettingKeySMTPPort,
 		SettingKeySMTPUsername,
@@ -158,11 +175,6 @@ func (s *EmailService) GetSMTPConfig(ctx context.Context) (*SMTPConfig, error) {
 		return nil, fmt.Errorf("get smtp settings: %w", err)
 	}
 
-	host := strings.TrimSpace(settings[SettingKeySMTPHost])
-	if host == "" {
-		return nil, ErrEmailNotConfigured
-	}
-
 	port := 587 // 默认端口
 	if portStr := settings[SettingKeySMTPPort]; portStr != "" {
 		if p, err := strconv.Atoi(portStr); err == nil {
@@ -173,14 +185,39 @@ func (s *EmailService) GetSMTPConfig(ctx context.Context) (*SMTPConfig, error) {
 	useTLS := settings[SettingKeySMTPUseTLS] == "true"
 
 	return &SMTPConfig{
-		Host:     host,
-		Port:     port,
-		Username: strings.TrimSpace(settings[SettingKeySMTPUsername]),
-		Password: strings.TrimSpace(settings[SettingKeySMTPPassword]),
-		From:     strings.TrimSpace(settings[SettingKeySMTPFrom]),
-		FromName: strings.TrimSpace(settings[SettingKeySMTPFromName]),
-		UseTLS:   useTLS,
+		Transport:     NormalizeEmailTransport(settings[SettingKeyEmailTransport]),
+		Host:          strings.TrimSpace(settings[SettingKeySMTPHost]),
+		Port:          port,
+		Username:      strings.TrimSpace(settings[SettingKeySMTPUsername]),
+		Password:      strings.TrimSpace(settings[SettingKeySMTPPassword]),
+		From:          strings.TrimSpace(settings[SettingKeySMTPFrom]),
+		FromName:      strings.TrimSpace(settings[SettingKeySMTPFromName]),
+		UseTLS:        useTLS,
+		HTTPBaseURL:   strings.TrimSpace(settings[SettingKeyEmailHTTPBaseURL]),
+		HTTPAccountID: strings.TrimSpace(settings[SettingKeyEmailHTTPAccountID]),
+		HTTPToken:     strings.TrimSpace(settings[SettingKeyEmailHTTPToken]),
 	}, nil
+}
+
+// GetSMTPConfig 从数据库获取并校验当前邮件通道配置
+func (s *EmailService) GetSMTPConfig(ctx context.Context) (*SMTPConfig, error) {
+	cfg, err := s.GetSavedEmailConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	if cfg.Transport == EmailTransportHTTP {
+		if cfg.HTTPBaseURL == "" || cfg.HTTPAccountID == "" || cfg.HTTPToken == "" || cfg.From == "" {
+			return nil, ErrEmailNotConfigured
+		}
+		return cfg, nil
+	}
+
+	if cfg.Host == "" {
+		return nil, ErrEmailNotConfigured
+	}
+
+	return cfg, nil
 }
 
 // SendEmail 发送邮件（使用数据库中保存的配置）
@@ -197,6 +234,10 @@ const smtpIOTimeout = 20 * time.Second
 
 // SendEmailWithConfig 使用指定配置发送邮件
 func (s *EmailService) SendEmailWithConfig(config *SMTPConfig, to, subject, body string) error {
+	if config != nil && NormalizeEmailTransport(config.Transport) == EmailTransportHTTP {
+		return s.sendEmailViaHTTP(config, to, subject, body)
+	}
+
 	message, err := buildSMTPMessage(config, to, subject, body)
 	if err != nil {
 		return err
@@ -472,10 +513,17 @@ func (s *EmailService) buildVerifyCodeEmailBody(code, siteName string) string {
 `, html.EscapeString(siteName), code)
 }
 
-// TestSMTPConnectionWithConfig 使用指定配置测试SMTP连接。
-// 与 SendEmailWithConfig 共用 connectSMTP 建连（含 STARTTLS 升级逻辑），
-// 避免出现"测试连接失败但实际发信成功"的不一致。
+// TestSMTPConnectionWithConfig 使用指定配置测试邮件通道连接。
+// SMTP 与 SendEmailWithConfig 共用 connectSMTP 建连（含 STARTTLS 升级逻辑），
+// HTTP (REST) 校验网关 URL、Account ID、Bearer Token 及可选发件人地址格式。
 func (s *EmailService) TestSMTPConnectionWithConfig(config *SMTPConfig) error {
+	if config != nil && NormalizeEmailTransport(config.Transport) == EmailTransportHTTP {
+		return s.testHTTPEmailConfig(config)
+	}
+	if config == nil {
+		return errors.New("missing SMTP configuration")
+	}
+
 	client, err := s.connectSMTP(config)
 	if err != nil {
 		return fmt.Errorf("smtp connection failed: %w", err)

@@ -167,6 +167,9 @@ func (s *SettingService) InitializeDefaultSettings(ctx context.Context) error {
 		SettingKeyAuthSourceDefaultDingTalkGrantOnSignup:    "false",
 		SettingKeyAuthSourceDefaultDingTalkGrantOnFirstBind: "false",
 		SettingKeyForceEmailOnThirdPartySignup:              "false",
+		SettingKeyEmailTransport:                            EmailTransportSMTP,
+		SettingKeyEmailHTTPBaseURL:                          "",
+		SettingKeyEmailHTTPAccountID:                        "",
 		SettingKeySMTPPort:                                  "587",
 		SettingKeySMTPUseTLS:                                "false",
 		// Model fallback defaults
@@ -345,6 +348,10 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 		LoginAgreementMode:                     normalizeLoginAgreementMode(settings[SettingKeyLoginAgreementMode]),
 		LoginAgreementUpdatedAt:                loginAgreementUpdatedAt,
 		LoginAgreementDocuments:                loginAgreementDocuments,
+		EmailTransport:                         NormalizeEmailTransport(settings[SettingKeyEmailTransport]),
+		EmailHTTPBaseURL:                       strings.TrimSpace(settings[SettingKeyEmailHTTPBaseURL]),
+		EmailHTTPAccountID:                     strings.TrimSpace(settings[SettingKeyEmailHTTPAccountID]),
+		EmailHTTPTokenConfigured:               strings.TrimSpace(settings[SettingKeyEmailHTTPToken]) != "",
 		SMTPHost:                               settings[SettingKeySMTPHost],
 		SMTPUsername:                           settings[SettingKeySMTPUsername],
 		SMTPFrom:                               settings[SettingKeySMTPFrom],
@@ -435,6 +442,7 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 	result.DefaultSubscriptions = parseDefaultSubscriptions(settings[SettingKeyDefaultSubscriptions])
 
 	// 敏感信息直接返回，方便测试连接时使用
+	result.EmailHTTPToken = strings.TrimSpace(settings[SettingKeyEmailHTTPToken])
 	result.SMTPPassword = settings[SettingKeySMTPPassword]
 	result.TurnstileSecretKey = settings[SettingKeyTurnstileSecretKey]
 	result.TencentCaptchaAppSecretKey = settings[SettingKeyTencentCaptchaAppSecretKey]

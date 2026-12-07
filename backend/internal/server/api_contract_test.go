@@ -774,6 +774,10 @@ func TestAPIContracts(t *testing.T) {
 							{"id": "supported-regions", "title": "支持的国家和地区", "content_md": ""},
 							{"id": "service-specific-terms", "title": "服务特定条款", "content_md": ""}
 						],
+						"email_transport": "smtp",
+						"email_http_base_url": "",
+						"email_http_account_id": "",
+						"email_http_token_configured": false,
 						"smtp_host": "smtp.example.com",
 						"smtp_port": 587,
 						"smtp_username": "user",
@@ -1148,6 +1152,10 @@ func TestAPIContracts(t *testing.T) {
 							{"id": "supported-regions", "title": "支持的国家和地区", "content_md": ""},
 							{"id": "service-specific-terms", "title": "服务特定条款", "content_md": ""}
 						],
+						"email_transport": "smtp",
+						"email_http_base_url": "",
+						"email_http_account_id": "",
+						"email_http_token_configured": false,
 						"smtp_host": "",
 						"smtp_port": 587,
 						"smtp_username": "",

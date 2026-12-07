@@ -42,13 +42,17 @@ type UpdateSettingsRequest struct {
 	LoginAgreementDocuments             []dto.LoginAgreementDocument `json:"login_agreement_documents"`
 
 	// 邮件服务设置
-	SMTPHost     string `json:"smtp_host"`
-	SMTPPort     int    `json:"smtp_port"`
-	SMTPUsername string `json:"smtp_username"`
-	SMTPPassword string `json:"smtp_password"`
-	SMTPFrom     string `json:"smtp_from_email"`
-	SMTPFromName string `json:"smtp_from_name"`
-	SMTPUseTLS   bool   `json:"smtp_use_tls"`
+	EmailTransport     string `json:"email_transport"`
+	EmailHTTPBaseURL   string `json:"email_http_base_url"`
+	EmailHTTPAccountID string `json:"email_http_account_id"`
+	EmailHTTPToken     string `json:"email_http_token"`
+	SMTPHost           string `json:"smtp_host"`
+	SMTPPort           int    `json:"smtp_port"`
+	SMTPUsername       string `json:"smtp_username"`
+	SMTPPassword       string `json:"smtp_password"`
+	SMTPFrom           string `json:"smtp_from_email"`
+	SMTPFromName       string `json:"smtp_from_name"`
+	SMTPUseTLS         bool   `json:"smtp_use_tls"`
 
 	// Cloudflare Turnstile 设置
 	TurnstileEnabled   bool   `json:"turnstile_enabled"`
@@ -500,6 +504,8 @@ func omittedSettingKeys(sentFields map[string]json.RawMessage) service.OmittedSe
 }
 
 func settingsAuditRequest(req UpdateSettingsRequest) UpdateSettingsRequest {
+	req.EmailHTTPToken = strings.TrimSpace(req.EmailHTTPToken)
+	req.SMTPPassword = strings.TrimSpace(req.SMTPPassword)
 	req.TencentCaptchaAppSecretKey = strings.TrimSpace(req.TencentCaptchaAppSecretKey)
 	req.TencentCaptchaCloudSecretID = strings.TrimSpace(req.TencentCaptchaCloudSecretID)
 	req.TencentCaptchaCloudSecretKey = strings.TrimSpace(req.TencentCaptchaCloudSecretKey)
@@ -634,6 +640,20 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	if req.TablePageSizeOptions == nil {
 		req.TablePageSizeOptions = previousSettings.TablePageSizeOptions
 	}
+	req.EmailTransport = strings.TrimSpace(req.EmailTransport)
+	req.EmailHTTPBaseURL = strings.TrimSpace(req.EmailHTTPBaseURL)
+	req.EmailHTTPAccountID = strings.TrimSpace(req.EmailHTTPAccountID)
+	req.EmailHTTPToken = strings.TrimSpace(req.EmailHTTPToken)
+	if _, sent := sentFields[service.SettingKeyEmailTransport]; !sent {
+		req.EmailTransport = previousSettings.EmailTransport
+	}
+	req.EmailTransport = service.NormalizeEmailTransport(req.EmailTransport)
+	if _, sent := sentFields[service.SettingKeyEmailHTTPBaseURL]; !sent {
+		req.EmailHTTPBaseURL = previousSettings.EmailHTTPBaseURL
+	}
+	if _, sent := sentFields[service.SettingKeyEmailHTTPAccountID]; !sent {
+		req.EmailHTTPAccountID = previousSettings.EmailHTTPAccountID
+	}
 	req.SMTPHost = strings.TrimSpace(req.SMTPHost)
 	req.SMTPUsername = strings.TrimSpace(req.SMTPUsername)
 	req.SMTPPassword = strings.TrimSpace(req.SMTPPassword)
@@ -653,15 +673,26 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	req.AuthSourceDefaultWeChatSubscriptions = normalizeOptionalDefaultSubscriptions(req.AuthSourceDefaultWeChatSubscriptions)
 	req.AuthSourceDefaultDingTalkSubscriptions = normalizeOptionalDefaultSubscriptions(req.AuthSourceDefaultDingTalkSubscriptions)
 
+	if _, sent := sentFields["smtp_from_email"]; !sent {
+		req.SMTPFrom = previousSettings.SMTPFrom
+	}
+	if _, sent := sentFields["smtp_from_name"]; !sent {
+		req.SMTPFromName = previousSettings.SMTPFromName
+	}
+
 	// SMTP 配置保护：如果请求中 smtp_host 为空但数据库中已有配置，则保留已有 SMTP 配置
-	// 防止前端加载设置失败时空表单覆盖已保存的 SMTP 配置
+	// 防止前端加载设置失败时空表单覆盖已保存的 SMTP 配置；但不覆盖显式提交的发件人字段或 HTTP 通道设置。
 	if req.SMTPHost == "" && previousSettings.SMTPHost != "" {
 		req.SMTPHost = previousSettings.SMTPHost
 		req.SMTPPort = previousSettings.SMTPPort
 		req.SMTPUsername = previousSettings.SMTPUsername
-		req.SMTPFrom = previousSettings.SMTPFrom
-		req.SMTPFromName = previousSettings.SMTPFromName
 		req.SMTPUseTLS = previousSettings.SMTPUseTLS
+		if req.EmailTransport != service.EmailTransportHTTP && req.SMTPFrom == "" {
+			req.SMTPFrom = previousSettings.SMTPFrom
+		}
+		if req.EmailTransport != service.EmailTransportHTTP && req.SMTPFromName == "" {
+			req.SMTPFromName = previousSettings.SMTPFromName
+		}
 	}
 
 	turnstileEnabled := req.TurnstileEnabled
@@ -1564,6 +1595,10 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		LoginAgreementMode:                  loginAgreementMode,
 		LoginAgreementUpdatedAt:             loginAgreementUpdatedAt,
 		LoginAgreementDocuments:             loginAgreementDocuments,
+		EmailTransport:                      req.EmailTransport,
+		EmailHTTPBaseURL:                    req.EmailHTTPBaseURL,
+		EmailHTTPAccountID:                  req.EmailHTTPAccountID,
+		EmailHTTPToken:                      req.EmailHTTPToken,
 		SMTPHost:                            req.SMTPHost,
 		SMTPPort:                            req.SMTPPort,
 		SMTPUsername:                        req.SMTPUsername,
@@ -2327,6 +2362,10 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		LoginAgreementMode:                                     updatedSettings.LoginAgreementMode,
 		LoginAgreementUpdatedAt:                                updatedSettings.LoginAgreementUpdatedAt,
 		LoginAgreementDocuments:                                loginAgreementDocumentsToDTO(updatedSettings.LoginAgreementDocuments),
+		EmailTransport:                                         updatedSettings.EmailTransport,
+		EmailHTTPBaseURL:                                       updatedSettings.EmailHTTPBaseURL,
+		EmailHTTPAccountID:                                     updatedSettings.EmailHTTPAccountID,
+		EmailHTTPTokenConfigured:                               updatedSettings.EmailHTTPTokenConfigured,
 		SMTPHost:                                               updatedSettings.SMTPHost,
 		SMTPPort:                                               updatedSettings.SMTPPort,
 		SMTPUsername:                                           updatedSettings.SMTPUsername,
