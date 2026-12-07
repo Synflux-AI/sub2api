@@ -194,7 +194,13 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 	updates[SettingKeyLoginAgreementUpdatedAt] = settings.LoginAgreementUpdatedAt
 	updates[SettingKeyLoginAgreementDocuments] = loginAgreementDocumentsJSON
 
-	// 邮件服务设置（只有非空才更新密码）
+	// 邮件服务设置（只有非空才更新密码与 token）
+	updates[SettingKeyEmailTransport] = NormalizeEmailTransport(settings.EmailTransport)
+	updates[SettingKeyEmailHTTPBaseURL] = settings.EmailHTTPBaseURL
+	updates[SettingKeyEmailHTTPAccountID] = settings.EmailHTTPAccountID
+	if settings.EmailHTTPToken != "" {
+		updates[SettingKeyEmailHTTPToken] = settings.EmailHTTPToken
+	}
 	updates[SettingKeySMTPHost] = settings.SMTPHost
 	updates[SettingKeySMTPPort] = strconv.Itoa(settings.SMTPPort)
 	updates[SettingKeySMTPUsername] = settings.SMTPUsername

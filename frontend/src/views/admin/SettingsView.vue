@@ -8906,77 +8906,187 @@
               </button>
             </div>
             <div class="space-y-6 p-6">
-              <div class="grid grid-cols-1 gap-6 md:grid-cols-2">
-                <div>
-                  <label
-                    class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
-                  >
-                    {{ t("admin.settings.smtp.host") }}
-                  </label>
-                  <input
-                    v-model="form.smtp_host"
-                    type="text"
-                    class="input"
-                    :placeholder="t('admin.settings.smtp.hostPlaceholder')"
-                  />
-                </div>
-                <div>
-                  <label
-                    class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
-                  >
-                    {{ t("admin.settings.smtp.port") }}
-                  </label>
-                  <input
-                    v-model.number="form.smtp_port"
-                    type="number"
-                    min="1"
-                    max="65535"
-                    class="input"
-                    :placeholder="t('admin.settings.smtp.portPlaceholder')"
-                  />
-                </div>
-                <div>
-                  <label
-                    class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
-                  >
-                    {{ t("admin.settings.smtp.username") }}
-                  </label>
-                  <input
-                    v-model="form.smtp_username"
-                    type="text"
-                    class="input"
-                    :placeholder="t('admin.settings.smtp.usernamePlaceholder')"
-                  />
-                </div>
-                <div>
-                  <label
-                    class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
-                  >
-                    {{ t("admin.settings.smtp.password") }}
-                  </label>
-                  <input
-                    v-model="form.smtp_password"
-                    type="password"
-                    class="input"
-                    autocomplete="new-password"
-                    autocapitalize="off"
-                    spellcheck="false"
-                    @keydown="smtpPasswordManuallyEdited = true"
-                    @paste="smtpPasswordManuallyEdited = true"
-                    :placeholder="
-                      form.smtp_password_configured
-                        ? t('admin.settings.smtp.passwordConfiguredPlaceholder')
-                        : t('admin.settings.smtp.passwordPlaceholder')
+              <!-- Email Transport Selector -->
+              <div>
+                <label
+                  class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                >
+                  {{ t("admin.settings.smtp.transport") }}
+                </label>
+                <div
+                  class="grid grid-cols-2 gap-2 rounded-lg bg-gray-100 p-1 dark:bg-dark-700"
+                >
+                  <button
+                    type="button"
+                    data-testid="email-transport-smtp"
+                    class="inline-flex items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition"
+                    :class="
+                      form.email_transport !== 'http'
+                        ? 'bg-white text-primary-700 shadow-sm dark:bg-dark-800 dark:text-primary-300'
+                        : 'text-gray-600 hover:text-gray-900 dark:text-dark-300 dark:hover:text-white'
                     "
-                  />
-                  <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
-                    {{
-                      form.smtp_password_configured
-                        ? t("admin.settings.smtp.passwordConfiguredHint")
-                        : t("admin.settings.smtp.passwordHint")
-                    }}
-                  </p>
+                    @click="form.email_transport = 'smtp'"
+                  >
+                    {{ t("admin.settings.smtp.transportSmtp") }}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="email-transport-http"
+                    class="inline-flex items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition"
+                    :class="
+                      form.email_transport === 'http'
+                        ? 'bg-white text-primary-700 shadow-sm dark:bg-dark-800 dark:text-primary-300'
+                        : 'text-gray-600 hover:text-gray-900 dark:text-dark-300 dark:hover:text-white'
+                    "
+                    @click="form.email_transport = 'http'"
+                  >
+                    {{ t("admin.settings.smtp.transportHttp") }}
+                  </button>
                 </div>
+                <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                  {{ t("admin.settings.smtp.transportHint") }}
+                </p>
+              </div>
+
+              <div class="grid grid-cols-1 gap-6 md:grid-cols-2">
+                <template v-if="form.email_transport === 'http'">
+                  <div class="md:col-span-2">
+                    <label
+                      class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      {{ t("admin.settings.smtp.httpBaseUrl") }}
+                    </label>
+                    <input
+                      v-model="form.email_http_base_url"
+                      data-testid="email-http-base-url"
+                      type="url"
+                      class="input"
+                      :placeholder="t('admin.settings.smtp.httpBaseUrlPlaceholder')"
+                    />
+                    <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                      {{ t("admin.settings.smtp.httpBaseUrlHint") }}
+                    </p>
+                  </div>
+                  <div>
+                    <label
+                      class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      {{ t("admin.settings.smtp.httpAccountId") }}
+                    </label>
+                    <input
+                      v-model="form.email_http_account_id"
+                      data-testid="email-http-account-id"
+                      type="text"
+                      class="input"
+                      :placeholder="t('admin.settings.smtp.httpAccountIdPlaceholder')"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      {{ t("admin.settings.smtp.httpToken") }}
+                    </label>
+                    <input
+                      v-model="form.email_http_token"
+                      data-testid="email-http-token"
+                      type="password"
+                      class="input"
+                      autocomplete="new-password"
+                      autocapitalize="off"
+                      spellcheck="false"
+                      @input="emailHttpTokenManuallyEdited = true"
+                      @keydown="emailHttpTokenManuallyEdited = true"
+                      @paste="emailHttpTokenManuallyEdited = true"
+                      :placeholder="
+                        form.email_http_token_configured
+                          ? t('admin.settings.smtp.httpTokenConfiguredPlaceholder')
+                          : t('admin.settings.smtp.httpTokenPlaceholder')
+                      "
+                    />
+                    <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                      {{
+                        form.email_http_token_configured
+                          ? t("admin.settings.smtp.httpTokenConfiguredHint")
+                          : t("admin.settings.smtp.httpTokenHint")
+                      }}
+                    </p>
+                  </div>
+                </template>
+                <template v-else>
+                  <div>
+                    <label
+                      class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      {{ t("admin.settings.smtp.host") }}
+                    </label>
+                    <input
+                      v-model="form.smtp_host"
+                      data-testid="smtp-host"
+                      type="text"
+                      class="input"
+                      :placeholder="t('admin.settings.smtp.hostPlaceholder')"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      {{ t("admin.settings.smtp.port") }}
+                    </label>
+                    <input
+                      v-model.number="form.smtp_port"
+                      type="number"
+                      min="1"
+                      max="65535"
+                      class="input"
+                      :placeholder="t('admin.settings.smtp.portPlaceholder')"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      {{ t("admin.settings.smtp.username") }}
+                    </label>
+                    <input
+                      v-model="form.smtp_username"
+                      type="text"
+                      class="input"
+                      :placeholder="t('admin.settings.smtp.usernamePlaceholder')"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      {{ t("admin.settings.smtp.password") }}
+                    </label>
+                    <input
+                      v-model="form.smtp_password"
+                      type="password"
+                      class="input"
+                      autocomplete="new-password"
+                      autocapitalize="off"
+                      spellcheck="false"
+                      @input="smtpPasswordManuallyEdited = true"
+                      @keydown="smtpPasswordManuallyEdited = true"
+                      @paste="smtpPasswordManuallyEdited = true"
+                      :placeholder="
+                        form.smtp_password_configured
+                          ? t('admin.settings.smtp.passwordConfiguredPlaceholder')
+                          : t('admin.settings.smtp.passwordPlaceholder')
+                      "
+                    />
+                    <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                      {{
+                        form.smtp_password_configured
+                          ? t("admin.settings.smtp.passwordConfiguredHint")
+                          : t("admin.settings.smtp.passwordHint")
+                      }}
+                    </p>
+                  </div>
+                </template>
                 <div>
                   <label
                     class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
@@ -8985,6 +9095,7 @@
                   </label>
                   <input
                     v-model="form.smtp_from_email"
+                    data-testid="smtp-from-email"
                     type="email"
                     class="input"
                     :placeholder="t('admin.settings.smtp.fromEmailPlaceholder')"
@@ -8998,6 +9109,7 @@
                   </label>
                   <input
                     v-model="form.smtp_from_name"
+                    data-testid="smtp-from-name"
                     type="text"
                     class="input"
                     :placeholder="t('admin.settings.smtp.fromNamePlaceholder')"
@@ -9007,6 +9119,7 @@
 
               <!-- Use TLS Toggle -->
               <div
+                v-if="form.email_transport !== 'http'"
                 class="flex items-center justify-between border-t border-gray-100 pt-4 dark:border-dark-700"
               >
                 <div>
@@ -9543,6 +9656,7 @@ const saving = ref(false);
 const testingSmtp = ref(false);
 const sendingTestEmail = ref(false);
 const smtpPasswordManuallyEdited = ref(false);
+const emailHttpTokenManuallyEdited = ref(false);
 const testEmailAddress = ref("");
 const registrationEmailSuffixWhitelistTags = ref<string[]>([]);
 const registrationEmailSuffixWhitelistDraft = ref("");
@@ -10110,6 +10224,7 @@ type SettingsForm = Omit<
   channel_monitor_hide_throughput: boolean;
   channel_monitor_show_quota: boolean;
   channel_monitor_hide_user_ranking: boolean;
+  email_http_token: string;
   smtp_password: string;
   turnstile_secret_key: string;
   tencent_captcha_app_secret_key: string;
@@ -10253,6 +10368,11 @@ const form = reactive<SettingsForm>({
     description: string;
   }>,
   frontend_url: "",
+  email_transport: "smtp",
+  email_http_base_url: "",
+  email_http_account_id: "",
+  email_http_token: "",
+  email_http_token_configured: false,
   smtp_host: "",
   smtp_port: 587,
   smtp_username: "",
@@ -11559,6 +11679,9 @@ async function loadSettings() {
         : [10, 20, 50, 100],
     );
     registrationEmailSuffixWhitelistDraft.value = "";
+    form.email_transport = settings.email_transport === "http" ? "http" : "smtp";
+    form.email_http_token = "";
+    emailHttpTokenManuallyEdited.value = false;
     form.smtp_password = "";
     smtpPasswordManuallyEdited.value = false;
     form.turnstile_secret_key = "";
@@ -11975,6 +12098,10 @@ async function saveSettings() {
       custom_menu_items: form.custom_menu_items,
       custom_endpoints: form.custom_endpoints,
       frontend_url: form.frontend_url,
+      email_transport: form.email_transport === "http" ? "http" : "smtp",
+      email_http_base_url: form.email_http_base_url,
+      email_http_account_id: form.email_http_account_id,
+      email_http_token: form.email_http_token || undefined,
       smtp_host: form.smtp_host,
       smtp_port: form.smtp_port,
       smtp_username: form.smtp_username,
@@ -12341,6 +12468,9 @@ async function saveSettings() {
         : [10, 20, 50, 100],
     );
     registrationEmailSuffixWhitelistDraft.value = "";
+    form.email_transport = updated.email_transport === "http" ? "http" : "smtp";
+    form.email_http_token = "";
+    emailHttpTokenManuallyEdited.value = false;
     form.smtp_password = "";
     smtpPasswordManuallyEdited.value = false;
     form.turnstile_secret_key = "";
@@ -12427,16 +12557,31 @@ async function saveSettings() {
 async function testSmtpConnection() {
   testingSmtp.value = true;
   try {
+    const transport = form.email_transport === "http" ? "http" : "smtp";
     const smtpPasswordForTest = smtpPasswordManuallyEdited.value
       ? form.smtp_password
       : "";
-    const result = await adminAPI.settings.testSmtpConnection({
-      smtp_host: form.smtp_host,
-      smtp_port: form.smtp_port,
-      smtp_username: form.smtp_username,
-      smtp_password: smtpPasswordForTest,
-      smtp_use_tls: form.smtp_use_tls,
-    });
+    const httpTokenForTest = emailHttpTokenManuallyEdited.value
+      ? form.email_http_token
+      : "";
+    const result = await adminAPI.settings.testSmtpConnection(
+      transport === "http"
+        ? {
+            email_transport: "http",
+            email_http_base_url: form.email_http_base_url,
+            email_http_account_id: form.email_http_account_id,
+            email_http_token: httpTokenForTest,
+            smtp_from_email: form.smtp_from_email,
+          }
+        : {
+            email_transport: "smtp",
+            smtp_host: form.smtp_host,
+            smtp_port: form.smtp_port,
+            smtp_username: form.smtp_username,
+            smtp_password: smtpPasswordForTest,
+            smtp_use_tls: form.smtp_use_tls,
+          },
+    );
     // API returns { message: "..." } on success, errors are thrown as exceptions
     appStore.showSuccess(
       result.message || t("admin.settings.smtpConnectionSuccess"),
@@ -12458,19 +12603,36 @@ async function sendTestEmail() {
 
   sendingTestEmail.value = true;
   try {
+    const transport = form.email_transport === "http" ? "http" : "smtp";
     const smtpPasswordForSend = smtpPasswordManuallyEdited.value
       ? form.smtp_password
       : "";
-    const result = await adminAPI.settings.sendTestEmail({
-      email: testEmailAddress.value,
-      smtp_host: form.smtp_host,
-      smtp_port: form.smtp_port,
-      smtp_username: form.smtp_username,
-      smtp_password: smtpPasswordForSend,
-      smtp_from_email: form.smtp_from_email,
-      smtp_from_name: form.smtp_from_name,
-      smtp_use_tls: form.smtp_use_tls,
-    });
+    const httpTokenForSend = emailHttpTokenManuallyEdited.value
+      ? form.email_http_token
+      : "";
+    const result = await adminAPI.settings.sendTestEmail(
+      transport === "http"
+        ? {
+            email: testEmailAddress.value,
+            email_transport: "http",
+            email_http_base_url: form.email_http_base_url,
+            email_http_account_id: form.email_http_account_id,
+            email_http_token: httpTokenForSend,
+            smtp_from_email: form.smtp_from_email,
+            smtp_from_name: form.smtp_from_name,
+          }
+        : {
+            email: testEmailAddress.value,
+            email_transport: "smtp",
+            smtp_host: form.smtp_host,
+            smtp_port: form.smtp_port,
+            smtp_username: form.smtp_username,
+            smtp_password: smtpPasswordForSend,
+            smtp_from_email: form.smtp_from_email,
+            smtp_from_name: form.smtp_from_name,
+            smtp_use_tls: form.smtp_use_tls,
+          },
+    );
     // API returns { message: "..." } on success, errors are thrown as exceptions
     appStore.showSuccess(result.message || t("admin.settings.testEmailSent"));
   } catch (error: unknown) {

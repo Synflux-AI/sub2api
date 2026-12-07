@@ -11,13 +11,18 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// TestSMTPRequest 测试SMTP连接请求
+// TestSMTPRequest 测试邮件通道连接请求
 type TestSMTPRequest struct {
-	SMTPHost     string `json:"smtp_host"`
-	SMTPPort     int    `json:"smtp_port"`
-	SMTPUsername string `json:"smtp_username"`
-	SMTPPassword string `json:"smtp_password"`
-	SMTPUseTLS   *bool  `json:"smtp_use_tls"`
+	EmailTransport     string `json:"email_transport"`
+	EmailHTTPBaseURL   string `json:"email_http_base_url"`
+	EmailHTTPAccountID string `json:"email_http_account_id"`
+	EmailHTTPToken     string `json:"email_http_token"`
+	SMTPHost           string `json:"smtp_host"`
+	SMTPPort           int    `json:"smtp_port"`
+	SMTPUsername       string `json:"smtp_username"`
+	SMTPPassword       string `json:"smtp_password"`
+	SMTPFrom           string `json:"smtp_from_email"`
+	SMTPUseTLS         *bool  `json:"smtp_use_tls"`
 }
 
 func resolveSMTPUseTLS(requested *bool, savedConfig *service.SMTPConfig) bool {
@@ -27,7 +32,24 @@ func resolveSMTPUseTLS(requested *bool, savedConfig *service.SMTPConfig) bool {
 	return savedConfig != nil && savedConfig.UseTLS
 }
 
-// TestSMTPConnection 测试SMTP连接
+func resolveEmailTransport(requested string, savedConfig *service.SMTPConfig) string {
+	if strings.TrimSpace(requested) != "" {
+		return service.NormalizeEmailTransport(requested)
+	}
+	if savedConfig != nil {
+		return service.NormalizeEmailTransport(savedConfig.Transport)
+	}
+	return service.EmailTransportSMTP
+}
+
+func resolveEmailConfigField(raw, saved string) string {
+	if strings.TrimSpace(raw) == "" && !strings.ContainsAny(raw, "\r\n") {
+		return saved
+	}
+	return raw
+}
+
+// TestSMTPConnection 测试邮件通道连接
 // POST /api/v1/admin/settings/test-smtp
 func (h *SettingHandler) TestSMTPConnection(c *gin.Context) {
 	var req TestSMTPRequest
@@ -36,13 +58,37 @@ func (h *SettingHandler) TestSMTPConnection(c *gin.Context) {
 		return
 	}
 
-	req.SMTPHost = strings.TrimSpace(req.SMTPHost)
-	req.SMTPUsername = strings.TrimSpace(req.SMTPUsername)
-
 	var savedConfig *service.SMTPConfig
-	if cfg, err := h.emailService.GetSMTPConfig(c.Request.Context()); err == nil && cfg != nil {
+	if cfg, err := h.emailService.GetSavedEmailConfig(c.Request.Context()); err == nil && cfg != nil {
 		savedConfig = cfg
 	}
+
+	transport := resolveEmailTransport(req.EmailTransport, savedConfig)
+	if transport == service.EmailTransportHTTP {
+		var savedBaseURL, savedAccountID, savedToken, savedFrom string
+		if savedConfig != nil {
+			savedBaseURL = savedConfig.HTTPBaseURL
+			savedAccountID = savedConfig.HTTPAccountID
+			savedToken = savedConfig.HTTPToken
+			savedFrom = savedConfig.From
+		}
+		config := &service.SMTPConfig{
+			Transport:     service.EmailTransportHTTP,
+			HTTPBaseURL:   resolveEmailConfigField(req.EmailHTTPBaseURL, savedBaseURL),
+			HTTPAccountID: resolveEmailConfigField(req.EmailHTTPAccountID, savedAccountID),
+			HTTPToken:     resolveEmailConfigField(req.EmailHTTPToken, savedToken),
+			From:          resolveEmailConfigField(req.SMTPFrom, savedFrom),
+		}
+		if err := h.emailService.TestSMTPConnectionWithConfig(config); err != nil {
+			response.BadRequest(c, "HTTP email connection test failed: "+err.Error())
+			return
+		}
+		response.Success(c, gin.H{"message": "HTTP email configuration verified"})
+		return
+	}
+
+	req.SMTPHost = strings.TrimSpace(req.SMTPHost)
+	req.SMTPUsername = strings.TrimSpace(req.SMTPUsername)
 
 	if req.SMTPHost == "" && savedConfig != nil {
 		req.SMTPHost = savedConfig.Host
@@ -67,11 +113,12 @@ func (h *SettingHandler) TestSMTPConnection(c *gin.Context) {
 	}
 
 	config := &service.SMTPConfig{
-		Host:     req.SMTPHost,
-		Port:     req.SMTPPort,
-		Username: req.SMTPUsername,
-		Password: password,
-		UseTLS:   resolveSMTPUseTLS(req.SMTPUseTLS, savedConfig),
+		Transport: service.EmailTransportSMTP,
+		Host:      req.SMTPHost,
+		Port:      req.SMTPPort,
+		Username:  req.SMTPUsername,
+		Password:  password,
+		UseTLS:    resolveSMTPUseTLS(req.SMTPUseTLS, savedConfig),
 	}
 
 	err := h.emailService.TestSMTPConnectionWithConfig(config)
@@ -85,14 +132,18 @@ func (h *SettingHandler) TestSMTPConnection(c *gin.Context) {
 
 // SendTestEmailRequest 发送测试邮件请求
 type SendTestEmailRequest struct {
-	Email        string `json:"email" binding:"required,email"`
-	SMTPHost     string `json:"smtp_host"`
-	SMTPPort     int    `json:"smtp_port"`
-	SMTPUsername string `json:"smtp_username"`
-	SMTPPassword string `json:"smtp_password"`
-	SMTPFrom     string `json:"smtp_from_email"`
-	SMTPFromName string `json:"smtp_from_name"`
-	SMTPUseTLS   *bool  `json:"smtp_use_tls"`
+	Email              string `json:"email" binding:"required,email"`
+	EmailTransport     string `json:"email_transport"`
+	EmailHTTPBaseURL   string `json:"email_http_base_url"`
+	EmailHTTPAccountID string `json:"email_http_account_id"`
+	EmailHTTPToken     string `json:"email_http_token"`
+	SMTPHost           string `json:"smtp_host"`
+	SMTPPort           int    `json:"smtp_port"`
+	SMTPUsername       string `json:"smtp_username"`
+	SMTPPassword       string `json:"smtp_password"`
+	SMTPFrom           string `json:"smtp_from_email"`
+	SMTPFromName       string `json:"smtp_from_name"`
+	SMTPUseTLS         *bool  `json:"smtp_use_tls"`
 }
 
 // SendTestEmail 发送测试邮件
@@ -104,52 +155,74 @@ func (h *SettingHandler) SendTestEmail(c *gin.Context) {
 		return
 	}
 
-	req.SMTPHost = strings.TrimSpace(req.SMTPHost)
-	req.SMTPUsername = strings.TrimSpace(req.SMTPUsername)
-	req.SMTPFrom = strings.TrimSpace(req.SMTPFrom)
-	req.SMTPFromName = strings.TrimSpace(req.SMTPFromName)
-
 	var savedConfig *service.SMTPConfig
-	if cfg, err := h.emailService.GetSMTPConfig(c.Request.Context()); err == nil && cfg != nil {
+	if cfg, err := h.emailService.GetSavedEmailConfig(c.Request.Context()); err == nil && cfg != nil {
 		savedConfig = cfg
 	}
 
-	if req.SMTPHost == "" && savedConfig != nil {
-		req.SMTPHost = savedConfig.Host
-	}
-	if req.SMTPPort <= 0 {
-		if savedConfig != nil && savedConfig.Port > 0 {
-			req.SMTPPort = savedConfig.Port
-		} else {
-			req.SMTPPort = 587
+	transport := resolveEmailTransport(req.EmailTransport, savedConfig)
+	var config *service.SMTPConfig
+	if transport == service.EmailTransportHTTP {
+		var savedBaseURL, savedAccountID, savedToken, savedFrom, savedFromName string
+		if savedConfig != nil {
+			savedBaseURL = savedConfig.HTTPBaseURL
+			savedAccountID = savedConfig.HTTPAccountID
+			savedToken = savedConfig.HTTPToken
+			savedFrom = savedConfig.From
+			savedFromName = savedConfig.FromName
 		}
-	}
-	if req.SMTPUsername == "" && savedConfig != nil {
-		req.SMTPUsername = savedConfig.Username
-	}
-	password := strings.TrimSpace(req.SMTPPassword)
-	if password == "" && savedConfig != nil {
-		password = savedConfig.Password
-	}
-	if req.SMTPFrom == "" && savedConfig != nil {
-		req.SMTPFrom = savedConfig.From
-	}
-	if req.SMTPFromName == "" && savedConfig != nil {
-		req.SMTPFromName = savedConfig.FromName
-	}
-	if req.SMTPHost == "" {
-		response.BadRequest(c, "SMTP host is required")
-		return
-	}
+		config = &service.SMTPConfig{
+			Transport:     service.EmailTransportHTTP,
+			HTTPBaseURL:   resolveEmailConfigField(req.EmailHTTPBaseURL, savedBaseURL),
+			HTTPAccountID: resolveEmailConfigField(req.EmailHTTPAccountID, savedAccountID),
+			HTTPToken:     resolveEmailConfigField(req.EmailHTTPToken, savedToken),
+			From:          resolveEmailConfigField(req.SMTPFrom, savedFrom),
+			FromName:      resolveEmailConfigField(req.SMTPFromName, savedFromName),
+		}
+	} else {
+		req.SMTPHost = strings.TrimSpace(req.SMTPHost)
+		req.SMTPUsername = strings.TrimSpace(req.SMTPUsername)
+		req.SMTPFrom = strings.TrimSpace(req.SMTPFrom)
+		req.SMTPFromName = strings.TrimSpace(req.SMTPFromName)
 
-	config := &service.SMTPConfig{
-		Host:     req.SMTPHost,
-		Port:     req.SMTPPort,
-		Username: req.SMTPUsername,
-		Password: password,
-		From:     req.SMTPFrom,
-		FromName: req.SMTPFromName,
-		UseTLS:   resolveSMTPUseTLS(req.SMTPUseTLS, savedConfig),
+		if req.SMTPHost == "" && savedConfig != nil {
+			req.SMTPHost = savedConfig.Host
+		}
+		if req.SMTPPort <= 0 {
+			if savedConfig != nil && savedConfig.Port > 0 {
+				req.SMTPPort = savedConfig.Port
+			} else {
+				req.SMTPPort = 587
+			}
+		}
+		if req.SMTPUsername == "" && savedConfig != nil {
+			req.SMTPUsername = savedConfig.Username
+		}
+		password := strings.TrimSpace(req.SMTPPassword)
+		if password == "" && savedConfig != nil {
+			password = savedConfig.Password
+		}
+		if req.SMTPFrom == "" && savedConfig != nil {
+			req.SMTPFrom = savedConfig.From
+		}
+		if req.SMTPFromName == "" && savedConfig != nil {
+			req.SMTPFromName = savedConfig.FromName
+		}
+		if req.SMTPHost == "" {
+			response.BadRequest(c, "SMTP host is required")
+			return
+		}
+
+		config = &service.SMTPConfig{
+			Transport: service.EmailTransportSMTP,
+			Host:      req.SMTPHost,
+			Port:      req.SMTPPort,
+			Username:  req.SMTPUsername,
+			Password:  password,
+			From:      req.SMTPFrom,
+			FromName:  req.SMTPFromName,
+			UseTLS:    resolveSMTPUseTLS(req.SMTPUseTLS, savedConfig),
+		}
 	}
 
 	siteName := h.settingService.GetSiteName(c.Request.Context())
@@ -176,7 +249,7 @@ func (h *SettingHandler) SendTestEmail(c *gin.Context) {
         <div class="content">
             <div class="success">✓</div>
             <h2>Email Configuration Successful!</h2>
-            <p>This is a test email to verify your SMTP settings are working correctly.</p>
+            <p>This is a test email to verify your email settings are working correctly.</p>
         </div>
         <div class="footer">
             <p>This is an automated test message.</p>

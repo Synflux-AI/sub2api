@@ -30,14 +30,19 @@ type SystemSettings struct {
 	LoginAgreementUpdatedAt             string
 	LoginAgreementDocuments             []LoginAgreementDocument
 
-	SMTPHost               string
-	SMTPPort               int
-	SMTPUsername           string
-	SMTPPassword           string
-	SMTPPasswordConfigured bool
-	SMTPFrom               string
-	SMTPFromName           string
-	SMTPUseTLS             bool
+	EmailTransport           string
+	EmailHTTPBaseURL         string
+	EmailHTTPAccountID       string
+	EmailHTTPToken           string
+	EmailHTTPTokenConfigured bool
+	SMTPHost                 string
+	SMTPPort                 int
+	SMTPUsername             string
+	SMTPPassword             string
+	SMTPPasswordConfigured   bool
+	SMTPFrom                 string
+	SMTPFromName             string
+	SMTPUseTLS               bool
 
 	TurnstileEnabled                       bool
 	TurnstileSiteKey                       string

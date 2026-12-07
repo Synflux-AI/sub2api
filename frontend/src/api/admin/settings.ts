@@ -14,6 +14,8 @@ import type {
 } from "@/types";
 import type { RechargeBonusTier } from "@/utils/rechargeBonus";
 
+export type EmailTransport = "smtp" | "http";
+
 export interface DefaultSubscriptionSetting {
   group_id: number;
   validity_days: number;
@@ -495,7 +497,11 @@ export interface SystemSettings {
   backend_mode_enabled: boolean;
   custom_menu_items: CustomMenuItem[];
   custom_endpoints: CustomEndpoint[];
-  // SMTP settings
+  // Email delivery settings
+  email_transport: EmailTransport;
+  email_http_base_url: string;
+  email_http_account_id: string;
+  email_http_token_configured: boolean;
   smtp_host: string;
   smtp_port: number;
   smtp_username: string;
@@ -864,6 +870,10 @@ export interface UpdateSettingsRequest {
   backend_mode_enabled?: boolean;
   custom_menu_items?: CustomMenuItem[];
   custom_endpoints?: CustomEndpoint[];
+  email_transport?: EmailTransport;
+  email_http_base_url?: string;
+  email_http_account_id?: string;
+  email_http_token?: string;
   smtp_host?: string;
   smtp_port?: number;
   smtp_username?: string;
@@ -1129,19 +1139,24 @@ export async function updateSettings(
 }
 
 /**
- * Test SMTP connection request
+ * Test email transport connection request
  */
 export interface TestSmtpRequest {
-  smtp_host: string;
-  smtp_port: number;
-  smtp_username: string;
-  smtp_password: string;
-  smtp_use_tls: boolean;
+  email_transport?: EmailTransport;
+  email_http_base_url?: string;
+  email_http_account_id?: string;
+  email_http_token?: string;
+  smtp_host?: string;
+  smtp_port?: number;
+  smtp_username?: string;
+  smtp_password?: string;
+  smtp_from_email?: string;
+  smtp_use_tls?: boolean;
 }
 
 /**
- * Test SMTP connection with provided config
- * @param config - SMTP configuration to test
+ * Test email transport connection with provided config
+ * @param config - Email transport configuration to test
  * @returns Test result message
  */
 export async function testSmtpConnection(
@@ -1159,13 +1174,17 @@ export async function testSmtpConnection(
  */
 export interface SendTestEmailRequest {
   email: string;
-  smtp_host: string;
-  smtp_port: number;
-  smtp_username: string;
-  smtp_password: string;
+  email_transport?: EmailTransport;
+  email_http_base_url?: string;
+  email_http_account_id?: string;
+  email_http_token?: string;
+  smtp_host?: string;
+  smtp_port?: number;
+  smtp_username?: string;
+  smtp_password?: string;
   smtp_from_email: string;
   smtp_from_name: string;
-  smtp_use_tls: boolean;
+  smtp_use_tls?: boolean;
 }
 
 /**

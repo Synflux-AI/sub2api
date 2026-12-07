@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 )
@@ -245,13 +246,17 @@ const (
 	SettingKeyLoginAgreementDocuments             = "login_agreement_documents"        // 条款文档列表（JSON，Markdown 内容）
 
 	// 邮件服务设置
-	SettingKeySMTPHost     = "smtp_host"      // SMTP服务器地址
-	SettingKeySMTPPort     = "smtp_port"      // SMTP端口
-	SettingKeySMTPUsername = "smtp_username"  // SMTP用户名
-	SettingKeySMTPPassword = "smtp_password"  // SMTP密码（加密存储）
-	SettingKeySMTPFrom     = "smtp_from"      // 发件人地址
-	SettingKeySMTPFromName = "smtp_from_name" // 发件人名称
-	SettingKeySMTPUseTLS   = "smtp_use_tls"   // 是否使用TLS
+	SettingKeyEmailTransport     = "email_transport"       // 邮件发信通道："smtp"|"http"
+	SettingKeyEmailHTTPBaseURL   = "email_http_base_url"   // HTTP REST 邮件网关 BaseURL
+	SettingKeyEmailHTTPAccountID = "email_http_account_id" // HTTP REST 邮件网关 Account ID
+	SettingKeyEmailHTTPToken     = "email_http_token"      // HTTP REST 邮件网关 Bearer Token
+	SettingKeySMTPHost           = "smtp_host"             // SMTP服务器地址
+	SettingKeySMTPPort           = "smtp_port"             // SMTP端口
+	SettingKeySMTPUsername       = "smtp_username"         // SMTP用户名
+	SettingKeySMTPPassword       = "smtp_password"         // SMTP密码（加密存储）
+	SettingKeySMTPFrom           = "smtp_from"             // 发件人地址
+	SettingKeySMTPFromName       = "smtp_from_name"        // 发件人名称
+	SettingKeySMTPUseTLS         = "smtp_use_tls"          // 是否使用TLS
 
 	// Cloudflare Turnstile 设置
 	SettingKeyTurnstileEnabled   = "turnstile_enabled"    // 是否启用 Turnstile 验证
@@ -834,3 +839,17 @@ const AdminAPIKeyPrefix = "admin-"
 // SettingKeyAllowUserViewErrorRequests controls whether end users can view
 // their own failed requests on the usage page. Default false (opt-in).
 const SettingKeyAllowUserViewErrorRequests = "allow_user_view_error_requests"
+
+// 邮件发信通道常量。
+const (
+	EmailTransportSMTP = "smtp"
+	EmailTransportHTTP = "http"
+)
+
+// NormalizeEmailTransport 将邮件发信通道白名单规范化为 "smtp" 或 "http"。
+func NormalizeEmailTransport(transport string) string {
+	if strings.EqualFold(strings.TrimSpace(transport), EmailTransportHTTP) {
+		return EmailTransportHTTP
+	}
+	return EmailTransportSMTP
+}
