@@ -94,6 +94,7 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 	retryStart := time.Now()
 	var errorRuleTracker errorHandlingRuleTracker
 	var streamState anthropicPassthroughStreamState
+	signatureRectified := false
 	for attempt := 1; attempt <= maxRetryAttempts; attempt++ {
 		upstreamCtx, releaseUpstreamCtx := detachStreamUpstreamContext(ctx, input.RequestStream)
 		upstreamReq, wireBody, err := s.buildUpstreamRequestAnthropicAPIKeyPassthrough(upstreamCtx, c, account, input.Body, token)
@@ -119,6 +120,53 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 				UpstreamURL: safeUpstreamURL(upstreamReq.URL.String()),
 				Passthrough: true,
 			})
+		}
+
+		// 签名整流（直传路径）：与非直传路径一致，先在同账号去签名重试一次，
+		// 仍失败再由下方的 shouldFailoverSignatureError 换号。直传默认不改写请求体，
+		// 这里是唯一的例外，且只在「API Key 签名整流」开关打开、命中内置签名模式时触发。
+		// 放在规则引擎之前，与非直传路径的优先级一致（issue #122 决策 5）。
+		if resp.StatusCode == http.StatusBadRequest && !signatureRectified {
+			respBody, readErr := s.readUpstreamErrorBody(resp)
+			_ = resp.Body.Close()
+			resp.Body = io.NopCloser(bytes.NewReader(respBody))
+			if readErr == nil && time.Since(retryStart) < maxRetryElapsed &&
+				s.shouldRectifySignatureError(ctx, account, respBody, input.RequestModel) {
+				if filtered := FilterThinkingBlocksForRetry(input.Body, input.RequestModel); !bytes.Equal(filtered, input.Body) {
+					signatureRectified = true
+					appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+						ProxyID:            opsUpstreamProxyID(account),
+						ProxyName:          opsUpstreamProxyName(account),
+						Platform:           account.Platform,
+						AccountID:          account.ID,
+						AccountName:        account.Name,
+						UpstreamStatusCode: resp.StatusCode,
+						UpstreamRequestID:  resp.Header.Get("x-request-id"),
+						UpstreamURL:        safeUpstreamURL(upstreamReq.URL.String()),
+						Passthrough:        true,
+						Kind:               "signature_error",
+						Message:            extractUpstreamErrorMessage(respBody),
+						Detail: func() string {
+							if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
+								return truncateString(string(respBody), s.cfg.Gateway.LogUpstreamErrorBodyMaxBytes)
+							}
+							return ""
+						}(),
+					})
+					logger.CtxPrintf(ctx, "service.gateway", "[Anthropic Passthrough] Account %d: thinking blocks have invalid signature, retrying with filtered blocks", account.ID)
+					// 每次账号尝试都用 CloneForBody 得到独立的 ParsedRequest，
+					// 这里改写不会泄漏到 failover 后的下一个账号。
+					if input.Parsed != nil {
+						if err := input.Parsed.ReplaceBody(filtered); err != nil {
+							return nil, err
+						}
+						input.Body = input.Parsed.Body.Bytes()
+					} else {
+						input.Body = filtered
+					}
+					continue
+				}
+			}
 		}
 
 		// Rules take priority over the passthrough path's existing status table.
@@ -329,9 +377,9 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 		}
 	}
 
-	// 签名错误切换账号（直传路径）：直传禁止去签名重试（会改写请求体），
-	// 但切换账号不改写 body，故签名相关 400/422 直接触发 failover 换号。
-	// 复用 shouldFailoverSignatureError，受同一个「API Key 签名错误切换账号」开关控制。
+	// 签名错误切换账号（直传路径）：若「API Key 签名整流」打开，上方循环已在同账号
+	// 去签名重试过一次，走到这里说明重试后仍是签名错误；若整流关闭则首个签名 400/422
+	// 直接换号。复用 shouldFailoverSignatureError，受「API Key 签名错误切换账号」开关控制。
 	if isSignatureFailoverStatus(resp.StatusCode) {
 		respBody, readErr := s.readUpstreamErrorBody(resp)
 		if readErr == nil {
