@@ -197,7 +197,8 @@ func TestSendEmailWithConfig_HTTP_EmptyFromNameAndEmptyHTMLFallback(t *testing.T
 	err := svc.SendEmailWithConfig(cfg, "user@example.com", "Verification Code", "<div><style>.x{}</style></div>")
 	require.NoError(t, err)
 
-	fromObj := gotPayload["from"].(map[string]any)
+	fromObj, ok := gotPayload["from"].(map[string]any)
+	require.True(t, ok, "from should be an object")
 	_, hasName := fromObj["name"]
 	require.False(t, hasName, "empty fromName should omit from.name in JSON")
 	require.Equal(t, "Verification Code", gotPayload["text"])

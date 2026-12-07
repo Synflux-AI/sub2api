@@ -297,13 +297,13 @@ func htmlToPlainText(body, fallbackSubject string) string {
 				continue
 			}
 			if skipDepth == 0 && isPlainTextBlockTag(tag) {
-				buf.WriteByte('\n')
+				_ = buf.WriteByte('\n')
 			}
 		case xhtml.SelfClosingTagToken:
 			tagBytes, _ := tokenizer.TagName()
 			tag := strings.ToLower(string(tagBytes))
 			if skipDepth == 0 && isPlainTextBlockTag(tag) {
-				buf.WriteByte('\n')
+				_ = buf.WriteByte('\n')
 			}
 		case xhtml.EndTagToken:
 			tagBytes, _ := tokenizer.TagName()
@@ -315,11 +315,11 @@ func htmlToPlainText(body, fallbackSubject string) string {
 				continue
 			}
 			if skipDepth == 0 && isPlainTextBlockTag(tag) {
-				buf.WriteByte('\n')
+				_ = buf.WriteByte('\n')
 			}
 		case xhtml.TextToken:
 			if skipDepth == 0 {
-				buf.Write(tokenizer.Text())
+				_, _ = buf.Write(tokenizer.Text())
 			}
 		}
 	}
