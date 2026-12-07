@@ -72,6 +72,12 @@ type AccountRepository interface {
 	// ListAllWithFilters 返回符合过滤条件的全部账号（不分页），用于账号列表页
 	// 计算 OpenAI 调度分数的过滤范围池。
 	ListAllWithFilters(ctx context.Context, platform, accountType, status, search string, groupID int64, privacyMode string, proxyID ...*int64) ([]Account, error)
+	// ListIDsWithFilters 只返回符合过滤条件的账号 ID。健康分存在 Redis，
+	// 账号列表按健康分排序时要先拿到全部 ID，再分页取行。
+	ListIDsWithFilters(ctx context.Context, platform, accountType, status, search string, groupID int64, privacyMode string, proxyID ...*int64) ([]int64, error)
+	// ListByIDs 按 ID 加载账号，水合方式与列表查询一致（分组、代理、回退代理名）。
+	// 返回顺序与 ids 中首次出现的顺序一致，缺失 ID 被跳过。
+	ListByIDs(ctx context.Context, ids []int64) ([]Account, error)
 	ListByGroup(ctx context.Context, groupID int64) ([]Account, error)
 	ListActive(ctx context.Context) ([]Account, error)
 	ListByPlatform(ctx context.Context, platform string) ([]Account, error)

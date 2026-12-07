@@ -1197,6 +1197,55 @@ func (r *accountRepository) ListAllWithFilters(ctx context.Context, platform, ac
 	return r.accountsToService(ctx, accounts)
 }
 
+func (r *accountRepository) ListIDsWithFilters(ctx context.Context, platform, accountType, status, search string, groupID int64, privacyMode string, proxyID ...*int64) ([]int64, error) {
+	return r.accountListFilteredQuery(platform, accountType, status, search, groupID, privacyMode, proxyID...).
+		Order(dbent.Asc(dbaccount.FieldID)).
+		IDs(ctx)
+}
+
+func (r *accountRepository) ListByIDs(ctx context.Context, ids []int64) ([]service.Account, error) {
+	if len(ids) == 0 {
+		return []service.Account{}, nil
+	}
+	uniqueIDs := make([]int64, 0, len(ids))
+	seen := make(map[int64]struct{}, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		uniqueIDs = append(uniqueIDs, id)
+	}
+	if len(uniqueIDs) == 0 {
+		return []service.Account{}, nil
+	}
+
+	entAccounts, err := r.client.Account.Query().Where(dbaccount.IDIn(uniqueIDs...)).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	loaded, err := r.accountsToService(ctx, entAccounts)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int64]service.Account, len(loaded))
+	for _, account := range loaded {
+		byID[account.ID] = account
+	}
+	out := make([]service.Account, 0, len(uniqueIDs))
+	for _, id := range uniqueIDs {
+		account, ok := byID[id]
+		if !ok {
+			continue
+		}
+		out = append(out, account)
+	}
+	return out, nil
+}
+
 func (r *accountRepository) ListOpsAccountsForStats(ctx context.Context, platformFilter string, groupIDFilter *int64) ([]service.Account, error) {
 	if r == nil || r.client == nil {
 		return []service.Account{}, nil

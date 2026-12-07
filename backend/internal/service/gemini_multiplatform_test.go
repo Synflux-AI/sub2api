@@ -85,6 +85,12 @@ func (m *mockAccountRepoForGemini) ListWithFilters(ctx context.Context, params p
 func (m *mockAccountRepoForGemini) ListAllWithFilters(ctx context.Context, platform, accountType, status, search string, groupID int64, privacyMode string, proxyID ...*int64) ([]Account, error) {
 	return nil, nil
 }
+func (m *mockAccountRepoForGemini) ListIDsWithFilters(ctx context.Context, platform, accountType, status, search string, groupID int64, privacyMode string, proxyID ...*int64) ([]int64, error) {
+	return nil, nil
+}
+func (m *mockAccountRepoForGemini) ListByIDs(ctx context.Context, ids []int64) ([]Account, error) {
+	return nil, nil
+}
 func (m *mockAccountRepoForGemini) ListByGroup(ctx context.Context, groupID int64) ([]Account, error) {
 	return nil, nil
 }

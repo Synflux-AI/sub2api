@@ -94,6 +94,12 @@ func (m *sessionWindowMockRepo) ListWithFilters(context.Context, pagination.Pagi
 func (m *sessionWindowMockRepo) ListAllWithFilters(context.Context, string, string, string, string, int64, string, ...*int64) ([]Account, error) {
 	panic("unexpected")
 }
+func (m *sessionWindowMockRepo) ListIDsWithFilters(context.Context, string, string, string, string, int64, string, ...*int64) ([]int64, error) {
+	panic("unexpected")
+}
+func (m *sessionWindowMockRepo) ListByIDs(context.Context, []int64) ([]Account, error) {
+	panic("unexpected")
+}
 func (m *sessionWindowMockRepo) ListByGroup(context.Context, int64) ([]Account, error) {
 	panic("unexpected")
 }

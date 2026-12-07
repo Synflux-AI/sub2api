@@ -732,7 +732,16 @@ func (h *AccountHandler) List(c *gin.Context) {
 		return
 	}
 
-	accounts, total, err := h.adminService.ListAccounts(c.Request.Context(), page, pageSize, platform, accountType, status, search, groupID, privacyMode, sortBy, sortOrder, proxyID)
+	var accounts []service.Account
+	var total int64
+	var healthScores map[int64]float64
+	healthScoresReady := false
+	if isAccountHealthSort(sortBy) {
+		accounts, total, healthScores, err = h.listAccountsSortedByHealth(c.Request.Context(), page, pageSize, platform, accountType, status, search, groupID, privacyMode, sortOrder, proxyID)
+		healthScoresReady = err == nil
+	} else {
+		accounts, total, err = h.adminService.ListAccounts(c.Request.Context(), page, pageSize, platform, accountType, status, search, groupID, privacyMode, sortBy, sortOrder, proxyID)
+	}
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -788,11 +797,11 @@ func (h *AccountHandler) List(c *gin.Context) {
 		}
 	}
 
-	// 账号健康分（开启健康度调度时返回；Redis pipeline 批量读，低开销）
-	var healthScores map[int64]float64
+	// 账号健康分（开启健康度调度时返回；Redis pipeline 批量读，低开销）。
+	// 按健康分排序时分数已在分页前读过，这里复用同一批结果，避免排序值和展示值不一致。
 	healthSvc := h.rateLimitService.HealthService()
 	healthEnabled := healthSvc.Enabled()
-	if healthEnabled {
+	if healthEnabled && !healthScoresReady {
 		healthScores = healthSvc.GetScoresBatch(c.Request.Context(), accountIDs)
 	}
 

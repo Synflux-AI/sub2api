@@ -1995,6 +1995,14 @@ func (s *stubAccountRepo) ListAllWithFilters(context.Context, string, string, st
 	return nil, nil
 }
 
+func (s *stubAccountRepo) ListIDsWithFilters(context.Context, string, string, string, string, int64, string, ...*int64) ([]int64, error) {
+	return nil, nil
+}
+
+func (s *stubAccountRepo) ListByIDs(context.Context, []int64) ([]service.Account, error) {
+	return nil, nil
+}
+
 func (s *stubAccountRepo) ListWithFilters(ctx context.Context, params pagination.PaginationParams, platform, accountType, status, search string, groupID int64, privacyMode string, proxyID ...*int64) ([]service.Account, *pagination.PaginationResult, error) {
 	return nil, nil, errors.New("not implemented")
 }

@@ -480,6 +480,38 @@ func (s *stubAdminService) ListAccounts(ctx context.Context, page, pageSize int,
 	return accounts[start:end], int64(total), nil
 }
 
+func (s *stubAdminService) ListAccountIDs(ctx context.Context, platform, accountType, status, search string, groupID int64, privacyMode string, proxyID ...*int64) ([]int64, error) {
+	pageSize := len(s.accounts)
+	if pageSize < 1 {
+		pageSize = 1
+	}
+	accounts, _, err := s.ListAccounts(ctx, 1, pageSize, platform, accountType, status, search, groupID, privacyMode, "id", "asc", proxyID...)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int64, 0, len(accounts))
+	for _, account := range accounts {
+		ids = append(ids, account.ID)
+	}
+	return ids, nil
+}
+
+func (s *stubAdminService) ListAccountsByIDs(_ context.Context, ids []int64) ([]service.Account, error) {
+	byID := make(map[int64]service.Account, len(s.accounts))
+	for _, account := range s.accounts {
+		byID[account.ID] = account
+	}
+	out := make([]service.Account, 0, len(ids))
+	for _, id := range ids {
+		account, ok := byID[id]
+		if !ok {
+			continue
+		}
+		out = append(out, account)
+	}
+	return out, nil
+}
+
 func (s *stubAdminService) ListAccountsForSchedulerScoreFilter(_ context.Context, platform, accountType, status, search string, groupID int64, privacyMode string, proxyID ...*int64) ([]service.Account, error) {
 	s.schedulerScoreFilterCalls++
 	if s.accountSchedulerScoreFilterAccounts != nil {

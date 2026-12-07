@@ -76,6 +76,11 @@ type AdminService interface {
 
 	// Account management
 	ListAccounts(ctx context.Context, page, pageSize int, platform, accountType, status, search string, groupID int64, privacyMode string, sortBy, sortOrder string, proxyID ...*int64) ([]Account, int64, error)
+	// ListAccountIDs 返回符合过滤条件的全部账号 ID（不分页）。
+	// 健康分不在数据库里，列表按健康分排序时用它在分页前排序。
+	ListAccountIDs(ctx context.Context, platform, accountType, status, search string, groupID int64, privacyMode string, proxyID ...*int64) ([]int64, error)
+	// ListAccountsByIDs 按 ID 加载账号，字段与账号列表查询一致，并保持 ids 的顺序。
+	ListAccountsByIDs(ctx context.Context, ids []int64) ([]Account, error)
 	// ListAccountsForSchedulerScoreFilter 返回符合过滤条件的全部账号（不分页），
 	// 作为账号列表页计算 OpenAI 调度分数的过滤范围池。
 	ListAccountsForSchedulerScoreFilter(ctx context.Context, platform, accountType, status, search string, groupID int64, privacyMode string, proxyID ...*int64) ([]Account, error)
