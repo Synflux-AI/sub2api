@@ -872,6 +872,27 @@ func TestSettingService_ExplicitFalseForwardedIPEnvOverridesStaleDBTrue(t *testi
 	require.False(t, parsed.APIKeyACLTrustForwardedIP)
 }
 
+func TestSettingService_UpdateSettings_ExplicitFalseForwardedIPEnvClampsRuntimePolicy(t *testing.T) {
+	repo := &settingUpdateRepoStub{}
+	cfg := &config.Config{
+		Security: config.SecurityConfig{
+			TrustForwardedIPForAPIKeyACL:         false,
+			TrustForwardedIPForAPIKeyACLExplicit: true,
+		},
+	}
+	svc := NewSettingService(repo, cfg)
+
+	err := svc.UpdateSettings(context.Background(), &SystemSettings{
+		APIKeyACLTrustForwardedIP: true,
+		ForwardedClientIPHeaders:  []string{"CF-Connecting-IP", "X-Real-IP"},
+	})
+	require.NoError(t, err)
+	// Explicit env/config false must clamp runtime policy immediately on this replica,
+	// preventing any temporary window before the periodic replica sync runs.
+	require.False(t, cfg.TrustForwardedIPForAPIKeyACL())
+	require.Equal(t, []string{"Cf-Connecting-Ip", "X-Real-Ip"}, cfg.ForwardedClientIPSettings().Headers)
+}
+
 func TestSettingService_GetAntigravityUserAgentVersion_Precedence(t *testing.T) {
 	t.Run("后台设置优先", func(t *testing.T) {
 		svc := NewSettingService(&settingAntigravityUARepoStub{values: map[string]string{

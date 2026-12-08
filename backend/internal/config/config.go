@@ -907,6 +907,9 @@ func (c *Config) SetForwardedClientIPSettings(enabled bool, headers []string) {
 	if c == nil {
 		return
 	}
+	if c.Security.TrustForwardedIPForAPIKeyACLExplicit && !c.Security.TrustForwardedIPForAPIKeyACL {
+		enabled = false
+	}
 	headers = cloneForwardedClientIPHeaders(headers)
 	if c.Security.forwardedClientIPSettingsLive == nil {
 		c.Security.forwardedClientIPSettingsLive = &atomic.Pointer[ForwardedClientIPSettings]{}
