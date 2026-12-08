@@ -62,9 +62,16 @@ type EmailCache interface {
 	IsPasswordResetEmailInCooldown(ctx context.Context, email string) bool
 	SetPasswordResetEmailCooldown(ctx context.Context, email string, ttl time.Duration) error
 
+	// Atomic send-code cooldown lock (Redis SET NX EX)
+	AcquireVerifyCodeCooldownLock(ctx context.Context, key string, ttl time.Duration) (bool, error)
+	ReleaseVerifyCodeCooldownLock(ctx context.Context, key string) error
+
 	// Notify code rate limiting per user
 	IncrNotifyCodeUserRate(ctx context.Context, userID int64, window time.Duration) (int64, error)
 	GetNotifyCodeUserRate(ctx context.Context, userID int64) (int64, error)
+
+	// Email binding code rate limiting per user
+	IncrBindCodeUserRate(ctx context.Context, userID int64, window time.Duration) (int64, error)
 }
 
 // VerificationCodeData represents verification code data
@@ -92,7 +99,43 @@ const (
 
 	// Password reset email cooldown (prevent email bombing)
 	passwordResetEmailCooldown = 30 * time.Second
+
+	// Verification code purpose namespaces (strictly isolated in Redis).
+	VerifyCodePurposeRegister     = "register"
+	VerifyCodePurposeBind         = "bind"
+	VerifyCodePurposeOAuthPending = "oauth_pending"
+	VerifyCodePurposeTotp         = "totp"
+	VerifyCodePurposeNotify       = "notify"
 )
+
+// RegisterVerifyCodeKey builds the isolated cache key for public registration codes
+// (stored in Redis as verify_code:register:<email>).
+func RegisterVerifyCodeKey(email string) string {
+	return VerifyCodePurposeRegister + ":" + strings.ToLower(strings.TrimSpace(email))
+}
+
+// EmailBindVerifyCodeKey builds the isolated cache key for authenticated email binding codes
+// (stored in Redis as verify_code:bind:<userID>:<email>).
+func EmailBindVerifyCodeKey(userID int64, email string) string {
+	return fmt.Sprintf("%s:%d:%s", VerifyCodePurposeBind, userID, strings.ToLower(strings.TrimSpace(email)))
+}
+
+// OAuthPendingVerifyCodeKey builds the isolated cache key for pending OAuth signup codes
+// (stored in Redis as verify_code:oauth_pending:<email>).
+func OAuthPendingVerifyCodeKey(email string) string {
+	return VerifyCodePurposeOAuthPending + ":" + strings.ToLower(strings.TrimSpace(email))
+}
+
+// TotpVerifyCodeKey builds the isolated cache key for TOTP email verification codes
+// (stored in Redis as verify_code:totp:<userID>:<email>).
+func TotpVerifyCodeKey(userID int64, email string) string {
+	return fmt.Sprintf("%s:%d:%s", VerifyCodePurposeTotp, userID, strings.ToLower(strings.TrimSpace(email)))
+}
+
+// NotifyVerifyCodeCooldownKey builds the cooldown lock key for notify-email send-code requests.
+func NotifyVerifyCodeCooldownKey(email string) string {
+	return VerifyCodePurposeNotify + ":" + strings.ToLower(strings.TrimSpace(email))
+}
 
 // SMTPConfig 邮件发信配置（兼容 SMTP 与 HTTP REST 通道）
 type SMTPConfig struct {
@@ -365,19 +408,76 @@ func (s *EmailService) GenerateVerifyCode() (string, error) {
 	return string(code), nil
 }
 
-// SendVerifyCode 发送验证码邮件
+// AcquireVerifyCodeCooldown atomically acquires a 60s cooldown lock (SET NX EX) for cacheKey.
+func (s *EmailService) AcquireVerifyCodeCooldown(ctx context.Context, cacheKey string) error {
+	if s == nil || s.cache == nil {
+		return ErrServiceUnavailable
+	}
+	acquired, err := s.cache.AcquireVerifyCodeCooldownLock(ctx, cacheKey, verifyCodeCooldown)
+	if err != nil {
+		slog.Error("failed to acquire verify code cooldown lock", "key", cacheKey, "error", err)
+		return ErrServiceUnavailable
+	}
+	if !acquired {
+		return ErrVerifyCodeTooFrequent
+	}
+	return nil
+}
+
+// ReleaseVerifyCodeCooldown releases a previously acquired cooldown lock (only on pre-send failures).
+func (s *EmailService) ReleaseVerifyCodeCooldown(ctx context.Context, cacheKey string) {
+	if s == nil || s.cache == nil {
+		return
+	}
+	if err := s.cache.ReleaseVerifyCodeCooldownLock(ctx, cacheKey); err != nil {
+		slog.Warn("failed to release verify code cooldown lock", "key", cacheKey, "error", err)
+	}
+}
+
+// IncrBindCodeUserRate atomically increments the per-user email-binding send counter.
+func (s *EmailService) IncrBindCodeUserRate(ctx context.Context, userID int64, window time.Duration) (int64, error) {
+	if s == nil || s.cache == nil {
+		return 0, ErrServiceUnavailable
+	}
+	return s.cache.IncrBindCodeUserRate(ctx, userID, window)
+}
+
+// SendVerifyCode 发送注册场景验证码邮件（隔离命名空间 verify_code:register:<email>）
 func (s *EmailService) SendVerifyCode(ctx context.Context, email, siteName string, locale ...string) error {
-	// 检查是否在冷却期内
-	existing, err := s.cache.GetVerificationCode(ctx, email)
-	if err == nil && existing != nil {
+	return s.SendVerifyCodeWithKey(ctx, RegisterVerifyCodeKey(email), email, siteName, locale...)
+}
+
+// SendVerifyCodeWithKey 使用指定业务命名空间发送验证码邮件，发送前先同步原子获取 60s 冷却锁。
+func (s *EmailService) SendVerifyCodeWithKey(ctx context.Context, cacheKey, email, siteName string, locale ...string) error {
+	if err := s.AcquireVerifyCodeCooldown(ctx, cacheKey); err != nil {
+		return err
+	}
+	// 兜底检查已写入的验证码创建时间（兼容未走冷却锁的存量键或单测预置数据）
+	if existing, err := s.cache.GetVerificationCode(ctx, cacheKey); err == nil && existing != nil {
 		if time.Since(existing.CreatedAt) < verifyCodeCooldown {
+			s.ReleaseVerifyCodeCooldown(ctx, cacheKey)
 			return ErrVerifyCodeTooFrequent
 		}
+	}
+	return s.sendVerifyCodeLocked(ctx, cacheKey, email, siteName, true, locale...)
+}
+
+// SendVerifyCodeLocked 在调用方已同步获取冷却锁后生成、落库并发送验证码邮件（供异步队列 worker 与带配额前置校验的路径调用）。
+func (s *EmailService) SendVerifyCodeLocked(ctx context.Context, cacheKey, email, siteName string, locale ...string) error {
+	return s.sendVerifyCodeLocked(ctx, cacheKey, email, siteName, false, locale...)
+}
+
+func (s *EmailService) sendVerifyCodeLocked(ctx context.Context, cacheKey, email, siteName string, releaseLockOnPreSendErr bool, locale ...string) error {
+	if s == nil || s.cache == nil {
+		return ErrServiceUnavailable
 	}
 
 	// 生成验证码
 	code, err := s.GenerateVerifyCode()
 	if err != nil {
+		if releaseLockOnPreSendErr {
+			s.ReleaseVerifyCodeCooldown(ctx, cacheKey)
+		}
 		return fmt.Errorf("generate code: %w", err)
 	}
 
@@ -388,7 +488,10 @@ func (s *EmailService) SendVerifyCode(ctx context.Context, email, siteName strin
 		CreatedAt: time.Now(),
 		ExpiresAt: time.Now().Add(verifyCodeTTL),
 	}
-	if err := s.cache.SetVerificationCode(ctx, email, data, verifyCodeTTL); err != nil {
+	if err := s.cache.SetVerificationCode(ctx, cacheKey, data, verifyCodeTTL); err != nil {
+		if releaseLockOnPreSendErr {
+			s.ReleaseVerifyCodeCooldown(ctx, cacheKey)
+		}
 		return fmt.Errorf("save verify code: %w", err)
 	}
 
@@ -424,13 +527,21 @@ func (s *EmailService) SendVerifyCode(ctx context.Context, email, siteName strin
 	return nil
 }
 
-// VerifyCode 验证验证码
+// VerifyCode 验证注册场景验证码（verify_code:register:<email>）
 func (s *EmailService) VerifyCode(ctx context.Context, email, code string) error {
-	return verifyCodeWithAttempts(ctx, email, code,
+	return s.VerifyCodeWithKey(ctx, RegisterVerifyCodeKey(email), code)
+}
+
+// VerifyCodeWithKey 在指定业务命名空间内校验验证码并成功后删除。
+func (s *EmailService) VerifyCodeWithKey(ctx context.Context, cacheKey, code string) error {
+	if s == nil || s.cache == nil {
+		return ErrServiceUnavailable
+	}
+	return verifyCodeWithAttempts(ctx, cacheKey, code,
 		s.cache.GetVerificationCode, s.cache.IncrVerificationCodeAttempts,
 		func() {
-			if err := s.cache.DeleteVerificationCode(ctx, email); err != nil {
-				slog.Error("failed to delete verification code after success", "email", email, "error", err)
+			if err := s.cache.DeleteVerificationCode(ctx, cacheKey); err != nil {
+				slog.Error("failed to delete verification code after success", "key", cacheKey, "error", err)
 			}
 		})
 }

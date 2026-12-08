@@ -105,7 +105,7 @@
                   data-testid="profile-binding-email-send-code"
                   type="button"
                   class="btn btn-secondary btn-sm"
-                  :disabled="isSendingEmailCode || isBindingEmail"
+                  :disabled="isSendingEmailCode || isBindingEmail || (turnstileEnabled && !turnstileToken)"
                   @click="sendEmailCode"
                 >
                   {{
@@ -114,6 +114,28 @@
                       : t('profile.authBindings.sendCodeAction')
                   }}
                 </button>
+                <div
+                  v-if="captchaEnabled"
+                  data-testid="profile-binding-email-captcha"
+                  class="sm:col-span-2"
+                >
+                  <TurnstileWidget
+                    ref="turnstileRef"
+                    :site-key="turnstileSiteKey"
+                    :turnstile-enabled="turnstileEnabled"
+                    :turnstile-site-key="turnstileSiteKey"
+                    :tencent-enabled="tencentCaptchaEnabled"
+                    :tencent-app-id="tencentCaptchaAppId"
+                    :tencent-region="tencentCaptchaRegion"
+                    :aliyun-enabled="aliyunCaptchaEnabled"
+                    :aliyun-scene-id="aliyunCaptchaSceneId"
+                    :aliyun-prefix="aliyunCaptchaPrefix"
+                    :aliyun-region="aliyunCaptchaRegion"
+                    @verify="onTurnstileVerify"
+                    @expire="onTurnstileExpire"
+                    @error="onTurnstileError"
+                  />
+                </div>
                 <input
                   v-model.trim="emailBindingForm.verifyCode"
                   data-testid="profile-binding-email-code-input"
@@ -209,7 +231,9 @@ import {
   sendEmailBindingCode,
   startOAuthBinding,
   unbindAuthIdentity,
+  type EmailBindingCaptchaPayload,
 } from '@/api/user'
+import TurnstileWidget from '@/components/CaptchaChallenge.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useAppStore, useAuthStore } from '@/stores'
 import type { User, UserAuthBindingStatus, UserAuthProvider } from '@/types'
@@ -253,11 +277,44 @@ const isBindingEmail = ref(false)
 const isEmailBindingFormDirty = ref(false)
 const isEmailFormExpanded = ref(!props.compact)
 const unbindingProvider = ref<BindableProvider | null>(null)
+const turnstileToken = ref('')
+const tencentCaptchaRandstr = ref('')
+type CaptchaChallengeInstance = InstanceType<typeof TurnstileWidget>
+const turnstileRef = ref<CaptchaChallengeInstance | CaptchaChallengeInstance[] | null>(null)
+
+function getTurnstileWidget(): CaptchaChallengeInstance | null {
+  return Array.isArray(turnstileRef.value) ? (turnstileRef.value[0] ?? null) : turnstileRef.value
+}
 const emailBindingForm = reactive({
   email: '',
   verifyCode: '',
   password: '',
 })
+
+const turnstileEnabled = computed(() => appStore.cachedPublicSettings?.turnstile_enabled === true)
+const turnstileSiteKey = computed(() => appStore.cachedPublicSettings?.turnstile_site_key || '')
+const tencentCaptchaEnabled = computed(() => appStore.cachedPublicSettings?.tencent_captcha_enabled === true)
+const tencentCaptchaAppId = computed(() => appStore.cachedPublicSettings?.tencent_captcha_app_id || '')
+const tencentCaptchaRegion = computed(() => appStore.cachedPublicSettings?.tencent_captcha_region || 'cn')
+const aliyunCaptchaEnabled = computed(() => appStore.cachedPublicSettings?.aliyun_captcha_enabled === true)
+const aliyunCaptchaSceneId = computed(() => appStore.cachedPublicSettings?.aliyun_captcha_scene_id || '')
+const aliyunCaptchaPrefix = computed(() => appStore.cachedPublicSettings?.aliyun_captcha_prefix || '')
+const aliyunCaptchaRegion = computed(() => appStore.cachedPublicSettings?.aliyun_captcha_region || 'cn')
+const aliyunCaptchaReady = computed(
+  () =>
+    aliyunCaptchaEnabled.value &&
+    Boolean(aliyunCaptchaSceneId.value) &&
+    Boolean(aliyunCaptchaPrefix.value)
+)
+const actionCaptchaEnabled = computed(
+  () =>
+    (tencentCaptchaEnabled.value && Boolean(tencentCaptchaAppId.value)) ||
+    aliyunCaptchaReady.value
+)
+const captchaEnabled = computed(
+  () =>
+    (turnstileEnabled.value && Boolean(turnstileSiteKey.value)) || actionCaptchaEnabled.value
+)
 
 function resetEmailBindingForm(user: User | null): void {
   emailBindingForm.email =
@@ -558,8 +615,47 @@ function hasBindingDetails(
   return Boolean(showsProviderIdentityDetails || bindingCountLabel(details) || bindingNote(details))
 }
 
+function resetCaptcha(): void {
+  turnstileToken.value = ''
+  tencentCaptchaRandstr.value = ''
+  getTurnstileWidget()?.reset()
+}
+
+function onTurnstileVerify(token: string, randstr = ''): void {
+  turnstileToken.value = token
+  tencentCaptchaRandstr.value = randstr
+}
+
+function onTurnstileExpire(): void {
+  turnstileToken.value = ''
+  tencentCaptchaRandstr.value = ''
+  appStore.showError(t('auth.turnstileExpired'))
+}
+
+function onTurnstileError(): void {
+  turnstileToken.value = ''
+  tencentCaptchaRandstr.value = ''
+  appStore.showError(t('auth.turnstileFailed'))
+}
+
+async function acquireActionCaptchaProof(): Promise<boolean> {
+  if (!actionCaptchaEnabled.value) {
+    return true
+  }
+  const proof = await getTurnstileWidget()?.verifyAction()
+  if (!proof) {
+    return false
+  }
+  turnstileToken.value = proof.token
+  tencentCaptchaRandstr.value = proof.randstr
+  return true
+}
+
 function toggleEmailForm(): void {
   isEmailFormExpanded.value = !isEmailFormExpanded.value
+  if (!isEmailFormExpanded.value) {
+    resetCaptcha()
+  }
 }
 
 function startBinding(provider: UserAuthProvider): void {
@@ -626,14 +722,47 @@ async function sendEmailCode(): Promise<void> {
     return
   }
 
+  if (turnstileEnabled.value && !turnstileToken.value) {
+    appStore.showError(t('auth.completeVerification'))
+    return
+  }
+
+  if (!(await acquireActionCaptchaProof())) {
+    return
+  }
+
+  const captchaPayload: EmailBindingCaptchaPayload = {
+    ...(turnstileEnabled.value || aliyunCaptchaEnabled.value
+      ? { turnstile_token: turnstileToken.value || undefined }
+      : {}),
+    ...(tencentCaptchaEnabled.value
+      ? {
+          tencent_captcha_ticket: turnstileToken.value || undefined,
+          tencent_captcha_randstr: tencentCaptchaRandstr.value || undefined,
+        }
+      : {}),
+  }
+  const hasCaptchaPayload = Boolean(
+    captchaPayload.turnstile_token ||
+      captchaPayload.tencent_captcha_ticket ||
+      captchaPayload.tencent_captcha_randstr
+  )
+
   isEmailBindingFormDirty.value = true
   isSendingEmailCode.value = true
   try {
-    await sendEmailBindingCode(emailBindingForm.email)
+    if (hasCaptchaPayload) {
+      await sendEmailBindingCode(emailBindingForm.email, captchaPayload)
+    } else {
+      await sendEmailBindingCode(emailBindingForm.email)
+    }
     appStore.showSuccess(t('profile.authBindings.codeSentTo', { email: emailBindingForm.email }))
   } catch (error) {
     appStore.showError((error as { message?: string }).message || t('auth.sendCodeFailed'))
   } finally {
+    if (captchaEnabled.value) {
+      resetCaptcha()
+    }
     isSendingEmailCode.value = false
   }
 }

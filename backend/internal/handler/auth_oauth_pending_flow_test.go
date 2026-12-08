@@ -1140,7 +1140,7 @@ func TestCreateOIDCOAuthAccountAppliesPromoCodeFromPendingSession(t *testing.T) 
 	promoRepo := newOAuthPendingFlowPromoRepoStub("WELCOME2024", 25)
 	emailCache := &oauthPendingFlowEmailCacheStub{
 		verificationCodes: map[string]*service.VerificationCodeData{
-			"promo@example.com": {
+			service.OAuthPendingVerifyCodeKey("promo@example.com"): {
 				Code:      "246810",
 				CreatedAt: time.Now().UTC(),
 				ExpiresAt: time.Now().UTC().Add(15 * time.Minute),
@@ -1194,7 +1194,7 @@ func TestCreateOIDCOAuthAccountWithoutPromoCodeDoesNotApplyPromo(t *testing.T) {
 	promoRepo := newOAuthPendingFlowPromoRepoStub("WELCOME2024", 25)
 	emailCache := &oauthPendingFlowEmailCacheStub{
 		verificationCodes: map[string]*service.VerificationCodeData{
-			"no-promo@example.com": {
+			service.OAuthPendingVerifyCodeKey("no-promo@example.com"): {
 				Code:      "246810",
 				CreatedAt: time.Now().UTC(),
 				ExpiresAt: time.Now().UTC().Add(15 * time.Minute),
@@ -1245,7 +1245,7 @@ func TestCreateOIDCOAuthAccountDoesNotApplyPromoWhenDisabled(t *testing.T) {
 	promoRepo := newOAuthPendingFlowPromoRepoStub("WELCOME2024", 25)
 	emailCache := &oauthPendingFlowEmailCacheStub{
 		verificationCodes: map[string]*service.VerificationCodeData{
-			"promo-disabled@example.com": {
+			service.OAuthPendingVerifyCodeKey("promo-disabled@example.com"): {
 				Code:      "246810",
 				CreatedAt: time.Now().UTC(),
 				ExpiresAt: time.Now().UTC().Add(15 * time.Minute),
@@ -1465,7 +1465,7 @@ func TestCreateOIDCOAuthAccountRejectsSecondEmailOutsideRegistrationSuffixWhitel
 		emailVerifyEnabled: true,
 		emailCache: &oauthPendingFlowEmailCacheStub{
 			verificationCodes: map[string]*service.VerificationCodeData{
-				"foo@gmail.com": {
+				service.OAuthPendingVerifyCodeKey("foo@gmail.com"): {
 					Code:      "135790",
 					CreatedAt: time.Now().UTC(),
 					ExpiresAt: time.Now().UTC().Add(15 * time.Minute),
@@ -1528,7 +1528,7 @@ func TestCreateOIDCOAuthAccountRejectsEmailOutsideWhitelistWhenQuotaDisabled(t *
 		emailVerifyEnabled: true,
 		emailCache: &oauthPendingFlowEmailCacheStub{
 			verificationCodes: map[string]*service.VerificationCodeData{
-				"foo@gmail.com": {
+				service.OAuthPendingVerifyCodeKey("foo@gmail.com"): {
 					Code:      "135790",
 					CreatedAt: time.Now().UTC(),
 					ExpiresAt: time.Now().UTC().Add(15 * time.Minute),
@@ -1637,7 +1637,7 @@ func TestCreateOIDCOAuthAccountBlocksBackendModeBeforeCreatingUser(t *testing.T)
 		emailVerifyEnabled: true,
 		emailCache: &oauthPendingFlowEmailCacheStub{
 			verificationCodes: map[string]*service.VerificationCodeData{
-				"fresh@example.com": {
+				service.OAuthPendingVerifyCodeKey("fresh@example.com"): {
 					Code:      "246810",
 					CreatedAt: time.Now().UTC(),
 					ExpiresAt: time.Now().UTC().Add(15 * time.Minute),
@@ -1786,7 +1786,7 @@ func TestCreateOIDCOAuthAccountRollsBackPostBindFailureBeforeIdentityCanCommit(t
 		emailVerifyEnabled: true,
 		emailCache: &oauthPendingFlowEmailCacheStub{
 			verificationCodes: map[string]*service.VerificationCodeData{
-				"fresh@example.com": {
+				service.OAuthPendingVerifyCodeKey("fresh@example.com"): {
 					Code:      "246810",
 					CreatedAt: time.Now().UTC(),
 					ExpiresAt: time.Now().UTC().Add(15 * time.Minute),
@@ -2488,7 +2488,7 @@ func newOAuthPendingFlowTestHandlerWithEmailVerification(
 
 	cache := &oauthPendingFlowEmailCacheStub{
 		verificationCodes: map[string]*service.VerificationCodeData{
-			email: {
+			service.OAuthPendingVerifyCodeKey(email): {
 				Code:      code,
 				Attempts:  0,
 				CreatedAt: time.Now().UTC(),
@@ -2859,6 +2859,18 @@ func (s *oauthPendingFlowEmailCacheStub) IncrNotifyCodeUserRate(context.Context,
 
 func (s *oauthPendingFlowEmailCacheStub) GetNotifyCodeUserRate(context.Context, int64) (int64, error) {
 	return 0, nil
+}
+
+func (s *oauthPendingFlowEmailCacheStub) AcquireVerifyCodeCooldownLock(context.Context, string, time.Duration) (bool, error) {
+	return true, nil
+}
+
+func (s *oauthPendingFlowEmailCacheStub) ReleaseVerifyCodeCooldownLock(context.Context, string) error {
+	return nil
+}
+
+func (s *oauthPendingFlowEmailCacheStub) IncrBindCodeUserRate(context.Context, int64, time.Duration) (int64, error) {
+	return 1, nil
 }
 
 func (s *oauthPendingFlowRefreshTokenCacheStub) StoreRefreshToken(context.Context, string, *service.RefreshTokenData, time.Duration) error {

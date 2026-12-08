@@ -111,7 +111,12 @@ func (s *SettingService) RefreshForwardedClientIPSettings(ctx context.Context) e
 		if headersErr != nil {
 			enabled = false
 			headers = []string{}
+		} else if len(headers) == 0 && s.cfg.Security.ForwardedClientIPHeadersExplicit && len(s.cfg.Security.ForwardedClientIPHeaders) > 0 {
+			headers = append([]string(nil), s.cfg.Security.ForwardedClientIPHeaders...)
 		}
+	}
+	if s.cfg.Security.TrustForwardedIPForAPIKeyACLExplicit && !s.cfg.Security.TrustForwardedIPForAPIKeyACL {
+		enabled = false
 	}
 	s.cfg.SetForwardedClientIPSettings(enabled, headers)
 	return headersErr

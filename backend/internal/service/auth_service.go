@@ -353,6 +353,7 @@ func (s *AuthService) SendVerifyCode(ctx context.Context, email string, locale .
 
 // SendVerifyCodeAsync 异步发送邮箱验证码并返回倒计时
 func (s *AuthService) SendVerifyCodeAsync(ctx context.Context, email string, locale ...string) (*SendVerifyCodeResult, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
 	logger.LegacyPrintf("service.auth", "[Auth] SendVerifyCodeAsync called for email: %s", email)
 
 	// 检查是否开放注册（默认关闭）
@@ -370,16 +371,37 @@ func (s *AuthService) SendVerifyCodeAsync(ctx context.Context, email string, loc
 		logger.LegacyPrintf("service.auth", "[Auth] Database error checking email exists: %v", err)
 		return nil, ErrServiceUnavailable
 	}
-	if existsEmail {
-		logger.LegacyPrintf("service.auth", "[Auth] Email already exists: %s", email)
-		return nil, ErrEmailExists
+	if !existsEmail {
+		if err := s.validateRegistrationEmailQuota(ctx, email); err != nil {
+			return nil, err
+		}
 	}
-	if err := s.validateRegistrationEmailQuota(ctx, email); err != nil {
-		return nil, err
+
+	// 在异步入队前同步原子获取 60s 冷却锁（Redis SET NX EX 60），拦截并发双发竞态。
+	registerKey := RegisterVerifyCodeKey(email)
+	emailSvc := s.emailService
+	if emailSvc == nil && s.emailQueueService != nil {
+		emailSvc = s.emailQueueService.emailService
+	}
+	if emailSvc != nil {
+		if err := emailSvc.AcquireVerifyCodeCooldown(ctx, registerKey); err != nil {
+			return nil, err
+		}
+	}
+
+	// 已注册邮箱静默返回一致的倒计时响应且不发信，避免通过发码接口枚举已注册账号。
+	if existsEmail {
+		logger.LegacyPrintf("service.auth", "[Auth] Email already exists (suppressed send to prevent enumeration): %s", email)
+		return &SendVerifyCodeResult{
+			Countdown: int(verifyCodeCooldown / time.Second),
+		}, nil
 	}
 
 	// 检查邮件队列服务是否配置
 	if s.emailQueueService == nil {
+		if emailSvc != nil {
+			emailSvc.ReleaseVerifyCodeCooldown(ctx, registerKey)
+		}
 		logger.LegacyPrintf("service.auth", "%s", "[Auth] Email queue service not configured")
 		return nil, errors.New("email queue service not configured")
 	}
@@ -392,22 +414,39 @@ func (s *AuthService) SendVerifyCodeAsync(ctx context.Context, email string, loc
 
 	// 异步发送
 	logger.LegacyPrintf("service.auth", "[Auth] Enqueueing verify code for: %s", email)
-	if err := s.emailQueueService.EnqueueVerifyCode(email, siteName, firstEmailLocale(locale)); err != nil {
+	if err := s.emailQueueService.EnqueueVerifyCodeWithKey(registerKey, email, siteName, firstEmailLocale(locale)); err != nil {
+		if emailSvc != nil {
+			emailSvc.ReleaseVerifyCodeCooldown(ctx, registerKey)
+		}
 		logger.LegacyPrintf("service.auth", "[Auth] Failed to enqueue: %v", err)
 		return nil, fmt.Errorf("enqueue verify code: %w", err)
 	}
 
 	logger.LegacyPrintf("service.auth", "[Auth] Verify code enqueued successfully for: %s", email)
 	return &SendVerifyCodeResult{
-		Countdown: 60, // 60秒倒计时
+		Countdown: int(verifyCodeCooldown / time.Second), // 60秒倒计时
 	}, nil
 }
 
+func isSixDigitVerifyCode(code string) bool {
+	if len(code) != 6 {
+		return false
+	}
+	for i := 0; i < len(code); i++ {
+		if code[i] < '0' || code[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // VerifyCaptchaForRegister 在注册场景下验证当前启用的验证码。
-// 当邮箱验证开启且已提交验证码时，说明验证码发送阶段已完成验证码校验，
-// 此处跳过二次校验，避免一次性 token 在注册提交时重复使用导致误报失败。
+// 安全不变量：当邮箱验证开启且提交了 6 位数字验证码时，RegisterWithVerification 仅校验
+// 独立命名空间 verify_code:register:<email>；全系统只有已强制通过 VerifyCaptcha 的
+// /auth/send-verify-code 能写入该命名空间（邮箱绑定、OAuth 建号、TOTP、通知邮箱均严格隔离），
+// 因此此处跳过二次校验不会造成人机验证绕过，同时避免一次性票据在注册提交时重复校验失败。
 func (s *AuthService) VerifyCaptchaForRegister(ctx context.Context, proof CaptchaProof, remoteIP, verifyCode string) error {
-	if s.IsEmailVerifyEnabled(ctx) && strings.TrimSpace(verifyCode) != "" {
+	if s.IsEmailVerifyEnabled(ctx) && isSixDigitVerifyCode(strings.TrimSpace(verifyCode)) {
 		logger.LegacyPrintf("service.auth", "%s", "[Auth] Email verify flow detected, skip duplicate captcha check on register")
 		return nil
 	}

@@ -13,15 +13,28 @@ import (
 
 const (
 	verifyCodeKeyPrefix          = "verify_code:"
+	verifyCodeCooldownKeyPrefix  = "verify_code_cooldown:"
 	notifyVerifyKeyPrefix        = "notify_verify:"
 	passwordResetKeyPrefix       = "password_reset:"
 	passwordResetSentAtKeyPrefix = "password_reset_sent:"
 	notifyCodeUserRateKeyPrefix  = "notify_code_user_rate:"
+	bindCodeUserRateKeyPrefix    = "bind_code_user_rate:"
 
 	// attemptsKeySuffix stores the failed-attempt counter next to a verification code.
 	// Kept in a separate key so it can be incremented atomically with INCR.
 	attemptsKeySuffix = ":attempts"
 )
+
+// incrRateWindowScript atomically increments a fixed-window rate counter and
+// ensures its TTL is set on creation or repaired if missing.
+var incrRateWindowScript = redis.NewScript(`
+local current = redis.call('INCR', KEYS[1])
+local ttl = redis.call('PTTL', KEYS[1])
+if current == 1 or ttl == -1 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+end
+return current
+`)
 
 // incrAttemptsScript atomically increments the attempt counter for an existing
 // verification code and aligns the counter TTL with the code TTL.
@@ -215,23 +228,39 @@ func (c *emailCache) DeleteNotifyVerifyCode(ctx context.Context, email string) e
 	return c.deleteCode(ctx, notifyVerifyKey(email))
 }
 
+// verifyCodeCooldownKey generates the Redis key for atomic send-code cooldown lock.
+func verifyCodeCooldownKey(scopeKey string) string {
+	return verifyCodeCooldownKeyPrefix + strings.ToLower(strings.TrimSpace(scopeKey))
+}
+
+func (c *emailCache) AcquireVerifyCodeCooldownLock(ctx context.Context, key string, ttl time.Duration) (bool, error) {
+	return c.rdb.SetNX(ctx, verifyCodeCooldownKey(key), "1", ttl).Result()
+}
+
+func (c *emailCache) ReleaseVerifyCodeCooldownLock(ctx context.Context, key string) error {
+	return c.rdb.Del(ctx, verifyCodeCooldownKey(key)).Err()
+}
+
 // User-level rate limiting for notify email verification codes
 
 func notifyCodeUserRateKey(userID int64) string {
 	return notifyCodeUserRateKeyPrefix + fmt.Sprintf("%d", userID)
 }
 
+func bindCodeUserRateKey(userID int64) string {
+	return bindCodeUserRateKeyPrefix + fmt.Sprintf("%d", userID)
+}
+
+func (c *emailCache) incrUserRateWindow(ctx context.Context, key string, window time.Duration) (int64, error) {
+	windowMillis := window.Milliseconds()
+	if windowMillis < 1 {
+		windowMillis = 1
+	}
+	return incrRateWindowScript.Run(ctx, c.rdb, []string{key}, windowMillis).Int64()
+}
+
 func (c *emailCache) IncrNotifyCodeUserRate(ctx context.Context, userID int64, window time.Duration) (int64, error) {
-	key := notifyCodeUserRateKey(userID)
-	count, err := c.rdb.Incr(ctx, key).Result()
-	if err != nil {
-		return 0, err
-	}
-	// Always set TTL (idempotent) to avoid orphan keys if process crashes between INCR and EXPIRE.
-	if err := c.rdb.Expire(ctx, key, window).Err(); err != nil {
-		return count, fmt.Errorf("expire notify code rate key: %w", err)
-	}
-	return count, nil
+	return c.incrUserRateWindow(ctx, notifyCodeUserRateKey(userID), window)
 }
 
 func (c *emailCache) GetNotifyCodeUserRate(ctx context.Context, userID int64) (int64, error) {
@@ -241,4 +270,8 @@ func (c *emailCache) GetNotifyCodeUserRate(ctx context.Context, userID int64) (i
 		return 0, err
 	}
 	return count, nil
+}
+
+func (c *emailCache) IncrBindCodeUserRate(ctx context.Context, userID int64, window time.Duration) (int64, error) {
+	return c.incrUserRateWindow(ctx, bindCodeUserRateKey(userID), window)
 }

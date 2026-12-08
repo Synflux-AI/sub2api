@@ -1,3 +1,4 @@
+import { defineComponent } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -788,5 +789,112 @@ describe('ProfileIdentityBindingsSection', () => {
 
     expect(wrapper.find('[data-testid="profile-binding-linuxdo-action"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="profile-binding-oidc-action"]').exists()).toBe(false)
+  })
+
+  it('requires and forwards turnstile_token when Turnstile is enabled for email binding code', async () => {
+    const appStore = useAppStore()
+    appStore.cachedPublicSettings = {
+      turnstile_enabled: true,
+      turnstile_site_key: 'test-site-key',
+    } as any
+
+    const resetMock = vi.fn()
+    const CaptchaChallengeStub = defineComponent({
+      name: 'CaptchaChallenge',
+      emits: ['verify', 'expire', 'error'],
+      setup(_, { emit, expose }) {
+        expose({ reset: resetMock, verifyAction: vi.fn() })
+        return { emit }
+      },
+      template: '<button data-testid="mock-turnstile-verify" @click="emit(\'verify\', \'ts-token-123\', \'\')" />',
+    })
+
+    userApiMocks.sendEmailBindingCode.mockResolvedValue(undefined)
+
+    const wrapper = mount(ProfileIdentityBindingsSection, {
+      global: {
+        plugins: [pinia],
+        stubs: {
+          TurnstileWidget: CaptchaChallengeStub,
+        },
+      },
+      props: {
+        user: createUser({
+          email: 'user@linuxdo-connect.invalid',
+          email_bound: false,
+          auth_bindings: { email: { bound: false } },
+        }),
+      },
+    })
+
+    expect(wrapper.find('[data-testid="profile-binding-email-captcha"]').exists()).toBe(true)
+    const sendBtn = wrapper.get('[data-testid="profile-binding-email-send-code"]')
+    expect((sendBtn.element as HTMLButtonElement).disabled).toBe(true)
+
+    await wrapper.get('[data-testid="profile-binding-email-input"]').setValue('secure@example.com')
+    await wrapper.get('[data-testid="mock-turnstile-verify"]').trigger('click')
+    expect((sendBtn.element as HTMLButtonElement).disabled).toBe(false)
+
+    await sendBtn.trigger('click')
+    await flushPromises()
+
+    expect(userApiMocks.sendEmailBindingCode).toHaveBeenCalledWith('secure@example.com', {
+      turnstile_token: 'ts-token-123',
+    })
+    expect(resetMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('acquires Tencent action captcha proof before sending email binding code', async () => {
+    const appStore = useAppStore()
+    appStore.cachedPublicSettings = {
+      turnstile_enabled: false,
+      turnstile_site_key: '',
+      tencent_captcha_enabled: true,
+      tencent_captcha_app_id: '190000001',
+      tencent_captcha_region: 'cn',
+    } as any
+
+    const resetMock = vi.fn()
+    const verifyActionMock = vi.fn().mockResolvedValue({
+      token: 'tc-ticket-1',
+      randstr: '@rand-1',
+    })
+    const CaptchaChallengeStub = defineComponent({
+      name: 'CaptchaChallenge',
+      setup(_, { expose }) {
+        expose({ reset: resetMock, verifyAction: verifyActionMock })
+        return {}
+      },
+      template: '<div data-testid="mock-tencent-captcha" />',
+    })
+
+    userApiMocks.sendEmailBindingCode.mockResolvedValue(undefined)
+
+    const wrapper = mount(ProfileIdentityBindingsSection, {
+      global: {
+        plugins: [pinia],
+        stubs: {
+          TurnstileWidget: CaptchaChallengeStub,
+        },
+      },
+      props: {
+        user: createUser({
+          email: 'user@linuxdo-connect.invalid',
+          email_bound: false,
+          auth_bindings: { email: { bound: false } },
+        }),
+      },
+    })
+
+    await wrapper.get('[data-testid="profile-binding-email-input"]').setValue('secure@example.com')
+    await wrapper.get('[data-testid="profile-binding-email-send-code"]').trigger('click')
+    await flushPromises()
+
+    expect(verifyActionMock).toHaveBeenCalledTimes(1)
+    expect(userApiMocks.sendEmailBindingCode).toHaveBeenCalledWith('secure@example.com', {
+      tencent_captcha_ticket: 'tc-ticket-1',
+      tencent_captcha_randstr: '@rand-1',
+    })
+    expect(resetMock).toHaveBeenCalledTimes(1)
   })
 })

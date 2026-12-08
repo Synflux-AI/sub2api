@@ -50,7 +50,7 @@ func (s *AuthService) SendPendingOAuthVerifyCode(ctx context.Context, email stri
 	if s.settingService != nil {
 		siteName = s.settingService.GetSiteName(ctx)
 	}
-	if err := s.emailService.SendVerifyCode(ctx, email, siteName, firstEmailLocale(locale)); err != nil {
+	if err := s.emailService.SendVerifyCodeWithKey(ctx, OAuthPendingVerifyCodeKey(email), email, siteName, firstEmailLocale(locale)); err != nil {
 		return nil, err
 	}
 	return &SendVerifyCodeResult{
@@ -97,7 +97,7 @@ func (s *AuthService) VerifyOAuthEmailCode(ctx context.Context, email, verifyCod
 	if s == nil || s.emailService == nil {
 		return ErrServiceUnavailable
 	}
-	return s.emailService.VerifyCode(ctx, email, verifyCode)
+	return s.emailService.VerifyCodeWithKey(ctx, OAuthPendingVerifyCodeKey(email), verifyCode)
 }
 
 // RegisterOAuthEmailAccount creates a local account from a third-party first

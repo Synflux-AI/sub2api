@@ -516,6 +516,18 @@ func (s *userHandlerEmailCacheStub) IncrNotifyCodeUserRate(context.Context, int6
 	return 0, nil
 }
 
+func (s *userHandlerEmailCacheStub) AcquireVerifyCodeCooldownLock(context.Context, string, time.Duration) (bool, error) {
+	return true, nil
+}
+
+func (s *userHandlerEmailCacheStub) ReleaseVerifyCodeCooldownLock(context.Context, string) error {
+	return nil
+}
+
+func (s *userHandlerEmailCacheStub) IncrBindCodeUserRate(context.Context, int64, time.Duration) (int64, error) {
+	return 1, nil
+}
+
 func TestUserHandlerBindEmailIdentityReturnsProfileResponse(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -815,6 +827,140 @@ func TestUserHandlerStartIdentityBindingReturnsAuthorizeURL(t *testing.T) {
 	require.Contains(t, resp.Data.AuthorizeURL, "/api/v1/auth/oauth/wechat/bind/start")
 	require.Contains(t, resp.Data.AuthorizeURL, "intent=bind_current_user")
 	require.Contains(t, resp.Data.AuthorizeURL, "redirect=%2Fsettings%2Fprofile")
+}
+
+type userHandlerTurnstileVerifierStub struct {
+	called int
+	token  string
+	remote string
+}
+
+func (s *userHandlerTurnstileVerifierStub) VerifyToken(_ context.Context, _ string, token string, remoteIP string) (*service.TurnstileVerifyResponse, error) {
+	s.called++
+	s.token = token
+	s.remote = remoteIP
+	if token == "valid-turnstile-token" {
+		return &service.TurnstileVerifyResponse{Success: true}, nil
+	}
+	return &service.TurnstileVerifyResponse{Success: false, ErrorCodes: []string{"invalid-input-response"}}, nil
+}
+
+type userHandlerSettingRepoStub struct {
+	values map[string]string
+}
+
+func (s *userHandlerSettingRepoStub) Get(_ context.Context, key string) (*service.Setting, error) {
+	v, ok := s.values[key]
+	if !ok {
+		return nil, service.ErrSettingNotFound
+	}
+	return &service.Setting{Key: key, Value: v}, nil
+}
+
+func (s *userHandlerSettingRepoStub) GetValue(_ context.Context, key string) (string, error) {
+	v, ok := s.values[key]
+	if !ok {
+		return "", service.ErrSettingNotFound
+	}
+	return v, nil
+}
+
+func (s *userHandlerSettingRepoStub) Set(_ context.Context, key, value string) error {
+	if s.values == nil {
+		s.values = map[string]string{}
+	}
+	s.values[key] = value
+	return nil
+}
+
+func (s *userHandlerSettingRepoStub) GetMultiple(_ context.Context, keys []string) (map[string]string, error) {
+	out := make(map[string]string, len(keys))
+	for _, k := range keys {
+		if v, ok := s.values[k]; ok {
+			out[k] = v
+		}
+	}
+	return out, nil
+}
+
+func (s *userHandlerSettingRepoStub) SetMultiple(_ context.Context, settings map[string]string) error {
+	if s.values == nil {
+		s.values = map[string]string{}
+	}
+	for k, v := range settings {
+		s.values[k] = v
+	}
+	return nil
+}
+
+func (s *userHandlerSettingRepoStub) GetAll(_ context.Context) (map[string]string, error) {
+	return s.values, nil
+}
+
+func (s *userHandlerSettingRepoStub) Delete(_ context.Context, key string) error {
+	delete(s.values, key)
+	return nil
+}
+
+func TestUserHandlerSendEmailBindingCodeRequiresTurnstileWhenEnabled(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	repo := &userHandlerRepoStub{
+		user: &service.User{
+			ID:     11,
+			Email:  "current@example.com",
+			Role:   service.RoleUser,
+			Status: service.StatusActive,
+		},
+	}
+	cfg := &config.Config{
+		Server: config.ServerConfig{Mode: "release"},
+		JWT:    config.JWTConfig{Secret: "test-secret", ExpireHour: 1},
+	}
+	settingRepo := &userHandlerSettingRepoStub{
+		values: map[string]string{
+			service.SettingKeyTurnstileEnabled:   "true",
+			service.SettingKeyTurnstileSecretKey: "turnstile-secret",
+		},
+	}
+	settingService := service.NewSettingService(settingRepo, cfg)
+	turnstileVerifier := &userHandlerTurnstileVerifierStub{}
+	turnstileService := service.NewTurnstileService(settingService, turnstileVerifier)
+	emailCache := &userHandlerEmailCacheStub{}
+	emailService := service.NewEmailService(settingRepo, emailCache)
+	authService := service.NewAuthService(nil, repo, nil, nil, cfg, settingService, emailService, turnstileService, nil, nil, nil, nil, nil)
+	handler := NewUserHandler(service.NewUserService(repo, nil, nil, nil), authService, emailService, emailCache, nil, nil)
+
+	// Missing Turnstile token must be rejected before attempting to send email.
+	body := []byte(`{"email":"target@example.com"}`)
+	recorder := httptest.NewRecorder()
+	r := gin.New()
+	require.NoError(t, r.SetTrustedProxies(nil))
+	r.POST("/api/v1/user/account-bindings/email/send-code", func(c *gin.Context) {
+		c.Set(string(middleware2.ContextKeyUser), middleware2.AuthSubject{UserID: 11})
+		handler.SendEmailBindingCode(c)
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/user/account-bindings/email/send-code", bytes.NewReader(body))
+	req.RemoteAddr = "203.0.113.10:54321"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("CF-Connecting-IP", "1.2.3.4")
+	r.ServeHTTP(recorder, req)
+
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
+	require.Zero(t, turnstileVerifier.called)
+
+	// Invalid Turnstile token must fail verification and pass the trusted peer IP (not spoofed CF header).
+	bodyInvalid := []byte(`{"email":"target@example.com","turnstile_token":"bad-token"}`)
+	recorderInvalid := httptest.NewRecorder()
+	reqInvalid := httptest.NewRequest(http.MethodPost, "/api/v1/user/account-bindings/email/send-code", bytes.NewReader(bodyInvalid))
+	reqInvalid.RemoteAddr = "203.0.113.10:54321"
+	reqInvalid.Header.Set("Content-Type", "application/json")
+	reqInvalid.Header.Set("CF-Connecting-IP", "1.2.3.4")
+	r.ServeHTTP(recorderInvalid, reqInvalid)
+
+	require.Equal(t, http.StatusBadRequest, recorderInvalid.Code)
+	require.Equal(t, 1, turnstileVerifier.called)
+	require.Equal(t, "203.0.113.10", turnstileVerifier.remote)
 }
 
 func (s *userHandlerEmailCacheStub) IncrVerificationCodeAttempts(context.Context, string) (int, error) {

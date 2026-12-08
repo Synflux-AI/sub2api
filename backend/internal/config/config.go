@@ -837,10 +837,12 @@ type SecurityConfig struct {
 	ProxyFallback   ProxyFallbackConfig  `mapstructure:"proxy_fallback"`
 	ProxyProbe      ProxyProbeConfig     `mapstructure:"proxy_probe"`
 	// TrustForwardedIPForAPIKeyACL enables legacy raw forwarded-header takeover.
-	// When disabled, server.trusted_proxies is authoritative for all client-IP consumers.
-	TrustForwardedIPForAPIKeyACL  bool                                       `mapstructure:"trust_forwarded_ip_for_api_key_acl"`
-	ForwardedClientIPHeaders      []string                                   `mapstructure:"forwarded_client_ip_headers" json:"forwarded_client_ip_headers" yaml:"forwarded_client_ip_headers"`
-	forwardedClientIPSettingsLive *atomic.Pointer[ForwardedClientIPSettings] `mapstructure:"-" json:"-" yaml:"-"`
+	// Defaults to false so server.trusted_proxies is authoritative for all client-IP consumers.
+	TrustForwardedIPForAPIKeyACL         bool                                       `mapstructure:"trust_forwarded_ip_for_api_key_acl"`
+	TrustForwardedIPForAPIKeyACLExplicit bool                                       `mapstructure:"-" json:"-" yaml:"-"`
+	ForwardedClientIPHeaders             []string                                   `mapstructure:"forwarded_client_ip_headers" json:"forwarded_client_ip_headers" yaml:"forwarded_client_ip_headers"`
+	ForwardedClientIPHeadersExplicit     bool                                       `mapstructure:"-" json:"-" yaml:"-"`
+	forwardedClientIPSettingsLive        *atomic.Pointer[ForwardedClientIPSettings] `mapstructure:"-" json:"-" yaml:"-"`
 }
 
 func NormalizeForwardedClientIPHeaders(headers []string) ([]string, error) {
@@ -2097,8 +2099,13 @@ func load(allowMissingJWTSecret bool) (*Config, error) {
 	}
 	trustedProxiesEnv, trustedProxiesEnvConfigured := os.LookupEnv("SERVER_TRUSTED_PROXIES")
 	forwardedClientIPHeadersEnv, forwardedClientIPHeadersEnvConfigured := os.LookupEnv("SECURITY_FORWARDED_CLIENT_IP_HEADERS")
+	trustForwardedIPEnv, trustForwardedIPEnvConfigured := os.LookupEnv("SECURITY_TRUST_FORWARDED_IP_FOR_API_KEY_ACL")
 	trustedProxiesConfigured := viper.InConfig("server.trusted_proxies") ||
 		viper.IsSet("server.trusted_proxies") || trustedProxiesEnvConfigured
+	trustForwardedIPExplicit := viper.InConfig("security.trust_forwarded_ip_for_api_key_acl") ||
+		(trustForwardedIPEnvConfigured && strings.TrimSpace(trustForwardedIPEnv) != "")
+	forwardedClientIPHeadersExplicit := viper.InConfig("security.forwarded_client_ip_headers") ||
+		(forwardedClientIPHeadersEnvConfigured && strings.TrimSpace(forwardedClientIPHeadersEnv) != "")
 
 	var cfg Config
 	if err := viper.Unmarshal(&cfg); err != nil {
@@ -2111,6 +2118,8 @@ func load(allowMissingJWTSecret bool) (*Config, error) {
 		cfg.Security.ForwardedClientIPHeaders = normalizeStringSlice(strings.Split(forwardedClientIPHeadersEnv, ","))
 	}
 	cfg.Server.TrustedProxiesConfigured = trustedProxiesConfigured
+	cfg.Security.TrustForwardedIPForAPIKeyACLExplicit = trustForwardedIPExplicit
+	cfg.Security.ForwardedClientIPHeadersExplicit = forwardedClientIPHeadersExplicit
 	// Mirror viper's own precedence: an empty environment variable is ignored by
 	// viper, so it must not pin the static default either (e.g. Compose ${VAR:-}).
 	if !viper.InConfig("gateway.request_body_memory_budget_bytes") && os.Getenv("GATEWAY_REQUEST_BODY_MEMORY_BUDGET_BYTES") == "" {
@@ -2379,7 +2388,7 @@ func setDefaults() {
 	viper.SetDefault("security.csp.enabled", true)
 	viper.SetDefault("security.csp.policy", DefaultCSPPolicy)
 	viper.SetDefault("security.proxy_probe.insecure_skip_verify", false)
-	viper.SetDefault("security.trust_forwarded_ip_for_api_key_acl", true)
+	viper.SetDefault("security.trust_forwarded_ip_for_api_key_acl", false)
 
 	// Security - disable direct fallback on proxy error
 	viper.SetDefault("security.proxy_fallback.allow_direct_on_error", false)

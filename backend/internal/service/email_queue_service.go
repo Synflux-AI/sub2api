@@ -18,6 +18,7 @@ const (
 // EmailTask 邮件发送任务
 type EmailTask struct {
 	Email    string
+	CacheKey string // Isolated verification code namespace key (defaults to RegisterVerifyCodeKey)
 	SiteName string
 	TaskType string // "verify_code" or "password_reset"
 	ResetURL string // Only used for password_reset task type
@@ -83,7 +84,11 @@ func (s *EmailQueueService) processTask(workerID int, task EmailTask) {
 
 	switch task.TaskType {
 	case TaskTypeVerifyCode:
-		if err := s.emailService.SendVerifyCode(ctx, task.Email, task.SiteName, task.Locale); err != nil {
+		cacheKey := task.CacheKey
+		if cacheKey == "" {
+			cacheKey = RegisterVerifyCodeKey(task.Email)
+		}
+		if err := s.emailService.SendVerifyCodeLocked(ctx, cacheKey, task.Email, task.SiteName, task.Locale); err != nil {
 			logger.LegacyPrintf("service.email_queue", "[EmailQueue] Worker %d failed to send verify code to %s: %v", workerID, task.Email, err)
 		} else {
 			logger.LegacyPrintf("service.email_queue", "[EmailQueue] Worker %d sent verify code to %s", workerID, task.Email)
@@ -99,10 +104,16 @@ func (s *EmailQueueService) processTask(workerID int, task EmailTask) {
 	}
 }
 
-// EnqueueVerifyCode 将验证码发送任务加入队列
+// EnqueueVerifyCode 将注册场景验证码发送任务加入队列
 func (s *EmailQueueService) EnqueueVerifyCode(email, siteName string, locale ...string) error {
+	return s.EnqueueVerifyCodeWithKey(RegisterVerifyCodeKey(email), email, siteName, locale...)
+}
+
+// EnqueueVerifyCodeWithKey 将指定命名空间的验证码发送任务加入队列
+func (s *EmailQueueService) EnqueueVerifyCodeWithKey(cacheKey, email, siteName string, locale ...string) error {
 	task := EmailTask{
 		Email:    email,
+		CacheKey: cacheKey,
 		SiteName: siteName,
 		TaskType: TaskTypeVerifyCode,
 		Locale:   firstEmailLocale(locale),
