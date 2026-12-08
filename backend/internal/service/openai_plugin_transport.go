@@ -35,6 +35,9 @@ func (s *OpenAIGatewayService) timedDoOpenAIUpstream(c *gin.Context, request *ht
 	upstreamStart := time.Now()
 	resp, err := s.doOpenAIUpstream(request, proxyURL, account)
 	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
+	if account != nil {
+		recordPayloadCaptureUpstreamHeaders(c, account.ID, resp)
+	}
 	return resp, err
 }
 

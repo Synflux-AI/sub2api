@@ -121,6 +121,7 @@ func (s *OpenAIGatewayService) ForwardSeedance(ctx context.Context, c *gin.Conte
 	}
 	resp, err := s.httpUpstream.Do(req, proxy, account.ID, account.Concurrency)
 	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(started).Milliseconds())
+	recordPayloadCaptureUpstreamHeaders(c, account.ID, resp)
 	if err != nil {
 		return nil, err
 	}

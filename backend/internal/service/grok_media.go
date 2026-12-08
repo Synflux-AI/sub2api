@@ -767,6 +767,7 @@ func (s *OpenAIGatewayService) ForwardGrokMedia(
 	upstreamStart := time.Now()
 	resp, err := s.httpUpstream.Do(upstreamReq, proxyURL, account.ID, account.Concurrency)
 	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
+	recordPayloadCaptureUpstreamHeaders(c, account.ID, resp)
 	if err != nil {
 		// ruleEligible = endpoint.IsGenerationRequest()：这条 HTTP 请求既服务生成端点
 		// 也服务 video_status 查询（GET /v1/videos/{id}，与下面 handleGrokMediaErrorResponse
@@ -937,6 +938,7 @@ func (s *OpenAIGatewayService) forwardGrokMediaVideoContent(
 
 	contentResp, err := s.httpUpstream.Do(contentReq, proxyURL, account.ID, account.Concurrency)
 	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
+	recordPayloadCaptureUpstreamHeaders(c, account.ID, contentResp)
 	if err != nil {
 		// ruleEligible=false：同上，video_content 的内容下载请求也不得交给规则引擎。
 		return nil, s.handleOpenAIUpstreamTransportErrorWithURL(ctx, c, account, err, false, "", false)

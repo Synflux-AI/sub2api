@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -25,7 +26,58 @@ func TestPayloadCaptureSettingsDefaults(t *testing.T) {
 	require.Equal(t, 24, d.SpoolMaxAgeHours)
 	require.Equal(t, int64(256<<20), d.SpoolRotateBytes)
 	require.Equal(t, 7, d.RetentionDays)
+	require.True(t, d.HeadersEnabled, "头采集默认随留存一起开启")
+	require.Empty(t, d.RedactHeaders)
 	require.NoError(t, d.Validate())
+}
+
+func TestPayloadCaptureSettingsValidateRedactHeaders(t *testing.T) {
+	p := DefaultPayloadCaptureSettings()
+	p.RedactHeaders = "X-Vendor-Sig, x-other_auth\nx-third"
+	require.NoError(t, p.Validate())
+	require.Equal(t, "x-vendor-sig,x-other_auth,x-third", p.NormalizedRedactHeaders())
+
+	p.RedactHeaders = "x-ok, bad:name"
+	err := p.Validate()
+	require.Error(t, err)
+	require.Equal(t, "INVALID_PAYLOAD_CAPTURE_SETTINGS", infraerrors.Reason(err))
+
+	p.RedactHeaders = strings.Repeat("a", MaxPayloadCaptureRedactHeadersLen+1)
+	require.Error(t, p.Validate())
+}
+
+func TestPayloadCaptureSettingsHeadersRoundTrip(t *testing.T) {
+	repo := newSharedSettingRepo()
+	svc := NewSettingService(repo, &config.Config{})
+	p := DefaultPayloadCaptureSettings()
+	p.HeadersEnabled = false
+	p.RedactHeaders = " X-Vendor-Sig ,x-vendor-sig, X-B "
+	require.NoError(t, svc.SetPayloadCaptureSettings(context.Background(), p))
+
+	values, err := repo.GetMultiple(context.Background(), []string{SettingKeyPayloadCaptureHeadersEnabled, SettingKeyPayloadCaptureRedactHeaders})
+	require.NoError(t, err)
+	require.Equal(t, "false", values[SettingKeyPayloadCaptureHeadersEnabled])
+	require.Equal(t, "x-vendor-sig,x-b", values[SettingKeyPayloadCaptureRedactHeaders])
+
+	got, err := svc.GetPayloadCaptureSettings(context.Background())
+	require.NoError(t, err)
+	require.False(t, got.HeadersEnabled)
+	require.Equal(t, "x-vendor-sig,x-b", got.RedactHeaders)
+	require.False(t, svc.GetPayloadCaptureSettingsCached(context.Background()).HeadersEnabled)
+}
+
+func TestPayloadCaptureSettingsReadDropsInvalidRedactNames(t *testing.T) {
+	repo := newSharedSettingRepo()
+	require.NoError(t, repo.SetMultiple(context.Background(), map[string]string{
+		SettingKeyPayloadCaptureHeadersEnabled: "not-bool",
+		SettingKeyPayloadCaptureRedactHeaders:  "x-good,bad:name,x-also-good",
+	}))
+	svc := NewSettingService(repo, &config.Config{})
+	got, err := svc.GetPayloadCaptureSettings(context.Background())
+	require.NoError(t, err)
+	require.True(t, got.HeadersEnabled, "非法布尔值取默认")
+	require.Equal(t, "x-good,x-also-good", got.RedactHeaders)
+	require.NoError(t, got.Validate())
 }
 
 func TestPayloadCaptureSettingsValidate(t *testing.T) {

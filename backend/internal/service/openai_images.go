@@ -772,6 +772,7 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesAPIKey(
 	upstreamStart := time.Now()
 	resp, err := s.doOpenAIUpstream(upstreamReq, proxyURL, account)
 	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
+	recordPayloadCaptureUpstreamHeaders(c, account.ID, resp)
 	if err != nil {
 		// 传输层失败（没有 HTTP 状态码）必须返回 *UpstreamFailoverError，否则
 		// handler/openai_images.go 的 errors.As 不成立，整个 failover 块被跳过，

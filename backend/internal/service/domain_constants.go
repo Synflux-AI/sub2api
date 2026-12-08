@@ -307,6 +307,9 @@ const (
 	SettingKeyPayloadCaptureSpoolMaxAgeHours     = "payload_capture_spool_max_age_hours"
 	SettingKeyPayloadCaptureSpoolRotateBytes     = "payload_capture_spool_rotate_bytes"
 	SettingKeyPayloadCaptureRetentionDays        = "payload_capture_retention_days"
+	// 请求头 / 响应头留存（Issue #384）：开关为 "true"/"false"；补充脱敏头名为逗号分隔的列表
+	SettingKeyPayloadCaptureHeadersEnabled = "payload_capture_headers_enabled"
+	SettingKeyPayloadCaptureRedactHeaders  = "payload_capture_redact_headers"
 
 	// 操作审计日志设置
 	SettingKeyAuditLogRetentionDays = "audit_log_retention_days" // 审计日志保留天数（<=0 永久保留），默认 180

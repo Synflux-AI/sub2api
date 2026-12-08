@@ -156,3 +156,37 @@ func TestPayloadCaptureSettingsPutPersistsAndAudits(t *testing.T) {
 	rec = doPayloadCaptureRequest(t, h, http.MethodGet, nil)
 	require.True(t, strings.Contains(rec.Body.String(), `"retention_days":14`))
 }
+
+func TestPayloadCaptureSettingsPutKeepsOmittedHeaderFields(t *testing.T) {
+	h, repo := newPayloadCaptureHandlerTest(t)
+	body := service.DefaultPayloadCaptureSettings()
+	body.HeadersEnabled = false
+	body.RedactHeaders = "X-Vendor-Sig"
+	rec := doPayloadCaptureRequest(t, h, http.MethodPut, body)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, "false", repo.values[service.SettingKeyPayloadCaptureHeadersEnabled])
+	require.Equal(t, "x-vendor-sig", repo.values[service.SettingKeyPayloadCaptureRedactHeaders])
+
+	// 老版本前端只提交 #352 的 9 个字段：头采集配置保持原值，不被清成零值。
+	legacy := map[string]any{
+		"enabled": true, "sample_percent": 50,
+		"max_request_body_bytes": body.MaxRequestBodyBytes, "max_response_body_bytes": body.MaxResponseBodyBytes,
+		"memory_max_bytes": body.MemoryMaxBytes, "spool_max_total_bytes": body.SpoolMaxTotalBytes,
+		"spool_max_age_hours": body.SpoolMaxAgeHours, "spool_rotate_bytes": body.SpoolRotateBytes,
+		"retention_days": body.RetentionDays,
+	}
+	rec = doPayloadCaptureRequest(t, h, http.MethodPut, legacy)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, "false", repo.values[service.SettingKeyPayloadCaptureHeadersEnabled])
+	require.Equal(t, "x-vendor-sig", repo.values[service.SettingKeyPayloadCaptureRedactHeaders])
+	require.Equal(t, "50", repo.values[service.SettingKeyPayloadCaptureSamplePercent])
+}
+
+func TestPayloadCaptureSettingsPutInvalidRedactHeader400(t *testing.T) {
+	h, repo := newPayloadCaptureHandlerTest(t)
+	body := service.DefaultPayloadCaptureSettings()
+	body.RedactHeaders = "bad name:"
+	rec := doPayloadCaptureRequest(t, h, http.MethodPut, body)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Empty(t, repo.values)
+}

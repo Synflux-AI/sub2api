@@ -205,8 +205,8 @@ ClickHouse 凭据，也不连 ClickHouse。
 
 ```
 app writer ──> /app/payload-spool/*.ndjson（独立 volume）
-                 → Vector file source（max_line_bytes 25182208，首行 checksum 指纹）
-                   → remap（校验 v == 1，只保留 14 列）
+                 → Vector file source（max_line_bytes 25314304，首行 checksum 指纹）
+                   → remap（校验 v == 1，只保留 17 列）
                      → clickhouse sink（gzip，ack 后才推进 checkpoint）
                        → <db>.request_payloads（行级 TTL）
 ```
@@ -253,7 +253,8 @@ app writer ──> /app/payload-spool/*.ndjson（独立 volume）
   该目录必须持久化且对运行 uid 可写；以 uid 1000 运行时需要单独 volume 并 chown 给 1000，
   否则 `vector validate`（不带 `--no-environment`）也会因无法创建 `validate_tmp` 失败。
   checkpoint 丢失会把尚未删除的文件从头重读，产生重复行（按 `request_id` 去重即可）。
-- **`max_line_bytes: 25182208`**：必须 ≥ `payloadspool.MaxLineBytes`（16 MiB 请求 + 8 MiB 响应 + 16 KiB）。
+- **`max_line_bytes: 25314304`**：必须 ≥ `payloadspool.MaxLineBytes`（16 MiB 请求 + 8 MiB 响应 + 16 KiB
+  固定字段 + 129 KiB 头部，见下文「请求头与响应头」）。
   Vector 默认 100 KiB，超长行会被直接丢弃；放宽应用侧上限时两边同步改。
 - **指纹 `strategy: checksum`（`lines: 1`、`ignored_header_bytes: 0`）**，不用 `device_and_inode`。
   以 v0.57.0 源码为准：文件被删除后 checkpoint 只是标记删除时间，60 s 后才清理
@@ -315,7 +316,10 @@ CREATE TABLE IF NOT EXISTS <db>.request_payloads (
   response_body       String CODEC(ZSTD(6)),
   response_body_bytes UInt32,
   response_truncated  Bool,
-  retention_days      UInt16
+  retention_days      UInt16,
+  request_headers           String DEFAULT '' CODEC(ZSTD(6)),
+  response_headers          String DEFAULT '' CODEC(ZSTD(6)),
+  upstream_response_headers String DEFAULT '' CODEC(ZSTD(6))
 ) ENGINE = MergeTree
 PARTITION BY toDate(created_at)
 ORDER BY (trace_id, created_at)
@@ -324,12 +328,47 @@ SETTINGS ttl_only_drop_parts = 1, index_granularity = 256;
 
 CREATE USER IF NOT EXISTS <writer_user> IDENTIFIED BY '<password>';
 GRANT INSERT ON <db>.request_payloads TO <writer_user>;
+
+-- 已有的表补三列（#384）
+ALTER TABLE <db>.request_payloads ADD COLUMN IF NOT EXISTS request_headers String DEFAULT '' CODEC(ZSTD(6));
+ALTER TABLE <db>.request_payloads ADD COLUMN IF NOT EXISTS response_headers String DEFAULT '' CODEC(ZSTD(6));
+ALTER TABLE <db>.request_payloads ADD COLUMN IF NOT EXISTS upstream_response_headers String DEFAULT '' CODEC(ZSTD(6));
 ```
 
 - 留存是**行级** TTL：每行带写入时的 `payload_capture_retention_days` 快照（默认 7，可配 1~90）。
   修改配置只影响之后写入的行，缩短不回溯，旧行需在分析库手动清理。
 - 只读查询账号单独授权；现有分析查询账号不授予该表读权限。
 - sink 用 `date_time_best_effort: true` 写入 `created_at`（RFC3339 带毫秒与 `Z`）。
+
+### 请求头与响应头（Issue #384）
+
+`payload_capture_headers_enabled`（默认 `true`）开启时，命中采样的请求在同一行里多写三个**可选**
+字段，值都是已脱敏的 JSON 文本，以字符串形式写入；未采集时字段整个省略，行版本仍是 `v: 1`：
+
+| 字段 | 内容 | 上限（JSON 文本） |
+|---|---|---|
+| `request_headers` | 客户端原始入站请求头（进入 handler 前取，不是改写后的出站头） | 16 KiB |
+| `response_headers` | 返回给客户端的响应头 | 16 KiB |
+| `upstream_response_headers` | 每次上游尝试一条：`[{"attempt":1,"account_id":12,"status":429,"headers":{...}}]`，最多 8 条、丢最早的 | 32 KiB（单条 headers 8 KiB） |
+
+- 头对象形如 `{"anthropic-beta":["a,b"],"x-api-key":["[REDACTED]"]}`：名字小写、按字母序、保留多值。
+  单个值超过 1 KiB 截断并以 `...[truncated]` 结尾；超出上限时按字母序保留前面的头，并追加
+  `"_dropped_headers":["N"]`。
+- **脱敏在应用内、写 spool 之前完成**，spool 文件、Vector、ClickHouse 里都没有明文。命中规则的值替换为
+  `[REDACTED]`，不保留任何前缀：精确名 `authorization`、`proxy-authorization`、`cookie`、`set-cookie`、
+  `x-api-key`、`api-key`、`x-goog-api-key`、`anthropic-api-key`、`openai-api-key`；以及按 `-`/`_` 切分后
+  任一段是 `key`、`apikey`、`token`、`secret`、`password`、`passwd`、`credential(s)`、`session`、`auth`、
+  `authorization`、`cookie`，或某段以 `key`/`token` 结尾（如 `x-accesstoken`）。只按整段匹配，
+  `x-ratelimit-remaining-tokens` 这类限流头保留。管理员可在 `payload_capture_redact_headers` 补充精确头名。
+- 上游响应头在转发层的上游收口记录（`timedGatewayUpstreamDoWithTLS`、`timedUpstreamDo`、
+  `timedDoOpenAIUpstream`，以及 OpenAI 主转发 / 透传 / images / Grok 等内联计时的出口）。没拿到响应的尝试
+  （网络错误、超时）不记录。count_tokens、模型列表、用量查询等不经过这些出口的路径不采集上游头。
+- 单行上限因此增加 `MaxHeaderFieldsBytes` = 2 ×（16 + 16 + 32）KiB + 1 KiB = 129 KiB：JSON 文本作为字符串
+  再转义一次，引号与反斜杠翻倍，最多 2 倍。
+
+**上线顺序**：先给表加列（上文 `ALTER`），再发新的 Vector 配置（新 `max_line_bytes` 与三列映射；
+下游若配置了 `skip_unknown_fields: false`，没加列就发会整批被拒），最后升级应用。旧版 Vector 只输出
+白名单列，遇到新字段会直接忽略，所以应用先升级不会出错，但最长的行会超过旧的 `max_line_bytes` 被丢弃。
 
 ### 校验
 

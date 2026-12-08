@@ -364,6 +364,7 @@ func (s *OpenAIGatewayService) museVideoDo(c *gin.Context, account *Account, req
 	started := time.Now()
 	resp, err := s.httpUpstream.Do(req, proxy, account.ID, account.Concurrency)
 	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(started).Milliseconds())
+	recordPayloadCaptureUpstreamHeaders(c, account.ID, resp)
 	return resp, err
 }
 

@@ -118,6 +118,7 @@ func (s *OpenAIGatewayService) forwardGrokResponses(
 
 		resp, err = s.doOpenAIUpstream(upstreamReq, proxyURL, account)
 		SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
+		recordPayloadCaptureUpstreamHeaders(c, account.ID, resp)
 		if err != nil {
 			return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, err, false)
 		}

@@ -24,7 +24,14 @@ type PayloadCaptureSettings struct {
 	SpoolMaxAgeHours     int   `json:"spool_max_age_hours"`
 	SpoolRotateBytes     int64 `json:"spool_rotate_bytes"`
 	RetentionDays        int   `json:"retention_days"`
+	// HeadersEnabled 为 true 时，命中采样的请求同时留存请求头、响应头与每次上游尝试的响应头（#384）。
+	HeadersEnabled bool `json:"headers_enabled"`
+	// RedactHeaders 是在内置规则之外补充脱敏的头名，逗号分隔（如渠道自定义的认证头）。
+	RedactHeaders string `json:"redact_headers"`
 }
+
+// MaxPayloadCaptureRedactHeadersLen 是补充脱敏头名列表的字符上限。
+const MaxPayloadCaptureRedactHeadersLen = 2048
 
 // PayloadCaptureBound 是单个数值配置项的闭区间。
 type PayloadCaptureBound struct {
@@ -68,6 +75,7 @@ func DefaultPayloadCaptureSettings() PayloadCaptureSettings {
 		SpoolMaxAgeHours:     24,
 		SpoolRotateBytes:     256 << 20,
 		RetentionDays:        7,
+		HeadersEnabled:       true,
 	}
 }
 
@@ -126,15 +134,15 @@ func payloadCaptureIntFields() []payloadCaptureIntField {
 
 func payloadCaptureSettingKeys() []string {
 	fields := payloadCaptureIntFields()
-	keys := make([]string, 0, len(fields)+1)
-	keys = append(keys, SettingKeyPayloadCaptureEnabled)
+	keys := make([]string, 0, len(fields)+3)
+	keys = append(keys, SettingKeyPayloadCaptureEnabled, SettingKeyPayloadCaptureHeadersEnabled, SettingKeyPayloadCaptureRedactHeaders)
 	for _, f := range fields {
 		keys = append(keys, f.key)
 	}
 	return keys
 }
 
-// Validate 校验全部数值项在范围内；越界返回 400 INVALID_PAYLOAD_CAPTURE_SETTINGS。
+// Validate 校验全部数值项在范围内、补充脱敏头名合法；不合法返回 400 INVALID_PAYLOAD_CAPTURE_SETTINGS。
 func (p PayloadCaptureSettings) Validate() error {
 	for _, f := range payloadCaptureIntFields() {
 		if v := f.get(&p); v < f.bound.Min || v > f.bound.Max {
@@ -142,7 +150,22 @@ func (p PayloadCaptureSettings) Validate() error {
 				fmt.Sprintf("%s must be between %d and %d", f.key, f.bound.Min, f.bound.Max))
 		}
 	}
+	if len(p.RedactHeaders) > MaxPayloadCaptureRedactHeadersLen {
+		return infraerrors.BadRequest("INVALID_PAYLOAD_CAPTURE_SETTINGS",
+			fmt.Sprintf("%s must be at most %d characters", SettingKeyPayloadCaptureRedactHeaders, MaxPayloadCaptureRedactHeadersLen))
+	}
+	for _, name := range payloadspool.ParseHeaderNameList(p.RedactHeaders) {
+		if !payloadspool.ValidHeaderName(name) {
+			return infraerrors.BadRequest("INVALID_PAYLOAD_CAPTURE_SETTINGS",
+				fmt.Sprintf("%s contains an invalid header name: %q", SettingKeyPayloadCaptureRedactHeaders, name))
+		}
+	}
 	return nil
+}
+
+// NormalizedRedactHeaders 返回规范化后的补充脱敏头名列表（小写、去重、逗号分隔）。
+func (p PayloadCaptureSettings) NormalizedRedactHeaders() string {
+	return strings.Join(payloadspool.ParseHeaderNameList(p.RedactHeaders), ",")
 }
 
 // Clamped 返回把每个数值项截断到范围内的副本。
@@ -167,12 +190,30 @@ func (s *SettingService) GetPayloadCaptureSettings(ctx context.Context) (Payload
 		return PayloadCaptureSettings{}, fmt.Errorf("get payload capture settings: %w", err)
 	}
 	out := DefaultPayloadCaptureSettings()
-	if raw, ok := values[SettingKeyPayloadCaptureEnabled]; ok {
-		if v, perr := strconv.ParseBool(strings.TrimSpace(raw)); perr == nil {
-			out.Enabled = v
-		} else {
-			slog.Warn("invalid payload capture setting, using default", "key", SettingKeyPayloadCaptureEnabled)
+	for key, dst := range map[string]*bool{
+		SettingKeyPayloadCaptureEnabled:        &out.Enabled,
+		SettingKeyPayloadCaptureHeadersEnabled: &out.HeadersEnabled,
+	} {
+		raw, ok := values[key]
+		if !ok {
+			continue
 		}
+		if v, perr := strconv.ParseBool(strings.TrimSpace(raw)); perr == nil {
+			*dst = v
+		} else {
+			slog.Warn("invalid payload capture setting, using default", "key", key)
+		}
+	}
+	if raw, ok := values[SettingKeyPayloadCaptureRedactHeaders]; ok {
+		// 库里的值不合法时（例如手工改库）只保留合法的头名，不让一个坏值把整组补充规则清空。
+		names := payloadspool.ParseHeaderNameList(raw)
+		valid := names[:0]
+		for _, name := range names {
+			if payloadspool.ValidHeaderName(name) {
+				valid = append(valid, name)
+			}
+		}
+		out.RedactHeaders = strings.Join(valid, ",")
 	}
 	for _, f := range payloadCaptureIntFields() {
 		raw, ok := values[f.key]
@@ -194,8 +235,11 @@ func (s *SettingService) SetPayloadCaptureSettings(ctx context.Context, p Payloa
 	if err := p.Validate(); err != nil {
 		return err
 	}
+	p.RedactHeaders = p.NormalizedRedactHeaders()
 	values := map[string]string{
-		SettingKeyPayloadCaptureEnabled: strconv.FormatBool(p.Enabled),
+		SettingKeyPayloadCaptureEnabled:        strconv.FormatBool(p.Enabled),
+		SettingKeyPayloadCaptureHeadersEnabled: strconv.FormatBool(p.HeadersEnabled),
+		SettingKeyPayloadCaptureRedactHeaders:  p.RedactHeaders,
 	}
 	for _, f := range payloadCaptureIntFields() {
 		values[f.key] = strconv.FormatInt(f.get(&p), 10)
