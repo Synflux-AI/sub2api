@@ -22788,6 +22788,7 @@ type GroupMutation struct {
 	addimage_price_2k                       *float64
 	image_price_4k                          *float64
 	addimage_price_4k                       *float64
+	image_quality_prices                    *map[string]map[string]float64
 	batch_image_discount_multiplier         *float64
 	addbatch_image_discount_multiplier      *float64
 	batch_image_hold_multiplier             *float64
@@ -24388,6 +24389,55 @@ func (m *GroupMutation) ResetImagePrice4k() {
 	m.image_price_4k = nil
 	m.addimage_price_4k = nil
 	delete(m.clearedFields, group.FieldImagePrice4k)
+}
+
+// SetImageQualityPrices sets the "image_quality_prices" field.
+func (m *GroupMutation) SetImageQualityPrices(value map[string]map[string]float64) {
+	m.image_quality_prices = &value
+}
+
+// ImageQualityPrices returns the value of the "image_quality_prices" field in the mutation.
+func (m *GroupMutation) ImageQualityPrices() (r map[string]map[string]float64, exists bool) {
+	v := m.image_quality_prices
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldImageQualityPrices returns the old "image_quality_prices" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldImageQualityPrices(ctx context.Context) (v map[string]map[string]float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldImageQualityPrices is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldImageQualityPrices requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldImageQualityPrices: %w", err)
+	}
+	return oldValue.ImageQualityPrices, nil
+}
+
+// ClearImageQualityPrices clears the value of the "image_quality_prices" field.
+func (m *GroupMutation) ClearImageQualityPrices() {
+	m.image_quality_prices = nil
+	m.clearedFields[group.FieldImageQualityPrices] = struct{}{}
+}
+
+// ImageQualityPricesCleared returns if the "image_quality_prices" field was cleared in this mutation.
+func (m *GroupMutation) ImageQualityPricesCleared() bool {
+	_, ok := m.clearedFields[group.FieldImageQualityPrices]
+	return ok
+}
+
+// ResetImageQualityPrices resets all changes to the "image_quality_prices" field.
+func (m *GroupMutation) ResetImageQualityPrices() {
+	m.image_quality_prices = nil
+	delete(m.clearedFields, group.FieldImageQualityPrices)
 }
 
 // SetBatchImageDiscountMultiplier sets the "batch_image_discount_multiplier" field.
@@ -26825,7 +26875,7 @@ func (m *GroupMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *GroupMutation) Fields() []string {
-	fields := make([]string, 0, 72)
+	fields := make([]string, 0, 73)
 	if m.created_at != nil {
 		fields = append(fields, group.FieldCreatedAt)
 	}
@@ -26915,6 +26965,9 @@ func (m *GroupMutation) Fields() []string {
 	}
 	if m.image_price_4k != nil {
 		fields = append(fields, group.FieldImagePrice4k)
+	}
+	if m.image_quality_prices != nil {
+		fields = append(fields, group.FieldImageQualityPrices)
 	}
 	if m.batch_image_discount_multiplier != nil {
 		fields = append(fields, group.FieldBatchImageDiscountMultiplier)
@@ -27110,6 +27163,8 @@ func (m *GroupMutation) Field(name string) (ent.Value, bool) {
 		return m.ImagePrice2k()
 	case group.FieldImagePrice4k:
 		return m.ImagePrice4k()
+	case group.FieldImageQualityPrices:
+		return m.ImageQualityPrices()
 	case group.FieldBatchImageDiscountMultiplier:
 		return m.BatchImageDiscountMultiplier()
 	case group.FieldBatchImageHoldMultiplier:
@@ -27263,6 +27318,8 @@ func (m *GroupMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldImagePrice2k(ctx)
 	case group.FieldImagePrice4k:
 		return m.OldImagePrice4k(ctx)
+	case group.FieldImageQualityPrices:
+		return m.OldImageQualityPrices(ctx)
 	case group.FieldBatchImageDiscountMultiplier:
 		return m.OldBatchImageDiscountMultiplier(ctx)
 	case group.FieldBatchImageHoldMultiplier:
@@ -27565,6 +27622,13 @@ func (m *GroupMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetImagePrice4k(v)
+		return nil
+	case group.FieldImageQualityPrices:
+		v, ok := value.(map[string]map[string]float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetImageQualityPrices(v)
 		return nil
 	case group.FieldBatchImageDiscountMultiplier:
 		v, ok := value.(float64)
@@ -28244,6 +28308,9 @@ func (m *GroupMutation) ClearedFields() []string {
 	if m.FieldCleared(group.FieldImagePrice4k) {
 		fields = append(fields, group.FieldImagePrice4k)
 	}
+	if m.FieldCleared(group.FieldImageQualityPrices) {
+		fields = append(fields, group.FieldImageQualityPrices)
+	}
 	if m.FieldCleared(group.FieldVideoPrice480p) {
 		fields = append(fields, group.FieldVideoPrice480p)
 	}
@@ -28323,6 +28390,9 @@ func (m *GroupMutation) ClearField(name string) error {
 		return nil
 	case group.FieldImagePrice4k:
 		m.ClearImagePrice4k()
+		return nil
+	case group.FieldImageQualityPrices:
+		m.ClearImageQualityPrices()
 		return nil
 	case group.FieldVideoPrice480p:
 		m.ClearVideoPrice480p()
@@ -28460,6 +28530,9 @@ func (m *GroupMutation) ResetField(name string) error {
 		return nil
 	case group.FieldImagePrice4k:
 		m.ResetImagePrice4k()
+		return nil
+	case group.FieldImageQualityPrices:
+		m.ResetImageQualityPrices()
 		return nil
 	case group.FieldBatchImageDiscountMultiplier:
 		m.ResetBatchImageDiscountMultiplier()
@@ -47030,6 +47103,7 @@ type UsageLogMutation struct {
 	image_size_source            *string
 	image_size_breakdown         *map[string]int
 	image_response_format        *string
+	image_quality                *string
 	video_count                  *int
 	addvideo_count               *int
 	video_resolution             *string
@@ -49797,6 +49871,55 @@ func (m *UsageLogMutation) ResetImageResponseFormat() {
 	delete(m.clearedFields, usagelog.FieldImageResponseFormat)
 }
 
+// SetImageQuality sets the "image_quality" field.
+func (m *UsageLogMutation) SetImageQuality(s string) {
+	m.image_quality = &s
+}
+
+// ImageQuality returns the value of the "image_quality" field in the mutation.
+func (m *UsageLogMutation) ImageQuality() (r string, exists bool) {
+	v := m.image_quality
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldImageQuality returns the old "image_quality" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldImageQuality(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldImageQuality is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldImageQuality requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldImageQuality: %w", err)
+	}
+	return oldValue.ImageQuality, nil
+}
+
+// ClearImageQuality clears the value of the "image_quality" field.
+func (m *UsageLogMutation) ClearImageQuality() {
+	m.image_quality = nil
+	m.clearedFields[usagelog.FieldImageQuality] = struct{}{}
+}
+
+// ImageQualityCleared returns if the "image_quality" field was cleared in this mutation.
+func (m *UsageLogMutation) ImageQualityCleared() bool {
+	_, ok := m.clearedFields[usagelog.FieldImageQuality]
+	return ok
+}
+
+// ResetImageQuality resets all changes to the "image_quality" field.
+func (m *UsageLogMutation) ResetImageQuality() {
+	m.image_quality = nil
+	delete(m.clearedFields, usagelog.FieldImageQuality)
+}
+
 // SetVideoCount sets the "video_count" field.
 func (m *UsageLogMutation) SetVideoCount(i int) {
 	m.video_count = &i
@@ -50213,7 +50336,7 @@ func (m *UsageLogMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *UsageLogMutation) Fields() []string {
-	fields := make([]string, 0, 55)
+	fields := make([]string, 0, 56)
 	if m.user != nil {
 		fields = append(fields, usagelog.FieldUserID)
 	}
@@ -50364,6 +50487,9 @@ func (m *UsageLogMutation) Fields() []string {
 	if m.image_response_format != nil {
 		fields = append(fields, usagelog.FieldImageResponseFormat)
 	}
+	if m.image_quality != nil {
+		fields = append(fields, usagelog.FieldImageQuality)
+	}
 	if m.video_count != nil {
 		fields = append(fields, usagelog.FieldVideoCount)
 	}
@@ -50487,6 +50613,8 @@ func (m *UsageLogMutation) Field(name string) (ent.Value, bool) {
 		return m.ImageSizeBreakdown()
 	case usagelog.FieldImageResponseFormat:
 		return m.ImageResponseFormat()
+	case usagelog.FieldImageQuality:
+		return m.ImageQuality()
 	case usagelog.FieldVideoCount:
 		return m.VideoCount()
 	case usagelog.FieldVideoResolution:
@@ -50606,6 +50734,8 @@ func (m *UsageLogMutation) OldField(ctx context.Context, name string) (ent.Value
 		return m.OldImageSizeBreakdown(ctx)
 	case usagelog.FieldImageResponseFormat:
 		return m.OldImageResponseFormat(ctx)
+	case usagelog.FieldImageQuality:
+		return m.OldImageQuality(ctx)
 	case usagelog.FieldVideoCount:
 		return m.OldVideoCount(ctx)
 	case usagelog.FieldVideoResolution:
@@ -50974,6 +51104,13 @@ func (m *UsageLogMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetImageResponseFormat(v)
+		return nil
+	case usagelog.FieldImageQuality:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetImageQuality(v)
 		return nil
 	case usagelog.FieldVideoCount:
 		v, ok := value.(int)
@@ -51445,6 +51582,9 @@ func (m *UsageLogMutation) ClearedFields() []string {
 	if m.FieldCleared(usagelog.FieldImageResponseFormat) {
 		fields = append(fields, usagelog.FieldImageResponseFormat)
 	}
+	if m.FieldCleared(usagelog.FieldImageQuality) {
+		fields = append(fields, usagelog.FieldImageQuality)
+	}
 	if m.FieldCleared(usagelog.FieldVideoResolution) {
 		fields = append(fields, usagelog.FieldVideoResolution)
 	}
@@ -51542,6 +51682,9 @@ func (m *UsageLogMutation) ClearField(name string) error {
 		return nil
 	case usagelog.FieldImageResponseFormat:
 		m.ClearImageResponseFormat()
+		return nil
+	case usagelog.FieldImageQuality:
+		m.ClearImageQuality()
 		return nil
 	case usagelog.FieldVideoResolution:
 		m.ClearVideoResolution()
@@ -51706,6 +51849,9 @@ func (m *UsageLogMutation) ResetField(name string) error {
 		return nil
 	case usagelog.FieldImageResponseFormat:
 		m.ResetImageResponseFormat()
+		return nil
+	case usagelog.FieldImageQuality:
+		m.ResetImageQuality()
 		return nil
 	case usagelog.FieldVideoCount:
 		m.ResetVideoCount()

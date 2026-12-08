@@ -89,9 +89,7 @@ type APIKeyAuthGroupSnapshot struct {
 	ImageCountBilling               bool                          `json:"image_count_billing"`
 	ImageRateIndependent            bool                          `json:"image_rate_independent"`
 	ImageRateMultiplier             float64                       `json:"image_rate_multiplier"`
-	ImagePrice1K                    *float64                      `json:"image_price_1k,omitempty"`
-	ImagePrice2K                    *float64                      `json:"image_price_2k,omitempty"`
-	ImagePrice4K                    *float64                      `json:"image_price_4k,omitempty"`
+	ImageQualityPrices              ImageQualityPrices            `json:"image_quality_prices,omitempty"`
 	VideoRateIndependent            bool                          `json:"video_rate_independent"`
 	VideoRateMultiplier             float64                       `json:"video_rate_multiplier"`
 	VideoPrice480P                  *float64                      `json:"video_price_480p,omitempty"`

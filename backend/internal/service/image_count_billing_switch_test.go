@@ -34,7 +34,7 @@ func TestCalculateRecordUsageCost_ImageCountBillingGroupTokenPricing(t *testing.
 		Hydrated:             true,
 		AllowImageGeneration: true,
 		ImageCountBilling:    true,
-		ImagePrice1K:         f64p(0.5),
+		ImageQualityPrices:   ImageQualityPricesFromSizePrices(f64p(0.5), nil, nil),
 		ModelPricing: []ChannelModelPricing{{
 			Models:      []string{model},
 			BillingMode: BillingModeToken,
@@ -67,7 +67,7 @@ func TestCalculateRecordUsageCost_ImageCountBillingChannelTokenPricing(t *testin
 		Hydrated:             true,
 		AllowImageGeneration: true,
 		ImageCountBilling:    true,
-		ImagePrice1K:         f64p(0.4),
+		ImageQualityPrices:   ImageQualityPricesFromSizePrices(f64p(0.4), nil, nil),
 	}
 	apiKey := &APIKey{ID: 2, GroupID: &groupID, Group: group}
 	svc := &GatewayService{billingService: resolver.billingService, resolver: resolver}
@@ -94,7 +94,7 @@ func TestCalculateRecordUsageCost_ImageCountBillingIgnoresMixedRequests(t *testi
 		Hydrated:             true,
 		AllowImageGeneration: true,
 		ImageCountBilling:    true,
-		ImagePrice1K:         f64p(0.4),
+		ImageQualityPrices:   ImageQualityPricesFromSizePrices(f64p(0.4), nil, nil),
 	}
 	apiKey := &APIKey{ID: 3, GroupID: &groupID, Group: group}
 	svc := &GatewayService{billingService: resolver.billingService, resolver: resolver}
@@ -120,7 +120,7 @@ func TestCalculateOpenAIRecordUsageCost_ImageCountBillingIgnoresMixedRequests(t 
 		Hydrated:             true,
 		AllowImageGeneration: true,
 		ImageCountBilling:    true,
-		ImagePrice1K:         f64p(0.4),
+		ImageQualityPrices:   ImageQualityPricesFromSizePrices(f64p(0.4), nil, nil),
 	}
 	apiKey := &APIKey{ID: 4, GroupID: &groupID, Group: group}
 	svc := &OpenAIGatewayService{billingService: resolver.billingService, resolver: resolver}

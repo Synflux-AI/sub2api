@@ -1055,6 +1055,26 @@ func (_u *UsageLogUpdate) ClearImageResponseFormat() *UsageLogUpdate {
 	return _u
 }
 
+// SetImageQuality sets the "image_quality" field.
+func (_u *UsageLogUpdate) SetImageQuality(v string) *UsageLogUpdate {
+	_u.mutation.SetImageQuality(v)
+	return _u
+}
+
+// SetNillableImageQuality sets the "image_quality" field if the given value is not nil.
+func (_u *UsageLogUpdate) SetNillableImageQuality(v *string) *UsageLogUpdate {
+	if v != nil {
+		_u.SetImageQuality(*v)
+	}
+	return _u
+}
+
+// ClearImageQuality clears the value of the "image_quality" field.
+func (_u *UsageLogUpdate) ClearImageQuality() *UsageLogUpdate {
+	_u.mutation.ClearImageQuality()
+	return _u
+}
+
 // SetVideoCount sets the "video_count" field.
 func (_u *UsageLogUpdate) SetVideoCount(v int) *UsageLogUpdate {
 	_u.mutation.ResetVideoCount()
@@ -1304,6 +1324,11 @@ func (_u *UsageLogUpdate) check() error {
 	if v, ok := _u.mutation.ImageResponseFormat(); ok {
 		if err := usagelog.ImageResponseFormatValidator(v); err != nil {
 			return &ValidationError{Name: "image_response_format", err: fmt.Errorf(`ent: validator failed for field "UsageLog.image_response_format": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.ImageQuality(); ok {
+		if err := usagelog.ImageQualityValidator(v); err != nil {
+			return &ValidationError{Name: "image_quality", err: fmt.Errorf(`ent: validator failed for field "UsageLog.image_quality": %w`, err)}
 		}
 	}
 	if v, ok := _u.mutation.VideoResolution(); ok {
@@ -1616,6 +1641,12 @@ func (_u *UsageLogUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.ImageResponseFormatCleared() {
 		_spec.ClearField(usagelog.FieldImageResponseFormat, field.TypeString)
+	}
+	if value, ok := _u.mutation.ImageQuality(); ok {
+		_spec.SetField(usagelog.FieldImageQuality, field.TypeString, value)
+	}
+	if _u.mutation.ImageQualityCleared() {
+		_spec.ClearField(usagelog.FieldImageQuality, field.TypeString)
 	}
 	if value, ok := _u.mutation.VideoCount(); ok {
 		_spec.SetField(usagelog.FieldVideoCount, field.TypeInt, value)
@@ -2829,6 +2860,26 @@ func (_u *UsageLogUpdateOne) ClearImageResponseFormat() *UsageLogUpdateOne {
 	return _u
 }
 
+// SetImageQuality sets the "image_quality" field.
+func (_u *UsageLogUpdateOne) SetImageQuality(v string) *UsageLogUpdateOne {
+	_u.mutation.SetImageQuality(v)
+	return _u
+}
+
+// SetNillableImageQuality sets the "image_quality" field if the given value is not nil.
+func (_u *UsageLogUpdateOne) SetNillableImageQuality(v *string) *UsageLogUpdateOne {
+	if v != nil {
+		_u.SetImageQuality(*v)
+	}
+	return _u
+}
+
+// ClearImageQuality clears the value of the "image_quality" field.
+func (_u *UsageLogUpdateOne) ClearImageQuality() *UsageLogUpdateOne {
+	_u.mutation.ClearImageQuality()
+	return _u
+}
+
 // SetVideoCount sets the "video_count" field.
 func (_u *UsageLogUpdateOne) SetVideoCount(v int) *UsageLogUpdateOne {
 	_u.mutation.ResetVideoCount()
@@ -3091,6 +3142,11 @@ func (_u *UsageLogUpdateOne) check() error {
 	if v, ok := _u.mutation.ImageResponseFormat(); ok {
 		if err := usagelog.ImageResponseFormatValidator(v); err != nil {
 			return &ValidationError{Name: "image_response_format", err: fmt.Errorf(`ent: validator failed for field "UsageLog.image_response_format": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.ImageQuality(); ok {
+		if err := usagelog.ImageQualityValidator(v); err != nil {
+			return &ValidationError{Name: "image_quality", err: fmt.Errorf(`ent: validator failed for field "UsageLog.image_quality": %w`, err)}
 		}
 	}
 	if v, ok := _u.mutation.VideoResolution(); ok {
@@ -3420,6 +3476,12 @@ func (_u *UsageLogUpdateOne) sqlSave(ctx context.Context) (_node *UsageLog, err 
 	}
 	if _u.mutation.ImageResponseFormatCleared() {
 		_spec.ClearField(usagelog.FieldImageResponseFormat, field.TypeString)
+	}
+	if value, ok := _u.mutation.ImageQuality(); ok {
+		_spec.SetField(usagelog.FieldImageQuality, field.TypeString, value)
+	}
+	if _u.mutation.ImageQualityCleared() {
+		_spec.ClearField(usagelog.FieldImageQuality, field.TypeString)
 	}
 	if value, ok := _u.mutation.VideoCount(); ok {
 		_spec.SetField(usagelog.FieldVideoCount, field.TypeInt, value)

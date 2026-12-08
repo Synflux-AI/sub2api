@@ -2356,12 +2356,12 @@
         </button>
       </div>
 
-      <!-- OpenAI images: size tier routing -->
+      <!-- OpenAI images: size x quality capability routing -->
       <div
         v-if="account?.platform === 'openai'"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
-        <OpenAIImageSizeTiersField v-model="openAIImageSizeTiers" />
+        <OpenAIImageCapabilityMatrixField v-model="openAIImageCapabilities" />
       </div>
 
       <div
@@ -3565,13 +3565,13 @@ import {
   splitClientHeaderNames
 } from '@/utils/clientHeaderPassthrough'
 import UpstreamGroupSyncButton from '@/components/account/UpstreamGroupSyncButton.vue'
-import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
+import OpenAIImageCapabilityMatrixField from '@/components/account/OpenAIImageCapabilityMatrixField.vue'
 import {
-  OPENAI_IMAGE_SIZE_TIERS,
-  applyOpenAIImageSizeTiersToExtra,
-  readOpenAIImageSizeTiers,
-  type OpenAIImageSizeTier
-} from '@/components/account/openaiImageSizeTiers'
+  applyOpenAIImageCapabilitiesToExtra,
+  createFullOpenAIImageCapabilityMatrix,
+  readOpenAIImageCapabilities,
+  type OpenAIImageCapabilityMatrix
+} from '@/components/account/openaiImageCapabilities'
 import Toggle from '@/components/common/Toggle.vue'
 import Icon from '@/components/icons/Icon.vue'
 import ProxySelector from '@/components/common/ProxySelector.vue'
@@ -4345,7 +4345,7 @@ const openAIResponsesMode = ref<OpenAIResponsesMode>('auto')
 // Images 非流式响应缺 b64_json 时由网关下载 url 回填（仅 OpenAI API Key）。
 const openAIImagesUrlToB64JsonEnabled = ref(false)
 const museVideoFieldMapping = ref(emptyMuseVideoFieldMapping())
-const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([...OPENAI_IMAGE_SIZE_TIERS])
+const openAIImageCapabilities = ref<OpenAIImageCapabilityMatrix>(createFullOpenAIImageCapabilityMatrix())
 const openAIEndpointCapabilities = ref<OpenAIEndpointCapability[]>(['chat_completions', 'embeddings'])
 const openaiOAuthResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
 const openaiAPIKeyResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
@@ -4857,7 +4857,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
 	clientHeaderPassthroughBlocklistInput.value = readClientHeaderPassthroughBlocklist(extra).join('\n')
 	openAIImagesUrlToB64JsonEnabled.value = extra?.images_url_to_b64_json === true
 	museVideoFieldMapping.value = readMuseVideoFieldMapping(extra)
-	openAIImageSizeTiers.value = readOpenAIImageSizeTiers(extra)
+	openAIImageCapabilities.value = readOpenAIImageCapabilities(extra)
 	autoPause5hThreshold.value = typeof extra?.auto_pause_5h_threshold === 'number' ? extra.auto_pause_5h_threshold * 100 : null
 	autoPause7dThreshold.value = typeof extra?.auto_pause_7d_threshold === 'number' ? extra.auto_pause_7d_threshold * 100 : null
 	autoPause5hDisabled.value = extra?.auto_pause_5h_disabled === true
@@ -6530,7 +6530,7 @@ const handleSubmit = async () => {
           newExtra.web_search_emulation = webSearchEmulationMode.value
         }
 		}
-		applyOpenAIImageSizeTiersToExtra(newExtra, openAIImageSizeTiers.value)
+		applyOpenAIImageCapabilitiesToExtra(newExtra, openAIImageCapabilities.value)
 		if (autoPause5hThreshold.value != null && autoPause5hThreshold.value > 0) {
 			newExtra.auto_pause_5h_threshold = autoPause5hThreshold.value / 100
 		} else {

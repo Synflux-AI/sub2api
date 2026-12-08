@@ -2016,6 +2016,7 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesOAuth(
 					ImageCount:                    imageCount,
 					ImageSize:                     parsed.SizeTier,
 					ImageInputSize:                parsed.Size,
+					ImageQuality:                  ImageQualityForRecord(parsed.Quality),
 					ImageOutputSizes:              imageOutputSizes,
 					ImageResponseFormat:           imageResponseFormat,
 				}, err
@@ -2068,6 +2069,7 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesOAuth(
 		ImageCount:                    imageCount,
 		ImageSize:                     parsed.SizeTier,
 		ImageInputSize:                parsed.Size,
+		ImageQuality:                  ImageQualityForRecord(parsed.Quality),
 		ImageOutputSizes:              imageOutputSizes,
 		ImageResponseFormat:           imageResponseFormat,
 	}, nil

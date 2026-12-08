@@ -49,9 +49,7 @@ func cloneGroupForDuplicateTest(group *Group) *Group {
 	cloned.DailyLimitUSD = cloneGroupValuePointer(group.DailyLimitUSD)
 	cloned.WeeklyLimitUSD = cloneGroupValuePointer(group.WeeklyLimitUSD)
 	cloned.MonthlyLimitUSD = cloneGroupValuePointer(group.MonthlyLimitUSD)
-	cloned.ImagePrice1K = cloneGroupValuePointer(group.ImagePrice1K)
-	cloned.ImagePrice2K = cloneGroupValuePointer(group.ImagePrice2K)
-	cloned.ImagePrice4K = cloneGroupValuePointer(group.ImagePrice4K)
+	cloned.ImageQualityPrices = group.ImageQualityPrices.Clone()
 	cloned.VideoPrice480P = cloneGroupValuePointer(group.VideoPrice480P)
 	cloned.VideoPrice720P = cloneGroupValuePointer(group.VideoPrice720P)
 	cloned.VideoPrice1080P = cloneGroupValuePointer(group.VideoPrice1080P)
@@ -142,9 +140,7 @@ func TestDuplicateGroupCopiesConfigurationDeeplyAndResetsRuntimeState(t *testing
 		AllowBatchImageGeneration:    true,
 		ImageRateIndependent:         true,
 		ImageRateMultiplier:          1.4,
-		ImagePrice1K:                 groupDuplicateTestPointer(0.01),
-		ImagePrice2K:                 groupDuplicateTestPointer(0.02),
-		ImagePrice4K:                 groupDuplicateTestPointer(0.04),
+		ImageQualityPrices:           ImageQualityPricesFromSizePrices(groupDuplicateTestPointer(0.01), groupDuplicateTestPointer(0.02), groupDuplicateTestPointer(0.04)),
 		BatchImageDiscountMultiplier: 0.4,
 		BatchImageHoldMultiplier:     0.7,
 		VideoRateIndependent:         true,
@@ -209,7 +205,7 @@ func TestDuplicateGroupCopiesConfigurationDeeplyAndResetsRuntimeState(t *testing
 	require.Equal(t, source.RateMultiplier, duplicate.RateMultiplier)
 	require.Equal(t, source.PeakRateMultiplier, duplicate.PeakRateMultiplier)
 	require.Equal(t, source.DefaultValidityDays, duplicate.DefaultValidityDays)
-	require.Equal(t, source.ImagePrice4K, duplicate.ImagePrice4K)
+	require.Equal(t, source.ImageQualityPrices, duplicate.ImageQualityPrices)
 	require.Equal(t, source.VideoModelPrices, duplicate.VideoModelPrices)
 	require.Equal(t, source.WebSearchPricePerCall, duplicate.WebSearchPricePerCall)
 	require.Equal(t, source.FallbackGroupID, duplicate.FallbackGroupID)

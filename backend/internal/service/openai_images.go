@@ -865,6 +865,7 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesAPIKey(
 					ImageCount:          streamCount,
 					ImageSize:           parsed.SizeTier,
 					ImageInputSize:      parsed.Size,
+					ImageQuality:        ImageQualityForRecord(parsed.Quality),
 					ImageOutputSizes:    streamSizes,
 					ImageResponseFormat: imageResponseFormat,
 				}, err
@@ -889,6 +890,7 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesAPIKey(
 			ImageCount:          imageCount,
 			ImageSize:           parsed.SizeTier,
 			ImageInputSize:      parsed.Size,
+			ImageQuality:        ImageQualityForRecord(parsed.Quality),
 			ImageOutputSizes:    imageOutputSizes,
 			ImageResponseFormat: imageResponseFormat,
 		}, nil
@@ -914,6 +916,7 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesAPIKey(
 			ImageCount:          imageCount,
 			ImageSize:           parsed.SizeTier,
 			ImageInputSize:      parsed.Size,
+			ImageQuality:        ImageQualityForRecord(parsed.Quality),
 			ImageOutputSizes:    nonStreamSizes,
 			ImageResponseFormat: imageResponseFormat,
 		}, nil

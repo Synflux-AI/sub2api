@@ -105,6 +105,7 @@ const DataTableStub = {
       <div v-for="row in data" :key="row.request_id" :data-request-id="row.request_id">
         <slot name="cell-model" :row="row" :value="row.model" />
         <slot name="cell-reasoning_effort" :row="row" :value="row.reasoning_effort" />
+        <slot name="cell-image_quality" :row="row" :value="row.image_quality" />
         <slot name="cell-billing_mode" :row="row" />
         <slot name="cell-tokens" :row="row" />
         <slot name="cell-latency" :row="row" />
@@ -164,6 +165,23 @@ describe('admin UsageTable tooltip', () => {
     } finally {
       wrapper.unmount()
     }
+  })
+
+  it('shows the image quality, or - when it is missing', () => {
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [
+          { ...baseImageRow, image_quality: 'high' },
+          { ...baseImageRow, request_id: 'legacy', image_quality: null },
+          { ...baseImageRow, request_id: 'blank', image_quality: '  ' },
+          { ...baseImageRow, request_id: 'token', billing_mode: 'token', image_count: 0 },
+        ],
+        loading: false,
+        columns: [{ key: 'image_quality', label: 'Quality' }],
+      },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    expect(wrapper.findAll('[data-testid="image-quality-cell"]').map(cell => cell.text())).toEqual(['high', '-', '-', '-'])
   })
 
   it('shows output TPS in the latency cell using total duration', () => {

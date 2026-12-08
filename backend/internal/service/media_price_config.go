@@ -12,19 +12,19 @@ func imageCountBillingApplies(apiKey *APIKey, imageEndpoint bool) bool {
 	return imageEndpoint && imageCountBillingEnabled(apiKey)
 }
 
-func imagePriceConfigFromAPIKey(apiKey *APIKey) *ImagePriceConfig {
+// imagePriceConfigFromAPIKey 返回分组图片单价配置；quality 为请求的质量原值。
+func imagePriceConfigFromAPIKey(apiKey *APIKey, quality string) *ImagePriceConfig {
 	if apiKey == nil || apiKey.Group == nil {
 		return nil
 	}
 	return &ImagePriceConfig{
-		Price1K: apiKey.Group.ImagePrice1K,
-		Price2K: apiKey.Group.ImagePrice2K,
-		Price4K: apiKey.Group.ImagePrice4K,
+		Prices:  apiKey.Group.ImageQualityPrices,
+		Quality: quality,
 	}
 }
 
-func apiKeyHasConfiguredImagePrice(apiKey *APIKey, imageSize string) bool {
-	return apiKey != nil && apiKey.Group != nil && apiKey.Group.GetImagePrice(imageSize) != nil
+func apiKeyHasConfiguredImagePrice(apiKey *APIKey, imageSize string, quality string) bool {
+	return apiKey != nil && apiKey.Group != nil && apiKey.Group.GetImagePrice(imageSize, quality) != nil
 }
 
 func videoPriceConfigFromAPIKey(apiKey *APIKey) *VideoPriceConfig {

@@ -40,7 +40,7 @@ func TestCalculateCost_RateMultiplier_NegativeClampedToZero(t *testing.T) {
 func TestCalculateImageCost_RateMultiplier_NegativeClampedToZero(t *testing.T) {
 	svc := newTestBillingService()
 	price := 0.04
-	cfg := &ImagePriceConfig{Price1K: &price}
+	cfg := &ImagePriceConfig{Prices: ImageQualityPricesFromSizePrices(&price, nil, nil)}
 
 	tests := []struct {
 		name       string

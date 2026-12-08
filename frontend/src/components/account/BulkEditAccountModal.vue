@@ -298,32 +298,32 @@
       >
         <div class="mb-3 flex items-center justify-between gap-4">
           <label
-            id="bulk-edit-openai-image-size-tiers-label"
+            id="bulk-edit-openai-image-capabilities-label"
             class="input-label mb-0"
-            for="bulk-edit-openai-image-size-tiers-enabled"
+            for="bulk-edit-openai-image-capabilities-enabled"
           >
-            {{ t('admin.accounts.openai.imageSizeTiers') }}
+            {{ t('admin.accounts.openai.imageCapabilities.title') }}
           </label>
           <input
-            v-model="enableOpenAIImageSizeTiers"
-            id="bulk-edit-openai-image-size-tiers-enabled"
-            data-testid="bulk-edit-openai-image-size-tiers-enabled"
+            v-model="enableOpenAIImageCapabilities"
+            id="bulk-edit-openai-image-capabilities-enabled"
+            data-testid="bulk-edit-openai-image-capabilities-enabled"
             type="checkbox"
-            aria-controls="bulk-edit-openai-image-size-tiers-body"
+            aria-controls="bulk-edit-openai-image-capabilities-body"
             class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
           />
         </div>
         <div
-          id="bulk-edit-openai-image-size-tiers-body"
-          :class="!enableOpenAIImageSizeTiers && 'pointer-events-none opacity-50'"
+          id="bulk-edit-openai-image-capabilities-body"
+          :class="!enableOpenAIImageCapabilities && 'pointer-events-none opacity-50'"
           role="group"
-          aria-labelledby="bulk-edit-openai-image-size-tiers-label"
+          aria-labelledby="bulk-edit-openai-image-capabilities-label"
         >
-          <OpenAIImageSizeTiersField
-            v-model="openAIImageSizeTiers"
-            :disabled="!enableOpenAIImageSizeTiers"
+          <OpenAIImageCapabilityMatrixField
+            v-model="openAIImageCapabilities"
+            :disabled="!enableOpenAIImageCapabilities"
             hide-label
-            test-id-prefix="bulk-edit-openai-image-size-tier"
+            test-id-prefix="bulk-edit-openai-image-capability"
           />
         </div>
       </div>
@@ -1644,13 +1644,13 @@ import {
   type HeaderOverrideRow
 } from '@/components/account/credentialsBuilder'
 import GrokBaseUrlPresets from '@/components/account/GrokBaseUrlPresets.vue'
-import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
+import OpenAIImageCapabilityMatrixField from '@/components/account/OpenAIImageCapabilityMatrixField.vue'
 import {
-  OPENAI_IMAGE_SIZE_TIERS,
-  OPENAI_IMAGE_SIZE_TIERS_EXTRA_KEY,
-  openAIImageSizeTiersPayload,
-  type OpenAIImageSizeTier
-} from '@/components/account/openaiImageSizeTiers'
+  OPENAI_IMAGE_CAPABILITIES_EXTRA_KEY,
+  createFullOpenAIImageCapabilityMatrix,
+  openAIImageCapabilitiesBulkPayload,
+  type OpenAIImageCapabilityMatrix
+} from '@/components/account/openaiImageCapabilities'
 import {
   OPENAI_WS_MODE_CTX_POOL,
   OPENAI_WS_MODE_OFF,
@@ -1818,7 +1818,7 @@ const enableOpenAIPassthroughModelFilter = ref(false)
 const enableOpenAIFlattenNamespaces = ref(false)
 const enableOpenAIStripNoneReasoningEffort = ref(false)
 const enableOpenAILongContextBilling = ref(false)
-const enableOpenAIImageSizeTiers = ref(false)
+const enableOpenAIImageCapabilities = ref(false)
 const enableOpenAIEndpointCapabilities = ref(false)
 const enableOpenAIResponsesMode = ref(false)
 const enableOpenAIWSMode = ref(false)
@@ -1857,7 +1857,7 @@ const openaiPassthroughModelFilterEnabled = ref(false)
 const openaiFlattenNamespacesEnabled = ref(false)
 const openAILongContextBillingEnabled = ref(false)
 const openaiStripNoneReasoningEffortEnabled = ref(false)
-const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([...OPENAI_IMAGE_SIZE_TIERS])
+const openAIImageCapabilities = ref<OpenAIImageCapabilityMatrix>(createFullOpenAIImageCapabilityMatrix())
 const openAIEndpointCapabilities = ref<OpenAIEndpointCapability[]>([
   'chat_completions',
   'embeddings'
@@ -2171,9 +2171,9 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     extra.openai_strip_none_reasoning_effort = openaiStripNoneReasoningEffortEnabled.value
   }
 
-  if (enableOpenAIImageSizeTiers.value && allOpenAIPassthroughCapable.value) {
-    // extra 按 JSONB 合并写入，不限档位用空列表覆盖旧值。
-    ensureExtra()[OPENAI_IMAGE_SIZE_TIERS_EXTRA_KEY] = openAIImageSizeTiersPayload(openAIImageSizeTiers.value) ?? []
+  if (enableOpenAIImageCapabilities.value && allOpenAIPassthroughCapable.value) {
+    // extra 按 JSONB 合并写入；新键优先于旧键 openai_image_size_tiers，全选（不限）发送空对象。
+    ensureExtra()[OPENAI_IMAGE_CAPABILITIES_EXTRA_KEY] = openAIImageCapabilitiesBulkPayload(openAIImageCapabilities.value)
   }
 
   if (applyOpenAIEndpointCapabilities) {
@@ -2390,7 +2390,7 @@ const handleSubmit = async () => {
     enableOpenAIFlattenNamespaces.value ||
     (enableOpenAILongContextBilling.value && allOpenAIPassthroughCapable.value) ||
     (enableOpenAIStripNoneReasoningEffort.value && allOpenAIStripNoneCapable.value) ||
-    (enableOpenAIImageSizeTiers.value && allOpenAIPassthroughCapable.value) ||
+    (enableOpenAIImageCapabilities.value && allOpenAIPassthroughCapable.value) ||
     (enableOpenAIEndpointCapabilities.value && allOpenAIAPIKey.value) ||
     (enableOpenAIResponsesMode.value && allOpenAIAPIKey.value) ||
     enableModelRestriction.value ||
@@ -2557,7 +2557,7 @@ watch(
       enableOpenAIFlattenNamespaces.value = false
       enableOpenAIStripNoneReasoningEffort.value = false
       enableOpenAILongContextBilling.value = false
-      enableOpenAIImageSizeTiers.value = false
+      enableOpenAIImageCapabilities.value = false
       enableOpenAIEndpointCapabilities.value = false
       enableOpenAIResponsesMode.value = false
       enableOpenAIWSMode.value = false
@@ -2578,7 +2578,7 @@ watch(
       openaiFlattenNamespacesEnabled.value = false
       openAILongContextBillingEnabled.value = false
       openaiStripNoneReasoningEffortEnabled.value = false
-      openAIImageSizeTiers.value = [...OPENAI_IMAGE_SIZE_TIERS]
+      openAIImageCapabilities.value = createFullOpenAIImageCapabilityMatrix()
       openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']
       openAIResponsesMode.value = 'auto'
       modelRestrictionMode.value = 'whitelist'

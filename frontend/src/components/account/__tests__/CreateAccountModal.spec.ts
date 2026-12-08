@@ -408,9 +408,10 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     expect(createAccountMock.mock.calls[0]?.[0]?.extra?.images_url_to_b64_json).toBe(true)
   })
 
-  it('omits image size tiers by default and sends restricted tiers when set', async () => {
+  it('omits image capabilities by default and sends the restricted matrix when set', async () => {
     await submitApiKeyAccount('openai')
     expect(createAccountMock.mock.calls[0]?.[0]?.extra).not.toHaveProperty('openai_image_size_tiers')
+    expect(createAccountMock.mock.calls[0]?.[0]?.extra).not.toHaveProperty('openai_image_capabilities')
 
     createAccountMock.mockClear()
     const wrapper = mountModal()
@@ -418,13 +419,16 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     await selectButtonByText(wrapper, 'API Key')
     await wrapper.get('form#create-account-form input[type="text"]').setValue('openai account')
     await wrapper.get('form#create-account-form input[type="password"]').setValue('test-api-key')
-    await wrapper.get('[data-testid="openai-image-size-tier-1K"]').setValue(false)
-    await wrapper.get('[data-testid="openai-image-size-tier-2K"]').setValue(false)
+    await wrapper.get('[data-testid="openai-image-capability-row-1K"]').setValue(false)
+    await wrapper.get('[data-testid="openai-image-capability-row-2K"]').setValue(false)
+    await wrapper.get('[data-testid="openai-image-capability-4K-max"]').setValue(false)
     await wrapper.get('form#create-account-form').trigger('submit.prevent')
     await flushPromises()
 
     expect(createAccountMock).toHaveBeenCalledTimes(1)
-    expect(createAccountMock.mock.calls[0]?.[0]?.extra?.openai_image_size_tiers).toEqual(['4K'])
+    const extra = createAccountMock.mock.calls[0]?.[0]?.extra
+    expect(extra?.openai_image_capabilities).toEqual({ '4K': ['auto', 'low', 'medium', 'high', 'xhigh'] })
+    expect(extra).not.toHaveProperty('openai_image_size_tiers')
   })
 
   it('persists upstream model metadata after creating an account from preview', async () => {

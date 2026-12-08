@@ -694,9 +694,11 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	requiredCapability := openAIResponsesRequiredCapabilityForRequest(imageIntent, needsResponses, requestPlatform)
 	imageSizeRouted := imageIntent && requestPlatform == service.PlatformOpenAI
 	imageSize := ""
+	imageQuality := ""
 	if imageSizeRouted {
 		imageSize = service.OpenAIResponsesImageRequestSize(body)
-		c.Request = c.Request.WithContext(service.WithOpenAIImageSizeRouting(c.Request.Context(), imageSize))
+		imageQuality = service.OpenAIResponsesImageRequestQuality(body)
+		c.Request = c.Request.WithContext(service.WithOpenAIImageRouting(c.Request.Context(), imageSize, imageQuality))
 	}
 
 	// 分组利润控制：请求级装配定价上下文——pricingAt 固定本请求的
@@ -745,9 +747,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 					return
 				}
 				if imageSizeRouted {
-					if tier, unsupported := h.gatewayService.OpenAIImageSizeTierUnsupported(c.Request.Context(), apiKey.GroupID, forwardModel, imageSize, requiredCapability, ""); unsupported {
+					if message, unsupported := h.gatewayService.OpenAIImageRequestUnsupported(c.Request.Context(), apiKey.GroupID, forwardModel, imageSize, imageQuality, requiredCapability, ""); unsupported {
 						service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalModelConfiguration)
-						h.handleStreamingAwareError(c, http.StatusBadRequest, "invalid_request_error", service.OpenAIImageSizeTierUnsupportedMessage(imageSize, tier), streamStarted)
+						h.handleStreamingAwareError(c, http.StatusBadRequest, "invalid_request_error", message, streamStarted)
 						return
 					}
 				}

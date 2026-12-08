@@ -637,6 +637,24 @@ func TestBuildSchedulerMetadataAccount_KeepsOpenAIImageSizeTiers(t *testing.T) {
 	require.Nil(t, got.Extra["unused_large_field"])
 }
 
+func TestBuildSchedulerMetadataAccount_KeepsOpenAIImageCapabilities(t *testing.T) {
+	account := service.Account{
+		ID:       1,
+		Platform: service.PlatformOpenAI,
+		Type:     service.AccountTypeAPIKey,
+		Extra: map[string]any{
+			service.AccountExtraOpenAIImageCapabilities: map[string]any{"1K": []any{"low"}},
+			"unused_large_field":                        "drop-me",
+		},
+	}
+
+	got := buildSchedulerMetadataAccount(account)
+
+	require.Equal(t, map[string][]string{"1K": {"low"}}, got.OpenAIImageCapabilities())
+	require.False(t, got.SupportsOpenAIImageRequest("1K", "high"))
+	require.Nil(t, got.Extra["unused_large_field"])
+}
+
 func TestBuildSchedulerMetadataAccount_KeepsModelRateLimits(t *testing.T) {
 	account := service.Account{
 		ID:       90,

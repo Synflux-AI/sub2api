@@ -144,7 +144,7 @@ func TestBatchImagePublicService_Submit(t *testing.T) {
 				RateMultiplier:               1.0,
 				AllowImageGeneration:         true,
 				AllowBatchImageGeneration:    true,
-				ImagePrice1K:                 &imagePrice,
+				ImageQualityPrices:           ImageQualityPricesFromSizePrices(&imagePrice, nil, nil),
 				BatchImageDiscountMultiplier: 0.5,
 				BatchImageHoldMultiplier:     0.6,
 			},

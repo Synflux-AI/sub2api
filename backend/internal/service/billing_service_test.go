@@ -1107,7 +1107,7 @@ func TestCalculateImageCost(t *testing.T) {
 	svc := newTestBillingService()
 
 	price := 0.134
-	cfg := &ImagePriceConfig{Price1K: &price}
+	cfg := &ImagePriceConfig{Prices: ImageQualityPricesFromSizePrices(&price, nil, nil)}
 	cost := svc.CalculateImageCost("gpt-image-1", "1K", 3, cfg, 1.0)
 
 	require.InDelta(t, 0.134*3, cost.TotalCost, 1e-10)
@@ -1119,7 +1119,7 @@ func TestCalculateVideoCostUsesSeparateConfig(t *testing.T) {
 
 	imagePrice := 0.4
 	videoPrice := 0.08
-	imageCost := svc.CalculateImageCost("grok-imagine-video", "2K", 1, &ImagePriceConfig{Price2K: &imagePrice}, 1.0)
+	imageCost := svc.CalculateImageCost("grok-imagine-video", "2K", 1, &ImagePriceConfig{Prices: ImageQualityPricesFromSizePrices(nil, &imagePrice, nil)}, 1.0)
 	videoCost := svc.CalculateVideoCost("grok-imagine-video", "480p", 1, 10, &VideoPriceConfig{Price480P: &videoPrice}, 0.5)
 
 	require.InDelta(t, 0.4, imageCost.TotalCost, 1e-10)

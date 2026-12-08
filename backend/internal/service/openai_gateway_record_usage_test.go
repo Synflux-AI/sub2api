@@ -2103,9 +2103,9 @@ func TestOpenAIGatewayServiceRecordUsage_EmptyImageSizeDefaultsBeforeBillingAndP
 			ID:      11201,
 			GroupID: i64p(groupID),
 			Group: &Group{
-				ID:             groupID,
-				RateMultiplier: 1.0,
-				ImagePrice2K:   &imagePrice2K,
+				ID:                 groupID,
+				RateMultiplier:     1.0,
+				ImageQualityPrices: ImageQualityPricesFromSizePrices(nil, &imagePrice2K, nil),
 			},
 		},
 		User:    &User{ID: 21201},
@@ -2151,10 +2151,9 @@ func TestOpenAIGatewayServiceRecordUsage_OutputImageSizeWinsBeforeBillingAndPers
 			ID:      11202,
 			GroupID: i64p(groupID),
 			Group: &Group{
-				ID:             groupID,
-				RateMultiplier: 1.0,
-				ImagePrice1K:   &imagePrice1K,
-				ImagePrice4K:   &imagePrice4K,
+				ID:                 groupID,
+				RateMultiplier:     1.0,
+				ImageQualityPrices: ImageQualityPricesFromSizePrices(&imagePrice1K, nil, &imagePrice4K),
 			},
 		},
 		User:    &User{ID: 21202},
@@ -2204,9 +2203,9 @@ func TestOpenAIGatewayServiceRecordUsage_ImageUsesPerImageBillingEvenWithUsageTo
 			ID:      1008,
 			GroupID: i64p(groupID),
 			Group: &Group{
-				ID:             groupID,
-				RateMultiplier: 1.0,
-				ImagePrice1K:   &imagePrice,
+				ID:                 groupID,
+				RateMultiplier:     1.0,
+				ImageQualityPrices: ImageQualityPricesFromSizePrices(&imagePrice, nil, nil),
 			},
 		},
 		User:    &User{ID: 2008},
@@ -2248,7 +2247,7 @@ func TestOpenAIGatewayServiceRecordUsage_ImageSharedMultiplierPreservesExistingB
 				RateMultiplier:       0.15,
 				ImageRateIndependent: false,
 				ImageRateMultiplier:  1,
-				ImagePrice1K:         &imagePrice,
+				ImageQualityPrices:   ImageQualityPricesFromSizePrices(&imagePrice, nil, nil),
 			},
 		},
 		User:    &User{ID: 20121},
@@ -2293,7 +2292,7 @@ func TestOpenAIGatewayServiceRecordUsage_ImageSharedMultiplierUsesUserGroupOverr
 				RateMultiplier:       0.15,
 				ImageRateIndependent: false,
 				ImageRateMultiplier:  1,
-				ImagePrice1K:         &imagePrice,
+				ImageQualityPrices:   ImageQualityPricesFromSizePrices(&imagePrice, nil, nil),
 			},
 		},
 		User:    &User{ID: 20125},
@@ -2330,7 +2329,7 @@ func TestOpenAIGatewayServiceRecordUsage_ImageIndependentMultiplierUsesImageRate
 				RateMultiplier:       0.15,
 				ImageRateIndependent: true,
 				ImageRateMultiplier:  1,
-				ImagePrice1K:         &imagePrice,
+				ImageQualityPrices:   ImageQualityPricesFromSizePrices(&imagePrice, nil, nil),
 			},
 		},
 		User:    &User{ID: 20122},
@@ -2376,7 +2375,7 @@ func TestGrokVideoBillingUsesSeparateVideoRateMultiplier(t *testing.T) {
 				RateMultiplier:       0.15,
 				ImageRateIndependent: true,
 				ImageRateMultiplier:  0.5,
-				ImagePrice2K:         &imagePrice2K,
+				ImageQualityPrices:   ImageQualityPricesFromSizePrices(nil, &imagePrice2K, nil),
 				VideoRateIndependent: true,
 				VideoRateMultiplier:  0.25,
 				VideoPrice480P:       &videoPrice480P,
@@ -2472,7 +2471,7 @@ func TestOpenAIGatewayServiceRecordUsage_GroupImagePriceOverridesChannelImagePri
 				RateMultiplier:       1,
 				ImageRateIndependent: true,
 				ImageRateMultiplier:  1,
-				ImagePrice2K:         &groupImagePrice2K,
+				ImageQualityPrices:   ImageQualityPricesFromSizePrices(nil, &groupImagePrice2K, nil),
 			},
 		},
 		User:    &User{ID: 20127},
@@ -2587,17 +2586,17 @@ func TestOpenAIGatewayServiceRecordUsage_HydratesGroupImagePriceWhenAuthSnapshot
 	usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
 	svc := newOpenAIRecordUsageServiceForTest(usageRepo, &openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{}, nil)
 	channelService := &ChannelService{groupRepo: &openAIMediaPriceGroupRepoStub{group: &Group{
-		ID:             groupID,
-		Platform:       PlatformGrok,
-		RateMultiplier: 1,
-		ImagePrice2K:   &groupImagePrice2K,
+		ID:                 groupID,
+		Platform:           PlatformGrok,
+		RateMultiplier:     1,
+		ImageQualityPrices: ImageQualityPricesFromSizePrices(nil, &groupImagePrice2K, nil),
 	}}}
 	channelCache := newEmptyChannelCache()
 	channelCache.loadedAt = time.Now()
 	channelService.cache.Store(channelCache)
 	svc.channelService = channelService
 	refreshed := svc.apiKeyWithFreshGroupMediaPricing(context.Background(), &APIKey{GroupID: i64p(groupID), Group: &Group{ID: groupID}})
-	require.NotNil(t, refreshed.Group.ImagePrice2K)
+	require.NotNil(t, refreshed.Group.ImageQualityPrices.Lookup(ImageBillingSize2K, ImageQualityAuto))
 
 	err := svc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{
 		Result: &OpenAIForwardResult{
@@ -2942,8 +2941,8 @@ func TestGatewayServiceCalculateRecordUsageCost_GroupImagePriceOverridesChannelI
 		&APIKey{
 			GroupID: i64p(groupID),
 			Group: &Group{
-				ID:           groupID,
-				ImagePrice2K: &groupImagePrice2K,
+				ID:                 groupID,
+				ImageQualityPrices: ImageQualityPricesFromSizePrices(nil, &groupImagePrice2K, nil),
 			},
 		},
 		"gemini-image",

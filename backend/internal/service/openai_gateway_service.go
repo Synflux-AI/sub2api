@@ -299,8 +299,11 @@ type OpenAIForwardResult struct {
 	ImageSizeBreakdown map[string]int
 	// ImageResponseFormat is the actual client-facing key; URL wins if both keys are present.
 	ImageResponseFormat string
-	VideoCount          int
-	VideoResolution     string
+	// ImageQuality 是生图请求的 quality 原值（未传为空），计费按 ImageBillingQualityOrDefault 归列，
+	// 使用记录按 ImageQualityForRecord 记录。
+	ImageQuality    string
+	VideoCount      int
+	VideoResolution string
 	// VideoDurationSeconds 是计费时长（秒）。Grok 为提交时请求的时长，归一化到 1-15 秒；
 	// Muse 视频接入为成片秒数（以请求时长与模型上限封顶）。
 	VideoDurationSeconds int

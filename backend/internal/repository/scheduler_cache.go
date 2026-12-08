@@ -1716,8 +1716,9 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		"openai_oauth_passthrough",
 		// 透传账号显式开启按模型筛选后，候选过滤同样依赖本投影里的开关判定白名单。
 		"openai_passthrough_model_filter",
-		// 生图尺寸档位在候选过滤阶段按本投影判定，裁掉后受限账号会接到不允许的档位。
+		// 生图「尺寸档位 × 质量」在候选过滤阶段按本投影判定，裁掉后受限账号会接到不允许的组合。
 		service.AccountExtraOpenAIImageSizeTiers,
+		service.AccountExtraOpenAIImageCapabilities,
 		"codex_fingerprint_mode",
 		"codex_fingerprint_seed",
 		"codex_5h_used_percent",

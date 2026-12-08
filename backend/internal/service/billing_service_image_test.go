@@ -30,9 +30,7 @@ func TestCalculateImageCost_GroupCustomPricing(t *testing.T) {
 	price2K := 0.15
 	price4K := 0.30
 	groupConfig := &ImagePriceConfig{
-		Price1K: &price1K,
-		Price2K: &price2K,
-		Price4K: &price4K,
+		Prices: ImageQualityPricesFromSizePrices(&price1K, &price2K, &price4K),
 	}
 
 	// 1K 使用分组价格
@@ -52,7 +50,7 @@ func TestCalculateImageCost_NormalizesInvalidSizeTo2K(t *testing.T) {
 	svc := &BillingService{}
 
 	price2K := 0.25
-	groupConfig := &ImagePriceConfig{Price2K: &price2K}
+	groupConfig := &ImagePriceConfig{Prices: ImageQualityPricesFromSizePrices(nil, &price2K, nil)}
 
 	for _, imageSize := range []string{"", "auto", "not-a-size"} {
 		t.Run(imageSize, func(t *testing.T) {
@@ -121,7 +119,7 @@ func TestGetImageUnitPrice_GroupPriorityOverDefault(t *testing.T) {
 
 	price2K := 0.20
 	groupConfig := &ImagePriceConfig{
-		Price2K: &price2K,
+		Prices: ImageQualityPricesFromSizePrices(nil, &price2K, nil),
 	}
 
 	// 分组配置了 2K 价格，应该使用分组价格而不是默认的 $0.134
@@ -136,7 +134,7 @@ func TestGetImageUnitPrice_PartialGroupConfig(t *testing.T) {
 	// 只配置 1K 价格
 	price1K := 0.10
 	groupConfig := &ImagePriceConfig{
-		Price1K: &price1K,
+		Prices: ImageQualityPricesFromSizePrices(&price1K, nil, nil),
 	}
 
 	// 1K 使用分组价格

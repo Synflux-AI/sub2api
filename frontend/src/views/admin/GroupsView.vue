@@ -927,57 +927,16 @@
               placeholder="1"
             />
           </div>
-          <div class="grid grid-cols-3 gap-3">
-            <div>
-              <label class="input-label">1K ($)</label>
-              <input
-                v-model.number="createForm.image_price_1k"
-                type="number"
-                step="0.001"
-                min="0"
-                class="input"
-                :placeholder="getImagePricePlaceholder(createForm.platform, 'image_price_1k')"
-              />
-            </div>
-            <div>
-              <label class="input-label">2K ($)</label>
-              <input
-                v-model.number="createForm.image_price_2k"
-                type="number"
-                step="0.001"
-                min="0"
-                class="input"
-                :placeholder="getImagePricePlaceholder(createForm.platform, 'image_price_2k')"
-              />
-            </div>
-            <div>
-              <label class="input-label">4K ($)</label>
-              <input
-                v-model.number="createForm.image_price_4k"
-                type="number"
-                step="0.001"
-                min="0"
-                class="input"
-                :placeholder="getImagePricePlaceholder(createForm.platform, 'image_price_4k')"
-              />
-            </div>
-          </div>
+          <GroupImageQualityPriceMatrix
+            v-model="createForm.image_quality_prices"
+            :platform="createForm.platform"
+            :capabilities="null"
+            :multiplier="imagePreviewMultiplier(createForm)"
+            test-id-prefix="create-group-image-price"
+          />
           <p class="mt-3 text-xs text-gray-500 dark:text-gray-400">
             {{ t(imagePricingI18nKey(createForm.platform, "modeHint")) }}
           </p>
-          <div class="mt-2 rounded-lg bg-gray-50 p-3 text-xs text-gray-700 dark:bg-gray-800 dark:text-gray-300">
-            <div class="mb-1 font-medium">
-              {{ t(imagePricingI18nKey(createForm.platform, "finalPricePreview")) }}
-            </div>
-            <div class="grid grid-cols-3 gap-2">
-              <div
-                v-for="item in createImageFinalPricePreview"
-                :key="item.label"
-              >
-                {{ item.label }}: {{ item.value }}
-              </div>
-            </div>
-          </div>
           <div v-if="createForm.platform === 'gemini' && createForm.allow_image_generation" class="mt-4 border-t border-dashed border-gray-200 pt-4 dark:border-dark-700">
             <label
               class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300"
@@ -2586,57 +2545,16 @@
               placeholder="1"
             />
           </div>
-          <div class="grid grid-cols-3 gap-3">
-            <div>
-              <label class="input-label">1K ($)</label>
-              <input
-                v-model.number="editForm.image_price_1k"
-                type="number"
-                step="0.001"
-                min="0"
-                class="input"
-                :placeholder="getImagePricePlaceholder(editForm.platform, 'image_price_1k')"
-              />
-            </div>
-            <div>
-              <label class="input-label">2K ($)</label>
-              <input
-                v-model.number="editForm.image_price_2k"
-                type="number"
-                step="0.001"
-                min="0"
-                class="input"
-                :placeholder="getImagePricePlaceholder(editForm.platform, 'image_price_2k')"
-              />
-            </div>
-            <div>
-              <label class="input-label">4K ($)</label>
-              <input
-                v-model.number="editForm.image_price_4k"
-                type="number"
-                step="0.001"
-                min="0"
-                class="input"
-                :placeholder="getImagePricePlaceholder(editForm.platform, 'image_price_4k')"
-              />
-            </div>
-          </div>
+          <GroupImageQualityPriceMatrix
+            v-model="editForm.image_quality_prices"
+            :platform="editForm.platform"
+            :capabilities="editImageCapabilities"
+            :multiplier="imagePreviewMultiplier(editForm)"
+            test-id-prefix="edit-group-image-price"
+          />
           <p class="mt-3 text-xs text-gray-500 dark:text-gray-400">
             {{ t(imagePricingI18nKey(editForm.platform, "modeHint")) }}
           </p>
-          <div class="mt-2 rounded-lg bg-gray-50 p-3 text-xs text-gray-700 dark:bg-gray-800 dark:text-gray-300">
-            <div class="mb-1 font-medium">
-              {{ t(imagePricingI18nKey(editForm.platform, "finalPricePreview")) }}
-            </div>
-            <div class="grid grid-cols-3 gap-2">
-              <div
-                v-for="item in editImageFinalPricePreview"
-                :key="item.label"
-              >
-                {{ item.label }}: {{ item.value }}
-              </div>
-            </div>
-          </div>
           <div v-if="editForm.platform === 'gemini' && editForm.allow_image_generation" class="mt-4 border-t border-dashed border-gray-200 pt-4 dark:border-dark-700">
             <label
               class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300"
@@ -4318,6 +4236,7 @@ import type {
   CompositeRouteEndpoint,
   CompositeRouteMatchType,
   GroupI18n,
+  GroupImageCapabilities,
   GroupPlatform,
   SubscriptionType,
 } from "@/types";
@@ -4342,6 +4261,7 @@ import Icon from "@/components/icons/Icon.vue";
 import GroupI18nField from "@/components/admin/group/GroupI18nField.vue";
 import GroupRateMultipliersModal from "@/components/admin/group/GroupRateMultipliersModal.vue";
 import GroupRPMOverridesModal from "@/components/admin/group/GroupRPMOverridesModal.vue";
+import GroupImageQualityPriceMatrix from "@/components/admin/group/GroupImageQualityPriceMatrix.vue";
 import GroupCapacityBadge from "@/components/common/GroupCapacityBadge.vue";
 import ReasoningEffortPolicyFields from "@/components/admin/group/ReasoningEffortPolicyFields.vue";
 import CodexManifestAccountsField from "@/components/admin/group/CodexManifestAccountsField.vue";
@@ -4404,11 +4324,12 @@ import {
 } from "./groupsReasoningEffort";
 import {
   defaultAllowImageGenerationForPlatform,
-  getDefaultImagePreviewPrice,
+  createImageQualityPriceForm,
   getDefaultVideoPreviewPrice,
-  getImagePricePlaceholder,
   getVideoPricePlaceholder,
   imagePricingI18nKey,
+  serializeImageQualityPriceForm,
+  type ImageQualityPriceForm,
   supportsImagePricingPlatform,
   supportsVideoModelOverridesPlatform,
   supportsVideoPricingPlatform,
@@ -4883,6 +4804,41 @@ const showSortModal = ref(false);
 const submitting = ref(false);
 const sortSubmitting = ref(false);
 const editingGroup = ref<AdminGroup | null>(null);
+// 编辑分组时分组内 OpenAI 账号生图能力并集；null 表示 18 格均可编辑（未加载/加载失败）。
+const editImageCapabilities = ref<GroupImageCapabilities | null>(null);
+let editImageCapabilitiesRequestId = 0;
+
+const loadEditImageCapabilities = async (group: AdminGroup) => {
+  const requestId = ++editImageCapabilitiesRequestId;
+  editImageCapabilities.value = null;
+  if (!supportsImagePricingPlatform(group.platform)) return;
+  try {
+    const capabilities = await adminAPI.groups.getImageCapabilities(group.id);
+    if (requestId === editImageCapabilitiesRequestId) {
+      editImageCapabilities.value = capabilities ?? null;
+    }
+  } catch (error) {
+    console.error("Failed to load group image capabilities:", error);
+  }
+};
+
+// 校验并序列化图片价格矩阵；存在负数或非法值时提示并返回 null。
+const buildImageQualityPricesPayload = (
+  form: Pick<ImagePricingFormState, "image_quality_prices">,
+) => {
+  const { prices, invalidCells } = serializeImageQualityPriceForm(
+    form.image_quality_prices,
+  );
+  if (invalidCells.length > 0) {
+    appStore.showError(
+      t("admin.groups.imagePricing.invalidPrice", {
+        cells: invalidCells.join(", "),
+      }),
+    );
+    return null;
+  }
+  return prices;
+};
 const deletingGroup = ref<AdminGroup | null>(null);
 const duplicatingGroupIds = reactive(new Set<number>());
 const showRateMultipliersModal = ref(false);
@@ -5009,9 +4965,8 @@ const createForm = reactive({
   image_rate_multiplier: 1,
   batch_image_discount_multiplier: 0.5,
   batch_image_hold_multiplier: 0.6,
-  image_price_1k: null as number | null,
-  image_price_2k: null as number | null,
-  image_price_4k: null as number | null,
+  // 尺寸 × 质量图片单价（18 格，空格子为 null）
+  image_quality_prices: createImageQualityPriceForm(),
   // 视频生成计费配置（Grok / OpenAI 平台）
   allow_video_generation: false,
   video_rate_independent: false,
@@ -5380,9 +5335,8 @@ const editForm = reactive({
   image_rate_multiplier: 1,
   batch_image_discount_multiplier: 0.5,
   batch_image_hold_multiplier: 0.6,
-  image_price_1k: null as number | null,
-  image_price_2k: null as number | null,
-  image_price_4k: null as number | null,
+  // 尺寸 × 质量图片单价（18 格，空格子为 null）
+  image_quality_prices: createImageQualityPriceForm(),
   // 视频生成计费配置（Grok / OpenAI 平台）
   allow_video_generation: false,
   video_rate_independent: false,
@@ -5448,9 +5402,7 @@ type ImagePricingFormState = {
   image_rate_multiplier: number;
   batch_image_discount_multiplier: number;
   batch_image_hold_multiplier: number;
-  image_price_1k: number | string | null;
-  image_price_2k: number | string | null;
-  image_price_4k: number | string | null;
+  image_quality_prices: ImageQualityPriceForm;
   peak_rate_enabled: boolean;
   peak_start: string;
   peak_end: string;
@@ -5466,12 +5418,6 @@ type VideoPricingFormState = {
   video_price_720p: number | string | null;
   video_price_1080p: number | string | null;
 };
-
-const imagePricingTiers = [
-  { key: "image_price_1k", label: "1K" },
-  { key: "image_price_2k", label: "2K" },
-  { key: "image_price_4k", label: "4K" },
-] as const;
 
 const videoPricingTiers = [
   { key: "video_price_480p", label: "480p" },
@@ -5517,23 +5463,13 @@ const formatVideoPricePreview = (value: number | string | null | undefined) => {
   return `$${price.toFixed(6).replace(/0+$/, "").replace(/\.$/, "")}`;
 };
 
-const buildImageFinalPricePreview = (form: ImagePricingFormState) => {
-  const imageMultiplier = form.image_rate_independent
+// 图片最终价格预览使用的有效倍率：独立倍率开启时用生图独立倍率，否则用分组倍率。
+const imagePreviewMultiplier = (
+  form: Pick<ImagePricingFormState, "image_rate_independent" | "image_rate_multiplier" | "rate_multiplier">,
+) =>
+  form.image_rate_independent
     ? normalizePreviewNumber(form.image_rate_multiplier, 1)
     : normalizePreviewNumber(form.rate_multiplier, 1);
-  const multiplier = imageMultiplier;
-  return imagePricingTiers.map((tier) => {
-    const basePrice =
-      parsePreviewPrice(form[tier.key]) ??
-      getDefaultImagePreviewPrice(form.platform, tier.key);
-    return {
-      label: tier.label,
-      value: basePrice !== null
-        ? formatImagePricePreview(basePrice * multiplier)
-        : t("admin.groups.imagePricing.notConfigured"),
-    };
-  });
-};
 
 const buildVideoFinalPricePreview = (form: VideoPricingFormState) => {
   const multiplier = form.video_rate_independent
@@ -5552,12 +5488,6 @@ const buildVideoFinalPricePreview = (form: VideoPricingFormState) => {
   });
 };
 
-const createImageFinalPricePreview = computed(() =>
-  buildImageFinalPricePreview(createForm),
-);
-const editImageFinalPricePreview = computed(() =>
-  buildImageFinalPricePreview(editForm),
-);
 const createVideoFinalPricePreview = computed(() =>
   buildVideoFinalPricePreview(createForm),
 );
@@ -5854,9 +5784,7 @@ const closeCreateModal = () => {
   createForm.image_rate_multiplier = 1;
   createForm.batch_image_discount_multiplier = 0.5;
   createForm.batch_image_hold_multiplier = 0.6;
-  createForm.image_price_1k = null;
-  createForm.image_price_2k = null;
-  createForm.image_price_4k = null;
+  createForm.image_quality_prices = createImageQualityPriceForm();
   createForm.allow_video_generation = false;
   createForm.video_rate_independent = false;
   createForm.video_rate_multiplier = 1;
@@ -5970,6 +5898,8 @@ const handleCreateGroup = async () => {
     return;
   }
   if (!validateGroupReasoningMultipliers(createForm.model_pricing)) return;
+  const createImageQualityPrices = buildImageQualityPricesPayload(createForm);
+  if (!createImageQualityPrices) return;
   // 模型白名单：开启且没有任何条目时阻止提交，与后端 400 对齐。
   if (
     createModelAllowlistState.enabled &&
@@ -5990,6 +5920,8 @@ const handleCreateGroup = async () => {
     // 构建请求数据，包含模型路由配置
     const requestData = {
       ...createGroupForm,
+      // 尺寸 × 质量图片单价：只提交已填写的格子
+      image_quality_prices: createImageQualityPrices,
       force_openai_fast: normalizeGroupOpenAIFast(
         createForm.platform,
         createForm.force_openai_fast,
@@ -6072,9 +6004,6 @@ const handleCreateGroup = async () => {
     );
     // 媒体价格输入清空时 v-model.number 产生 ""，直接提交会被后端 *float64 反序列化拒绝（400），
     // 创建时按"未配置"（null）处理。
-    requestData.image_price_1k = emptyToNull(requestData.image_price_1k);
-    requestData.image_price_2k = emptyToNull(requestData.image_price_2k);
-    requestData.image_price_4k = emptyToNull(requestData.image_price_4k);
     requestData.video_price_480p = emptyToNull(requestData.video_price_480p);
     requestData.video_price_720p = emptyToNull(requestData.video_price_720p);
     requestData.video_price_1080p = emptyToNull(requestData.video_price_1080p);
@@ -6159,9 +6088,10 @@ const handleEdit = async (group: AdminGroup) => {
   editForm.batch_image_discount_multiplier =
     group.batch_image_discount_multiplier ?? 0.5;
   editForm.batch_image_hold_multiplier = group.batch_image_hold_multiplier ?? 0.6;
-  editForm.image_price_1k = group.image_price_1k;
-  editForm.image_price_2k = group.image_price_2k;
-  editForm.image_price_4k = group.image_price_4k;
+  editForm.image_quality_prices = createImageQualityPriceForm(
+    group.image_quality_prices,
+  );
+  loadEditImageCapabilities(group);
   editForm.allow_video_generation = group.allow_video_generation ?? false;
   editForm.video_rate_independent = group.video_rate_independent ?? false;
   editForm.video_rate_multiplier = group.video_rate_multiplier ?? 1;
@@ -6265,6 +6195,9 @@ const closeEditModal = () => {
   clearAllAccountSearchState();
   showEditModal.value = false;
   editingGroup.value = null;
+  editImageCapabilitiesRequestId++;
+  editImageCapabilities.value = null;
+  editForm.image_quality_prices = createImageQualityPriceForm();
   editForm.max_reasoning_effort = "";
   editForm.max_reasoning_effort_over_limit = reasoningEffortOverLimitDowngrade;
   editForm.reasoning_effort_mappings = [];
@@ -6320,6 +6253,8 @@ const handleUpdateGroup = async () => {
     return;
   }
   if (!validateGroupReasoningMultipliers(editForm.model_pricing)) return;
+  const editImageQualityPrices = buildImageQualityPricesPayload(editForm);
+  if (!editImageQualityPrices) return;
   // 模型白名单：开启且没有任何条目时阻止提交，与后端 400 对齐。
   if (
     editModelAllowlistState.enabled &&
@@ -6344,6 +6279,10 @@ const handleUpdateGroup = async () => {
     // 转换 fallback_group_id: null -> 0 (后端使用 0 表示清除)
     const payload = {
       ...editForm,
+      // 尺寸 × 质量图片单价整体替换（{} 表示清空）；不支持图片计费的平台不提交，保持原值。
+      image_quality_prices: supportsImagePricingPlatform(editForm.platform)
+        ? editImageQualityPrices
+        : undefined,
       force_openai_fast: normalizeGroupOpenAIFast(
         editForm.platform,
         editForm.force_openai_fast,
@@ -6442,9 +6381,6 @@ const handleUpdateGroup = async () => {
     // 更新语义中 null 表示"不修改"，因此清空后的字段发送 -1：后端 normalizePrice 将负价归一为
     // NULL，从而真正清除已配置的价格。
     const emptyPriceToClear = (v: any) => (v === "" || v === null ? -1 : v);
-    payload.image_price_1k = emptyPriceToClear(payload.image_price_1k);
-    payload.image_price_2k = emptyPriceToClear(payload.image_price_2k);
-    payload.image_price_4k = emptyPriceToClear(payload.image_price_4k);
     payload.video_price_480p = emptyPriceToClear(payload.video_price_480p);
     payload.video_price_720p = emptyPriceToClear(payload.video_price_720p);
     payload.video_price_1080p = emptyPriceToClear(payload.video_price_1080p);

@@ -307,9 +307,9 @@ func TestGatewayServiceRecordUsage_EmptyImageSizeDefaultsBeforeBillingAndPersist
 			ID:      801,
 			GroupID: i64p(groupID),
 			Group: &Group{
-				ID:             groupID,
-				RateMultiplier: 1.0,
-				ImagePrice2K:   &imagePrice2K,
+				ID:                 groupID,
+				RateMultiplier:     1.0,
+				ImageQualityPrices: ImageQualityPricesFromSizePrices(nil, &imagePrice2K, nil),
 			},
 		},
 		User:    &User{ID: 601},

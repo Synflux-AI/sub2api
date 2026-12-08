@@ -10,13 +10,19 @@ import (
 	"time"
 )
 
-// AccountExtraOpenAIImageSizeTiers 是账号允许承接的生图尺寸档位列表，档位口径与
-// ClassifyImageBillingTier 一致（1K/2K/4K）。缺省、空列表或三档齐全表示不限。
+// AccountExtraOpenAIImageSizeTiers 是旧版账号允许承接的生图尺寸档位列表（1K/2K/4K）。
+// 仅在账号没有 AccountExtraOpenAIImageCapabilities 时读取：允许的档位视为支持全部质量，
+// 缺省、空列表或三档齐全表示不限。
 const AccountExtraOpenAIImageSizeTiers = "openai_image_size_tiers"
+
+// AccountExtraOpenAIImageCapabilities 是账号允许承接的生图「尺寸档位 × 质量」矩阵，
+// 形如 {"1K":["auto","low"],"2K":["low"]}；缺少的尺寸表示不支持。键存在时优先于旧版档位列表，
+// 空对象或全部格子都勾选表示不限。
+const AccountExtraOpenAIImageCapabilities = "openai_image_capabilities"
 
 const openAIImageSizeTierUnsupportedReason = "image_size_tier_unsupported"
 
-var openAIImageSizeTierOrder = []string{ImageBillingSize1K, ImageBillingSize2K, ImageBillingSize4K}
+var openAIImageSizeTierOrder = ImageSizeTierOrder
 
 // openAIImageSizeTestSizes 是测试连接按账号最低允许档位发送的尺寸，各档取该档内的常用尺寸。
 var openAIImageSizeTestSizes = map[string]string{
@@ -25,22 +31,25 @@ var openAIImageSizeTestSizes = map[string]string{
 	ImageBillingSize4K: "3840x2160",
 }
 
-// OpenAIImageSizeTiers 按 1K、2K、4K 顺序返回账号限定的尺寸档位；不限时返回 nil。
-func (a *Account) OpenAIImageSizeTiers() []string {
-	if a == nil || a.Extra == nil {
-		return nil
-	}
-	var values []string
-	switch raw := a.Extra[AccountExtraOpenAIImageSizeTiers].(type) {
+func accountExtraStringList(raw any) []string {
+	switch values := raw.(type) {
 	case []any:
-		for _, item := range raw {
+		out := make([]string, 0, len(values))
+		for _, item := range values {
 			if value, ok := item.(string); ok {
-				values = append(values, value)
+				out = append(out, value)
 			}
 		}
+		return out
 	case []string:
-		values = raw
+		return values
 	}
+	return nil
+}
+
+// legacyOpenAIImageSizeTiers 按旧版档位列表返回允许的档位；不限时返回 nil。
+func legacyOpenAIImageSizeTiers(raw any) []string {
+	values := accountExtraStringList(raw)
 	tiers := make([]string, 0, len(openAIImageSizeTierOrder))
 	for _, tier := range openAIImageSizeTierOrder {
 		for _, value := range values {
@@ -56,10 +65,130 @@ func (a *Account) OpenAIImageSizeTiers() []string {
 	return tiers
 }
 
-// SupportsOpenAIImageSizeTier 报告账号是否允许承接该尺寸档位。
+// OpenAIImageCapabilities 返回账号允许承接的「尺寸档位 × 质量」矩阵，档位与质量均按矩阵顺序排列，
+// 只包含至少支持一种质量的档位；不限时返回 nil。
+func (a *Account) OpenAIImageCapabilities() map[string][]string {
+	if a == nil || a.Extra == nil {
+		return nil
+	}
+	if raw, ok := a.Extra[AccountExtraOpenAIImageCapabilities]; ok && raw != nil {
+		return parseOpenAIImageCapabilities(raw)
+	}
+	tiers := legacyOpenAIImageSizeTiers(a.Extra[AccountExtraOpenAIImageSizeTiers])
+	if tiers == nil {
+		return nil
+	}
+	capabilities := make(map[string][]string, len(tiers))
+	for _, tier := range tiers {
+		capabilities[tier] = append([]string(nil), ImageQualityOrder...)
+	}
+	return capabilities
+}
+
+func parseOpenAIImageCapabilities(raw any) map[string][]string {
+	rows := map[string][]string{}
+	switch value := raw.(type) {
+	case map[string]any:
+		for key, item := range value {
+			rows[key] = accountExtraStringList(item)
+		}
+	case map[string][]string:
+		for key, item := range value {
+			rows[key] = item
+		}
+	case map[string][]any:
+		for key, item := range value {
+			rows[key] = accountExtraStringList(item)
+		}
+	default:
+		return nil
+	}
+	capabilities := make(map[string][]string, len(openAIImageSizeTierOrder))
+	cells := 0
+	for rawTier, values := range rows {
+		tier, ok := normalizeImageSizeTierKey(rawTier)
+		if !ok {
+			continue
+		}
+		qualities := make([]string, 0, len(ImageQualityOrder))
+		for _, quality := range ImageQualityOrder {
+			for _, value := range values {
+				if strings.EqualFold(strings.TrimSpace(value), quality) {
+					qualities = append(qualities, quality)
+					break
+				}
+			}
+		}
+		if len(qualities) == 0 {
+			continue
+		}
+		if existing, dup := capabilities[tier]; dup {
+			cells -= len(existing)
+			qualities = mergeOrderedQualities(existing, qualities)
+		}
+		capabilities[tier] = qualities
+		cells += len(qualities)
+	}
+	if cells == 0 || cells == len(openAIImageSizeTierOrder)*len(ImageQualityOrder) {
+		return nil
+	}
+	return capabilities
+}
+
+func mergeOrderedQualities(a, b []string) []string {
+	merged := make([]string, 0, len(ImageQualityOrder))
+	for _, quality := range ImageQualityOrder {
+		if slices.Contains(a, quality) || slices.Contains(b, quality) {
+			merged = append(merged, quality)
+		}
+	}
+	return merged
+}
+
+// openAIImageTiersForQuality 返回账号对 quality 允许的档位：quality 为空表示不限质量（任一质量即可）。
+// 三档都允许时返回 nil，一档都不允许时返回空切片。
+func (a *Account) openAIImageTiersForQuality(quality string) []string {
+	capabilities := a.OpenAIImageCapabilities()
+	if capabilities == nil {
+		return nil
+	}
+	tiers := make([]string, 0, len(openAIImageSizeTierOrder))
+	for _, tier := range openAIImageSizeTierOrder {
+		qualities := capabilities[tier]
+		if len(qualities) == 0 {
+			continue
+		}
+		if quality == "" || slices.Contains(qualities, quality) {
+			tiers = append(tiers, tier)
+		}
+	}
+	if len(tiers) == len(openAIImageSizeTierOrder) {
+		return nil
+	}
+	return tiers
+}
+
+// OpenAIImageSizeTiers 按 1K、2K、4K 顺序返回账号至少支持一种质量的尺寸档位；三档都支持时返回 nil。
+func (a *Account) OpenAIImageSizeTiers() []string {
+	return a.openAIImageTiersForQuality("")
+}
+
+// SupportsOpenAIImageSizeTier 报告账号是否允许承接该尺寸档位（任一质量）。
 func (a *Account) SupportsOpenAIImageSizeTier(tier string) bool {
-	tiers := a.OpenAIImageSizeTiers()
-	return tiers == nil || slices.Contains(tiers, tier)
+	return a.SupportsOpenAIImageRequest(tier, "")
+}
+
+// SupportsOpenAIImageRequest 报告账号是否允许承接「tier × quality」：tier 为空表示任一档位，
+// quality 为空表示不受质量约束。
+func (a *Account) SupportsOpenAIImageRequest(tier string, quality string) bool {
+	tiers := a.openAIImageTiersForQuality(quality)
+	if tiers == nil {
+		return true
+	}
+	if tier == "" {
+		return len(tiers) > 0
+	}
+	return slices.Contains(tiers, tier)
 }
 
 // OpenAIImageTestSize 返回测试连接应发送的尺寸：不限档位时为空（沿用上游默认），
@@ -72,6 +201,26 @@ func (a *Account) OpenAIImageTestSize() string {
 	return openAIImageSizeTestSizes[tiers[0]]
 }
 
+// OpenAIImageTestQuality 返回测试连接应发送的质量：账号测试档位支持 auto/不传 时为空（不传 quality），
+// 否则取该档位允许的最低质量。
+func (a *Account) OpenAIImageTestQuality() string {
+	capabilities := a.OpenAIImageCapabilities()
+	if capabilities == nil {
+		return ""
+	}
+	for _, tier := range openAIImageSizeTierOrder {
+		qualities := capabilities[tier]
+		if len(qualities) == 0 {
+			continue
+		}
+		if slices.Contains(qualities, ImageQualityAuto) {
+			return ""
+		}
+		return qualities[0]
+	}
+	return ""
+}
+
 type openAIImageSizeRoutingCtxKey struct{}
 
 type openAIImageSizePassCtxKey struct{}
@@ -82,6 +231,28 @@ func WithOpenAIImageSizeRouting(ctx context.Context, size string) context.Contex
 		ctx = context.Background()
 	}
 	return context.WithValue(ctx, openAIImageSizeRoutingCtxKey{}, strings.TrimSpace(size))
+}
+
+type openAIImageQualityRoutingCtxKey struct{}
+
+// WithOpenAIImageRouting 记录生图请求的尺寸与质量参数，OpenAI 选号据此按账号「尺寸档位 × 质量」矩阵分流。
+// quality 为请求原值：缺省与 auto 归入 auto/不传 列，矩阵外的取值（standard、hd 等）不受质量约束。
+func WithOpenAIImageRouting(ctx context.Context, size string, quality string) context.Context {
+	ctx = WithOpenAIImageSizeRouting(ctx, size)
+	normalized, ok := NormalizeImageQuality(quality)
+	if !ok {
+		normalized = ""
+	}
+	return context.WithValue(ctx, openAIImageQualityRoutingCtxKey{}, normalized)
+}
+
+// openAIImageQualityRoutingFromContext 返回 ctx 记录的质量列；未记录或不受质量约束时返回空。
+func openAIImageQualityRoutingFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	quality, _ := ctx.Value(openAIImageQualityRoutingCtxKey{}).(string)
+	return quality
 }
 
 func openAIImageSizeRoutingFromContext(ctx context.Context) (string, bool) {
@@ -169,11 +340,15 @@ func openAIImageSizeVetoReason(ctx context.Context, account *Account) (bool, str
 	if pass == nil {
 		return false, ""
 	}
-	tiers := account.OpenAIImageSizeTiers()
+	tiers := account.openAIImageTiersForQuality(openAIImageQualityRoutingFromContext(ctx))
 	if pass.tier != "" {
 		if tiers == nil || slices.Contains(tiers, pass.tier) {
 			return false, ""
 		}
+		return true, openAIImageSizeTierUnsupportedReason
+	}
+	if tiers != nil && len(tiers) == 0 {
+		// 账号在任何档位都不支持请求的质量，会话粘性也不能放行。
 		return true, openAIImageSizeTierUnsupportedReason
 	}
 	if _, queued := pass.queuedIDs[account.ID]; queued {
@@ -287,19 +462,24 @@ func selectOpenAIAccountByImageSizePasses(ctx context.Context, selectFn openAIAc
 	return finish(nil, lastDecision, lastErr)
 }
 
-// OpenAIImageSizeTierUnsupported 报告分组内持久可调度、支持该模型且具备所需端点与生图能力的
-// OpenAI 账号是否都不允许 size 所属档位，并返回该档位。查询绕过调度快照、忽略限流冷却等临时状态；
-// 尺寸无法识别、分组内没有满足模型与能力的账号或查询失败时返回 false。
-func (s *OpenAIGatewayService) OpenAIImageSizeTierUnsupported(
+// OpenAIImageRequestUnsupported 报告分组内持久可调度、支持该模型且具备所需端点与生图能力的
+// OpenAI 账号是否都不允许请求的「尺寸档位 × 质量」，并返回给客户端的错误信息。查询绕过调度快照、
+// 忽略限流冷却等临时状态；尺寸与质量都不受约束、分组内没有满足模型与能力的账号或查询失败时返回 false。
+func (s *OpenAIGatewayService) OpenAIImageRequestUnsupported(
 	ctx context.Context,
 	groupID *int64,
 	requestedModel string,
 	size string,
+	quality string,
 	requiredCapability OpenAIEndpointCapability,
 	requiredImageCapability OpenAIImagesCapability,
 ) (string, bool) {
-	tier, ok := ClassifyImageBillingTier(size)
-	if !ok || s == nil || s.accountRepo == nil {
+	tier, _ := ClassifyImageBillingTier(size)
+	qualityColumn, ok := NormalizeImageQuality(quality)
+	if !ok {
+		qualityColumn = ""
+	}
+	if (tier == "" && qualityColumn == "") || s == nil || s.accountRepo == nil {
 		return "", false
 	}
 	requestedModel = strings.TrimSpace(requestedModel)
@@ -323,20 +503,36 @@ func (s *OpenAIGatewayService) OpenAIImageSizeTierUnsupported(
 			continue
 		}
 		hasModelSupport = true
-		if accounts[i].SupportsOpenAIImageSizeTier(tier) {
+		if accounts[i].SupportsOpenAIImageRequest(tier, qualityColumn) {
 			return "", false
 		}
 	}
-	return tier, hasModelSupport
+	if !hasModelSupport {
+		return "", false
+	}
+	return openAIImageRequestUnsupportedMessage(size, tier, qualityColumn), true
 }
 
-// OpenAIImageSizeTierUnsupportedMessage 是分组缺少某尺寸档位账号时返回给客户端的错误信息。
-func OpenAIImageSizeTierUnsupportedMessage(size string, tier string) string {
-	return fmt.Sprintf("Image size %q (%s tier) is not supported by any account in this group", strings.TrimSpace(size), tier)
+// openAIImageRequestUnsupportedMessage 是分组缺少某「尺寸档位 × 质量」账号时返回给客户端的错误信息。
+func openAIImageRequestUnsupportedMessage(size string, tier string, quality string) string {
+	switch {
+	case tier != "" && quality != "":
+		return fmt.Sprintf("Image size %q (%s tier) with quality %q is not supported by any account in this group", strings.TrimSpace(size), tier, quality)
+	case tier != "":
+		return fmt.Sprintf("Image size %q (%s tier) is not supported by any account in this group", strings.TrimSpace(size), tier)
+	default:
+		return fmt.Sprintf("Image quality %q is not supported by any account in this group", quality)
+	}
 }
 
 // OpenAIResponsesImageRequestSize 返回 Responses 请求生图工具声明的尺寸，工具未声明时取顶层 size。
 func OpenAIResponsesImageRequestSize(body []byte) string {
 	cfg, _ := resolveOpenAIResponsesImageBillingConfigDetailedFromBody(body, "")
 	return cfg.InputSize
+}
+
+// OpenAIResponsesImageRequestQuality 返回 Responses 请求生图工具声明的质量，工具未声明时取顶层 quality。
+func OpenAIResponsesImageRequestQuality(body []byte) string {
+	cfg, _ := resolveOpenAIResponsesImageBillingConfigDetailedFromBody(body, "")
+	return cfg.InputQuality
 }

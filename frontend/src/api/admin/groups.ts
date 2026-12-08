@@ -13,6 +13,7 @@ import type {
   CompositeRouteDecision,
   CreateGroupRequest,
   UpdateGroupRequest,
+  GroupImageCapabilities,
   PaginatedResponse
 } from '@/types'
 
@@ -117,6 +118,15 @@ export async function getModelAllowlistCandidates(
     }
   )
   return data.models || []
+}
+
+/**
+ * Get the union of image size × quality capabilities of the OpenAI accounts in a group.
+ * unlimited=true means every cell is supported.
+ */
+export async function getImageCapabilities(id: number): Promise<GroupImageCapabilities> {
+  const { data } = await apiClient.get<GroupImageCapabilities>(`/admin/groups/${id}/image-capabilities`)
+  return data
 }
 
 /**
@@ -477,6 +487,7 @@ export const groupsAPI = {
   getAllIncludingInactive,
   getLiveCapability,
   getById,
+  getImageCapabilities,
   getModelAllowlistCandidates,
   create,
   duplicate,

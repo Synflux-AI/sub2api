@@ -1,3 +1,14 @@
+import {
+  OPENAI_IMAGE_QUALITIES,
+  OPENAI_IMAGE_SIZE_TIERS,
+} from "@/components/account/openaiImageCapabilities";
+import type {
+  GroupImageCapabilities,
+  ImageQuality,
+  ImageQualityPrices,
+  ImageSizeTier,
+} from "@/types";
+
 export const imagePricingPlatforms = new Set([
   "antigravity",
   "composite",
@@ -34,7 +45,7 @@ export const videoPricingI18nKey = (key: string, platform = "grok"): string =>
     ? `admin.groups.videoPricing.openai.${key}`
     : `admin.groups.videoPricing.${key}`;
 
-type ImagePricingTierKey = "image_price_1k" | "image_price_2k" | "image_price_4k";
+export type ImagePricingTierKey = "image_price_1k" | "image_price_2k" | "image_price_4k";
 type VideoPricingTierKey =
   | "video_price_480p"
   | "video_price_720p"
@@ -107,4 +118,75 @@ export const getDefaultVideoPreviewPrice = (
   }
   const value = Number(placeholder);
   return Number.isFinite(value) ? value : null;
+};
+
+// ==================== 尺寸 × 质量图片单价矩阵（Issue #382） ====================
+
+export const IMAGE_PRICE_SIZE_TIERS = OPENAI_IMAGE_SIZE_TIERS;
+export const IMAGE_PRICE_QUALITIES = OPENAI_IMAGE_QUALITIES;
+
+export type ImageQualityPriceCellValue = number | string | null;
+export type ImageQualityPriceForm = Record<
+  ImageSizeTier,
+  Record<ImageQuality, ImageQualityPriceCellValue>
+>;
+
+const imagePriceTierKeys: Record<ImageSizeTier, ImagePricingTierKey> = {
+  "1K": "image_price_1k",
+  "2K": "image_price_2k",
+  "4K": "image_price_4k",
+};
+
+export const imagePriceTierKey = (tier: ImageSizeTier): ImagePricingTierKey =>
+  imagePriceTierKeys[tier];
+
+// 由分组 DTO 的 image_quality_prices 构造 18 格表单状态；缺少的格子为 null（未配置）。
+export const createImageQualityPriceForm = (
+  prices?: ImageQualityPrices | null,
+): ImageQualityPriceForm => {
+  const form = {} as ImageQualityPriceForm;
+  for (const tier of IMAGE_PRICE_SIZE_TIERS) {
+    const row = {} as Record<ImageQuality, ImageQualityPriceCellValue>;
+    for (const quality of IMAGE_PRICE_QUALITIES) {
+      const value = prices?.[tier]?.[quality];
+      row[quality] = typeof value === "number" && Number.isFinite(value) ? value : null;
+    }
+    form[tier] = row;
+  }
+  return form;
+};
+
+export const isEmptyImagePriceCell = (value: ImageQualityPriceCellValue | undefined): boolean =>
+  value === null || value === undefined || (typeof value === "string" && value.trim() === "");
+
+// 序列化为提交用的稀疏矩阵：空格子省略；不可编辑（-）格子中已保存的价格原样保留。
+// 存在非数字或负数的格子时 invalidCells 非空，调用方应阻止提交。
+export const serializeImageQualityPriceForm = (
+  form: ImageQualityPriceForm,
+): { prices: ImageQualityPrices; invalidCells: string[] } => {
+  const prices: ImageQualityPrices = {};
+  const invalidCells: string[] = [];
+  for (const tier of IMAGE_PRICE_SIZE_TIERS) {
+    for (const quality of IMAGE_PRICE_QUALITIES) {
+      const raw = form[tier]?.[quality];
+      if (isEmptyImagePriceCell(raw)) continue;
+      const value = Number(raw);
+      if (!Number.isFinite(value) || value < 0) {
+        invalidCells.push(`${tier}/${quality}`);
+        continue;
+      }
+      (prices[tier] ??= {})[quality] = value;
+    }
+  }
+  return { prices, invalidCells };
+};
+
+// capabilities 为 null（新建分组、尚未加载或加载失败）或 unlimited 时 18 格均可编辑。
+export const isImagePriceCellEditable = (
+  capabilities: GroupImageCapabilities | null | undefined,
+  tier: ImageSizeTier,
+  quality: ImageQuality,
+): boolean => {
+  if (!capabilities || capabilities.unlimited) return true;
+  return capabilities.capabilities?.[tier]?.includes(quality) ?? false;
 };

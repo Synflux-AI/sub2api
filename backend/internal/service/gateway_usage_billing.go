@@ -1291,8 +1291,9 @@ func (s *GatewayService) calculateImageCost(
 			return cost
 		}
 	}
-	groupConfig := imagePriceConfigFromAPIKey(apiKey)
-	if apiKeyHasConfiguredImagePrice(apiKey, sizeTier) {
+	// Gemini/Antigravity 生图请求没有 quality 参数，按 auto/不传 列取价。
+	groupConfig := imagePriceConfigFromAPIKey(apiKey, "")
+	if apiKeyHasConfiguredImagePrice(apiKey, sizeTier, "") {
 		return s.billingService.CalculateImageCost(billingModel, sizeTier, result.ImageCount, groupConfig, multiplier)
 	}
 	if resolved != nil && resolved.Source == PricingSourceChannel {

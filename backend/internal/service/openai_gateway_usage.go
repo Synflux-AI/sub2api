@@ -428,6 +428,9 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		ImageResponseFormat:      optionalTrimmedStringPtr(result.ImageResponseFormat),
 		NativeCompactionV2:       input.NativeCompactionV2,
 	}
+	if result.ImageCount > 0 {
+		usageLog.ImageQuality = optionalTrimmedStringPtr(result.ImageQuality)
+	}
 	isVideoUsage := isVideoUsageResult(result)
 	if isVideoUsage {
 		usageLog.VideoCount = result.VideoCount
@@ -804,14 +807,15 @@ func (s *OpenAIGatewayService) calculateOpenAIImageCost(
 			return cost
 		}
 	}
-	groupConfig := imagePriceConfigFromAPIKey(apiKey)
-	if apiKeyHasConfiguredImagePrice(apiKey, sizeTier) {
+	imageQuality := result.ImageQuality
+	groupConfig := imagePriceConfigFromAPIKey(apiKey, imageQuality)
+	if apiKeyHasConfiguredImagePrice(apiKey, sizeTier, imageQuality) {
 		return s.billingService.CalculateImageCost(billingModel, sizeTier, result.ImageCount, groupConfig, multiplier)
 	}
 	if refreshed := s.apiKeyWithFreshGroupMediaPricing(ctx, apiKey); refreshed != apiKey {
 		apiKey = refreshed
-		groupConfig = imagePriceConfigFromAPIKey(apiKey)
-		if apiKeyHasConfiguredImagePrice(apiKey, sizeTier) {
+		groupConfig = imagePriceConfigFromAPIKey(apiKey, imageQuality)
+		if apiKeyHasConfiguredImagePrice(apiKey, sizeTier, imageQuality) {
 			return s.billingService.CalculateImageCost(billingModel, sizeTier, result.ImageCount, groupConfig, multiplier)
 		}
 	}
@@ -958,7 +962,7 @@ func groupMediaPricingLooksIncomplete(group *Group) bool {
 		group.WebSearchPricePerCall != nil {
 		return false
 	}
-	return group.ImagePrice1K == nil && group.ImagePrice2K == nil && group.ImagePrice4K == nil &&
+	return !group.HasImagePrices() &&
 		group.VideoPrice480P == nil && group.VideoPrice720P == nil && group.VideoPrice1080P == nil
 }
 

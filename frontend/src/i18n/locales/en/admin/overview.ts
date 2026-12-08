@@ -1177,7 +1177,15 @@ export default {
         batchGeminiOnlyHint: 'Batch image generation is currently available only for Gemini groups.',
         modeHint: 'By default, image billing uses image price × current effective group multiplier. Independent mode uses image price × image multiplier.',
         finalPricePreview: 'Final per-image price preview',
-        notConfigured: 'Not configured'
+        notConfigured: 'Not configured',
+        sizeQuality: 'Size / Quality',
+        autoColumn: 'auto/omitted',
+        finalPreviewHint: 'Grey text is the actual charge after the current multiplier (×{multiplier})',
+        defaultPlaceholder: 'Default {price}',
+        matrixHint: 'Prices are picked by the requested size and quality. quality=auto, an omitted quality or an unrecognized value (such as standard/hd) uses the auto/omitted column. Empty cells fall back to channel pricing or the model default price.',
+        unsupportedCell: 'No account in this group supports this size and quality',
+        unsupportedCellHint: 'Cells shown as - are not supported by any OpenAI account in this group. Prices already entered there are kept and shown again once an account supports the combination.',
+        invalidPrice: 'Image prices must be numbers greater than or equal to 0: {cells}'
       },
       videoPricing: {
         title: 'Video Generation Pricing',

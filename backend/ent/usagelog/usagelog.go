@@ -114,6 +114,8 @@ const (
 	FieldImageSizeBreakdown = "image_size_breakdown"
 	// FieldImageResponseFormat holds the string denoting the image_response_format field in the database.
 	FieldImageResponseFormat = "image_response_format"
+	// FieldImageQuality holds the string denoting the image_quality field in the database.
+	FieldImageQuality = "image_quality"
 	// FieldVideoCount holds the string denoting the video_count field in the database.
 	FieldVideoCount = "video_count"
 	// FieldVideoResolution holds the string denoting the video_resolution field in the database.
@@ -226,6 +228,7 @@ var Columns = []string{
 	FieldImageSizeSource,
 	FieldImageSizeBreakdown,
 	FieldImageResponseFormat,
+	FieldImageQuality,
 	FieldVideoCount,
 	FieldVideoResolution,
 	FieldVideoDurationSeconds,
@@ -314,6 +317,8 @@ var (
 	ImageSizeSourceValidator func(string) error
 	// ImageResponseFormatValidator is a validator for the "image_response_format" field. It is called by the builders before save.
 	ImageResponseFormatValidator func(string) error
+	// ImageQualityValidator is a validator for the "image_quality" field. It is called by the builders before save.
+	ImageQualityValidator func(string) error
 	// DefaultVideoCount holds the default value on creation for the "video_count" field.
 	DefaultVideoCount int
 	// VideoResolutionValidator is a validator for the "video_resolution" field. It is called by the builders before save.
@@ -575,6 +580,11 @@ func ByImageSizeSource(opts ...sql.OrderTermOption) OrderOption {
 // ByImageResponseFormat orders the results by the image_response_format field.
 func ByImageResponseFormat(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldImageResponseFormat, opts...).ToFunc()
+}
+
+// ByImageQuality orders the results by the image_quality field.
+func ByImageQuality(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldImageQuality, opts...).ToFunc()
 }
 
 // ByVideoCount orders the results by the video_count field.

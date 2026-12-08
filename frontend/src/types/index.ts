@@ -601,9 +601,8 @@ export interface Group {
   image_rate_multiplier: number
   batch_image_discount_multiplier: number
   batch_image_hold_multiplier: number
-  image_price_1k: number | null
-  image_price_2k: number | null
-  image_price_4k: number | null
+  // 尺寸 × 质量图片单价（缺少的格子表示未配置，回落渠道/默认定价）
+  image_quality_prices?: ImageQualityPrices | null
   allow_video_generation: boolean
   video_rate_independent: boolean
   video_rate_multiplier: number
@@ -834,9 +833,7 @@ export interface CreateGroupRequest {
   image_rate_multiplier?: number
   batch_image_discount_multiplier?: number
   batch_image_hold_multiplier?: number
-  image_price_1k?: number | null
-  image_price_2k?: number | null
-  image_price_4k?: number | null
+  image_quality_prices?: ImageQualityPrices
   allow_video_generation?: boolean
   video_rate_independent?: boolean
   video_rate_multiplier?: number
@@ -905,9 +902,7 @@ export interface UpdateGroupRequest {
   image_rate_multiplier?: number
   batch_image_discount_multiplier?: number
   batch_image_hold_multiplier?: number
-  image_price_1k?: number | null
-  image_price_2k?: number | null
-  image_price_4k?: number | null
+  image_quality_prices?: ImageQualityPrices
   allow_video_generation?: boolean
   video_rate_independent?: boolean
   video_rate_multiplier?: number
@@ -1954,6 +1949,8 @@ export interface UsageLog {
   // 图片生成字段
   image_count: number
   image_size: string | null
+  // 请求的图片质量档位（auto/low/medium/high/xhigh/max）；非图片请求与历史数据为 null
+  image_quality?: string | null
   image_input_size: string | null
   image_output_size: string | null
   image_size_source: ImageSizeSource | null
@@ -2786,3 +2783,17 @@ export type {
   PlatformQuotaWindow,
   PlatformQuotasResponse,
 } from '@/api/admin/users'
+
+// ==================== Image size × quality ====================
+
+export type ImageSizeTier = '1K' | '2K' | '4K'
+export type ImageQuality = 'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+
+// 分组尺寸 × 质量图片单价，例如 {"1K":{"auto":0.04,"low":0.01}}
+export type ImageQualityPrices = Partial<Record<ImageSizeTier, Partial<Record<ImageQuality, number>>>>
+
+// 分组内 OpenAI 账号生图能力的并集
+export interface GroupImageCapabilities {
+  unlimited: boolean
+  capabilities: Partial<Record<ImageSizeTier, ImageQuality[]>>
+}

@@ -2314,9 +2314,10 @@ func (s *BillingService) ForceUpdatePricing() error {
 
 // ImagePriceConfig 图片计费配置
 type ImagePriceConfig struct {
-	Price1K *float64 // 1K 尺寸价格（nil 表示使用默认值）
-	Price2K *float64 // 2K 尺寸价格（nil 表示使用默认值）
-	Price4K *float64 // 4K 尺寸价格（nil 表示使用默认值）
+	// Prices 是分组的「尺寸档位 × 质量」单价矩阵，缺少的格子使用默认值。
+	Prices ImageQualityPrices
+	// Quality 是请求的质量（原值），取价时按 ImageBillingQualityOrDefault 归入矩阵列。
+	Quality string
 }
 
 // VideoPriceConfig 视频生成计费配置。所有价格均为**每秒**单价（USD/s），与 xAI 官方计费口径一致。
@@ -2528,19 +2529,8 @@ func (s *BillingService) CalculateVideoCostWithMaxDuration(model string, resolut
 func (s *BillingService) getImageUnitPrice(model string, imageSize string, groupConfig *ImagePriceConfig) float64 {
 	// 优先使用分组配置的价格
 	if groupConfig != nil {
-		switch imageSize {
-		case "1K":
-			if groupConfig.Price1K != nil {
-				return *groupConfig.Price1K
-			}
-		case "2K":
-			if groupConfig.Price2K != nil {
-				return *groupConfig.Price2K
-			}
-		case "4K":
-			if groupConfig.Price4K != nil {
-				return *groupConfig.Price4K
-			}
+		if price := groupConfig.Prices.Lookup(imageSize, ImageBillingQualityOrDefault(groupConfig.Quality)); price != nil {
+			return *price
 		}
 	}
 

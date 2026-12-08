@@ -450,11 +450,14 @@ type OpenAIResponsesImageBillingConfig struct {
 	Model     string
 	SizeTier  string
 	InputSize string
+	// InputQuality 是生图工具声明的 quality 原值（工具未声明时取顶层 quality），未传为空。
+	InputQuality string
 }
 
 func resolveOpenAIResponsesImageBillingConfigDetailed(reqBody map[string]any, fallbackModel string) (OpenAIResponsesImageBillingConfig, error) {
 	imageModel := ""
 	imageSize := ""
+	imageQuality := ""
 	hasImageTool := false
 	if reqBody != nil {
 		rawTools, _ := reqBody["tools"].([]any)
@@ -466,10 +469,14 @@ func resolveOpenAIResponsesImageBillingConfigDetailed(reqBody map[string]any, fa
 			hasImageTool = true
 			imageModel = strings.TrimSpace(firstNonEmptyString(toolMap["model"]))
 			imageSize = strings.TrimSpace(firstNonEmptyString(toolMap["size"]))
+			imageQuality = strings.TrimSpace(firstNonEmptyString(toolMap["quality"]))
 			break
 		}
 		if imageSize == "" {
 			imageSize = strings.TrimSpace(firstNonEmptyString(reqBody["size"]))
+		}
+		if imageQuality == "" {
+			imageQuality = strings.TrimSpace(firstNonEmptyString(reqBody["quality"]))
 		}
 	}
 	if imageModel == "" && reqBody != nil {
@@ -486,9 +493,10 @@ func resolveOpenAIResponsesImageBillingConfigDetailed(reqBody map[string]any, fa
 	}
 	sizeTier := normalizeOpenAIImageSizeTier(imageSize)
 	return OpenAIResponsesImageBillingConfig{
-		Model:     imageModel,
-		SizeTier:  sizeTier,
-		InputSize: imageSize,
+		Model:        imageModel,
+		SizeTier:     sizeTier,
+		InputSize:    imageSize,
+		InputQuality: imageQuality,
 	}, nil
 }
 
@@ -503,6 +511,7 @@ func resolveOpenAIResponsesImageBillingConfigFromBody(body []byte, fallbackModel
 func resolveOpenAIResponsesImageBillingConfigDetailedFromBody(body []byte, fallbackModel string) (OpenAIResponsesImageBillingConfig, error) {
 	imageModel := ""
 	imageSize := ""
+	imageQuality := ""
 	hasImageTool := false
 	if len(body) > 0 && gjson.ValidBytes(body) {
 		tools := gjson.GetBytes(body, "tools")
@@ -514,11 +523,15 @@ func resolveOpenAIResponsesImageBillingConfigDetailedFromBody(body []byte, fallb
 				hasImageTool = true
 				imageModel = openAIJSONString(item.Get("model"))
 				imageSize = openAIJSONString(item.Get("size"))
+				imageQuality = openAIJSONString(item.Get("quality"))
 				return false
 			})
 		}
 		if imageSize == "" {
 			imageSize = openAIJSONString(gjson.GetBytes(body, "size"))
+		}
+		if imageQuality == "" {
+			imageQuality = openAIJSONString(gjson.GetBytes(body, "quality"))
 		}
 		if imageModel == "" {
 			bodyModel := openAIJSONString(gjson.GetBytes(body, "model"))
@@ -534,9 +547,10 @@ func resolveOpenAIResponsesImageBillingConfigDetailedFromBody(body []byte, fallb
 		imageModel = strings.TrimSpace(fallbackModel)
 	}
 	return OpenAIResponsesImageBillingConfig{
-		Model:     imageModel,
-		SizeTier:  normalizeOpenAIImageSizeTier(imageSize),
-		InputSize: imageSize,
+		Model:        imageModel,
+		SizeTier:     normalizeOpenAIImageSizeTier(imageSize),
+		InputSize:    imageSize,
+		InputQuality: imageQuality,
 	}, nil
 }
 
