@@ -97,8 +97,20 @@ export async function toggleNotifyEmail(email: string, disabled: boolean): Promi
   return data
 }
 
-export async function sendEmailBindingCode(email: string): Promise<void> {
-  await apiClient.post('/user/account-bindings/email/send-code', { email })
+export interface EmailBindingCaptchaPayload {
+  turnstile_token?: string
+  tencent_captcha_ticket?: string
+  tencent_captcha_randstr?: string
+}
+
+export async function sendEmailBindingCode(
+  email: string,
+  captcha?: EmailBindingCaptchaPayload
+): Promise<void> {
+  await apiClient.post('/user/account-bindings/email/send-code', {
+    email,
+    ...(captcha ?? {}),
+  })
 }
 
 export async function bindEmailIdentity(payload: {

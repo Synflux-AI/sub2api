@@ -186,3 +186,55 @@ func TestVerifyActionCaptchaIfEnabledFailsClosedOnSettingReadError(t *testing.T)
 
 	require.ErrorIs(t, err, ErrServiceUnavailable)
 }
+
+func TestVerifyCaptchaForRegisterRejectsNonSixDigitVerifyCode(t *testing.T) {
+	settings := map[string]string{
+		SettingKeyEmailVerifyEnabled: "true",
+		SettingKeyTurnstileEnabled:   "true",
+		SettingKeyTurnstileSecretKey: "turnstile-secret",
+	}
+	turnstileVerifier := &turnstileVerifierSpy{err: errors.New("invalid token")}
+	svc := newAuthServiceForCaptchaTest(settings, true, turnstileVerifier, nil)
+
+	// Non-6-digit verifyCode must NOT skip Turnstile validation.
+	err := svc.VerifyCaptchaForRegister(context.Background(), CaptchaProof{}, "203.0.113.10", "not-a-code")
+	require.Error(t, err)
+	require.ErrorIs(t, err, ErrTurnstileVerificationFailed)
+}
+
+func TestVerifyCaptchaEnforcesTurnstileRequiredInReleaseMode(t *testing.T) {
+	t.Run("no provider enabled fails closed when TURNSTILE_REQUIRED=true", func(t *testing.T) {
+		svc := newAuthServiceForCaptchaTest(map[string]string{}, true, &turnstileVerifierSpy{}, nil)
+		err := svc.VerifyCaptcha(context.Background(), CaptchaProof{}, "203.0.113.10")
+		require.ErrorIs(t, err, ErrTurnstileNotConfigured)
+	})
+
+	t.Run("missing turnstile secret fails closed when TURNSTILE_REQUIRED=true", func(t *testing.T) {
+		svc := newAuthServiceForCaptchaTest(map[string]string{
+			SettingKeyTurnstileEnabled: "true",
+		}, true, &turnstileVerifierSpy{}, nil)
+		err := svc.VerifyCaptcha(context.Background(), CaptchaProof{TurnstileToken: "tok"}, "203.0.113.10")
+		require.ErrorIs(t, err, ErrTurnstileNotConfigured)
+	})
+
+	t.Run("nil settingService fails closed when TURNSTILE_REQUIRED=true", func(t *testing.T) {
+		cfg := &config.Config{
+			Server:    config.ServerConfig{Mode: "release"},
+			Turnstile: config.TurnstileConfig{Required: true},
+		}
+		svc := NewAuthService(nil, &userRepoStub{}, nil, nil, cfg, nil, nil, nil, nil, nil, nil, nil, nil)
+		err := svc.VerifyCaptcha(context.Background(), CaptchaProof{}, "203.0.113.10")
+		require.ErrorIs(t, err, ErrTurnstileNotConfigured)
+	})
+
+	t.Run("valid turnstile token passes when TURNSTILE_REQUIRED=true", func(t *testing.T) {
+		verifier := &turnstileVerifierSpy{}
+		svc := newAuthServiceForCaptchaTest(map[string]string{
+			SettingKeyTurnstileEnabled:   "true",
+			SettingKeyTurnstileSecretKey: "turnstile-secret",
+		}, true, verifier, nil)
+		err := svc.VerifyCaptcha(context.Background(), CaptchaProof{TurnstileToken: "valid-token"}, "203.0.113.10")
+		require.NoError(t, err)
+		require.Equal(t, 1, verifier.called)
+	})
+}

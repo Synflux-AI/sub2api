@@ -14,6 +14,27 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 )
 
+const (
+	emailBindCodeUserRateLimit  = 5
+	emailBindCodeUserRateWindow = time.Hour
+)
+
+var ErrBindCodeUserRateLimit = infraerrors.TooManyRequests("BIND_CODE_USER_RATE_LIMIT", "too many verification codes requested, please try again later")
+
+// VerifyEmailIdentityBindCode verifies a binding verification code scoped strictly
+// to the authenticated user and target email (verify_code:bind:<userID>:<email>).
+func (s *AuthService) VerifyEmailIdentityBindCode(ctx context.Context, userID int64, email, verifyCode string) error {
+	normalizedEmail := strings.TrimSpace(strings.ToLower(email))
+	verifyCode = strings.TrimSpace(verifyCode)
+	if normalizedEmail == "" || verifyCode == "" {
+		return ErrEmailVerifyRequired
+	}
+	if s == nil || s.emailService == nil {
+		return ErrServiceUnavailable
+	}
+	return s.emailService.VerifyCodeWithKey(ctx, EmailBindVerifyCodeKey(userID, normalizedEmail), verifyCode)
+}
+
 // BindEmailIdentity verifies and binds a local email/password identity to the
 // current user, or replaces the existing bound primary email.
 func (s *AuthService) BindEmailIdentity(
@@ -37,7 +58,7 @@ func (s *AuthService) BindEmailIdentity(
 	if strings.TrimSpace(password) == "" {
 		return nil, ErrPasswordRequired
 	}
-	if err := s.VerifyOAuthEmailCode(ctx, normalizedEmail, verifyCode); err != nil {
+	if err := s.VerifyEmailIdentityBindCode(ctx, userID, normalizedEmail, verifyCode); err != nil {
 		return nil, err
 	}
 	if err := s.validateRegistrationEmailPolicy(ctx, normalizedEmail); err != nil {
@@ -127,7 +148,23 @@ func (s *AuthService) SendEmailIdentityBindCode(ctx context.Context, userID int6
 	if s.settingService != nil {
 		siteName = s.settingService.GetSiteName(ctx)
 	}
-	return s.emailService.SendVerifyCode(ctx, normalizedEmail, siteName, firstEmailLocale(locale))
+
+	bindKey := EmailBindVerifyCodeKey(userID, normalizedEmail)
+	// 先同步原子获取 60s 冷却锁，再原子自增每用户小时配额，杜绝并发 TOCTOU 刷信。
+	if err := s.emailService.AcquireVerifyCodeCooldown(ctx, bindKey); err != nil {
+		return err
+	}
+	count, err := s.emailService.IncrBindCodeUserRate(ctx, userID, emailBindCodeUserRateWindow)
+	if err != nil {
+		s.emailService.ReleaseVerifyCodeCooldown(ctx, bindKey)
+		return ErrServiceUnavailable
+	}
+	if count > emailBindCodeUserRateLimit {
+		s.emailService.ReleaseVerifyCodeCooldown(ctx, bindKey)
+		return ErrBindCodeUserRateLimit
+	}
+
+	return s.emailService.SendVerifyCodeLocked(ctx, bindKey, normalizedEmail, siteName, firstEmailLocale(locale))
 }
 
 // ensureEmailIdentityAvailableForUser 在发码 / 提交换绑前做快速查重。

@@ -228,6 +228,18 @@ func (s *emailCacheStub) IncrNotifyCodeUserRate(ctx context.Context, userID int6
 	return 0, nil
 }
 
+func (s *emailCacheStub) AcquireVerifyCodeCooldownLock(context.Context, string, time.Duration) (bool, error) {
+	return true, nil
+}
+
+func (s *emailCacheStub) ReleaseVerifyCodeCooldownLock(context.Context, string) error {
+	return nil
+}
+
+func (s *emailCacheStub) IncrBindCodeUserRate(context.Context, int64, time.Duration) (int64, error) {
+	return 1, nil
+}
+
 func newAuthService(repo *userRepoStub, settings map[string]string, emailCache EmailCache, quotaRepo UserPlatformQuotaRepository) *AuthService {
 	cfg := &config.Config{
 		JWT: config.JWTConfig{

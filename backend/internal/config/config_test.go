@@ -298,6 +298,16 @@ func TestLoadHTTPIngressSafetyDefaults(t *testing.T) {
 	require.True(t, cfg.APIKeyAuth.InvalidAbuse.Enabled)
 	require.Equal(t, 120, cfg.APIKeyAuth.InvalidAbuse.Threshold)
 	require.Equal(t, 16384, cfg.APIKeyAuth.InvalidAbuse.Capacity)
+	require.False(t, cfg.Turnstile.Required)
+}
+
+func TestLoadTurnstileRequiredFromEnvironment(t *testing.T) {
+	resetViperWithJWTSecret(t)
+	t.Setenv("TURNSTILE_REQUIRED", "true")
+
+	cfg, err := Load()
+	require.NoError(t, err)
+	require.True(t, cfg.Turnstile.Required)
 }
 
 func TestNormalizeForwardedClientIPHeaders(t *testing.T) {

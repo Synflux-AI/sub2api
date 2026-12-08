@@ -155,7 +155,7 @@ func (s *TotpService) verifyIdentity(ctx context.Context, user *User, emailCode,
 		if emailCode == "" {
 			return ErrVerifyCodeRequired
 		}
-		return s.emailService.VerifyCode(ctx, user.Email, emailCode)
+		return s.emailService.VerifyCodeWithKey(ctx, TotpVerifyCodeKey(user.ID, user.Email), emailCode)
 	}
 	if password == "" {
 		return ErrPasswordRequired
@@ -556,6 +556,19 @@ func (s *TotpService) SendVerifyCode(ctx context.Context, userID int64, locale .
 	// Get site name for email
 	siteName := s.settingService.GetSiteName(ctx)
 
+	totpKey := TotpVerifyCodeKey(user.ID, user.Email)
+	if s.emailService != nil {
+		if err := s.emailService.AcquireVerifyCodeCooldown(ctx, totpKey); err != nil {
+			return err
+		}
+	}
+
 	// Send verification code via queue
-	return s.emailQueueService.EnqueueVerifyCode(user.Email, siteName, firstEmailLocale(locale))
+	if err := s.emailQueueService.EnqueueVerifyCodeWithKey(totpKey, user.Email, siteName, firstEmailLocale(locale)); err != nil {
+		if s.emailService != nil {
+			s.emailService.ReleaseVerifyCodeCooldown(ctx, totpKey)
+		}
+		return err
+	}
+	return nil
 }

@@ -31,7 +31,7 @@ func TestEmailCache_ConcurrentWrongCodesCannotExceedAttemptCap(t *testing.T) {
 	email := "user@example.com"
 
 	svc := service.NewEmailService(nil, cache)
-	require.NoError(t, cache.SetVerificationCode(ctx, email, &service.VerificationCodeData{
+	require.NoError(t, cache.SetVerificationCode(ctx, service.RegisterVerifyCodeKey(email), &service.VerificationCodeData{
 		Code:      "123456",
 		CreatedAt: time.Now(),
 		ExpiresAt: time.Now().Add(15 * time.Minute),
@@ -64,7 +64,7 @@ func TestEmailCache_ConcurrentWrongCodesCannotExceedAttemptCap(t *testing.T) {
 	// Even the correct code is now rejected.
 	require.ErrorIs(t, svc.VerifyCode(ctx, email, "123456"), service.ErrVerifyCodeMaxAttempts)
 
-	data, err := cache.GetVerificationCode(ctx, email)
+	data, err := cache.GetVerificationCode(ctx, service.RegisterVerifyCodeKey(email))
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, data.Attempts, 5)
 }
