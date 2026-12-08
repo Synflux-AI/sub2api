@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -85,6 +86,9 @@ func (r *affiliateRepository) BindInviter(ctx context.Context, userID, inviterID
 		if _, err := ensureUserAffiliateWithClient(txCtx, txClient, inviterID); err != nil {
 			return err
 		}
+		if _, err := lockAffiliateUserRows(txCtx, txClient, userID, inviterID); err != nil {
+			return err
+		}
 
 		res, err := txClient.ExecContext(txCtx,
 			"UPDATE user_affiliates SET inviter_id = $1, updated_at = NOW() WHERE user_id = $2 AND inviter_id IS NULL",
@@ -115,12 +119,62 @@ func (r *affiliateRepository) BindInviter(ctx context.Context, userID, inviterID
 }
 
 func (r *affiliateRepository) AccrueQuota(ctx context.Context, inviterID, inviteeUserID int64, amount float64, freezeHours int, sourceOrderID *int64) (bool, error) {
-	if amount <= 0 {
-		return false, nil
+	_, applied, err := r.AccrueQuotaWithCap(ctx, inviterID, inviteeUserID, amount, 0, freezeHours, sourceOrderID)
+	return applied, err
+}
+
+// AccrueQuotaWithCap atomically locks the inviter/invitee user_affiliates rows in ascending
+// user_id order (preventing deadlocks across multi-level invite graphs), enforces perInviteeCap
+// against the ledger sum inside the same transaction, credits the inviter quota, and records
+// the accrue ledger entry.
+func (r *affiliateRepository) AccrueQuotaWithCap(
+	ctx context.Context,
+	inviterID, inviteeUserID int64,
+	amount float64,
+	perInviteeCap float64,
+	freezeHours int,
+	sourceOrderID *int64,
+) (float64, bool, error) {
+	if amount <= 0 || math.IsNaN(amount) || math.IsInf(amount, 0) {
+		return 0, false, nil
 	}
 
+	var accrued float64
 	var applied bool
 	err := r.withTx(ctx, func(txCtx context.Context, txClient *dbent.Client) error {
+		// Lock both inviter and invitee rows in canonical ascending user_id order
+		// to serialize concurrent rebates for the same pair without deadlocks.
+		lockedIDs, err := lockAffiliateUserRows(txCtx, txClient, inviterID, inviteeUserID)
+		if err != nil {
+			return err
+		}
+		if !lockedIDs[inviterID] {
+			applied = false
+			accrued = 0
+			return nil
+		}
+
+		actualAmount := amount
+		if perInviteeCap > 0 && !math.IsNaN(perInviteeCap) && !math.IsInf(perInviteeCap, 0) {
+			existing, err := queryAccruedRebateFromInvitee(txCtx, txClient, inviterID, inviteeUserID)
+			if err != nil {
+				return err
+			}
+			if existing >= perInviteeCap {
+				applied = false
+				accrued = 0
+				return nil
+			}
+			if remaining := perInviteeCap - existing; actualAmount > remaining {
+				actualAmount = floorAffiliateQuota(remaining)
+			}
+			if actualAmount <= 0 {
+				applied = false
+				accrued = 0
+				return nil
+			}
+		}
+
 		// freezeHours > 0: add to frozen quota; == 0: add to available quota directly
 		var updateSQL string
 		if freezeHours > 0 {
@@ -128,13 +182,14 @@ func (r *affiliateRepository) AccrueQuota(ctx context.Context, inviterID, invite
 		} else {
 			updateSQL = "UPDATE user_affiliates SET aff_quota = aff_quota + $1, aff_history_quota = aff_history_quota + $1, updated_at = NOW() WHERE user_id = $2"
 		}
-		res, err := txClient.ExecContext(txCtx, updateSQL, amount, inviterID)
+		res, err := txClient.ExecContext(txCtx, updateSQL, actualAmount, inviterID)
 		if err != nil {
 			return err
 		}
 		affected, _ := res.RowsAffected()
 		if affected == 0 {
 			applied = false
+			accrued = 0
 			return nil
 		}
 
@@ -142,28 +197,33 @@ func (r *affiliateRepository) AccrueQuota(ctx context.Context, inviterID, invite
 			if _, err = txClient.ExecContext(txCtx, `
 INSERT INTO user_affiliate_ledger (user_id, action, amount, source_user_id, source_order_id, frozen_until, created_at, updated_at)
 VALUES ($1, 'accrue', $2, $3, $4, NOW() + make_interval(hours => $5), NOW(), NOW())`,
-				inviterID, amount, inviteeUserID, nullableInt64Arg(sourceOrderID), freezeHours); err != nil {
+				inviterID, actualAmount, inviteeUserID, nullableInt64Arg(sourceOrderID), freezeHours); err != nil {
 				return fmt.Errorf("insert affiliate accrue ledger: %w", err)
 			}
 		} else {
 			if _, err = txClient.ExecContext(txCtx, `
 INSERT INTO user_affiliate_ledger (user_id, action, amount, source_user_id, source_order_id, created_at, updated_at)
-VALUES ($1, 'accrue', $2, $3, $4, NOW(), NOW())`, inviterID, amount, inviteeUserID, nullableInt64Arg(sourceOrderID)); err != nil {
+VALUES ($1, 'accrue', $2, $3, $4, NOW(), NOW())`, inviterID, actualAmount, inviteeUserID, nullableInt64Arg(sourceOrderID)); err != nil {
 				return fmt.Errorf("insert affiliate accrue ledger: %w", err)
 			}
 		}
 
+		accrued = actualAmount
 		applied = true
 		return nil
 	})
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
-	return applied, nil
+	return accrued, applied, nil
 }
 
 func (r *affiliateRepository) GetAccruedRebateFromInvitee(ctx context.Context, inviterID, inviteeUserID int64) (float64, error) {
 	client := clientFromContext(ctx, r.client)
+	return queryAccruedRebateFromInvitee(ctx, client, inviterID, inviteeUserID)
+}
+
+func queryAccruedRebateFromInvitee(ctx context.Context, client affiliateQueryExecer, inviterID, inviteeUserID int64) (float64, error) {
 	rows, err := client.QueryContext(ctx,
 		`SELECT COALESCE(SUM(amount), 0)::double precision FROM user_affiliate_ledger WHERE user_id = $1 AND source_user_id = $2 AND action = 'accrue'`,
 		inviterID, inviteeUserID)
@@ -177,7 +237,46 @@ func (r *affiliateRepository) GetAccruedRebateFromInvitee(ctx context.Context, i
 			return 0, err
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
 	return total, rows.Close()
+}
+
+func lockAffiliateUserRows(ctx context.Context, client affiliateQueryExecer, userIDA, userIDB int64) (map[int64]bool, error) {
+	rows, err := client.QueryContext(ctx, `
+SELECT user_id
+FROM user_affiliates
+WHERE user_id IN ($1, $2)
+ORDER BY user_id ASC
+FOR UPDATE`, userIDA, userIDB)
+	if err != nil {
+		return nil, fmt.Errorf("lock affiliate rows: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	locked := make(map[int64]bool, 2)
+	for rows.Next() {
+		var uid int64
+		if err := rows.Scan(&uid); err != nil {
+			return nil, err
+		}
+		locked[uid] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	return locked, nil
+}
+
+func floorAffiliateQuota(v float64) float64 {
+	if v <= 0 {
+		return 0
+	}
+	return math.Floor(v*1e8+1e-9) / 1e8
 }
 
 func (r *affiliateRepository) ThawFrozenQuota(ctx context.Context, userID int64) (float64, error) {

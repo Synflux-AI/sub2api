@@ -800,3 +800,88 @@ func TestAffiliateRepository_ListAffiliateRebateRecords_IncludesNonOrderAccruals
 	require.Equal(t, invitee.ID, *record.InviteeID)
 	require.InDelta(t, 2.0, record.RebateAmount, 1e-9)
 }
+
+// TestAffiliateRepository_AccrueQuotaWithCap_ConcurrentEnforcesCapWithoutDeadlock verifies
+// against real PostgreSQL that concurrent rebates for the same (inviter, invitee) pair never
+// exceed perInviteeCap and that multi-level invite chains (A -> B -> C) accrue concurrently
+// without deadlocks due to canonical ascending user_id row locking.
+func TestAffiliateRepository_AccrueQuotaWithCap_ConcurrentEnforcesCapWithoutDeadlock(t *testing.T) {
+	ctx := context.Background()
+	client := testEntClient(t)
+	repo := NewAffiliateRepository(client, integrationDB)
+
+	userA := mustCreateCommittedAffiliateWithdrawUser(t, "cap-chain-a", 0, 0, 0)
+	userB := mustCreateCommittedAffiliateWithdrawUser(t, "cap-chain-b", 0, 0, 0)
+	userC := mustCreateCommittedAffiliateWithdrawUser(t, "cap-chain-c", 0, 0, 0)
+
+	boundB, err := repo.BindInviter(ctx, userB.ID, userA.ID)
+	require.NoError(t, err)
+	require.True(t, boundB)
+	boundC, err := repo.BindInviter(ctx, userC.ID, userB.ID)
+	require.NoError(t, err)
+	require.True(t, boundC)
+
+	const workersPerPair = 10
+	const capAmount = 10.0
+	const perCallRebate = 3.0
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	errs := make(chan error, workersPerPair*2)
+	accruedA := make(chan float64, workersPerPair)
+	accruedB := make(chan float64, workersPerPair)
+
+	for i := 0; i < workersPerPair; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			amt, _, callErr := repo.AccrueQuotaWithCap(ctx, userA.ID, userB.ID, perCallRebate, capAmount, 0, nil)
+			if callErr != nil {
+				errs <- callErr
+				return
+			}
+			accruedA <- amt
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			amt, _, callErr := repo.AccrueQuotaWithCap(ctx, userB.ID, userC.ID, perCallRebate, capAmount, 0, nil)
+			if callErr != nil {
+				errs <- callErr
+				return
+			}
+			accruedB <- amt
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	close(accruedA)
+	close(accruedB)
+
+	for callErr := range errs {
+		require.NoError(t, callErr)
+	}
+
+	var sumA, sumB float64
+	for v := range accruedA {
+		sumA += v
+	}
+	for v := range accruedB {
+		sumB += v
+	}
+	require.InDelta(t, capAmount, sumA, 1e-8)
+	require.InDelta(t, capAmount, sumB, 1e-8)
+
+	require.InDelta(t, capAmount, querySingleFloat(t, ctx, client,
+		"SELECT aff_quota::double precision FROM user_affiliates WHERE user_id = $1", userA.ID), 1e-8)
+	require.InDelta(t, capAmount, querySingleFloat(t, ctx, client,
+		"SELECT aff_quota::double precision FROM user_affiliates WHERE user_id = $1", userB.ID), 1e-8)
+	require.InDelta(t, capAmount, querySingleFloat(t, ctx, client,
+		"SELECT COALESCE(SUM(amount), 0)::double precision FROM user_affiliate_ledger WHERE user_id = $1 AND source_user_id = $2 AND action = 'accrue'",
+		userA.ID, userB.ID), 1e-8)
+	require.InDelta(t, capAmount, querySingleFloat(t, ctx, client,
+		"SELECT COALESCE(SUM(amount), 0)::double precision FROM user_affiliate_ledger WHERE user_id = $1 AND source_user_id = $2 AND action = 'accrue'",
+		userB.ID, userC.ID), 1e-8)
+}

@@ -4,11 +4,15 @@ package repository
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"testing"
+	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/redeemcode"
 	"github.com/Wei-Shaw/sub2api/ent/user"
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/stretchr/testify/require"
 )
@@ -110,4 +114,210 @@ func TestCreateWithEmailAliasGuardJoinsOuterTransaction(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, service.StatusUsed, after.Status, "提交后邀请码应为 used")
 	})
+}
+
+type invitationClaimSettingRepoStub struct {
+	values map[string]string
+}
+
+func (s *invitationClaimSettingRepoStub) Get(_ context.Context, key string) (*service.Setting, error) {
+	v, ok := s.values[key]
+	if !ok {
+		return nil, service.ErrSettingNotFound
+	}
+	return &service.Setting{Key: key, Value: v}, nil
+}
+
+func (s *invitationClaimSettingRepoStub) GetValue(_ context.Context, key string) (string, error) {
+	v, ok := s.values[key]
+	if !ok {
+		return "", service.ErrSettingNotFound
+	}
+	return v, nil
+}
+
+func (s *invitationClaimSettingRepoStub) Set(_ context.Context, key, value string) error {
+	s.values[key] = value
+	return nil
+}
+
+func (s *invitationClaimSettingRepoStub) GetMultiple(_ context.Context, keys []string) (map[string]string, error) {
+	out := make(map[string]string, len(keys))
+	for _, k := range keys {
+		if v, ok := s.values[k]; ok {
+			out[k] = v
+		}
+	}
+	return out, nil
+}
+
+func (s *invitationClaimSettingRepoStub) SetMultiple(_ context.Context, settings map[string]string) error {
+	for k, v := range settings {
+		s.values[k] = v
+	}
+	return nil
+}
+
+func (s *invitationClaimSettingRepoStub) GetAll(_ context.Context) (map[string]string, error) {
+	out := make(map[string]string, len(s.values))
+	for k, v := range s.values {
+		out[k] = v
+	}
+	return out, nil
+}
+
+func (s *invitationClaimSettingRepoStub) Delete(_ context.Context, key string) error {
+	delete(s.values, key)
+	return nil
+}
+
+type invitationClaimRefreshTokenCacheStub struct{}
+
+func (invitationClaimRefreshTokenCacheStub) StoreRefreshToken(context.Context, string, *service.RefreshTokenData, time.Duration) error {
+	return nil
+}
+
+func (invitationClaimRefreshTokenCacheStub) GetRefreshToken(context.Context, string) (*service.RefreshTokenData, error) {
+	return nil, nil
+}
+
+func (invitationClaimRefreshTokenCacheStub) DeleteRefreshToken(context.Context, string) error {
+	return nil
+}
+
+func (invitationClaimRefreshTokenCacheStub) DeleteUserRefreshTokens(context.Context, int64) error {
+	return nil
+}
+
+func (invitationClaimRefreshTokenCacheStub) DeleteTokenFamily(context.Context, string) error {
+	return nil
+}
+
+func (invitationClaimRefreshTokenCacheStub) AddToUserTokenSet(context.Context, int64, string, time.Duration) error {
+	return nil
+}
+
+func (invitationClaimRefreshTokenCacheStub) AddToFamilyTokenSet(context.Context, string, string, time.Duration) error {
+	return nil
+}
+
+func (invitationClaimRefreshTokenCacheStub) GetFamilyTokenHashes(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+
+func (invitationClaimRefreshTokenCacheStub) IsTokenInFamily(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+
+func (invitationClaimRefreshTokenCacheStub) ConsumeRefreshToken(context.Context, string) (*service.RefreshTokenData, error) {
+	return nil, nil
+}
+
+func (invitationClaimRefreshTokenCacheStub) GetUserTokenHashes(context.Context, int64) ([]string, error) {
+	return nil, nil
+}
+
+// TestRegisterVerifiedOAuthEmailAccountConcurrentSingleUseInvitation verifies against real
+// PostgreSQL that concurrent OAuth email registrations competing for the same single-use
+// invitation code serialize via SELECT ... FOR UPDATE inside one transaction: exactly one
+// succeeds, all others fail with ErrInvitationCodeInvalid, and zero orphan users are left.
+func TestRegisterVerifiedOAuthEmailAccountConcurrentSingleUseInvitation(t *testing.T) {
+	client := testEntClient(t)
+	userRepo := NewUserRepository(client, integrationDB)
+	redeemRepo := NewRedeemCodeRepository(client)
+	ctx := context.Background()
+
+	cfg := &config.Config{
+		JWT: config.JWTConfig{
+			Secret:                   "integration-test-secret",
+			ExpireHour:               1,
+			AccessTokenExpireMinutes: 60,
+			RefreshTokenExpireDays:   7,
+		},
+		Default: config.DefaultConfig{
+			UserBalance:     0,
+			UserConcurrency: 1,
+		},
+	}
+	settingSvc := service.NewSettingService(&invitationClaimSettingRepoStub{
+		values: map[string]string{
+			service.SettingKeyRegistrationEnabled:   "true",
+			service.SettingKeyInvitationCodeEnabled: "true",
+		},
+	}, cfg)
+	authSvc := service.NewAuthService(
+		client,
+		userRepo,
+		redeemRepo,
+		invitationClaimRefreshTokenCacheStub{},
+		cfg,
+		settingSvc,
+		nil,
+		nil,
+		nil,
+		nil,
+		nil,
+		nil,
+		nil,
+	)
+
+	codeStr := fmt.Sprintf("ITX-OAUTH-RACE-%d", time.Now().UnixNano()%1_000_000_000)
+	seeded, err := client.RedeemCode.Create().
+		SetCode(codeStr).
+		SetType(service.RedeemTypeInvitation).
+		SetStatus(service.StatusUnused).
+		SetValue(0).
+		Save(ctx)
+	require.NoError(t, err)
+
+	const workers = 8
+	emails := make([]string, workers)
+	for i := 0; i < workers; i++ {
+		emails[i] = fmt.Sprintf("itx-oauth-race-%d-%d@example.com", time.Now().UnixNano(), i)
+	}
+	t.Cleanup(func() {
+		_, _ = client.RedeemCode.Delete().Where(redeemcode.IDEQ(seeded.ID)).Exec(ctx)
+		_, _ = client.User.Delete().Where(user.EmailIn(emails...)).Exec(ctx)
+	})
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var winners []*service.User
+	var errs []error
+
+	for i := 0; i < workers; i++ {
+		email := emails[i]
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, created, callErr := authSvc.RegisterVerifiedOAuthEmailAccount(ctx, email, "secret-123", codeStr, "github")
+			mu.Lock()
+			defer mu.Unlock()
+			if callErr != nil {
+				errs = append(errs, callErr)
+			} else if created != nil {
+				winners = append(winners, created)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	require.Len(t, winners, 1, "exactly one concurrent OAuth registration must win the invitation code")
+	require.Len(t, errs, workers-1)
+	for _, callErr := range errs {
+		require.ErrorIs(t, callErr, service.ErrInvitationCodeInvalid)
+	}
+
+	persistedCount, err := client.User.Query().Where(user.EmailIn(emails...)).Count(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, persistedCount, "losing concurrent registrations must roll back completely with zero orphan users")
+
+	afterCode, err := client.RedeemCode.Get(ctx, seeded.ID)
+	require.NoError(t, err)
+	require.Equal(t, service.StatusUsed, afterCode.Status)
+	require.NotNil(t, afterCode.UsedBy)
+	require.Equal(t, winners[0].ID, *afterCode.UsedBy)
 }

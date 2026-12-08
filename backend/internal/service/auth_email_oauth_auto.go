@@ -48,6 +48,20 @@ func (s *AuthService) LoginOrRegisterVerifiedEmailOAuthWithSignupCodes(
 	return s.loginOrRegisterVerifiedEmailOAuth(ctx, input, invitationCode, affiliateCode, promoCode)
 }
 
+// EnsureVerifiedEmailOAuthUserWithSignupCodes ensures the local user and OAuth identity
+// exist for an upstream-verified email without issuing a token pair yet.
+// Callers using the HttpOnly oauth_pending_session + /pending/exchange flow should call
+// this instead of minting an unused token pair during the OAuth callback.
+func (s *AuthService) EnsureVerifiedEmailOAuthUserWithSignupCodes(
+	ctx context.Context,
+	input EmailOAuthIdentityInput,
+	invitationCode string,
+	affiliateCode string,
+	promoCode string,
+) (*User, error) {
+	return s.ensureVerifiedEmailOAuthUser(ctx, input, invitationCode, affiliateCode, promoCode)
+}
+
 func (s *AuthService) loginOrRegisterVerifiedEmailOAuth(
 	ctx context.Context,
 	input EmailOAuthIdentityInput,
@@ -55,13 +69,33 @@ func (s *AuthService) loginOrRegisterVerifiedEmailOAuth(
 	affiliateCode string,
 	promoCode string,
 ) (*TokenPair, *User, error) {
+	user, err := s.ensureVerifiedEmailOAuthUser(ctx, input, invitationCode, affiliateCode, promoCode)
+	if err != nil {
+		return nil, nil, err
+	}
+	s.RecordSuccessfulLogin(ctx, user.ID)
+
+	tokenPair, err := s.GenerateTokenPair(ctx, user, "")
+	if err != nil {
+		return nil, nil, fmt.Errorf("generate token pair: %w", err)
+	}
+	return tokenPair, user, nil
+}
+
+func (s *AuthService) ensureVerifiedEmailOAuthUser(
+	ctx context.Context,
+	input EmailOAuthIdentityInput,
+	invitationCode string,
+	affiliateCode string,
+	promoCode string,
+) (*User, error) {
 	if s == nil || s.userRepo == nil || s.entClient == nil {
-		return nil, nil, ErrServiceUnavailable
+		return nil, ErrServiceUnavailable
 	}
 
 	providerType := normalizeOAuthSignupSource(input.ProviderType)
 	if providerType != "github" && providerType != "google" && providerType != "oidc" {
-		return nil, nil, infraerrors.BadRequest("OAUTH_PROVIDER_INVALID", "oauth provider is invalid")
+		return nil, infraerrors.BadRequest("OAUTH_PROVIDER_INVALID", "oauth provider is invalid")
 	}
 	providerKey := strings.TrimSpace(input.ProviderKey)
 	if providerKey == "" {
@@ -69,33 +103,33 @@ func (s *AuthService) loginOrRegisterVerifiedEmailOAuth(
 	}
 	providerSubject := strings.TrimSpace(input.ProviderSubject)
 	if providerSubject == "" {
-		return nil, nil, infraerrors.BadRequest("OAUTH_SUBJECT_MISSING", "oauth subject is missing")
+		return nil, infraerrors.BadRequest("OAUTH_SUBJECT_MISSING", "oauth subject is missing")
 	}
 	if !input.EmailVerified {
-		return nil, nil, infraerrors.Forbidden("OAUTH_EMAIL_NOT_VERIFIED", "oauth email is not verified")
+		return nil, infraerrors.Forbidden("OAUTH_EMAIL_NOT_VERIFIED", "oauth email is not verified")
 	}
 
 	email := strings.TrimSpace(strings.ToLower(input.Email))
 	if email == "" || len(email) > 255 {
-		return nil, nil, infraerrors.BadRequest("INVALID_EMAIL", "invalid email")
+		return nil, infraerrors.BadRequest("INVALID_EMAIL", "invalid email")
 	}
 	if _, err := mail.ParseAddress(email); err != nil {
-		return nil, nil, infraerrors.BadRequest("INVALID_EMAIL", "invalid email")
+		return nil, infraerrors.BadRequest("INVALID_EMAIL", "invalid email")
 	}
 	if isReservedEmail(email) {
-		return nil, nil, ErrEmailReserved
+		return nil, ErrEmailReserved
 	}
 	// 精确黑名单只拦新建账号（见 createEmailOAuthUser），已有账号能否登录由账号状态决定。
 	if err := s.validateRegistrationEmailSuffixPolicy(ctx, email); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	identityUser, err := s.findEmailOAuthIdentityOwner(ctx, providerType, providerKey, providerSubject)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if identityUser != nil && !strings.EqualFold(strings.TrimSpace(identityUser.Email), email) {
-		return nil, nil, infraerrors.Conflict("AUTH_IDENTITY_EMAIL_MISMATCH", "oauth identity belongs to a different email")
+		return nil, infraerrors.Conflict("AUTH_IDENTITY_EMAIL_MISMATCH", "oauth identity belongs to a different email")
 	}
 
 	user := identityUser
@@ -106,18 +140,18 @@ func (s *AuthService) loginOrRegisterVerifiedEmailOAuth(
 			if errors.Is(err, ErrUserNotFound) {
 				user, err = s.createEmailOAuthUser(ctx, email, input.Username, providerType, invitationCode, affiliateCode)
 				if err != nil {
-					return nil, nil, err
+					return nil, err
 				}
 				created = true
 			} else {
 				logger.LegacyPrintf("service.auth", "[Auth] Database error during %s oauth login: %v", providerType, err)
-				return nil, nil, ErrServiceUnavailable
+				return nil, ErrServiceUnavailable
 			}
 		}
 	}
 
 	if !user.IsActive() {
-		return nil, nil, ErrUserNotActive
+		return nil, ErrUserNotActive
 	}
 	if err := s.ensureEmailOAuthIdentity(ctx, user.ID, EmailOAuthIdentityInput{
 		ProviderType:     providerType,
@@ -130,7 +164,7 @@ func (s *AuthService) loginOrRegisterVerifiedEmailOAuth(
 		AvatarURL:        input.AvatarURL,
 		UpstreamMetadata: input.UpstreamMetadata,
 	}); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	if user.Username == "" && strings.TrimSpace(input.Username) != "" {
@@ -146,13 +180,7 @@ func (s *AuthService) loginOrRegisterVerifiedEmailOAuth(
 	} else {
 		user = s.applyOAuthSignupPromoCode(ctx, user, promoCode)
 	}
-	s.RecordSuccessfulLogin(ctx, user.ID)
-
-	tokenPair, err := s.GenerateTokenPair(ctx, user, "")
-	if err != nil {
-		return nil, nil, fmt.Errorf("generate token pair: %w", err)
-	}
-	return tokenPair, user, nil
+	return user, nil
 }
 
 func (s *AuthService) createEmailOAuthUser(ctx context.Context, email, username, providerType, invitationCode, affiliateCode string) (*User, error) {
@@ -162,8 +190,7 @@ func (s *AuthService) createEmailOAuthUser(ctx context.Context, email, username,
 	if s.settingService.IsRegistrationEmailBlacklisted(ctx, email) {
 		return nil, ErrEmailBlocked
 	}
-	invitationRedeemCode, err := s.validateOAuthRegistrationInvitation(ctx, invitationCode)
-	if err != nil {
+	if _, err := s.validateOAuthRegistrationInvitation(ctx, invitationCode); err != nil {
 		if errors.Is(err, ErrInvitationCodeRequired) {
 			return nil, ErrOAuthInvitationRequired
 		}
@@ -194,7 +221,37 @@ func (s *AuthService) createEmailOAuthUser(ctx context.Context, email, username,
 		Status:       StatusActive,
 		SignupSource: providerType,
 	}
-	if err := s.userRepo.Create(ctx, user); err != nil {
+
+	createAndClaim := func(execCtx context.Context) error {
+		if err := s.userRepo.Create(execCtx, user); err != nil {
+			return err
+		}
+		if err := s.lockAndConsumeOAuthRegistrationInvitation(execCtx, invitationCode, user.ID); err != nil {
+			if errors.Is(err, ErrInvitationCodeRequired) {
+				return ErrOAuthInvitationRequired
+			}
+			return err
+		}
+		return nil
+	}
+
+	if dbent.TxFromContext(ctx) != nil || s.entClient == nil {
+		err = createAndClaim(ctx)
+	} else {
+		var tx *dbent.Tx
+		tx, err = s.entClient.Tx(ctx)
+		if err != nil {
+			return nil, ErrServiceUnavailable
+		}
+		defer func() { _ = tx.Rollback() }()
+		txCtx := dbent.NewTxContext(ctx, tx)
+		if err = createAndClaim(txCtx); err == nil {
+			if commitErr := tx.Commit(); commitErr != nil {
+				return nil, ErrServiceUnavailable
+			}
+		}
+	}
+	if err != nil {
 		if errors.Is(err, ErrEmailExists) {
 			existing, loadErr := s.userRepo.GetByEmail(ctx, email)
 			if loadErr != nil {
@@ -202,19 +259,17 @@ func (s *AuthService) createEmailOAuthUser(ctx context.Context, email, username,
 			}
 			return existing, nil
 		}
+		if errors.Is(err, ErrOAuthInvitationRequired) || errors.Is(err, ErrInvitationCodeInvalid) {
+			return nil, err
+		}
 		return nil, ErrServiceUnavailable
 	}
+
 	s.postAuthUserBootstrap(ctx, user, providerType, false)
 	s.assignSubscriptions(ctx, user.ID, grantPlan.Subscriptions, "auto assigned by signup defaults")
 	// snapshot user × platform quota（fail-open）
 	_ = s.snapshotPlatformQuotaDefaults(ctx, user.ID, &grantPlan)
 	s.bindOAuthAffiliate(ctx, user.ID, affiliateCode)
-	if invitationRedeemCode != nil {
-		if err := s.useOAuthRegistrationInvitation(ctx, invitationRedeemCode.ID, user.ID); err != nil {
-			_ = s.RollbackOAuthEmailAccountCreation(ctx, user.ID, invitationCode)
-			return nil, ErrInvitationCodeInvalid
-		}
-	}
 	return user, nil
 }
 

@@ -5,15 +5,25 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"entgo.io/ent/dialect"
+	entsql "entgo.io/ent/dialect/sql"
+	"github.com/DATA-DOG/go-sqlmock"
+	dbent "github.com/Wei-Shaw/sub2api/ent"
+	"github.com/Wei-Shaw/sub2api/ent/redeemcode"
+	_ "github.com/Wei-Shaw/sub2api/ent/runtime"
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/stretchr/testify/require"
 )
 
 type redeemCodeRepoStub struct {
+	mu          sync.Mutex
 	codesByCode map[string]*RedeemCode
 	useCalls    []struct {
 		id     int64
@@ -35,6 +45,8 @@ func (s *redeemCodeRepoStub) GetByID(context.Context, int64) (*RedeemCode, error
 }
 
 func (s *redeemCodeRepoStub) GetByCode(_ context.Context, code string) (*RedeemCode, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.codesByCode == nil {
 		return nil, ErrRedeemCodeNotFound
 	}
@@ -47,6 +59,8 @@ func (s *redeemCodeRepoStub) GetByCode(_ context.Context, code string) (*RedeemC
 }
 
 func (s *redeemCodeRepoStub) Update(_ context.Context, code *RedeemCode) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if code == nil {
 		return nil
 	}
@@ -68,9 +82,14 @@ func (s *redeemCodeRepoStub) Delete(context.Context, int64) error {
 }
 
 func (s *redeemCodeRepoStub) Use(_ context.Context, id, userID int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for code, redeemCode := range s.codesByCode {
 		if redeemCode.ID != id {
 			continue
+		}
+		if redeemCode.Status != StatusUnused {
+			return ErrRedeemCodeUsed
 		}
 		now := time.Now().UTC()
 		redeemCode.Status = StatusUsed
@@ -195,8 +214,10 @@ func TestRegisterOAuthEmailAccountRollsBackCreatedUserWhenTokenPairGenerationFai
 	require.Contains(t, err.Error(), "generate token pair")
 	require.Equal(t, []int64{42}, userRepo.deletedIDs)
 	require.Len(t, userRepo.created, 1)
-	require.Empty(t, redeemRepo.useCalls)
-	require.Empty(t, redeemRepo.updateCalls)
+	require.Len(t, redeemRepo.useCalls, 1)
+	require.Len(t, redeemRepo.updateCalls, 1)
+	require.Equal(t, StatusUnused, redeemRepo.codesByCode["INVITE123"].Status)
+	require.Nil(t, redeemRepo.codesByCode["INVITE123"].UsedBy)
 }
 
 func TestRegisterOAuthEmailAccount_NonWhitelistDomainLimit(t *testing.T) {
@@ -551,4 +572,223 @@ func TestFinalizeOAuthEmailAccount_SnapshotsPlatformQuotaDefaults(t *testing.T) 
 	require.Equal(t, int64(99), anthropicRecord.UserID)
 	require.NotNil(t, anthropicRecord.DailyLimitUSD)
 	require.InDelta(t, 5.5, *anthropicRecord.DailyLimitUSD, 0.0001)
+}
+
+type oauthAtomicUserRepoStub struct {
+	userRepoStub
+	mu    sync.Mutex
+	users map[int64]*User
+}
+
+func (r *oauthAtomicUserRepoStub) ExistsByEmail(_ context.Context, email string) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, u := range r.users {
+		if strings.EqualFold(u.Email, email) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (r *oauthAtomicUserRepoStub) ExistsByEmailAlias(ctx context.Context, email string) (bool, error) {
+	return r.ExistsByEmail(ctx, email)
+}
+
+func (r *oauthAtomicUserRepoStub) CreateWithEmailAliasGuard(_ context.Context, u *User) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.users == nil {
+		r.users = make(map[int64]*User)
+	}
+	r.nextID++
+	u.ID = r.nextID
+	cp := *u
+	r.users[u.ID] = &cp
+	return nil
+}
+
+func (r *oauthAtomicUserRepoStub) Delete(_ context.Context, id int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.users, id)
+	return nil
+}
+
+func TestRegisterVerifiedOAuthEmailAccount_LocksInvitationForUpdateAndRollsBackOnConflict(t *testing.T) {
+	t.Run("commits user and FOR UPDATE invitation claim in one transaction", func(t *testing.T) {
+		db, mock, err := sqlmock.New()
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+
+		entClient := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+		t.Cleanup(func() { _ = entClient.Close() })
+
+		now := time.Now().UTC()
+		userRepo := &oauthAtomicUserRepoStub{nextID: 100}
+		authSvc := newOAuthEmailFlowAuthService(
+			userRepo,
+			nil,
+			&refreshTokenCacheStub{},
+			map[string]string{
+				SettingKeyRegistrationEnabled:   "true",
+				SettingKeyInvitationCodeEnabled: "true",
+			},
+			&emailCacheStub{},
+			nil,
+		)
+		authSvc.entClient = entClient
+
+		// Pre-check loadOAuthRegistrationInvitation (outside tx)
+		mock.ExpectQuery(`SELECT .* FROM "redeem_codes" WHERE "redeem_codes"\."code" = \$1`).
+			WithArgs("INV-ATOMIC-1").
+			WillReturnRows(sqlmock.NewRows(redeemcode.Columns).AddRow(
+				int64(7), "INV-ATOMIC-1", RedeemTypeInvitation, 0.0, StatusUnused, nil, nil, nil, now, nil, nil, 30,
+			))
+
+		// Single transaction: BEGIN -> SELECT ... FOR UPDATE -> UPDATE redeem_codes -> COMMIT
+		mock.ExpectBegin()
+		mock.ExpectQuery(`SELECT .* FROM "redeem_codes" WHERE "redeem_codes"\."code" = \$1.*FOR UPDATE`).
+			WithArgs("INV-ATOMIC-1").
+			WillReturnRows(sqlmock.NewRows(redeemcode.Columns).AddRow(
+				int64(7), "INV-ATOMIC-1", RedeemTypeInvitation, 0.0, StatusUnused, nil, nil, nil, now, nil, nil, 30,
+			))
+		mock.ExpectExec(`UPDATE "redeem_codes" SET .* WHERE .*"redeem_codes"\."id".*"redeem_codes"\."status"`).
+			WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectCommit()
+
+		tokenPair, user, err := authSvc.RegisterVerifiedOAuthEmailAccount(
+			context.Background(),
+			"atomic@example.com",
+			"secret-123",
+			"INV-ATOMIC-1",
+			"github",
+		)
+		require.NoError(t, err)
+		require.NotNil(t, tokenPair)
+		require.NotNil(t, user)
+		require.Equal(t, int64(101), user.ID)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("rolls back transaction when locked invitation is already used", func(t *testing.T) {
+		db, mock, err := sqlmock.New()
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+
+		entClient := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+		t.Cleanup(func() { _ = entClient.Close() })
+
+		now := time.Now().UTC()
+		usedBy := int64(999)
+		userRepo := &oauthAtomicUserRepoStub{nextID: 200}
+		authSvc := newOAuthEmailFlowAuthService(
+			userRepo,
+			nil,
+			&refreshTokenCacheStub{},
+			map[string]string{
+				SettingKeyRegistrationEnabled:   "true",
+				SettingKeyInvitationCodeEnabled: "true",
+			},
+			&emailCacheStub{},
+			nil,
+		)
+		authSvc.entClient = entClient
+
+		// Pre-check sees unused (simulating concurrent race before lock)
+		mock.ExpectQuery(`SELECT .* FROM "redeem_codes" WHERE "redeem_codes"\."code" = \$1`).
+			WithArgs("INV-RACE-1").
+			WillReturnRows(sqlmock.NewRows(redeemcode.Columns).AddRow(
+				int64(8), "INV-RACE-1", RedeemTypeInvitation, 0.0, StatusUnused, nil, nil, nil, now, nil, nil, 30,
+			))
+
+		// Inside tx, FOR UPDATE reveals the row was already claimed by another tx -> Rollback
+		mock.ExpectBegin()
+		mock.ExpectQuery(`SELECT .* FROM "redeem_codes" WHERE "redeem_codes"\."code" = \$1.*FOR UPDATE`).
+			WithArgs("INV-RACE-1").
+			WillReturnRows(sqlmock.NewRows(redeemcode.Columns).AddRow(
+				int64(8), "INV-RACE-1", RedeemTypeInvitation, 0.0, StatusUsed, usedBy, now, nil, now, nil, nil, 30,
+			))
+		mock.ExpectRollback()
+
+		tokenPair, user, err := authSvc.RegisterVerifiedOAuthEmailAccount(
+			context.Background(),
+			"race-loser@example.com",
+			"secret-123",
+			"INV-RACE-1",
+			"github",
+		)
+		require.ErrorIs(t, err, ErrInvitationCodeInvalid)
+		require.Nil(t, tokenPair)
+		require.Nil(t, user)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+}
+
+func TestRegisterVerifiedOAuthEmailAccount_ConcurrentSingleUseInvitationOnlyOneSucceeds(t *testing.T) {
+	userRepo := &oauthAtomicUserRepoStub{nextID: 10}
+	redeemRepo := &redeemCodeRepoStub{
+		codesByCode: map[string]*RedeemCode{
+			"INV-SINGLE-01": {
+				ID:     55,
+				Code:   "INV-SINGLE-01",
+				Type:   RedeemTypeInvitation,
+				Status: StatusUnused,
+			},
+		},
+	}
+	authSvc := newOAuthEmailFlowAuthService(
+		userRepo,
+		redeemRepo,
+		&refreshTokenCacheStub{},
+		map[string]string{
+			SettingKeyRegistrationEnabled:   "true",
+			SettingKeyInvitationCodeEnabled: "true",
+		},
+		&emailCacheStub{},
+		nil,
+	)
+
+	const workers = 8
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	var successCount int64
+	var mu sync.Mutex
+
+	for i := 0; i < workers; i++ {
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, _, err := authSvc.RegisterVerifiedOAuthEmailAccount(
+				context.Background(),
+				fmt.Sprintf("concurrent-oauth-%d@example.com", i),
+				"secret-123",
+				"INV-SINGLE-01",
+				"oidc",
+			)
+			if err == nil {
+				mu.Lock()
+				successCount++
+				mu.Unlock()
+			} else {
+				errs <- err
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	require.Equal(t, int64(1), successCount)
+	var rejected int
+	for err := range errs {
+		require.ErrorIs(t, err, ErrInvitationCodeInvalid)
+		rejected++
+	}
+	require.Equal(t, workers-1, rejected)
+	require.Len(t, userRepo.users, 1, "losing concurrent registrations must not leave orphan users")
+	require.Equal(t, StatusUsed, redeemRepo.codesByCode["INV-SINGLE-01"].Status)
 }

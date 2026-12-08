@@ -468,6 +468,7 @@ func (h *AuthHandler) OIDCOAuthCallback(c *gin.Context) {
 			c,
 			frontendCallback,
 			redirectTo,
+			browserSessionKey,
 			identityRef,
 			compatEmail,
 			username,
@@ -1222,18 +1223,25 @@ func oidcClearCookie(c *gin.Context, name string, secure bool) {
 	})
 }
 
-// tryOIDCVerifiedEmailFastPath 在 OIDC 上游已返回已验证邮箱时尝试跳过 choice/pending 页。
+// tryOIDCVerifiedEmailFastPath 在 OIDC 上游已返回已验证邮箱时尝试跳过 choice 页，
+// 创建账号与身份绑定后写入一次性 HttpOnly oauth_pending_session Cookie 并重定向前端，
+// 由前端调用 POST /api/v1/auth/oauth/pending/exchange 换取 token（避免在 URL #fragment 中泄露 token）。
 // 返回 true 表示已经写出重定向响应；返回 false 表示调用方应继续回退到常规 choice 流程。
 func (h *AuthHandler) tryOIDCVerifiedEmailFastPath(
 	c *gin.Context,
 	frontendCallback string,
 	redirectTo string,
+	browserSessionKey string,
 	identity service.PendingAuthIdentityKey,
 	compatEmail string,
 	username string,
 	upstreamClaims map[string]any,
 ) bool {
 	if h == nil || h.authService == nil || h.settingSvc == nil {
+		return false
+	}
+	browserSessionKey = strings.TrimSpace(browserSessionKey)
+	if browserSessionKey == "" {
 		return false
 	}
 	ctx := c.Request.Context()
@@ -1252,7 +1260,7 @@ func (h *AuthHandler) tryOIDCVerifiedEmailFastPath(
 	}
 
 	verifiedEmail := strings.TrimSpace(strings.ToLower(compatEmail))
-	upstreamMetadata := make(map[string]any, len(upstreamClaims)+1)
+	upstreamMetadata := make(map[string]any, len(upstreamClaims)+2)
 	for k, v := range upstreamClaims {
 		upstreamMetadata[k] = v
 	}
@@ -1260,6 +1268,7 @@ func (h *AuthHandler) tryOIDCVerifiedEmailFastPath(
 		upstreamMetadata["synthetic_email"] = syntheticEmail
 	}
 	upstreamMetadata["email"] = verifiedEmail
+	upstreamMetadata["email_verified"] = true
 	input := service.EmailOAuthIdentityInput{
 		ProviderType:     strings.TrimSpace(identity.ProviderType),
 		ProviderKey:      strings.TrimSpace(identity.ProviderKey),
@@ -1271,7 +1280,7 @@ func (h *AuthHandler) tryOIDCVerifiedEmailFastPath(
 		AvatarURL:        pendingSessionStringValue(upstreamClaims, "suggested_avatar_url"),
 		UpstreamMetadata: upstreamMetadata,
 	}
-	tokenPair, _, err := h.authService.LoginOrRegisterVerifiedEmailOAuthWithSignupCodes(
+	user, err := h.authService.EnsureVerifiedEmailOAuthUserWithSignupCodes(
 		ctx,
 		input,
 		"",
@@ -1283,14 +1292,23 @@ func (h *AuthHandler) tryOIDCVerifiedEmailFastPath(
 		return false
 	}
 
-	fragment := url.Values{}
-	fragment.Set("access_token", tokenPair.AccessToken)
-	fragment.Set("refresh_token", tokenPair.RefreshToken)
-	fragment.Set("expires_in", fmt.Sprintf("%d", tokenPair.ExpiresIn))
-	fragment.Set("token_type", "Bearer")
-	fragment.Set("redirect", redirectTo)
-	clearOAuthPendingSessionCookie(c, isRequestHTTPS(c))
-	clearOAuthPendingBrowserCookie(c, isRequestHTTPS(c))
-	redirectWithFragment(c, frontendCallback, fragment)
+	if err := h.createOAuthPendingSession(c, oauthPendingSessionPayload{
+		Intent:                 oauthIntentLogin,
+		Identity:               identity,
+		TargetUserID:           &user.ID,
+		ResolvedEmail:          user.Email,
+		RedirectTo:             redirectTo,
+		BrowserSessionKey:      browserSessionKey,
+		UpstreamIdentityClaims: upstreamMetadata,
+		CompletionResponse: map[string]any{
+			"redirect": redirectTo,
+		},
+	}); err != nil {
+		clearOAuthPendingSessionCookie(c, isRequestHTTPS(c))
+		clearOAuthPendingBrowserCookie(c, isRequestHTTPS(c))
+		redirectOAuthError(c, frontendCallback, "session_error", "failed to continue oauth login", "")
+		return true
+	}
+	redirectToFrontendCallback(c, frontendCallback)
 	return true
 }
