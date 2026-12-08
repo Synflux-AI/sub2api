@@ -176,6 +176,11 @@ func (r *openAIFastPolicyForwardingSettingRepo) GetValue(context.Context, string
 	return r.value, nil
 }
 
+// GetMultiple 供网关转发运行时设置读取；未存储的键按默认值处理。
+func (r *openAIFastPolicyForwardingSettingRepo) GetMultiple(context.Context, []string) (map[string]string, error) {
+	return map[string]string{}, nil
+}
+
 type openAIFastPolicyForwardingHTTPUpstream struct {
 	client *http.Client
 }

@@ -177,8 +177,10 @@ func (s *OpenAIGatewayService) GenerateSessionHash(c *gin.Context, body []byte) 
 		}
 		currentHash, legacyHash := deriveOpenAISessionHashes(sessionID)
 		attachOpenAILegacySessionHashToGin(c, legacyHash)
+		setOpenAIStickySessionHash(c, currentHash)
 		return currentHash
 	}
+	setOpenAIStickySessionHash(c, "")
 	if len(body) == 0 {
 		return ""
 	}
@@ -188,6 +190,7 @@ func (s *OpenAIGatewayService) GenerateSessionHash(c *gin.Context, body []byte) 
 		return ""
 	}
 	attachOpenAILegacySessionHashToGin(c, legacyHash)
+	setOpenAIStickySessionHash(c, currentHash)
 	return currentHash
 }
 

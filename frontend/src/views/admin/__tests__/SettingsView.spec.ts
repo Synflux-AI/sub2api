@@ -1105,6 +1105,38 @@ describe("admin SettingsView payment visible method controls", () => {
     );
   });
 
+  it("OpenAI 自动补 prompt_cache_key 范围按勾选回显并保存为数组", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      openai_auto_prompt_cache_key_scopes: ["codex_oauth"],
+    });
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+
+    const oauth = wrapper.get('[data-testid="openai-auto-pck-scope-codex_oauth"]');
+    const apikey = wrapper.get('[data-testid="openai-auto-pck-scope-apikey"]');
+    expect((oauth.element as HTMLInputElement).checked).toBe(true);
+    expect((apikey.element as HTMLInputElement).checked).toBe(false);
+
+    await apikey.setValue(true);
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        openai_auto_prompt_cache_key_scopes: ["codex_oauth", "apikey"],
+      }),
+    );
+
+    await oauth.setValue(false);
+    await apikey.setValue(false);
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({ openai_auto_prompt_cache_key_scopes: [] }),
+    );
+  });
+
   it("客户端请求头透传白名单包含受保护头时拒绝保存", async () => {
     const wrapper = mountView();
     await flushPromises();

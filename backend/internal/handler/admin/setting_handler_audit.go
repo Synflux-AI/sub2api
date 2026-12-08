@@ -485,6 +485,9 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	if !equalStringSlice(before.ClientHeaderPassthroughAllowlist, after.ClientHeaderPassthroughAllowlist) {
 		changed = append(changed, "client_header_passthrough_allowlist")
 	}
+	if !equalStringSlice(before.OpenAIAutoPromptCacheKeyScopes, after.OpenAIAutoPromptCacheKeyScopes) {
+		changed = append(changed, "openai_auto_prompt_cache_key_scopes")
+	}
 	if before.EnableMetadataPassthrough != after.EnableMetadataPassthrough {
 		changed = append(changed, "enable_metadata_passthrough")
 	}

@@ -243,6 +243,10 @@ type SystemSettings struct {
 	// ClientHeaderPassthroughAllowlist 客户端请求头透传白名单（小写，默认空，#300）
 	ClientHeaderPassthroughAllowlist []string
 
+	// OpenAIAutoPromptCacheKeyScopes 原生 /v1/responses 缺 prompt_cache_key 时补 key 的账号范围
+	// （codex_oauth / apikey，空为关闭，默认 ["codex_oauth"]，#387）
+	OpenAIAutoPromptCacheKeyScopes []string
+
 	// Gateway forwarding behavior
 	OpenAITTFTMode                         string // Responses first_token_ms 统计口径（默认 semantic）
 	OpenAIImmediateLifecycleEvents         bool   // Responses created / in_progress 立即下发，不暂存到首个语义输出（默认 false）

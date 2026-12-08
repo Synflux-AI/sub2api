@@ -209,6 +209,9 @@ type SystemSettings struct {
 	// ClientHeaderPassthroughAllowlist 客户端请求头透传白名单（小写，#300）
 	ClientHeaderPassthroughAllowlist []string `json:"client_header_passthrough_allowlist"`
 
+	// OpenAIAutoPromptCacheKeyScopes 原生 /v1/responses 缺 prompt_cache_key 时补 key 的账号范围（#387）
+	OpenAIAutoPromptCacheKeyScopes []string `json:"openai_auto_prompt_cache_key_scopes"`
+
 	// Gateway forwarding behavior
 	OpenAITTFTMode                         string `json:"openai_ttft_mode"`
 	OpenAIImmediateLifecycleEvents         bool   `json:"openai_immediate_lifecycle_events"`

@@ -758,6 +758,9 @@ const (
 	SettingKeyOpenAIPreOutputMaxStageMs = "openai_pre_output_max_stage_ms"
 	// SettingKeyClientHeaderPassthroughAllowlist 客户端请求头透传白名单（JSON 字符串数组，默认空，#300）。
 	SettingKeyClientHeaderPassthroughAllowlist = "client_header_passthrough_allowlist"
+	// SettingKeyOpenAIAutoPromptCacheKeyScopes 原生 /v1/responses 缺 prompt_cache_key 时按会话补 key
+	// 的账号范围（JSON 数组：codex_oauth / apikey；空数组关闭；未设置默认 ["codex_oauth"]，#387）。
+	SettingKeyOpenAIAutoPromptCacheKeyScopes = "openai_auto_prompt_cache_key_scopes"
 	// SettingKeyEnableFingerprintUnification 是否统一 OAuth 账号的 X-Stainless-* 指纹头（默认 true）
 	SettingKeyEnableFingerprintUnification = "enable_fingerprint_unification"
 	// SettingKeyEnableMetadataPassthrough 是否透传客户端原始 metadata.user_id（默认 false）
