@@ -3810,12 +3810,12 @@
         </button>
       </div>
 
-      <!-- OpenAI images: size tier routing -->
+      <!-- OpenAI images: size x quality capability routing -->
       <div
         v-if="form.platform === 'openai'"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
-        <OpenAIImageSizeTiersField v-model="openAIImageSizeTiers" />
+        <OpenAIImageCapabilityMatrixField v-model="openAIImageCapabilities" />
       </div>
 
       <div>
@@ -4312,12 +4312,12 @@ import {
   splitClientHeaderNames
 } from '@/utils/clientHeaderPassthrough'
 import UpstreamGroupSyncButton from '@/components/account/UpstreamGroupSyncButton.vue'
-import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
+import OpenAIImageCapabilityMatrixField from '@/components/account/OpenAIImageCapabilityMatrixField.vue'
 import {
-  OPENAI_IMAGE_SIZE_TIERS,
-  applyOpenAIImageSizeTiersToExtra,
-  type OpenAIImageSizeTier
-} from '@/components/account/openaiImageSizeTiers'
+  applyOpenAIImageCapabilitiesToExtra,
+  createFullOpenAIImageCapabilityMatrix,
+  type OpenAIImageCapabilityMatrix
+} from '@/components/account/openaiImageCapabilities'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import Icon from '@/components/icons/Icon.vue'
 import ProxySelector from '@/components/common/ProxySelector.vue'
@@ -4941,7 +4941,7 @@ const openAIResponsesMode = ref<OpenAIResponsesMode>('auto')
 // Images 非流式响应缺 b64_json 时由网关下载 url 回填（仅 OpenAI API Key）。
 const openAIImagesUrlToB64JsonEnabled = ref(false)
 const museVideoFieldMapping = ref(emptyMuseVideoFieldMapping())
-const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([...OPENAI_IMAGE_SIZE_TIERS])
+const openAIImageCapabilities = ref<OpenAIImageCapabilityMatrix>(createFullOpenAIImageCapabilityMatrix())
 const openAIEndpointCapabilities = ref<OpenAIEndpointCapability[]>(['chat_completions', 'embeddings'])
 const openaiOAuthResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
 const openaiAPIKeyResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
@@ -5469,7 +5469,7 @@ watch(
     headerOverrideRows.value = []
     openAIImagesUrlToB64JsonEnabled.value = false
   museVideoFieldMapping.value = emptyMuseVideoFieldMapping()
-    openAIImageSizeTiers.value = [...OPENAI_IMAGE_SIZE_TIERS]
+    openAIImageCapabilities.value = createFullOpenAIImageCapabilityMatrix()
     grokOAuthCustomBaseUrlEnabled.value = false
     grokOAuthBaseUrl.value = ''
     // Reset OAuth states
@@ -5955,7 +5955,7 @@ const resetForm = () => {
   headerOverrideEnabled.value = false
   headerOverrideRows.value = []
   openAIImagesUrlToB64JsonEnabled.value = false
-  openAIImageSizeTiers.value = [...OPENAI_IMAGE_SIZE_TIERS]
+  openAIImageCapabilities.value = createFullOpenAIImageCapabilityMatrix()
   grokOAuthCustomBaseUrlEnabled.value = false
   grokOAuthBaseUrl.value = ''
   interceptWarmupRequests.value = false
@@ -6116,7 +6116,7 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
     museVideoFieldMapping.value,
     accountCategory.value === 'apikey' && openAIEndpointCapabilities.value.includes('muse_video')
   )
-  applyOpenAIImageSizeTiersToExtra(extra, openAIImageSizeTiers.value)
+  applyOpenAIImageCapabilitiesToExtra(extra, openAIImageCapabilities.value)
 
   return Object.keys(extra).length > 0 ? extra : undefined
 }

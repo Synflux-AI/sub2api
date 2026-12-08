@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  createImageQualityPriceForm,
   defaultAllowImageGenerationForPlatform,
+  isImagePriceCellEditable,
+  serializeImageQualityPriceForm,
   getDefaultImagePreviewPrice,
   getDefaultVideoPreviewPrice,
   getImagePricePlaceholder,
@@ -73,5 +76,37 @@ describe("groups image pricing platform support", () => {
     expect(getImagePricePlaceholder("openai", "image_price_1k")).toBe("0.134");
     expect(getDefaultImagePreviewPrice("openai", "image_price_2k")).toBe(0.201);
     expect(getDefaultVideoPreviewPrice("openai", "video_price_480p")).toBeNull();
+  });
+});
+
+describe("group image size × quality price matrix helpers", () => {
+  it("builds an 18-cell form with null for missing cells", () => {
+    const form = createImageQualityPriceForm({ "1K": { auto: 0.04 }, "4K": { max: 0.3 } });
+    expect(form["1K"].auto).toBe(0.04);
+    expect(form["1K"].low).toBeNull();
+    expect(form["2K"]).toEqual({ auto: null, low: null, medium: null, high: null, xhigh: null, max: null });
+    expect(form["4K"].max).toBe(0.3);
+  });
+
+  it("serializes only filled cells and reports invalid ones", () => {
+    const form = createImageQualityPriceForm();
+    form["1K"].auto = "0.04";
+    form["2K"].low = 0;
+    form["2K"].high = "";
+    form["4K"].max = "-1";
+    expect(serializeImageQualityPriceForm(form)).toEqual({
+      prices: { "1K": { auto: 0.04 }, "2K": { low: 0 } },
+      invalidCells: ["4K/max"],
+    });
+    expect(serializeImageQualityPriceForm(createImageQualityPriceForm()).prices).toEqual({});
+  });
+
+  it("treats missing or unlimited capabilities as fully editable", () => {
+    expect(isImagePriceCellEditable(null, "4K", "max")).toBe(true);
+    expect(isImagePriceCellEditable({ unlimited: true, capabilities: {} }, "4K", "max")).toBe(true);
+    const restricted = { unlimited: false, capabilities: { "1K": ["auto" as const] } };
+    expect(isImagePriceCellEditable(restricted, "1K", "auto")).toBe(true);
+    expect(isImagePriceCellEditable(restricted, "1K", "low")).toBe(false);
+    expect(isImagePriceCellEditable(restricted, "2K", "auto")).toBe(false);
   });
 });

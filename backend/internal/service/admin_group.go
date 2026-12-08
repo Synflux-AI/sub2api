@@ -82,6 +82,21 @@ func (s *adminServiceImpl) validateSimpleModeGroupAccess(group *Group) error {
 	return nil
 }
 
+// GetGroupImageCapabilities 返回分组内 OpenAI 账号生图能力的并集；分组内没有 OpenAI 账号时视为不限。
+func (s *adminServiceImpl) GetGroupImageCapabilities(ctx context.Context, id int64) (*GroupImageCapabilities, error) {
+	if _, err := s.groupRepo.GetByIDLite(ctx, id); err != nil {
+		return nil, err
+	}
+	if s.accountRepo == nil {
+		return unionOpenAIImageCapabilities(nil), nil
+	}
+	accounts, err := s.accountRepo.ListByGroup(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return unionOpenAIImageCapabilities(accounts), nil
+}
+
 func (s *adminServiceImpl) GetGroupModelsListCandidates(ctx context.Context, id int64, platform string) ([]string, error) {
 	platform = strings.TrimSpace(platform)
 	if id > 0 {
@@ -444,10 +459,11 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 	weeklyLimit := normalizeLimit(input.WeeklyLimitUSD)
 	monthlyLimit := normalizeLimit(input.MonthlyLimitUSD)
 
-	// 图片价格：负数表示清除（使用默认价格），0 保留（表示免费）
-	imagePrice1K := normalizePrice(input.ImagePrice1K)
-	imagePrice2K := normalizePrice(input.ImagePrice2K)
-	imagePrice4K := normalizePrice(input.ImagePrice4K)
+	// 图片单价矩阵：缺少的格子表示未配置（使用默认价格），0 表示免费。
+	imageQualityPrices, err := NormalizeImageQualityPrices(input.ImageQualityPrices)
+	if err != nil {
+		return nil, infraerrors.BadRequest("INVALID_IMAGE_QUALITY_PRICES", err.Error())
+	}
 	videoPrice480P := normalizePrice(input.VideoPrice480P)
 	videoPrice720P := normalizePrice(input.VideoPrice720P)
 	videoPrice1080P := normalizePrice(input.VideoPrice1080P)
@@ -612,9 +628,7 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 		ProfitControlEnabled:            profitControlEnabled,
 		ProfitMinMargin:                 profitMinMargin,
 		ProfitSafetyBuffer:              profitSafetyBuffer,
-		ImagePrice1K:                    imagePrice1K,
-		ImagePrice2K:                    imagePrice2K,
-		ImagePrice4K:                    imagePrice4K,
+		ImageQualityPrices:              imageQualityPrices,
 		VideoPrice480P:                  videoPrice480P,
 		VideoPrice720P:                  videoPrice720P,
 		VideoPrice1080P:                 videoPrice1080P,
@@ -943,14 +957,13 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 	if err := ValidateProfitControlConfig(group.Platform, group.ProfitControlEnabled, group.ProfitMinMargin, group.ProfitSafetyBuffer); err != nil {
 		return nil, err
 	}
-	if input.ImagePrice1K != nil {
-		group.ImagePrice1K = normalizePrice(input.ImagePrice1K)
-	}
-	if input.ImagePrice2K != nil {
-		group.ImagePrice2K = normalizePrice(input.ImagePrice2K)
-	}
-	if input.ImagePrice4K != nil {
-		group.ImagePrice4K = normalizePrice(input.ImagePrice4K)
+	// nil = leave unchanged; empty map = clear all image prices.
+	if input.ImageQualityPrices != nil {
+		imageQualityPrices, err := NormalizeImageQualityPrices(input.ImageQualityPrices)
+		if err != nil {
+			return nil, infraerrors.BadRequest("INVALID_IMAGE_QUALITY_PRICES", err.Error())
+		}
+		group.ImageQualityPrices = imageQualityPrices
 	}
 	if input.VideoPrice480P != nil {
 		group.VideoPrice480P = normalizePrice(input.VideoPrice480P)

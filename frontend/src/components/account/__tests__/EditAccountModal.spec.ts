@@ -1156,7 +1156,7 @@ describe('EditAccountModal', () => {
     expect(updateAccountMock.mock.calls[0]?.[1]?.extra).not.toHaveProperty('images_url_to_b64_json')
   })
 
-  it('writes restricted image size tiers into extra', async () => {
+  it('writes the restricted image capability matrix into extra', async () => {
     const account = buildAccount()
     updateAccountMock.mockReset()
     checkMixedChannelRiskMock.mockReset()
@@ -1164,15 +1164,20 @@ describe('EditAccountModal', () => {
     updateAccountMock.mockResolvedValue(account)
 
     const wrapper = mountModal(account)
-    await wrapper.get('[data-testid="openai-image-size-tier-1K"]').setValue(false)
-    await wrapper.get('[data-testid="openai-image-size-tier-2K"]').setValue(false)
+    await wrapper.get('[data-testid="openai-image-capability-col-auto"]').setValue(false)
+    await wrapper.get('[data-testid="openai-image-capability-row-1K"]').setValue(true)
+    await wrapper.get('[data-testid="openai-image-capability-row-1K"]').setValue(false)
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
 
     expect(updateAccountMock).toHaveBeenCalledTimes(1)
-    expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.openai_image_size_tiers).toEqual(['4K'])
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.openai_image_capabilities).toEqual({
+      '2K': ['low', 'medium', 'high', 'xhigh', 'max'],
+      '4K': ['low', 'medium', 'high', 'xhigh', 'max']
+    })
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra).not.toHaveProperty('openai_image_size_tiers')
   })
 
-  it('removes image size tiers from extra when every tier is selected again', async () => {
+  it('derives the matrix from legacy size tiers and removes both keys when everything is selected', async () => {
     const account = buildAccount()
     account.extra = { openai_image_size_tiers: ['1K', '2K'] }
     updateAccountMock.mockReset()
@@ -1181,14 +1186,16 @@ describe('EditAccountModal', () => {
     updateAccountMock.mockResolvedValue(account)
 
     const wrapper = mountModal(account)
-    const tier4K = wrapper.get('[data-testid="openai-image-size-tier-4K"]')
-    expect((tier4K.element as HTMLInputElement).checked).toBe(false)
-    await tier4K.setValue(true)
+    const row4K = wrapper.get('[data-testid="openai-image-capability-row-4K"]')
+    expect((row4K.element as HTMLInputElement).checked).toBe(false)
+    expect((wrapper.get('[data-testid="openai-image-capability-1K-max"]').element as HTMLInputElement).checked).toBe(true)
+    await wrapper.get('[data-testid="openai-image-capability-select-all"]').trigger('click')
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
 
     expect(updateAccountMock).toHaveBeenCalledTimes(1)
     expect(updateAccountMock.mock.calls[0]?.[1]?.extra).toBeDefined()
     expect(updateAccountMock.mock.calls[0]?.[1]?.extra).not.toHaveProperty('openai_image_size_tiers')
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra).not.toHaveProperty('openai_image_capabilities')
   })
 
   it('hides the Codex namespace flatten toggle for non-OAuth OpenAI accounts', async () => {

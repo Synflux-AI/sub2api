@@ -51,15 +51,15 @@ type Group struct {
 	DefaultValidityDays int
 
 	// 图片生成计费配置（antigravity 和 gemini 平台使用）
-	AllowImageGeneration         bool
-	AllowBatchImageGeneration    bool
-	AllowVideoGeneration         bool
-	ImageCountBilling            bool
-	ImageRateIndependent         bool
-	ImageRateMultiplier          float64
-	ImagePrice1K                 *float64
-	ImagePrice2K                 *float64
-	ImagePrice4K                 *float64
+	AllowImageGeneration      bool
+	AllowBatchImageGeneration bool
+	AllowVideoGeneration      bool
+	ImageCountBilling         bool
+	ImageRateIndependent      bool
+	ImageRateMultiplier       float64
+	// ImageQualityPrices 是图片单价矩阵：尺寸档位 -> 质量 -> USD/张（groups.image_quality_prices）。
+	// 缺少的格子表示未配置，计费回落到渠道/默认价。旧的 image_price_1k/2k/4k 已迁移到此字段，应用不再读写。
+	ImageQualityPrices           ImageQualityPrices
 	BatchImageDiscountMultiplier float64
 	BatchImageHoldMultiplier     float64
 	VideoRateIndependent         bool
@@ -183,20 +183,18 @@ func (g *Group) HasMonthlyLimit() bool {
 	return g.MonthlyLimitUSD != nil && *g.MonthlyLimitUSD > 0
 }
 
-// GetImagePrice 根据 image_size 返回对应的图片生成价格
-// 如果分组未配置价格，返回 nil（调用方应使用默认值）
-func (g *Group) GetImagePrice(imageSize string) *float64 {
-	switch imageSize {
-	case "1K":
-		return g.ImagePrice1K
-	case "2K":
-		return g.ImagePrice2K
-	case "4K":
-		return g.ImagePrice4K
-	default:
-		// 未知尺寸默认按 2K 计费
-		return g.ImagePrice2K
+// GetImagePrice 根据计费尺寸档位与请求质量返回分组配置的图片单价，未配置时返回 nil（调用方应使用默认值）。
+// 尺寸无法识别时按 2K 取价，质量不在矩阵内（standard、hd 等）时按 auto/不传 列取价。
+func (g *Group) GetImagePrice(imageSize string, quality string) *float64 {
+	if g == nil {
+		return nil
 	}
+	return g.ImageQualityPrices.Lookup(NormalizeImageBillingTierOrDefault(imageSize), ImageBillingQualityOrDefault(quality))
+}
+
+// HasImagePrices 报告分组是否配置了任何图片单价。
+func (g *Group) HasImagePrices() bool {
+	return g != nil && !g.ImageQualityPrices.IsEmpty()
 }
 
 // GetVideoPrice 根据 resolution 返回对应的视频生成价格。

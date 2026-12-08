@@ -679,6 +679,20 @@ func (_c *UsageLogCreate) SetNillableImageResponseFormat(v *string) *UsageLogCre
 	return _c
 }
 
+// SetImageQuality sets the "image_quality" field.
+func (_c *UsageLogCreate) SetImageQuality(v string) *UsageLogCreate {
+	_c.mutation.SetImageQuality(v)
+	return _c
+}
+
+// SetNillableImageQuality sets the "image_quality" field if the given value is not nil.
+func (_c *UsageLogCreate) SetNillableImageQuality(v *string) *UsageLogCreate {
+	if v != nil {
+		_c.SetImageQuality(*v)
+	}
+	return _c
+}
+
 // SetVideoCount sets the "video_count" field.
 func (_c *UsageLogCreate) SetVideoCount(v int) *UsageLogCreate {
 	_c.mutation.SetVideoCount(v)
@@ -1053,6 +1067,11 @@ func (_c *UsageLogCreate) check() error {
 			return &ValidationError{Name: "image_response_format", err: fmt.Errorf(`ent: validator failed for field "UsageLog.image_response_format": %w`, err)}
 		}
 	}
+	if v, ok := _c.mutation.ImageQuality(); ok {
+		if err := usagelog.ImageQualityValidator(v); err != nil {
+			return &ValidationError{Name: "image_quality", err: fmt.Errorf(`ent: validator failed for field "UsageLog.image_quality": %w`, err)}
+		}
+	}
 	if _, ok := _c.mutation.VideoCount(); !ok {
 		return &ValidationError{Name: "video_count", err: errors.New(`ent: missing required field "UsageLog.video_count"`)}
 	}
@@ -1282,6 +1301,10 @@ func (_c *UsageLogCreate) createSpec() (*UsageLog, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.ImageResponseFormat(); ok {
 		_spec.SetField(usagelog.FieldImageResponseFormat, field.TypeString, value)
 		_node.ImageResponseFormat = &value
+	}
+	if value, ok := _c.mutation.ImageQuality(); ok {
+		_spec.SetField(usagelog.FieldImageQuality, field.TypeString, value)
+		_node.ImageQuality = &value
 	}
 	if value, ok := _c.mutation.VideoCount(); ok {
 		_spec.SetField(usagelog.FieldVideoCount, field.TypeInt, value)
@@ -2343,6 +2366,24 @@ func (u *UsageLogUpsert) UpdateImageResponseFormat() *UsageLogUpsert {
 // ClearImageResponseFormat clears the value of the "image_response_format" field.
 func (u *UsageLogUpsert) ClearImageResponseFormat() *UsageLogUpsert {
 	u.SetNull(usagelog.FieldImageResponseFormat)
+	return u
+}
+
+// SetImageQuality sets the "image_quality" field.
+func (u *UsageLogUpsert) SetImageQuality(v string) *UsageLogUpsert {
+	u.Set(usagelog.FieldImageQuality, v)
+	return u
+}
+
+// UpdateImageQuality sets the "image_quality" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateImageQuality() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldImageQuality)
+	return u
+}
+
+// ClearImageQuality clears the value of the "image_quality" field.
+func (u *UsageLogUpsert) ClearImageQuality() *UsageLogUpsert {
+	u.SetNull(usagelog.FieldImageQuality)
 	return u
 }
 
@@ -3517,6 +3558,27 @@ func (u *UsageLogUpsertOne) UpdateImageResponseFormat() *UsageLogUpsertOne {
 func (u *UsageLogUpsertOne) ClearImageResponseFormat() *UsageLogUpsertOne {
 	return u.Update(func(s *UsageLogUpsert) {
 		s.ClearImageResponseFormat()
+	})
+}
+
+// SetImageQuality sets the "image_quality" field.
+func (u *UsageLogUpsertOne) SetImageQuality(v string) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetImageQuality(v)
+	})
+}
+
+// UpdateImageQuality sets the "image_quality" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateImageQuality() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateImageQuality()
+	})
+}
+
+// ClearImageQuality clears the value of the "image_quality" field.
+func (u *UsageLogUpsertOne) ClearImageQuality() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearImageQuality()
 	})
 }
 
@@ -4869,6 +4931,27 @@ func (u *UsageLogUpsertBulk) UpdateImageResponseFormat() *UsageLogUpsertBulk {
 func (u *UsageLogUpsertBulk) ClearImageResponseFormat() *UsageLogUpsertBulk {
 	return u.Update(func(s *UsageLogUpsert) {
 		s.ClearImageResponseFormat()
+	})
+}
+
+// SetImageQuality sets the "image_quality" field.
+func (u *UsageLogUpsertBulk) SetImageQuality(v string) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetImageQuality(v)
+	})
+}
+
+// UpdateImageQuality sets the "image_quality" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateImageQuality() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateImageQuality()
+	})
+}
+
+// ClearImageQuality clears the value of the "image_quality" field.
+func (u *UsageLogUpsertBulk) ClearImageQuality() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearImageQuality()
 	})
 }
 

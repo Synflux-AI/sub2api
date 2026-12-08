@@ -1361,6 +1361,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 					result.ImageCount = imageCount
 					result.ImageSize = imageSizeTier
 					result.ImageInputSize = imageInputSize
+					result.ImageQuality = ImageQualityForRecord(OpenAIResponsesImageRequestQuality(payload))
 					result.ImageOutputSizes = imageCounter.Sizes()
 					result.BillingModel = imageBillingModel
 				}

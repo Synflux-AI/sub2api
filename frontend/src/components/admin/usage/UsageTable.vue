@@ -117,6 +117,12 @@
           </span>
         </template>
 
+        <template #cell-image_quality="{ row }">
+          <span data-testid="image-quality-cell" class="text-sm text-gray-900 dark:text-white">
+            {{ formatImageQuality(row.image_quality) }}
+          </span>
+        </template>
+
         <template #cell-endpoint="{ row }">
           <div class="max-w-[320px] space-y-1 text-xs">
             <div class="break-all text-gray-700 dark:text-gray-300">
@@ -620,6 +626,7 @@ import {
   formatImageBillingSize,
   formatImageInputSize,
   formatImageOutputSize,
+  formatImageQuality,
   formatImageSizeBreakdown,
   formatImageSizeSource,
   hasImageOutputTokens,

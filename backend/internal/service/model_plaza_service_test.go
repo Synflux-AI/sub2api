@@ -265,7 +265,7 @@ func TestListPlazaGroups_GroupImagePriceOverridesChannelPricing(t *testing.T) {
 	}}
 	groups := []Group{
 		{ID: 10, Name: "g-media", Platform: "openai", RateMultiplier: 1,
-			ImagePrice1K: &imgPrice, ImageRateIndependent: true, ImageRateMultiplier: 1,
+			ImageQualityPrices: ImageQualityPricesFromSizePrices(&imgPrice, nil, nil), ImageRateIndependent: true, ImageRateMultiplier: 1,
 			VideoRateIndependent: true, VideoRateMultiplier: 0.7},
 		{ID: 20, Name: "g-plain", Platform: "openai", RateMultiplier: 0.1},
 	}
@@ -323,7 +323,7 @@ func TestListPlazaGroups_GroupModelImagePricingWinsOverGroupImageTiers(t *testin
 	}}
 	groups := []Group{{
 		ID: 10, Name: "g", Platform: "openai", RateMultiplier: 1,
-		ImagePrice1K: &groupImage1K, ImagePrice2K: &groupImage2K, ImagePrice4K: &groupImage4K,
+		ImageQualityPrices: ImageQualityPricesFromSizePrices(&groupImage1K, &groupImage2K, &groupImage4K),
 		ModelPricing: []ChannelModelPricing{{
 			Platform:        "openai",
 			Models:          []string{"yeahzi-image"},
@@ -365,7 +365,7 @@ func TestListPlazaGroups_GroupModelFlatImagePriceWinsOverGroupImageTiers(t *test
 	}}
 	groups := []Group{{
 		ID: 10, Name: "g", Platform: "openai", RateMultiplier: 1,
-		ImagePrice1K: &groupPrice,
+		ImageQualityPrices: ImageQualityPricesFromSizePrices(&groupPrice, nil, nil),
 		ModelPricing: []ChannelModelPricing{{
 			Platform: "openai", Models: []string{"gemini-3.1-flash-lite-image"},
 			BillingMode: BillingModeImage, PerRequestPrice: testPtrFloat64(0.1),
@@ -386,7 +386,7 @@ func TestListPlazaGroups_GroupImagePriceIgnoredForNonImageModes(t *testing.T) {
 	// token 模式定价不受分组图片价影响。
 	imgPrice := 0.02
 	channels := []Channel{plazaPricedChannel(1, "ch", []int64{10}, "openai", "gpt-5")}
-	groups := []Group{{ID: 10, Name: "g", Platform: "openai", RateMultiplier: 1, ImagePrice1K: &imgPrice}}
+	groups := []Group{{ID: 10, Name: "g", Platform: "openai", RateMultiplier: 1, ImageQualityPrices: ImageQualityPricesFromSizePrices(&imgPrice, nil, nil)}}
 	svc := newPlazaService(channels, groups, nil)
 	out, err := svc.ListGroups(context.Background())
 	require.NoError(t, err)
@@ -531,7 +531,7 @@ func TestListGroups_ImageModelKeepsTierSynthesisWithBilling(t *testing.T) {
 	}}
 	groups := []Group{{
 		ID: 10, Name: "g", Platform: PlatformOpenAI, RateMultiplier: 1, LongContextPricingEnabled: true,
-		ImagePrice1K: testPtrFloat64(0.02),
+		ImageQualityPrices: ImageQualityPricesFromSizePrices(testPtrFloat64(0.02), nil, nil),
 	}}
 	svc := newPlazaServiceWithBilling(channels, groups, map[int64]string{10: PlatformOpenAI}, nil)
 	out, err := svc.ListGroups(context.Background())

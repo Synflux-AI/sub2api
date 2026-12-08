@@ -158,7 +158,7 @@ func TestInflightEstimate_MediaKinds(t *testing.T) {
 	groupID := int64(30)
 	p4k := 0.3
 	search := 1000.0
-	group := &Group{ID: groupID, Platform: PlatformOpenAI, RateMultiplier: 1, ImagePrice4K: &p4k, SearchPricePer1k: &search}
+	group := &Group{ID: groupID, Platform: PlatformOpenAI, RateMultiplier: 1, ImageQualityPrices: ImageQualityPricesFromSizePrices(nil, nil, &p4k), SearchPricePer1k: &search}
 	svc := newInflightEstimateGateway(t, nil)
 	apiKey := &APIKey{User: &User{ID: 1}, GroupID: &groupID, Group: group}
 

@@ -554,7 +554,7 @@ func TestSelectOpenAIAccountByImageSizePasses_ReturnsEarliestWaitPlan(t *testing
 	require.Equal(t, 2, calls, "the unrestricted pass jumps straight to the 1K-only rank")
 }
 
-func TestOpenAIImageSizeTierUnsupported(t *testing.T) {
+func TestOpenAIImageRequestUnsupported_SizeTier(t *testing.T) {
 	groupID := int64(93007)
 	lowOnly := newOpenAIImageSizeTestAccount(81091, 0, "1K", "2K")
 	highOnly := newOpenAIImageSizeTestAccount(81092, 0, "4K")
@@ -562,28 +562,28 @@ func TestOpenAIImageSizeTierUnsupported(t *testing.T) {
 	textOnly.Credentials = map[string]any{"model_mapping": map[string]any{"gpt-5.4": "gpt-5.4"}}
 
 	svc := &OpenAIGatewayService{accountRepo: schedulerTestOpenAIAccountRepo{accounts: []Account{lowOnly, textOnly}}}
-	tier, unsupported := svc.OpenAIImageSizeTierUnsupported(context.Background(), &groupID, "gpt-image-2", "3840x2160", "", OpenAIImagesCapabilityNative)
+	message, unsupported := svc.OpenAIImageRequestUnsupported(context.Background(), &groupID, "gpt-image-2", "3840x2160", "standard", "", OpenAIImagesCapabilityNative)
 	require.True(t, unsupported)
-	require.Equal(t, "4K", tier)
+	require.Equal(t, `Image size "3840x2160" (4K tier) is not supported by any account in this group`, message)
 
-	_, unsupported = svc.OpenAIImageSizeTierUnsupported(context.Background(), &groupID, "gpt-image-2", "1024x1024", "", OpenAIImagesCapabilityNative)
+	_, unsupported = svc.OpenAIImageRequestUnsupported(context.Background(), &groupID, "gpt-image-2", "1024x1024", "", "", OpenAIImagesCapabilityNative)
 	require.False(t, unsupported)
-	_, unsupported = svc.OpenAIImageSizeTierUnsupported(context.Background(), &groupID, "gpt-image-2", "auto", "", OpenAIImagesCapabilityNative)
+	_, unsupported = svc.OpenAIImageRequestUnsupported(context.Background(), &groupID, "gpt-image-2", "auto", "", "", OpenAIImagesCapabilityNative)
 	require.False(t, unsupported)
 
 	svc.accountRepo = schedulerTestOpenAIAccountRepo{accounts: []Account{lowOnly, highOnly}}
-	_, unsupported = svc.OpenAIImageSizeTierUnsupported(context.Background(), &groupID, "gpt-image-2", "3840x2160", "", OpenAIImagesCapabilityNative)
+	_, unsupported = svc.OpenAIImageRequestUnsupported(context.Background(), &groupID, "gpt-image-2", "3840x2160", "", "", OpenAIImagesCapabilityNative)
 	require.False(t, unsupported)
 
 	svc.accountRepo = schedulerTestOpenAIAccountRepo{accounts: []Account{textOnly}}
-	_, unsupported = svc.OpenAIImageSizeTierUnsupported(context.Background(), &groupID, "gpt-image-2", "3840x2160", "", OpenAIImagesCapabilityNative)
+	_, unsupported = svc.OpenAIImageRequestUnsupported(context.Background(), &groupID, "gpt-image-2", "3840x2160", "", "", OpenAIImagesCapabilityNative)
 	require.False(t, unsupported, "no account serves the model: leave classification to model_not_found")
 
 	chatOnly := newOpenAIImageSizeTestAccount(81094, 0)
 	chatOnly.Extra["openai_responses_supported"] = false
 	svc.accountRepo = schedulerTestOpenAIAccountRepo{accounts: []Account{chatOnly, lowOnly}}
-	_, unsupported = svc.OpenAIImageSizeTierUnsupported(context.Background(), &groupID, "gpt-5.4", "3840x2160", OpenAIEndpointCapabilityResponses, "")
+	_, unsupported = svc.OpenAIImageRequestUnsupported(context.Background(), &groupID, "gpt-5.4", "3840x2160", "", OpenAIEndpointCapabilityResponses, "")
 	require.True(t, unsupported, "an unrestricted account without the Responses capability cannot serve the request")
-	_, unsupported = svc.OpenAIImageSizeTierUnsupported(context.Background(), &groupID, "gpt-5.4", "3840x2160", OpenAIEndpointCapabilityChatCompletions, "")
+	_, unsupported = svc.OpenAIImageRequestUnsupported(context.Background(), &groupID, "gpt-5.4", "3840x2160", "", OpenAIEndpointCapabilityChatCompletions, "")
 	require.False(t, unsupported)
 }

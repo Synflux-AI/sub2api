@@ -221,7 +221,7 @@ func TestAdminServiceSimpleModeNormalizesAllUnsupportedCreateFieldsDirectly(t *t
 		ModelPricing:    []ChannelModelPricing{{Models: []string{"claude"}}},
 		PeakRateEnabled: true, PeakStart: "00:00", PeakEnd: "01:00", PeakRateMultiplier: &one,
 		ImageRateIndependent: true, ImageRateMultiplier: &one, VideoRateIndependent: true, VideoRateMultiplier: &one,
-		ImagePrice1K: &one, VideoPrice720P: &one, WebSearchPricePerCall: &one, SearchPricePer1k: &one,
+		ImageQualityPrices: ImageQualityPricesFromSizePrices(&one, nil, nil), VideoPrice720P: &one, WebSearchPricePerCall: &one, SearchPricePer1k: &one,
 		AudioRealtimePricePerMin: &one, ClaudeCodeOnly: true, FallbackGroupID: &fallbackID,
 		ModelRouting: map[string][]int64{"claude": {1}}, ModelRoutingEnabled: true,
 		AllowMessagesDispatch: true, AllowLive: true, ForceOpenAIFast: true, RequireOAuthOnly: true,
@@ -259,7 +259,7 @@ func TestAdminServiceSimpleModeNormalizesAllUnsupportedUpdateFieldsDirectly(t *t
 		DailyLimitUSD: &one, LongContextPricingEnabled: &truth, ModelPricing: &pricing,
 		PeakRateEnabled: &truth, PeakRateMultiplier: &one, ImageRateIndependent: &truth,
 		ImageRateMultiplier: &one, VideoRateIndependent: &truth, VideoRateMultiplier: &one,
-		ImagePrice1K: &one, VideoPrice720P: &one, WebSearchPricePerCall: &one, SearchPricePer1k: &one,
+		ImageQualityPrices: ImageQualityPricesFromSizePrices(&one, nil, nil), VideoPrice720P: &one, WebSearchPricePerCall: &one, SearchPricePer1k: &one,
 		AudioRealtimePricePerMin: &one, ClaudeCodeOnly: &truth, FallbackGroupID: &fallbackID,
 		ModelRouting: map[string][]int64{"claude": {1}}, ModelRoutingEnabled: &truth,
 		AllowMessagesDispatch: &truth, AllowLive: &truth, ForceOpenAIFast: &truth, RequireOAuthOnly: &truth,
@@ -493,13 +493,11 @@ func TestAdminService_CreateGroup_WithImagePricing(t *testing.T) {
 	price4K := 0.30
 
 	input := &CreateGroupInput{
-		Name:           "test-group",
-		Description:    "Test group",
-		Platform:       PlatformAntigravity,
-		RateMultiplier: 1.0,
-		ImagePrice1K:   &price1K,
-		ImagePrice2K:   &price2K,
-		ImagePrice4K:   &price4K,
+		Name:               "test-group",
+		Description:        "Test group",
+		Platform:           PlatformAntigravity,
+		RateMultiplier:     1.0,
+		ImageQualityPrices: ImageQualityPricesFromSizePrices(&price1K, &price2K, &price4K),
 	}
 
 	group, err := svc.CreateGroup(context.Background(), input)
@@ -508,12 +506,12 @@ func TestAdminService_CreateGroup_WithImagePricing(t *testing.T) {
 
 	// 验证 repo 收到了正确的字段
 	require.NotNil(t, repo.created)
-	require.NotNil(t, repo.created.ImagePrice1K)
-	require.NotNil(t, repo.created.ImagePrice2K)
-	require.NotNil(t, repo.created.ImagePrice4K)
-	require.InDelta(t, 0.10, *repo.created.ImagePrice1K, 0.0001)
-	require.InDelta(t, 0.15, *repo.created.ImagePrice2K, 0.0001)
-	require.InDelta(t, 0.30, *repo.created.ImagePrice4K, 0.0001)
+	require.NotNil(t, repo.created.ImageQualityPrices.Lookup("1K", ImageQualityAuto))
+	require.NotNil(t, repo.created.ImageQualityPrices.Lookup("2K", ImageQualityAuto))
+	require.NotNil(t, repo.created.ImageQualityPrices.Lookup("4K", ImageQualityAuto))
+	require.InDelta(t, 0.10, *repo.created.ImageQualityPrices.Lookup("1K", ImageQualityHigh), 0.0001)
+	require.InDelta(t, 0.15, *repo.created.ImageQualityPrices.Lookup("2K", ImageQualityHigh), 0.0001)
+	require.InDelta(t, 0.30, *repo.created.ImageQualityPrices.Lookup("4K", ImageQualityHigh), 0.0001)
 }
 
 func TestAdminService_CreateGroup_WithVideoPricing(t *testing.T) {
@@ -571,9 +569,9 @@ func TestAdminService_CreateGroup_NilImagePricing(t *testing.T) {
 
 	// 验证 ImagePrice 字段为 nil
 	require.NotNil(t, repo.created)
-	require.Nil(t, repo.created.ImagePrice1K)
-	require.Nil(t, repo.created.ImagePrice2K)
-	require.Nil(t, repo.created.ImagePrice4K)
+	require.Nil(t, repo.created.ImageQualityPrices.Lookup("1K", ImageQualityAuto))
+	require.Nil(t, repo.created.ImageQualityPrices.Lookup("2K", ImageQualityAuto))
+	require.Nil(t, repo.created.ImageQualityPrices.Lookup("4K", ImageQualityAuto))
 }
 
 func TestAdminService_CreateGroup_DefaultsGrokMediaGenerationEnabled(t *testing.T) {
@@ -672,9 +670,7 @@ func TestAdminService_UpdateGroup_WithImagePricing(t *testing.T) {
 	price4K := 0.36
 
 	input := &UpdateGroupInput{
-		ImagePrice1K: &price1K,
-		ImagePrice2K: &price2K,
-		ImagePrice4K: &price4K,
+		ImageQualityPrices: ImageQualityPricesFromSizePrices(&price1K, &price2K, &price4K),
 	}
 
 	group, err := svc.UpdateGroup(context.Background(), 1, input)
@@ -683,12 +679,12 @@ func TestAdminService_UpdateGroup_WithImagePricing(t *testing.T) {
 
 	// 验证 repo 收到了更新后的字段
 	require.NotNil(t, repo.updated)
-	require.NotNil(t, repo.updated.ImagePrice1K)
-	require.NotNil(t, repo.updated.ImagePrice2K)
-	require.NotNil(t, repo.updated.ImagePrice4K)
-	require.InDelta(t, 0.12, *repo.updated.ImagePrice1K, 0.0001)
-	require.InDelta(t, 0.18, *repo.updated.ImagePrice2K, 0.0001)
-	require.InDelta(t, 0.36, *repo.updated.ImagePrice4K, 0.0001)
+	require.NotNil(t, repo.updated.ImageQualityPrices.Lookup("1K", ImageQualityAuto))
+	require.NotNil(t, repo.updated.ImageQualityPrices.Lookup("2K", ImageQualityAuto))
+	require.NotNil(t, repo.updated.ImageQualityPrices.Lookup("4K", ImageQualityAuto))
+	require.InDelta(t, 0.12, *repo.updated.ImageQualityPrices.Lookup("1K", ImageQualityHigh), 0.0001)
+	require.InDelta(t, 0.18, *repo.updated.ImageQualityPrices.Lookup("2K", ImageQualityHigh), 0.0001)
+	require.InDelta(t, 0.36, *repo.updated.ImageQualityPrices.Lookup("4K", ImageQualityHigh), 0.0001)
 }
 
 func TestAdminService_UpdateGroup_WithVideoPricing(t *testing.T) {
@@ -727,37 +723,62 @@ func TestAdminService_UpdateGroup_WithVideoPricing(t *testing.T) {
 	require.InDelta(t, 0.19, *repo.updated.VideoPrice1080P, 0.0001)
 }
 
-// TestAdminService_UpdateGroup_PartialImagePricing 测试仅更新部分 ImagePrice 字段
-func TestAdminService_UpdateGroup_PartialImagePricing(t *testing.T) {
+// TestAdminService_UpdateGroup_ImageQualityPricesSemantics 测试图片单价矩阵的更新语义：
+// 省略表示不修改，提交矩阵表示整体替换，空对象表示清除，非法格子返回 400。
+func TestAdminService_UpdateGroup_ImageQualityPricesSemantics(t *testing.T) {
 	oldPrice2K := 0.15
-	existingGroup := &Group{
-		ID:           1,
-		Name:         "existing-group",
-		Platform:     PlatformAntigravity,
-		Status:       StatusActive,
-		ImagePrice2K: &oldPrice2K, // 已有 2K 价格
-	}
-	repo := &groupRepoStubForAdmin{getByID: existingGroup}
-	svc := &adminServiceImpl{groupRepo: repo}
-
-	// 只更新 1K 价格
-	price1K := 0.10
-	input := &UpdateGroupInput{
-		ImagePrice1K: &price1K,
-		// ImagePrice2K 和 ImagePrice4K 为 nil，不更新
+	newGroup := func() *Group {
+		return &Group{
+			ID:                 1,
+			Name:               "existing-group",
+			Platform:           PlatformOpenAI,
+			Status:             StatusActive,
+			ImageQualityPrices: ImageQualityPricesFromSizePrices(nil, &oldPrice2K, nil),
+		}
 	}
 
-	group, err := svc.UpdateGroup(context.Background(), 1, input)
-	require.NoError(t, err)
-	require.NotNil(t, group)
+	t.Run("omitted keeps existing", func(t *testing.T) {
+		repo := &groupRepoStubForAdmin{getByID: newGroup()}
+		svc := &adminServiceImpl{groupRepo: repo}
+		_, err := svc.UpdateGroup(context.Background(), 1, &UpdateGroupInput{})
+		require.NoError(t, err)
+		require.InDelta(t, 0.15, *repo.updated.ImageQualityPrices.Lookup("2K", ImageQualityLow), 0.0001)
+	})
 
-	// 验证：1K 被更新，2K 保持原值，4K 仍为 nil
-	require.NotNil(t, repo.updated)
-	require.NotNil(t, repo.updated.ImagePrice1K)
-	require.InDelta(t, 0.10, *repo.updated.ImagePrice1K, 0.0001)
-	require.NotNil(t, repo.updated.ImagePrice2K)
-	require.InDelta(t, 0.15, *repo.updated.ImagePrice2K, 0.0001) // 原值保持
-	require.Nil(t, repo.updated.ImagePrice4K)
+	t.Run("provided replaces whole matrix", func(t *testing.T) {
+		repo := &groupRepoStubForAdmin{getByID: newGroup()}
+		svc := &adminServiceImpl{groupRepo: repo}
+		_, err := svc.UpdateGroup(context.Background(), 1, &UpdateGroupInput{
+			ImageQualityPrices: map[string]map[string]float64{"1k": {"HIGH": 0.2, "auto": 0}},
+		})
+		require.NoError(t, err)
+		require.InDelta(t, 0.2, *repo.updated.ImageQualityPrices.Lookup("1K", ImageQualityHigh), 0.0001)
+		require.InDelta(t, 0, *repo.updated.ImageQualityPrices.Lookup("1K", ImageQualityAuto), 0.0001)
+		require.Nil(t, repo.updated.ImageQualityPrices.Lookup("1K", ImageQualityLow))
+		require.Nil(t, repo.updated.ImageQualityPrices.Lookup("2K", ImageQualityLow))
+	})
+
+	t.Run("empty object clears", func(t *testing.T) {
+		repo := &groupRepoStubForAdmin{getByID: newGroup()}
+		svc := &adminServiceImpl{groupRepo: repo}
+		_, err := svc.UpdateGroup(context.Background(), 1, &UpdateGroupInput{ImageQualityPrices: map[string]map[string]float64{}})
+		require.NoError(t, err)
+		require.Nil(t, repo.updated.ImageQualityPrices)
+	})
+
+	for name, prices := range map[string]map[string]map[string]float64{
+		"unknown tier":    {"8K": {"low": 0.1}},
+		"unknown quality": {"1K": {"hd": 0.1}},
+		"negative price":  {"1K": {"low": -0.1}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := &groupRepoStubForAdmin{getByID: newGroup()}
+			svc := &adminServiceImpl{groupRepo: repo}
+			_, err := svc.UpdateGroup(context.Background(), 1, &UpdateGroupInput{ImageQualityPrices: prices})
+			require.Error(t, err)
+			require.Nil(t, repo.updated)
+		})
+	}
 }
 
 func TestAdminService_UpdateGroup_PreservesImageGenerationControlsWhenOmitted(t *testing.T) {

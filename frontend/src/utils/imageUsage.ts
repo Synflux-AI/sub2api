@@ -96,3 +96,9 @@ export const formatImageSizeBreakdown = (row: ImageUsageRow | null | undefined):
     .map((tier) => `${tier} x ${breakdown[tier]}`)
     .join(', ')
 }
+
+// 使用记录中的图片质量档位（auto/low/medium/high/xhigh/max）；非图片请求与历史数据显示 "-"。
+export const formatImageQuality = (value: string | null | undefined): string => {
+  const quality = typeof value === 'string' ? value.trim() : ''
+  return quality || '-'
+}

@@ -218,7 +218,9 @@ type UsageLog struct {
 	ImageSizeSource     *string
 	ImageSizeBreakdown  map[string]int
 	ImageResponseFormat *string
-	MediaType           *string
+	// ImageQuality 是生图请求的质量档位（auto 含未传），非生图请求与历史数据为空。
+	ImageQuality *string
+	MediaType    *string
 
 	// 视频生成字段（Grok 视频按秒计费；video_count>0 的行不要求 image_size）
 	VideoCount           int

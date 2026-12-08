@@ -44,6 +44,9 @@ type AdminService interface {
 	GetAllGroupsIncludingInactive(ctx context.Context) ([]Group, error)
 	GetGroup(ctx context.Context, id int64) (*Group, error)
 	GetGroupModelsListCandidates(ctx context.Context, id int64, platform string) ([]string, error)
+	// GetGroupImageCapabilities 返回分组内 OpenAI 账号生图「尺寸档位 × 质量」能力的并集，
+	// 供分组图片单价矩阵决定哪些格子可编辑。
+	GetGroupImageCapabilities(ctx context.Context, id int64) (*GroupImageCapabilities, error)
 	CreateGroup(ctx context.Context, input *CreateGroupInput) (*Group, error)
 	// DuplicateGroup creates an inactive independent copy of a group's configuration
 	// and account bindings while preserving each binding's priority.
@@ -268,9 +271,8 @@ type CreateGroupInput struct {
 	PeakStart          string
 	PeakEnd            string
 	PeakRateMultiplier *float64
-	ImagePrice1K       *float64
-	ImagePrice2K       *float64
-	ImagePrice4K       *float64
+	// ImageQualityPrices 是图片单价矩阵：尺寸档位 -> 质量 -> USD/张；缺少的格子表示未配置。
+	ImageQualityPrices map[string]map[string]float64
 	VideoPrice480P     *float64
 	VideoPrice720P     *float64
 	VideoPrice1080P    *float64
@@ -355,9 +357,8 @@ type UpdateGroupInput struct {
 	PeakStart          *string
 	PeakEnd            *string
 	PeakRateMultiplier *float64
-	ImagePrice1K       *float64
-	ImagePrice2K       *float64
-	ImagePrice4K       *float64
+	// ImageQualityPrices 是图片单价矩阵；nil 表示不修改，空 map 表示清除。
+	ImageQualityPrices map[string]map[string]float64
 	VideoPrice480P     *float64
 	VideoPrice720P     *float64
 	VideoPrice1080P    *float64

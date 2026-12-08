@@ -3106,6 +3106,9 @@ func (s *AccountTestService) testOpenAIImageAPIKey(c *gin.Context, ctx context.C
 	if size := account.OpenAIImageTestSize(); size != "" {
 		payload["size"] = size
 	}
+	if quality := account.OpenAIImageTestQuality(); quality != "" {
+		payload["quality"] = quality
+	}
 	payloadBytes, _ := json.Marshal(payload)
 
 	req, err := http.NewRequestWithContext(ctx, "POST", apiURL, bytes.NewReader(payloadBytes))
@@ -3204,6 +3207,7 @@ func (s *AccountTestService) testOpenAIImageOAuth(c *gin.Context, ctx context.Co
 		Model:    strings.TrimSpace(modelID),
 		Prompt:   prompt,
 		Size:     account.OpenAIImageTestSize(),
+		Quality:  account.OpenAIImageTestQuality(),
 	}
 	parsed.ExplicitSize = parsed.Size != ""
 	applyOpenAIImagesDefaults(parsed)

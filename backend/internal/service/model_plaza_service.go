@@ -304,14 +304,15 @@ func plazaIntervalsFromTiers(tiers []ContextPricingTier) []PricingInterval {
 }
 
 // plazaImageDisplayPricing 为图片计费模型合成展示定价，使档位价与实收口径一致：
-// 每档（1K/2K/4K）单价 = 分组图片价 > 渠道同档位价 > 渠道默认按次价，无价的档不展示。
+// 每档（1K/2K/4K）按质量展示分组图片价，未配置的格子回落到渠道同档位价 > 渠道默认按次价；
+// 一档内各质量价格相同时合并为一行（标签为尺寸档位），否则按「尺寸 · 质量」逐格展示，无价的格子不展示。
 // 分组未配任何图片价、或定价非图片模式时原样返回。返回克隆，不修改入参
 // （渠道定价指针指向缓存共享数据）。
 func plazaImageDisplayPricing(p *ChannelModelPricing, g *Group) *ChannelModelPricing {
 	if p == nil || g == nil || p.BillingMode != BillingModeImage {
 		return p
 	}
-	if g.ImagePrice1K == nil && g.ImagePrice2K == nil && g.ImagePrice4K == nil {
+	if !g.HasImagePrices() {
 		return p
 	}
 	channelTierPrice := func(label string) *float64 {
@@ -322,30 +323,49 @@ func plazaImageDisplayPricing(p *ChannelModelPricing, g *Group) *ChannelModelPri
 		}
 		return p.PerRequestPrice
 	}
-	tiers := []struct {
-		label      string
-		groupPrice *float64
-	}{
-		{"1K", g.ImagePrice1K},
-		{"2K", g.ImagePrice2K},
-		{"4K", g.ImagePrice4K},
-	}
 	clone := *p
-	clone.Intervals = make([]PricingInterval, 0, len(tiers))
-	for i, t := range tiers {
-		price := t.groupPrice
-		if price == nil {
-			price = channelTierPrice(t.label)
+	clone.Intervals = make([]PricingInterval, 0, len(ImageSizeTierOrder))
+	for _, tier := range ImageSizeTierOrder {
+		type cell struct {
+			quality string
+			price   float64
 		}
-		if price == nil {
+		cells := make([]cell, 0, len(ImageQualityOrder))
+		uniform := true
+		for _, quality := range ImageQualityOrder {
+			price := g.ImageQualityPrices.Lookup(tier, quality)
+			if price == nil {
+				price = channelTierPrice(tier)
+			}
+			if price == nil {
+				uniform = false
+				continue
+			}
+			if len(cells) > 0 && cells[0].price != *price {
+				uniform = false
+			}
+			cells = append(cells, cell{quality: quality, price: *price})
+		}
+		if len(cells) == 0 {
 			continue
 		}
-		v := *price
-		clone.Intervals = append(clone.Intervals, PricingInterval{
-			TierLabel:       t.label,
-			PerRequestPrice: &v,
-			SortOrder:       i,
-		})
+		if uniform && len(cells) == len(ImageQualityOrder) {
+			v := cells[0].price
+			clone.Intervals = append(clone.Intervals, PricingInterval{
+				TierLabel:       tier,
+				PerRequestPrice: &v,
+				SortOrder:       len(clone.Intervals),
+			})
+			continue
+		}
+		for _, c := range cells {
+			v := c.price
+			clone.Intervals = append(clone.Intervals, PricingInterval{
+				TierLabel:       tier + " · " + c.quality,
+				PerRequestPrice: &v,
+				SortOrder:       len(clone.Intervals),
+			})
+		}
 	}
 	return &clone
 }

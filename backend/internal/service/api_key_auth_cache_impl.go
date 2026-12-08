@@ -45,7 +45,8 @@ import (
 // v30: 新增 group.model_rate_rules 分组按模型倍率规则。
 // v31: 新增 group.allow_video_generation，视频任务创建门禁与生图开关拆分。
 // v32: 新增 api_key.model_allowlist（Key 级模型白名单）。
-const apiKeyAuthSnapshotVersion = 32
+// v33: group image_price_1k/2k/4k 改为 image_quality_prices「尺寸档位 × 质量」单价矩阵。
+const apiKeyAuthSnapshotVersion = 33
 
 type apiKeyAuthCacheConfig struct {
 	l1Size        int
@@ -434,9 +435,7 @@ func (s *APIKeyService) snapshotFromAPIKey(ctx context.Context, apiKey *APIKey) 
 			ImageCountBilling:               apiKey.Group.ImageCountBilling,
 			ImageRateIndependent:            apiKey.Group.ImageRateIndependent,
 			ImageRateMultiplier:             apiKey.Group.ImageRateMultiplier,
-			ImagePrice1K:                    apiKey.Group.ImagePrice1K,
-			ImagePrice2K:                    apiKey.Group.ImagePrice2K,
-			ImagePrice4K:                    apiKey.Group.ImagePrice4K,
+			ImageQualityPrices:              apiKey.Group.ImageQualityPrices.Clone(),
 			VideoRateIndependent:            apiKey.Group.VideoRateIndependent,
 			VideoRateMultiplier:             apiKey.Group.VideoRateMultiplier,
 			VideoPrice480P:                  apiKey.Group.VideoPrice480P,
@@ -549,9 +548,7 @@ func (s *APIKeyService) snapshotToAPIKey(key string, snapshot *APIKeyAuthSnapsho
 			ImageCountBilling:               snapshot.Group.ImageCountBilling,
 			ImageRateIndependent:            snapshot.Group.ImageRateIndependent,
 			ImageRateMultiplier:             snapshot.Group.ImageRateMultiplier,
-			ImagePrice1K:                    snapshot.Group.ImagePrice1K,
-			ImagePrice2K:                    snapshot.Group.ImagePrice2K,
-			ImagePrice4K:                    snapshot.Group.ImagePrice4K,
+			ImageQualityPrices:              snapshot.Group.ImageQualityPrices.Clone(),
 			VideoRateIndependent:            snapshot.Group.VideoRateIndependent,
 			VideoRateMultiplier:             snapshot.Group.VideoRateMultiplier,
 			VideoPrice480P:                  snapshot.Group.VideoPrice480P,

@@ -1174,7 +1174,15 @@ export default {
         batchGeminiOnlyHint: '批量生图当前仅支持 Gemini 分组。',
         modeHint: '默认关闭独立倍率时，图片费用 = 图片价格 × 当前分组有效倍率；开启独立倍率后，图片费用 = 图片价格 × 生图独立倍率。',
         finalPricePreview: '最终单张价格预览',
-        notConfigured: '未配置'
+        notConfigured: '未配置',
+        sizeQuality: '尺寸 / 质量',
+        autoColumn: 'auto/不传',
+        finalPreviewHint: '灰色为乘以当前倍率（×{multiplier}）后的实际收费',
+        defaultPlaceholder: '默认 {price}',
+        matrixHint: '按请求的尺寸与质量取价；quality 为 auto、未传或无法识别（如 standard/hd）时按 auto/不传 列计价。留空的格子沿用渠道定价或模型默认价。',
+        unsupportedCell: '分组内没有账号支持该尺寸与质量组合',
+        unsupportedCellHint: '显示为 - 的格子表示分组内没有 OpenAI 账号支持该组合；已填写的价格会保留，重新勾选账号能力后恢复显示。',
+        invalidPrice: '图片单价必须为不小于 0 的数字：{cells}'
       },
       videoPricing: {
         title: '视频生成计费',

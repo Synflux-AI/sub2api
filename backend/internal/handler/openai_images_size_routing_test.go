@@ -162,3 +162,54 @@ func TestOpenAIGatewayHandlerResponses_TextRequestIgnoresImageSizeTiers(t *testi
 	require.NotEmpty(t, upstream.calls())
 	require.Equal(t, int64(1), upstream.calls()[0])
 }
+
+func newOpenAIImagesQualityRoutingAccount(id int64, capabilities map[string]any) service.Account {
+	account := newOpenAIImagesSizeRoutingAccount(id)
+	account.Extra = map[string]any{service.AccountExtraOpenAIImageCapabilities: capabilities}
+	return account
+}
+
+func TestOpenAIGatewayHandlerImages_QualityMissingFromGroupReturns400(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	upstream := &openAIImagesFailoverHTTPUpstream{}
+	handler := newOpenAIImagesSizeRoutingTestHandler(t, []service.Account{
+		newOpenAIImagesQualityRoutingAccount(1, map[string]any{"1K": []any{"low", "medium"}}),
+	}, upstream)
+
+	rec, _ := serveOpenAIImagesSizeRoutingRequest(handler, 3150, `{"model":"gpt-image-2","prompt":"draw a cat","size":"1024x1024","quality":"high"}`)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Contains(t, gjson.GetBytes(rec.Body.Bytes(), "error.message").String(), `quality "high"`)
+	require.Empty(t, upstream.calls())
+
+	rec, _ = serveOpenAIImagesSizeRoutingRequest(handler, 3150, `{"model":"gpt-image-2","prompt":"draw a cat","size":"1024x1024"}`)
+	require.Equal(t, http.StatusBadRequest, rec.Code, "omitted quality needs the auto/omitted column")
+	require.Contains(t, gjson.GetBytes(rec.Body.Bytes(), "error.message").String(), `quality "auto"`)
+	require.Empty(t, upstream.calls())
+}
+
+func TestOpenAIGatewayHandlerImages_QualityRoutesToAllowedAccounts(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	upstream := &openAIImagesFailoverHTTPUpstream{}
+	handler := newOpenAIImagesSizeRoutingTestHandler(t, []service.Account{
+		newOpenAIImagesQualityRoutingAccount(1, map[string]any{"1K": []any{"low"}}),
+		newOpenAIImagesQualityRoutingAccount(2, map[string]any{"1K": []any{"high"}}),
+		newOpenAIImagesQualityRoutingAccount(3, map[string]any{"1K": []any{"auto", "high"}}),
+	}, upstream)
+
+	rec, _ := serveOpenAIImagesSizeRoutingRequest(handler, 3151, `{"model":"gpt-image-1","prompt":"draw a cat","size":"1024x1024","quality":"high"}`)
+	require.Equal(t, http.StatusBadGateway, rec.Code, "the stub upstream fails every attempt")
+	require.Equal(t, []int64{2, 3}, upstream.calls(), "high requests fail over only across accounts allowing 1K high")
+}
+
+func TestOpenAIGatewayHandlerResponses_ImageToolQualityMissingFromGroupReturns400(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	upstream := &openAIImagesFailoverHTTPUpstream{}
+	handler := newOpenAIImagesSizeRoutingTestHandler(t, []service.Account{
+		newOpenAIImagesQualityRoutingAccount(1, map[string]any{"1K": []any{"low"}, "2K": []any{"low"}, "4K": []any{"low"}}),
+	}, upstream)
+
+	rec, _ := serveOpenAIResponsesSizeRoutingRequest(handler, 3152, `{"model":"gpt-5.4","stream":false,"input":"draw a cat","tools":[{"type":"image_generation","quality":"max"}]}`)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Contains(t, gjson.GetBytes(rec.Body.Bytes(), "error.message").String(), `quality "max"`)
+	require.Empty(t, upstream.calls())
+}
