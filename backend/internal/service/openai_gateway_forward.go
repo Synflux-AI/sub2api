@@ -263,6 +263,19 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		}
 	}
 
+	// #387：缺 prompt_cache_key 时按会话粘性 hash 补 key。放在协议分流之后，只作用于
+	// Responses 上游（透传 / Codex transform / API Key），且早于下方读取 promptCacheKey，
+	// 使注入值与客户端自带 key 走同一套账号作用域改写与会话头逻辑。
+	if injectedBody, injected, injectErr := s.injectOpenAIAutoPromptCacheKey(c, account, body, requestView); injectErr != nil {
+		return nil, fmt.Errorf("inject openai auto prompt_cache_key: %w", injectErr)
+	} else if injected {
+		body = injectedBody
+		originalBody = injectedBody
+		requestView = newOpenAIRequestView(injectedBody)
+		reqModel, reqStream, promptCacheKey = requestView.Model, requestView.Stream, requestView.PromptCacheKey
+		originalModel = reqModel
+	}
+
 	compatMessagesBridge := isOpenAICompatMessagesBridgePromptCacheKey(requestView.PromptCacheKey) ||
 		bytes.Contains(body, []byte(openAICompatClaudeCodeTodoGuardMarker))
 	setOpenAICompatMessagesBridgeContext(c, compatMessagesBridge)
@@ -664,8 +677,8 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			// so the header builder derives the same namespace exactly once.
 			promptCacheKey = clientPromptCacheKey
 		} else if currentPromptCacheKey, ok := decoded["prompt_cache_key"].(string); ok && currentPromptCacheKey != "" {
-			// Fingerprint convergence may inject a default key when the client did
-			// not provide one; preserve that existing fallback.
+			// Defensive: a key that appeared in the decoded body after the
+			// transform (none of the current transforms inject one).
 			promptCacheKey = currentPromptCacheKey
 		} else if codexResult.PromptCacheKey != "" {
 			promptCacheKey = codexResult.PromptCacheKey

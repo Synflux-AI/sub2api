@@ -306,6 +306,7 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		OpenAIPreOutputStageMaxBytes:                           settings.OpenAIPreOutputStageMaxBytes,
 		OpenAIPreOutputMaxStageMs:                              settings.OpenAIPreOutputMaxStageMs,
 		ClientHeaderPassthroughAllowlist:                       settings.ClientHeaderPassthroughAllowlist,
+		OpenAIAutoPromptCacheKeyScopes:                         settings.OpenAIAutoPromptCacheKeyScopes,
 		EnableFingerprintUnification:                           settings.EnableFingerprintUnification,
 		EnableMetadataPassthrough:                              settings.EnableMetadataPassthrough,
 		EnableCCHSigning:                                       settings.EnableCCHSigning,

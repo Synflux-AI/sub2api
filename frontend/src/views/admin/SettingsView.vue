@@ -5683,6 +5683,37 @@
                 />
               </div>
 
+              <!-- 原生 /v1/responses 自动补 prompt_cache_key（#387） -->
+              <div>
+                <label
+                  class="text-sm font-medium text-gray-700 dark:text-gray-300"
+                >
+                  {{ t("admin.settings.gatewayForwarding.openaiAutoPromptCacheKey") }}
+                </label>
+                <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                  {{
+                    t(
+                      "admin.settings.gatewayForwarding.openaiAutoPromptCacheKeyHint",
+                    )
+                  }}
+                </p>
+                <div class="mt-2 flex flex-wrap gap-4">
+                  <label
+                    v-for="scope in openAIAutoPromptCacheKeyScopeOptions"
+                    :key="scope.value"
+                    class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300"
+                  >
+                    <input
+                      v-model="form.openai_auto_prompt_cache_key_scopes"
+                      type="checkbox"
+                      :value="scope.value"
+                      :data-testid="`openai-auto-pck-scope-${scope.value}`"
+                    />
+                    {{ t(scope.labelKey) }}
+                  </label>
+                </div>
+              </div>
+
               <!-- Fingerprint Unification -->
               <div class="flex items-center justify-between">
                 <div>
@@ -9664,6 +9695,25 @@ const forwardedClientIpHeaderDraft = ref("");
 // 客户端请求头透传白名单在界面上按行编辑，接口仍是字符串数组（#300）。
 const clientHeaderPassthroughAllowlistInput = ref("");
 
+// #387：原生 /v1/responses 自动补 prompt_cache_key 的账号范围，保存时按固定顺序输出。
+const openAIAutoPromptCacheKeyScopeOptions = [
+  {
+    value: "codex_oauth",
+    labelKey: "admin.settings.gatewayForwarding.openaiAutoPromptCacheKeyScopeCodexOAuth",
+  },
+  {
+    value: "apikey",
+    labelKey: "admin.settings.gatewayForwarding.openaiAutoPromptCacheKeyScopeAPIKey",
+  },
+] as const;
+
+function normalizeOpenAIAutoPromptCacheKeyScopes(value: unknown): string[] {
+  const selected = Array.isArray(value) ? value : [];
+  return openAIAutoPromptCacheKeyScopeOptions
+    .map((option) => option.value as string)
+    .filter((scope) => selected.includes(scope));
+}
+
 function applyClientHeaderPassthroughAllowlist(value: unknown) {
   form.client_header_passthrough_allowlist = readClientHeaderNameList(value);
   clientHeaderPassthroughAllowlistInput.value =
@@ -10540,6 +10590,7 @@ const form = reactive<SettingsForm>({
   openai_pre_output_stage_max_bytes: 1048576,
   openai_pre_output_max_stage_ms: 5000,
   client_header_passthrough_allowlist: [],
+  openai_auto_prompt_cache_key_scopes: ["codex_oauth"],
   enable_fingerprint_unification: true,
   enable_metadata_passthrough: false,
   enable_cch_signing: false,
@@ -11673,6 +11724,10 @@ async function loadSettings() {
     applyClientHeaderPassthroughAllowlist(
       settings.client_header_passthrough_allowlist,
     );
+    form.openai_auto_prompt_cache_key_scopes =
+      normalizeOpenAIAutoPromptCacheKeyScopes(
+        settings.openai_auto_prompt_cache_key_scopes,
+      );
     tablePageSizeOptionsInput.value = formatTablePageSizeOptions(
       Array.isArray(settings.table_page_size_options)
         ? settings.table_page_size_options
@@ -12246,6 +12301,10 @@ async function saveSettings() {
       openai_pre_output_max_stage_ms: form.openai_pre_output_max_stage_ms,
       client_header_passthrough_allowlist:
         form.client_header_passthrough_allowlist,
+      openai_auto_prompt_cache_key_scopes:
+        normalizeOpenAIAutoPromptCacheKeyScopes(
+          form.openai_auto_prompt_cache_key_scopes,
+        ),
       enable_fingerprint_unification: form.enable_fingerprint_unification,
       enable_metadata_passthrough: form.enable_metadata_passthrough,
       enable_cch_signing: form.enable_cch_signing,
@@ -12462,6 +12521,10 @@ async function saveSettings() {
     applyClientHeaderPassthroughAllowlist(
       updated.client_header_passthrough_allowlist,
     );
+    form.openai_auto_prompt_cache_key_scopes =
+      normalizeOpenAIAutoPromptCacheKeyScopes(
+        updated.openai_auto_prompt_cache_key_scopes,
+      );
     tablePageSizeOptionsInput.value = formatTablePageSizeOptions(
       Array.isArray(updated.table_page_size_options)
         ? updated.table_page_size_options

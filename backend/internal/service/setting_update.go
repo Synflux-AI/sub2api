@@ -505,6 +505,16 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 		return nil, fmt.Errorf("marshal client header passthrough allowlist: %w", err)
 	}
 	updates[SettingKeyClientHeaderPassthroughAllowlist] = string(clientHeaderPassthroughAllowlistJSON)
+	autoPromptCacheKeyScopes, err := NormalizeOpenAIAutoPromptCacheKeyScopes(settings.OpenAIAutoPromptCacheKeyScopes)
+	if err != nil {
+		return nil, err
+	}
+	settings.OpenAIAutoPromptCacheKeyScopes = autoPromptCacheKeyScopes
+	autoPromptCacheKeyScopesJSON, err := json.Marshal(autoPromptCacheKeyScopes)
+	if err != nil {
+		return nil, fmt.Errorf("marshal openai auto prompt cache key scopes: %w", err)
+	}
+	updates[SettingKeyOpenAIAutoPromptCacheKeyScopes] = string(autoPromptCacheKeyScopesJSON)
 	updates[SettingKeyEnableFingerprintUnification] = strconv.FormatBool(settings.EnableFingerprintUnification)
 	updates[SettingKeyEnableMetadataPassthrough] = strconv.FormatBool(settings.EnableMetadataPassthrough)
 	updates[SettingKeyEnableCCHSigning] = strconv.FormatBool(settings.EnableCCHSigning)
@@ -762,6 +772,10 @@ func (s *SettingService) refreshCachedSettings(settings *SystemSettings) {
 		openAIImmediateLifecycleEvents:   settings.OpenAIImmediateLifecycleEvents,
 		openAIPreOutputStaging:           settings.openAIPreOutputStagingSettings(),
 		clientHeaderPassthroughAllowlist: append([]string(nil), settings.ClientHeaderPassthroughAllowlist...),
+		openAIAutoPromptCacheKeyScopes: func() OpenAIAutoPromptCacheKeyScopes {
+			s, _ := openAIAutoPromptCacheKeyScopesFromList(settings.OpenAIAutoPromptCacheKeyScopes)
+			return s
+		}(),
 		fingerprintUnification:           settings.EnableFingerprintUnification,
 		metadataPassthrough:              settings.EnableMetadataPassthrough,
 		cchSigning:                       settings.EnableCCHSigning,

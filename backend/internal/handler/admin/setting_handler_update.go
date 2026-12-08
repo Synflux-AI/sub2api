@@ -249,6 +249,9 @@ type UpdateSettingsRequest struct {
 	// 客户端请求头透传白名单（#300）；nil 表示未提供，保留原值
 	ClientHeaderPassthroughAllowlist *[]string `json:"client_header_passthrough_allowlist"`
 
+	// 原生 /v1/responses 补 prompt_cache_key 的账号范围（#387）；nil 表示未提供，保留原值
+	OpenAIAutoPromptCacheKeyScopes *[]string `json:"openai_auto_prompt_cache_key_scopes"`
+
 	// Gateway forwarding behavior
 	OpenAITTFTMode                         *string `json:"openai_ttft_mode"`
 	OpenAIImmediateLifecycleEvents         *bool   `json:"openai_immediate_lifecycle_events"`
@@ -1809,6 +1812,12 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			}
 			return append([]string(nil), previousSettings.ClientHeaderPassthroughAllowlist...)
 		}(),
+		OpenAIAutoPromptCacheKeyScopes: func() []string {
+			if req.OpenAIAutoPromptCacheKeyScopes != nil {
+				return append([]string{}, (*req.OpenAIAutoPromptCacheKeyScopes)...)
+			}
+			return append([]string{}, previousSettings.OpenAIAutoPromptCacheKeyScopes...)
+		}(),
 		EnableMetadataPassthrough: func() bool {
 			if req.EnableMetadataPassthrough != nil {
 				return *req.EnableMetadataPassthrough
@@ -2514,6 +2523,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		OpenAIPreOutputStageMaxBytes:                           updatedSettings.OpenAIPreOutputStageMaxBytes,
 		OpenAIPreOutputMaxStageMs:                              updatedSettings.OpenAIPreOutputMaxStageMs,
 		ClientHeaderPassthroughAllowlist:                       updatedSettings.ClientHeaderPassthroughAllowlist,
+		OpenAIAutoPromptCacheKeyScopes:                         updatedSettings.OpenAIAutoPromptCacheKeyScopes,
 		AntigravityUserAgentVersion:                            updatedSettings.AntigravityUserAgentVersion,
 		OpenAICodexUserAgent:                                   updatedSettings.OpenAICodexUserAgent,
 		OpenAICodexClientVersion:                               updatedSettings.OpenAICodexClientVersion,

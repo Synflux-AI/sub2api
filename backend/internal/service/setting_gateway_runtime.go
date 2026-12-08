@@ -58,6 +58,7 @@ type cachedGatewayForwardingSettings struct {
 	openAIImmediateLifecycleEvents   bool
 	openAIPreOutputStaging           OpenAIPreOutputStagingSettings
 	clientHeaderPassthroughAllowlist []string
+	openAIAutoPromptCacheKeyScopes   OpenAIAutoPromptCacheKeyScopes
 	fingerprintUnification           bool
 	metadataPassthrough              bool
 	cchSigning                       bool
@@ -879,6 +880,7 @@ type gatewayForwardingSettingsResult struct {
 	openAIImmediateLifecycleEvents                                                        bool
 	openAIPreOutputStaging                                                                OpenAIPreOutputStagingSettings
 	clientHeaderPassthroughAllowlist                                                      []string
+	openAIAutoPromptCacheKeyScopes                                                        OpenAIAutoPromptCacheKeyScopes
 	claudeOAuthSystemPrompt, claudeOAuthSystemPromptBlocks                                string
 }
 
@@ -900,6 +902,7 @@ func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context)
 				openAIImmediateLifecycleEvents:   cached.openAIImmediateLifecycleEvents,
 				openAIPreOutputStaging:           cached.openAIPreOutputStaging,
 				clientHeaderPassthroughAllowlist: cached.clientHeaderPassthroughAllowlist,
+				openAIAutoPromptCacheKeyScopes:   cached.openAIAutoPromptCacheKeyScopes,
 			}
 		}
 	}
@@ -921,6 +924,7 @@ func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context)
 					openAIImmediateLifecycleEvents:   cached.openAIImmediateLifecycleEvents,
 					openAIPreOutputStaging:           cached.openAIPreOutputStaging,
 					clientHeaderPassthroughAllowlist: cached.clientHeaderPassthroughAllowlist,
+					openAIAutoPromptCacheKeyScopes:   cached.openAIAutoPromptCacheKeyScopes,
 				}, nil
 			}
 		}
@@ -945,6 +949,7 @@ func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context)
 			SettingKeyOpenAIPreOutputStageMaxBytes,
 			SettingKeyOpenAIPreOutputMaxStageMs,
 			SettingKeyClientHeaderPassthroughAllowlist,
+			SettingKeyOpenAIAutoPromptCacheKeyScopes,
 		})
 		if err != nil {
 			slog.Warn("failed to get gateway forwarding settings", "error", err)
@@ -959,9 +964,10 @@ func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context)
 				clientDatelineNormalization:      true,
 				anthropicStickyAnchor:            defaultAnthropicStickyAnchorSettings(),
 				openAIPreOutputStaging:           defaultOpenAIPreOutputStagingSettings(),
+				openAIAutoPromptCacheKeyScopes:   defaultOpenAIAutoPromptCacheKeyScopes(),
 				expiresAt:                        time.Now().Add(gatewayForwardingErrorTTL).UnixNano(),
 			})
-			return gatewayForwardingSettingsResult{openAITTFTMode: OpenAITTFTModeSemantic, fp: true, claudeOAuthSystemPromptInjection: true, rewriteMessageCacheControl: s.defaultRewriteMessageCacheControl(), clientDatelineNormalization: true, anthropicStickyAnchor: defaultAnthropicStickyAnchorSettings(), openAIPreOutputStaging: defaultOpenAIPreOutputStagingSettings()}, nil
+			return gatewayForwardingSettingsResult{openAITTFTMode: OpenAITTFTModeSemantic, fp: true, claudeOAuthSystemPromptInjection: true, rewriteMessageCacheControl: s.defaultRewriteMessageCacheControl(), clientDatelineNormalization: true, anthropicStickyAnchor: defaultAnthropicStickyAnchorSettings(), openAIPreOutputStaging: defaultOpenAIPreOutputStagingSettings(), openAIAutoPromptCacheKeyScopes: defaultOpenAIAutoPromptCacheKeyScopes()}, nil
 		}
 		ttftMode := normalizeOpenAITTFTMode(values[SettingKeyOpenAITTFTMode])
 		fp := true
@@ -989,11 +995,13 @@ func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context)
 		immediateLifecycleEvents := values[SettingKeyOpenAIImmediateLifecycleEvents] == "true"
 		preOutputStaging := parseOpenAIPreOutputStagingSettings(values)
 		clientHeaderPassthroughAllowlist := parseClientHeaderPassthroughAllowlistSetting(values[SettingKeyClientHeaderPassthroughAllowlist])
+		autoPromptCacheKeyScopes := parseOpenAIAutoPromptCacheKeyScopesSetting(values[SettingKeyOpenAIAutoPromptCacheKeyScopes])
 		gatewayForwardingCache.Store(&cachedGatewayForwardingSettings{
 			openAITTFTMode:                   ttftMode,
 			openAIImmediateLifecycleEvents:   immediateLifecycleEvents,
 			openAIPreOutputStaging:           preOutputStaging,
 			clientHeaderPassthroughAllowlist: clientHeaderPassthroughAllowlist,
+			openAIAutoPromptCacheKeyScopes:   autoPromptCacheKeyScopes,
 			fingerprintUnification:           fp,
 			metadataPassthrough:              mp,
 			cchSigning:                       cch,
@@ -1021,12 +1029,22 @@ func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context)
 			openAIImmediateLifecycleEvents:   immediateLifecycleEvents,
 			openAIPreOutputStaging:           preOutputStaging,
 			clientHeaderPassthroughAllowlist: clientHeaderPassthroughAllowlist,
+			openAIAutoPromptCacheKeyScopes:   autoPromptCacheKeyScopes,
 		}, nil
 	})
 	if r, ok := val.(gatewayForwardingSettingsResult); ok {
 		return r
 	}
-	return gatewayForwardingSettingsResult{fp: true, claudeOAuthSystemPromptInjection: true, clientDatelineNormalization: true, anthropicStickyAnchor: defaultAnthropicStickyAnchorSettings()}
+	return gatewayForwardingSettingsResult{fp: true, claudeOAuthSystemPromptInjection: true, clientDatelineNormalization: true, anthropicStickyAnchor: defaultAnthropicStickyAnchorSettings(), openAIAutoPromptCacheKeyScopes: defaultOpenAIAutoPromptCacheKeyScopes()}
+}
+
+// GetOpenAIAutoPromptCacheKeyScopes 返回原生 /v1/responses 补 prompt_cache_key 的账号范围（#387）。
+// 未设置时默认仅 Codex OAuth。
+func (s *SettingService) GetOpenAIAutoPromptCacheKeyScopes(ctx context.Context) OpenAIAutoPromptCacheKeyScopes {
+	if s == nil || s.settingRepo == nil {
+		return defaultOpenAIAutoPromptCacheKeyScopes()
+	}
+	return s.getGatewayForwardingSettingsCached(ctx).openAIAutoPromptCacheKeyScopes
 }
 
 // GetAnthropicStickyAnchorSettings 返回 Anthropic 粘性会话定深锚点设置（#347）。

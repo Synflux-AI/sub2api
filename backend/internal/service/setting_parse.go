@@ -254,6 +254,7 @@ func (s *SettingService) InitializeDefaultSettings(ctx context.Context) error {
 		SettingKeyOpenAIPreOutputStageMaxBytes:                       strconv.Itoa(defaultOpenAIPreOutputStageMaxBytes),
 		SettingKeyOpenAIPreOutputMaxStageMs:                          strconv.Itoa(defaultOpenAIPreOutputMaxStageMs),
 		SettingKeyClientHeaderPassthroughAllowlist:                   "[]",
+		SettingKeyOpenAIAutoPromptCacheKeyScopes:                     `["codex_oauth"]`,
 		SettingKeyAntigravityUserAgentVersion:                        "",
 		SettingKeyOpenAICodexUserAgent:                               "",
 		SettingKeyOpenAICodexClientVersion:                           "",
@@ -885,6 +886,7 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 	result.OpenAIPreOutputStageMaxBytes = preOutputStaging.StageMaxBytes
 	result.OpenAIPreOutputMaxStageMs = preOutputStaging.MaxStageMs
 	result.ClientHeaderPassthroughAllowlist = parseClientHeaderPassthroughAllowlistSetting(settings[SettingKeyClientHeaderPassthroughAllowlist])
+	result.OpenAIAutoPromptCacheKeyScopes = parseOpenAIAutoPromptCacheKeyScopesSetting(settings[SettingKeyOpenAIAutoPromptCacheKeyScopes]).List()
 	if v, ok := settings[SettingKeyEnableFingerprintUnification]; ok && v != "" {
 		result.EnableFingerprintUnification = v == "true"
 	} else {
