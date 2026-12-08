@@ -23,7 +23,10 @@ vi.mock('@/stores', () => ({
 const KiB = 1024
 const MiB = 1048576
 
-function makeResponse(statsOverride: Record<string, unknown> = {}) {
+function makeResponse(
+  statsOverride: Record<string, unknown> = {},
+  settingsOverride: Record<string, unknown> = {}
+) {
   return {
     settings: {
       enabled: true,
@@ -34,7 +37,10 @@ function makeResponse(statsOverride: Record<string, unknown> = {}) {
       spool_max_total_bytes: 5 * 1024 * MiB,
       spool_max_age_hours: 24,
       spool_rotate_bytes: 256 * MiB,
-      retention_days: 7
+      retention_days: 7,
+      headers_enabled: true,
+      redact_headers: 'x-vendor-sig',
+      ...settingsOverride
     },
     bounds: {
       sample_percent: { min: 1, max: 100 },
@@ -131,6 +137,40 @@ describe('PayloadCaptureSettings', () => {
     await wrapper.get('[data-testid="pc-save"]').trigger('click')
     await flushPromises()
     expect(mocks.update.mock.calls[0][0].max_request_body_bytes).toBe(1048576)
+  })
+
+  it('submits header capture toggle and redact list', async () => {
+    wrapper = mountCard()
+    await flushPromises()
+    const redact = wrapper.get('[data-testid="pc-redact-headers"]')
+    expect((redact.element as HTMLInputElement).value).toBe('x-vendor-sig')
+    await redact.setValue('x-vendor-sig, x-internal-auth')
+    await wrapper.get('[data-testid="pc-save"]').trigger('click')
+    await flushPromises()
+    const body = mocks.update.mock.calls[0][0]
+    expect(body.headers_enabled).toBe(true)
+    expect(body.redact_headers).toBe('x-vendor-sig, x-internal-auth')
+  })
+
+  it('hides redact list when header capture is off and still submits the stored list', async () => {
+    mocks.get.mockResolvedValue(makeResponse({}, { headers_enabled: false }))
+    wrapper = mountCard()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="pc-redact-headers"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="pc-save"]').trigger('click')
+    await flushPromises()
+    const body = mocks.update.mock.calls[0][0]
+    expect(body.headers_enabled).toBe(false)
+    expect(body.redact_headers).toBe('x-vendor-sig')
+  })
+
+  it('defaults header capture on when an older backend omits the fields', async () => {
+    const legacy = makeResponse()
+    const { headers_enabled: _h, redact_headers: _r, ...settings } = legacy.settings
+    mocks.get.mockResolvedValue({ ...legacy, settings })
+    wrapper = mountCard()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="pc-redact-headers"]').exists()).toBe(true)
   })
 
   it('shows error toast when save fails', async () => {

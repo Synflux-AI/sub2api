@@ -1469,6 +1469,10 @@ export interface PayloadCaptureSettings {
   spool_max_age_hours: number;
   spool_rotate_bytes: number;
   retention_days: number;
+  /** 同时留存请求头、响应头与每次上游尝试的响应头（敏感头已脱敏），#384 */
+  headers_enabled: boolean;
+  /** 在内置规则之外补充脱敏的头名，逗号分隔 */
+  redact_headers: string;
 }
 
 export interface PayloadCaptureBound {
@@ -1477,7 +1481,7 @@ export interface PayloadCaptureBound {
 }
 
 export type PayloadCaptureBounds = Record<
-  Exclude<keyof PayloadCaptureSettings, "enabled">,
+  Exclude<keyof PayloadCaptureSettings, "enabled" | "headers_enabled" | "redact_headers">,
   PayloadCaptureBound
 >;
 

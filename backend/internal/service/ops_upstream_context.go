@@ -829,6 +829,7 @@ func (s *GatewayService) timedGatewayUpstreamDoWithTLS(
 	upstreamStart := time.Now()
 	resp, err := s.httpUpstream.DoWithTLS(req, proxyURL, accountID, accountConcurrency, profile)
 	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
+	recordPayloadCaptureUpstreamHeaders(c, accountID, resp)
 	return resp, err
 }
 
@@ -856,5 +857,6 @@ func timedUpstreamDo(
 	upstreamStart := time.Now()
 	resp, err := up.Do(req, proxyURL, accountID, accountConcurrency)
 	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
+	recordPayloadCaptureUpstreamHeaders(c, accountID, resp)
 	return resp, err
 }

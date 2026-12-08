@@ -13,11 +13,12 @@ const (
 	MaxRequestBodyBytesCap = 16 << 20
 	// MaxResponseBodyBytesCap 是响应 body 转义后字节数的配置上限。
 	MaxResponseBodyBytesCap = 8 << 20
-	// MaxLineBytes 是单行字节上界：请求上限 + 响应上限 + 固定字段余量。
+	// MaxLineBytes 是单行字节上界：请求上限 + 响应上限 + 固定字段余量 + 三组头（#384）。
+	// 公开契约：下游 Vector 的 max_line_bytes 必须 >= 本值，否则长行会被丢弃。
 	// 前提：请求 body 转义后长度 <= MaxRequestBodyBytesCap，响应 body 转义后
 	// 长度 <= MaxResponseBodyBytesCap（由配置层夹紧上限、采集层用
 	// TruncateHeadTail 截断保证，AppendNDJSON 不再重复截断 body）。
-	MaxLineBytes = MaxRequestBodyBytesCap + MaxResponseBodyBytesCap + 16<<10
+	MaxLineBytes = MaxRequestBodyBytesCap + MaxResponseBodyBytesCap + 16<<10 + MaxHeaderFieldsBytes
 )
 
 // Record 是一条待写入 spool 的留存记录。
@@ -37,6 +38,12 @@ type Record struct {
 	ResponseTruncated bool
 
 	RetentionDays int
+
+	// 三组头是已脱敏的 JSON 文本（见 headers.go），作为字符串字段写入；为空时整个字段省略。
+	// 调用方须保证各自不超过 MaxHeaderGroupBytes / MaxHeaderGroupBytes / MaxUpstreamHeadersBytes。
+	RequestHeaders          []byte
+	ResponseHeaders         []byte
+	UpstreamResponseHeaders []byte
 
 	// Reserved 是该条占用的内存预算字节，writer 写完后归还；不序列化。
 	Reserved int64
@@ -145,5 +152,18 @@ func (r *Record) AppendNDJSON(dst []byte) []byte {
 	dst = appendBool(dst, r.ResponseTruncated)
 	dst = append(dst, `,"retention_days":`...)
 	dst = strconv.AppendInt(dst, int64(r.RetentionDays), 10)
+	dst = appendOptionalJSONText(dst, `,"request_headers":`, r.RequestHeaders, MaxHeaderGroupBytes)
+	dst = appendOptionalJSONText(dst, `,"response_headers":`, r.ResponseHeaders, MaxHeaderGroupBytes)
+	dst = appendOptionalJSONText(dst, `,"upstream_response_headers":`, r.UpstreamResponseHeaders, MaxUpstreamHeadersBytes)
 	return append(dst, '}', '\n')
+}
+
+// appendOptionalJSONText 把 JSON 文本作为字符串字段追加；为空省略，超过 limit 也整段省略
+// （截断会产出非法 JSON，且会破坏 MaxLineBytes 的前提）。
+func appendOptionalJSONText(dst []byte, key string, text []byte, limit int) []byte {
+	if len(text) == 0 || len(text) > limit {
+		return dst
+	}
+	dst = append(dst, key...)
+	return appendJSONString(dst, text)
 }

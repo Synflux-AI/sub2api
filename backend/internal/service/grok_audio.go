@@ -95,6 +95,7 @@ func (s *OpenAIGatewayService) ForwardGrokVoice(ctx context.Context, c *gin.Cont
 	started := time.Now()
 	resp, err := s.httpUpstream.Do(req, proxyURL, account.ID, account.Concurrency)
 	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(started).Milliseconds())
+	recordPayloadCaptureUpstreamHeaders(c, account.ID, resp)
 	if err != nil {
 		// ruleEligible=false: Grok Voice (tts/stt/custom-voices) is out of scope for
 		// #228 task-9 (images/videos generation only), same as the HTTP-response

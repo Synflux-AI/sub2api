@@ -42,6 +42,19 @@ func PayloadCaptureMiddleware(svc *service.PayloadCaptureService) gin.HandlerFun
 		recCtx := httputil.WithFirstBodyRecorder(ctx)
 		c.Request = c.Request.WithContext(recCtx)
 
+		// 头采集（#384）：请求头在进入 handler 前取，拿到的是客户端原始入站头；
+		// 上游响应头由转发层的上游收口写进 collector（只有这里设置了 collector 才会采）。
+		var hc *payloadCaptureHeaders
+		if snap.HeadersEnabled {
+			redactor := payloadspool.NewHeaderRedactor(payloadspool.ParseHeaderNameList(snap.RedactHeaders))
+			hc = &payloadCaptureHeaders{
+				redactor: redactor,
+				request:  redactor.EncodeHeaders(c.Request.Header, payloadspool.MaxHeaderGroupBytes),
+				upstream: payloadspool.NewUpstreamHeaderCollector(redactor),
+			}
+			c.Set(payloadspool.UpstreamHeaderCollectorKey, hc.upstream)
+		}
+
 		orig := c.Writer
 		limit := func() int64 { return svc.Snapshot(recCtx).MemoryMaxBytes }
 		cw := &payloadCaptureWriter{
@@ -62,8 +75,15 @@ func PayloadCaptureMiddleware(svc *service.PayloadCaptureService) gin.HandlerFun
 			return
 		}
 		defer releasePayloadCaptureState(st)
-		finishPayloadCapture(recCtx, c, spool, snap, st, orig, createdAt)
+		finishPayloadCapture(recCtx, c, spool, snap, st, orig, createdAt, hc)
 	}
+}
+
+// payloadCaptureHeaders 是一次采集的头部数据，均已脱敏。
+type payloadCaptureHeaders struct {
+	redactor *payloadspool.HeaderRedactor
+	request  []byte
+	upstream *payloadspool.UpstreamHeaderCollector
 }
 
 func isPayloadCaptureWebSocket(r *http.Request) bool {
@@ -79,6 +99,7 @@ func finishPayloadCapture(
 	st *payloadCaptureState,
 	orig gin.ResponseWriter,
 	createdAt time.Time,
+	hc *payloadCaptureHeaders,
 ) {
 	if st.hijacked {
 		return
@@ -91,7 +112,14 @@ func finishPayloadCapture(
 	reqOut, reqBytes, reqTruncated := payloadCaptureRequestBody(recCtx, c.Request, int(snap.MaxRequestBodyBytes))
 	resp := st.result(orig.Header().Get("Content-Type"))
 
-	need := int64(len(reqOut) + len(resp.body))
+	var reqHeaders, respHeaders, upstreamHeaders []byte
+	if hc != nil {
+		reqHeaders = hc.request
+		respHeaders = hc.redactor.EncodeHeaders(orig.Header(), payloadspool.MaxHeaderGroupBytes)
+		upstreamHeaders = hc.upstream.Encode()
+	}
+
+	need := int64(len(reqOut) + len(resp.body) + len(reqHeaders) + len(respHeaders) + len(upstreamHeaders))
 	if !st.transfer(need) {
 		spool.Stats().IncDrop(payloadspool.DropMemoryBudget)
 		return
@@ -124,7 +152,12 @@ func finishPayloadCapture(
 		ResponseBodyBytes: int(st.total),
 		ResponseTruncated: resp.truncated,
 		RetentionDays:     snap.RetentionDays,
-		Reserved:          need,
+
+		RequestHeaders:          reqHeaders,
+		ResponseHeaders:         respHeaders,
+		UpstreamResponseHeaders: upstreamHeaders,
+
+		Reserved: need,
 	})
 }
 

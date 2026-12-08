@@ -38,6 +38,35 @@
           <Toggle v-model="form.enabled" />
         </div>
 
+        <div class="flex items-center justify-between border-t border-gray-100 pt-4 dark:border-dark-700">
+          <div>
+            <label class="font-medium text-gray-900 dark:text-white">{{
+              t('admin.settings.payloadCapture.headersEnabled')
+            }}</label>
+            <p class="text-sm text-gray-500 dark:text-gray-400">
+              {{ t('admin.settings.payloadCapture.headersEnabledHint') }}
+            </p>
+          </div>
+          <Toggle v-model="form.headers_enabled" data-testid="pc-headers-enabled" />
+        </div>
+
+        <div v-if="form.headers_enabled">
+          <label class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
+            {{ t('admin.settings.payloadCapture.redactHeaders') }}
+          </label>
+          <input
+            v-model="form.redact_headers"
+            type="text"
+            maxlength="2048"
+            data-testid="pc-redact-headers"
+            :placeholder="t('admin.settings.payloadCapture.redactHeadersPlaceholder')"
+            class="input w-full"
+          />
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            {{ t('admin.settings.payloadCapture.redactHeadersHint') }}
+          </p>
+        </div>
+
         <div class="grid grid-cols-1 gap-6 border-t border-gray-100 pt-4 sm:grid-cols-2 dark:border-dark-700">
           <div v-for="f in fields" :key="f.key">
             <label class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -142,8 +171,12 @@ const loading = ref(true)
 const saving = ref(false)
 const response = ref<PayloadCaptureResponse | null>(null)
 // 表单值为展示单位（KiB / MiB / 原值），提交时再换算为字节。
-const form = reactive<Record<NumericKey, number> & { enabled: boolean }>({
+const form = reactive<
+  Record<NumericKey, number> & { enabled: boolean; headers_enabled: boolean; redact_headers: string }
+>({
   enabled: false,
+  headers_enabled: true,
+  redact_headers: '',
   sample_percent: 100,
   max_request_body_bytes: 0,
   max_response_body_bytes: 0,
@@ -167,6 +200,8 @@ function boundMax(f: Field): number | undefined {
 function applyResponse(r: PayloadCaptureResponse) {
   response.value = r
   form.enabled = r.settings.enabled
+  form.headers_enabled = r.settings.headers_enabled ?? true
+  form.redact_headers = r.settings.redact_headers ?? ''
   for (const f of fields) {
     form[f.key] = r.settings[f.key] / f.factor
   }
@@ -212,7 +247,12 @@ async function save() {
     for (const f of fields) {
       numbers[f.key] = Math.round(form[f.key] * f.factor)
     }
-    const payload = { enabled: form.enabled, ...numbers } as unknown as Settings
+    const payload = {
+      enabled: form.enabled,
+      headers_enabled: form.headers_enabled,
+      redact_headers: form.redact_headers,
+      ...numbers
+    } as unknown as Settings
     applyResponse(await updatePayloadCaptureSettings(payload))
     appStore.showSuccess(t('admin.settings.payloadCapture.saved'))
   } catch (error: unknown) {

@@ -14,9 +14,10 @@ sources:
     type: file
     include:
       - /app/payload-spool/payloads-*.ndjson
-    # 必须 >= backend/internal/pkg/payloadspool.MaxLineBytes（16MiB+8MiB+16KiB）。
+    # 必须 >= backend/internal/pkg/payloadspool.MaxLineBytes（16MiB+8MiB+16KiB+129KiB 头部，#384）。
     # Vector 默认 100KiB，超长行会被静默丢弃；放宽应用侧上限时必须同步改这里。
-    max_line_bytes: 25182208
+    # 升级应用前先发本配置：旧值 25182208 遇到带满头部的最长行会丢行。
+    max_line_bytes: 25314304
     read_from: beginning
     # 用首行校验和而不是 device_and_inode：Vector 0.57 删除文件后 checkpoint 仍保留至少 60s，
     # 且删除后才到的 ack 会让它永久保留（见 README）；新文件若复用同一 inode 会从旧 offset 读起、
@@ -53,7 +54,8 @@ transforms:
         log("payload-capture: unsupported line version, dropped: v=" + encode_json(p.v), level: "warn", rate_limit_secs: 60)
         abort
       }
-      # 只保留表的 14 列；file source 的 file/host/source_type/timestamp 等元字段一并丢弃。
+      # 只保留表的 17 列；file source 的 file/host/source_type/timestamp 等元字段一并丢弃。
+      # 三个 *_headers 字段（#384）是已脱敏的 JSON 文本，未采集时应用整个省略，这里写空串。
       . = {
         "trace_id": string!(p.trace_id),
         "request_id": string!(p.request_id),
@@ -68,7 +70,10 @@ transforms:
         "response_body": string!(p.response_body),
         "response_body_bytes": int!(p.response_body_bytes),
         "response_truncated": bool!(p.response_truncated),
-        "retention_days": int!(p.retention_days)
+        "retention_days": int!(p.retention_days),
+        "request_headers": string(p.request_headers) ?? "",
+        "response_headers": string(p.response_headers) ?? "",
+        "upstream_response_headers": string(p.upstream_response_headers) ?? ""
       }
 
 sinks:

@@ -34,19 +34,19 @@ func (h *SettingHandler) GetPayloadCaptureSettings(c *gin.Context) {
 	response.Success(c, h.payloadCaptureResponse(settings))
 }
 
-// UpdatePayloadCaptureSettings 全量更新请求体留存配置（9 个字段）；越界返回 400 且不写库。
+// UpdatePayloadCaptureSettings 更新请求体留存配置；越界返回 400 且不写库。
+// 请求里缺省的字段保持当前值（老版本前端不带 #384 新增的头采集字段时，不会把它们清成零值）。
 // PUT /api/v1/admin/settings/payload-capture
 func (h *SettingHandler) UpdatePayloadCaptureSettings(c *gin.Context) {
-	var req service.PayloadCaptureSettings
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, "Invalid request: "+err.Error())
-		return
-	}
 	ctx := c.Request.Context()
-
 	before, err := h.settingService.GetPayloadCaptureSettings(ctx)
 	if err != nil {
 		response.ErrorFrom(c, err)
+		return
+	}
+	req := before
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
 	}
 	if err := h.settingService.SetPayloadCaptureSettings(ctx, req); err != nil {
@@ -74,7 +74,7 @@ func (h *SettingHandler) UpdatePayloadCaptureSettings(c *gin.Context) {
 
 // diffPayloadCaptureSettings 按配置表顺序返回发生变化的完整 settings key。
 func diffPayloadCaptureSettings(before, after service.PayloadCaptureSettings) []string {
-	changed := make([]string, 0, 9)
+	changed := make([]string, 0, 11)
 	add := func(differs bool, key string) {
 		if differs {
 			changed = append(changed, key)
@@ -89,5 +89,7 @@ func diffPayloadCaptureSettings(before, after service.PayloadCaptureSettings) []
 	add(before.SpoolMaxAgeHours != after.SpoolMaxAgeHours, service.SettingKeyPayloadCaptureSpoolMaxAgeHours)
 	add(before.SpoolRotateBytes != after.SpoolRotateBytes, service.SettingKeyPayloadCaptureSpoolRotateBytes)
 	add(before.RetentionDays != after.RetentionDays, service.SettingKeyPayloadCaptureRetentionDays)
+	add(before.HeadersEnabled != after.HeadersEnabled, service.SettingKeyPayloadCaptureHeadersEnabled)
+	add(before.RedactHeaders != after.RedactHeaders, service.SettingKeyPayloadCaptureRedactHeaders)
 	return changed
 }

@@ -79,7 +79,7 @@ Docker restores existing containers after a host restart.
   读写方式挂同一个 volume（默认 `remove_after_secs: 3600`，读完空闲 1h 后删除文件；删除不等
   ClickHouse 确认；删除后未确认的事件只在 Vector 的磁盘 buffer 里，约 512 MiB，需持久化的
   `data_dir`，风险见 Vector README）。
-- **`max_line_bytes`**：Vector file source 必须 ≥ `25182208`（16 MiB 请求上限 + 8 MiB 响应上限 + 16 KiB 固定字段），
+- **`max_line_bytes`**：Vector file source 必须 ≥ `25314304`（16 MiB 请求上限 + 8 MiB 响应上限 + 16 KiB 固定字段 + 129 KiB 请求头/响应头，#384），
   否则超长行被静默丢弃。
 - **请求体上限按转义后字节计**：默认 10 MiB 指 JSON 转义后的字节数，含大量引号/换行的原始 prompt 略低于 10 MiB 也可能被截断；默认 128 MiB 内存预算下大约可同时容纳十几条 10 MiB 的采集，更大的突发会以 `memory_budget` 丢弃。
 - **内存上界**：应用侧 ≈ `gateway.request_body_memory_budget_bytes + payload_capture_memory_max_bytes`
