@@ -53,7 +53,6 @@ func ProvideRouter(
 	r := gin.New()
 	r.Use(middleware2.Recovery())
 	configureTrustedProxies(r, cfg.Server)
-	configureRemoteIPHeaders(r, cfg.ForwardedClientIPSettings().Headers)
 
 	// Wire up websearch Manager builder so it initializes on startup and rebuilds on config save.
 	settingService.SetWebSearchManagerBuilder(context.Background(), func(cfg *service.WebSearchEmulationConfig, proxyURLs map[int64]string) {
@@ -111,35 +110,6 @@ func configureTrustedProxies(r *gin.Engine, cfg config.ServerConfig) {
 			log.Printf("Warning: server.trusted_proxies is not configured; disabling the forwarded-IP compatibility switch will use direct peer addresses only")
 		}
 	}
-}
-
-// configureRemoteIPHeaders prepends configured forwarded client-IP headers
-// (e.g., CF-Connecting-IP, X-Real-IP) to Gin's RemoteIPHeaders list.
-// Gin only evaluates RemoteIPHeaders after verifying that the direct TCP peer
-// matches server.trusted_proxies, so untrusted peers can never spoof these headers.
-func configureRemoteIPHeaders(r *gin.Engine, customHeaders []string) {
-	if r == nil || len(customHeaders) == 0 {
-		return
-	}
-	headers := make([]string, 0, len(customHeaders)+2)
-	seen := make(map[string]struct{}, len(customHeaders)+2)
-	add := func(name string) {
-		key := http.CanonicalHeaderKey(name)
-		if key == "" {
-			return
-		}
-		if _, exists := seen[key]; exists {
-			return
-		}
-		seen[key] = struct{}{}
-		headers = append(headers, key)
-	}
-	for _, h := range customHeaders {
-		add(h)
-	}
-	add("X-Forwarded-For")
-	add("X-Real-IP")
-	r.RemoteIPHeaders = headers
 }
 
 // ProvideHTTPServer 提供 HTTP 服务器

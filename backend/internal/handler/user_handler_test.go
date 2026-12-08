@@ -943,19 +943,17 @@ func TestUserHandlerSendEmailBindingCodeRequiresTurnstileWhenEnabled(t *testing.
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/user/account-bindings/email/send-code", bytes.NewReader(body))
 	req.RemoteAddr = "203.0.113.10:54321"
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("CF-Connecting-IP", "1.2.3.4")
 	r.ServeHTTP(recorder, req)
 
 	require.Equal(t, http.StatusBadRequest, recorder.Code)
 	require.Zero(t, turnstileVerifier.called)
 
-	// Invalid Turnstile token must fail verification and pass the trusted peer IP (not spoofed CF header).
+	// Invalid Turnstile token must fail verification and pass the client IP.
 	bodyInvalid := []byte(`{"email":"target@example.com","turnstile_token":"bad-token"}`)
 	recorderInvalid := httptest.NewRecorder()
 	reqInvalid := httptest.NewRequest(http.MethodPost, "/api/v1/user/account-bindings/email/send-code", bytes.NewReader(bodyInvalid))
 	reqInvalid.RemoteAddr = "203.0.113.10:54321"
 	reqInvalid.Header.Set("Content-Type", "application/json")
-	reqInvalid.Header.Set("CF-Connecting-IP", "1.2.3.4")
 	r.ServeHTTP(recorderInvalid, reqInvalid)
 
 	require.Equal(t, http.StatusBadRequest, recorderInvalid.Code)

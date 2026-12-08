@@ -696,16 +696,8 @@ func TestSettingService_LoadForwardedClientIPSettingsMigration(t *testing.T) {
 			wantMigrationMarkerSet: true,
 		},
 		{
-			name:                   "legacy false without proxy config stays secure under default config",
+			name:                   "legacy false without proxy config migrates to compatibility",
 			values:                 map[string]string{SettingKeyAPIKeyACLTrustForwardedIP: "false"},
-			configDefault:          false,
-			wantEnabled:            false,
-			wantMigrationMarkerSet: true,
-		},
-		{
-			name:                   "legacy false without proxy config migrates only when config opts into legacy trust",
-			values:                 map[string]string{SettingKeyAPIKeyACLTrustForwardedIP: "false"},
-			configDefault:          true,
 			wantEnabled:            true,
 			wantForwardedIPUpdate:  "true",
 			wantMigrationMarkerSet: true,
@@ -814,12 +806,10 @@ func TestSettingService_LoadForwardedClientIPSettingsWriteFailureUsesComputedMod
 	tests := []struct {
 		name              string
 		trustedProxiesSet bool
-		configDefault     bool
 		wantEnabled       bool
 	}{
-		{name: "default config keeps secure mode on write failure", configDefault: false, wantEnabled: false},
-		{name: "explicit legacy config migration remains effective", configDefault: true, wantEnabled: true},
-		{name: "explicit proxy policy remains secure", trustedProxiesSet: true, configDefault: true, wantEnabled: false},
+		{name: "compatibility migration remains effective", wantEnabled: true},
+		{name: "explicit proxy policy remains secure", trustedProxiesSet: true, wantEnabled: false},
 	}
 
 	for _, test := range tests {
@@ -828,10 +818,7 @@ func TestSettingService_LoadForwardedClientIPSettingsWriteFailureUsesComputedMod
 				values:         map[string]string{SettingKeyAPIKeyACLTrustForwardedIP: "false"},
 				setMultipleErr: errors.New("database unavailable"),
 			}
-			cfg := &config.Config{
-				Server:   config.ServerConfig{TrustedProxiesConfigured: test.trustedProxiesSet},
-				Security: config.SecurityConfig{TrustForwardedIPForAPIKeyACL: test.configDefault},
-			}
+			cfg := &config.Config{Server: config.ServerConfig{TrustedProxiesConfigured: test.trustedProxiesSet}}
 			svc := NewSettingService(repo, cfg)
 
 			err := svc.LoadForwardedClientIPSettings(context.Background())
@@ -840,57 +827,6 @@ func TestSettingService_LoadForwardedClientIPSettingsWriteFailureUsesComputedMod
 			require.Equal(t, test.wantEnabled, cfg.TrustForwardedIPForAPIKeyACL())
 		})
 	}
-}
-
-func TestSettingService_ExplicitFalseForwardedIPEnvOverridesStaleDBTrue(t *testing.T) {
-	repo := &forwardedIPMigrationRepoStub{
-		values: map[string]string{
-			SettingKeyAPIKeyACLTrustForwardedIP: "true",
-			SettingKeyForwardedClientIPHeaders:  "[]",
-			settingKeyForwardedClientIPModeV2:   "true",
-		},
-	}
-	cfg := &config.Config{
-		Security: config.SecurityConfig{
-			TrustForwardedIPForAPIKeyACL:         false,
-			TrustForwardedIPForAPIKeyACLExplicit: true,
-			ForwardedClientIPHeaders:             []string{"Cf-Connecting-Ip", "X-Real-Ip"},
-			ForwardedClientIPHeadersExplicit:     true,
-		},
-	}
-	svc := NewSettingService(repo, cfg)
-
-	require.NoError(t, svc.LoadForwardedClientIPSettings(context.Background()))
-	require.False(t, cfg.TrustForwardedIPForAPIKeyACL())
-	require.Equal(t, []string{"Cf-Connecting-Ip", "X-Real-Ip"}, cfg.ForwardedClientIPSettings().Headers)
-
-	require.NoError(t, svc.RefreshForwardedClientIPSettings(context.Background()))
-	require.False(t, cfg.TrustForwardedIPForAPIKeyACL())
-	require.Equal(t, []string{"Cf-Connecting-Ip", "X-Real-Ip"}, cfg.ForwardedClientIPSettings().Headers)
-
-	parsed := svc.parseSettings(repo.values)
-	require.False(t, parsed.APIKeyACLTrustForwardedIP)
-}
-
-func TestSettingService_UpdateSettings_ExplicitFalseForwardedIPEnvClampsRuntimePolicy(t *testing.T) {
-	repo := &settingUpdateRepoStub{}
-	cfg := &config.Config{
-		Security: config.SecurityConfig{
-			TrustForwardedIPForAPIKeyACL:         false,
-			TrustForwardedIPForAPIKeyACLExplicit: true,
-		},
-	}
-	svc := NewSettingService(repo, cfg)
-
-	err := svc.UpdateSettings(context.Background(), &SystemSettings{
-		APIKeyACLTrustForwardedIP: true,
-		ForwardedClientIPHeaders:  []string{"CF-Connecting-IP", "X-Real-IP"},
-	})
-	require.NoError(t, err)
-	// Explicit env/config false must clamp runtime policy immediately on this replica,
-	// preventing any temporary window before the periodic replica sync runs.
-	require.False(t, cfg.TrustForwardedIPForAPIKeyACL())
-	require.Equal(t, []string{"Cf-Connecting-Ip", "X-Real-Ip"}, cfg.ForwardedClientIPSettings().Headers)
 }
 
 func TestSettingService_GetAntigravityUserAgentVersion_Precedence(t *testing.T) {

@@ -47,7 +47,7 @@ func requestForwardedIPSettings(c *gin.Context) (forwardedIPSettings, bool) {
 
 func requestUsesLegacyForwardedIPTrust(c *gin.Context) bool {
 	settings, ok := requestForwardedIPSettings(c)
-	return ok && settings.trustForwarded
+	return !ok || settings.trustForwarded
 }
 
 // GetClientIP resolves the client address using the legacy forwarding-header
@@ -63,11 +63,7 @@ func GetClientIP(c *gin.Context) string {
 	}
 
 	settings, _ := requestForwardedIPSettings(c)
-	return getLegacyForwardedClientIP(c, settings.headers)
-}
-
-func getLegacyForwardedClientIP(c *gin.Context, headers []string) string {
-	customIP, customFallback := resolveCustomForwardedClientIP(c, headers)
+	customIP, customFallback := resolveCustomForwardedClientIP(c, settings.headers)
 	if customIP != "" {
 		return customIP
 	}
@@ -166,13 +162,11 @@ func GetTrustedClientIP(c *gin.Context) string {
 // client-IP resolution. When disabled, Gin's server.trusted_proxies chain is
 // authoritative.
 func GetSecurityClientIP(c *gin.Context, trustForwarded bool) string {
-	var headers []string
 	if requestSettings, ok := requestForwardedIPSettings(c); ok {
 		trustForwarded = requestSettings.trustForwarded
-		headers = requestSettings.headers
 	}
 	if trustForwarded {
-		return getLegacyForwardedClientIP(c, headers)
+		return GetClientIP(c)
 	}
 	return GetTrustedClientIP(c)
 }

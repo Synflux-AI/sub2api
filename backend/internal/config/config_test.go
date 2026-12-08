@@ -287,7 +287,7 @@ func TestLoadHTTPIngressSafetyDefaults(t *testing.T) {
 	require.Equal(t, 64*1024, cfg.Server.MaxHeaderBytes)
 	require.Empty(t, cfg.Server.TrustedProxies)
 	require.False(t, cfg.Server.TrustedProxiesConfigured)
-	require.False(t, cfg.TrustForwardedIPForAPIKeyACL())
+	require.True(t, cfg.TrustForwardedIPForAPIKeyACL())
 	require.Equal(t, int64(32*1024*1024), cfg.Gateway.TextMaxBodySize)
 	require.Equal(t, int64(1<<30), cfg.Gateway.RequestBodyMemoryBudgetBytes)
 	require.Equal(t, 120, cfg.Gateway.RequestBodyReadTimeoutSeconds)
@@ -301,21 +301,12 @@ func TestLoadHTTPIngressSafetyDefaults(t *testing.T) {
 	require.False(t, cfg.Turnstile.Required)
 }
 
-func TestLoadSecurityP0EnvVars(t *testing.T) {
+func TestLoadTurnstileRequiredFromEnvironment(t *testing.T) {
 	resetViperWithJWTSecret(t)
-	t.Setenv("SECURITY_TRUST_FORWARDED_IP_FOR_API_KEY_ACL", "false")
-	t.Setenv("SERVER_TRUSTED_PROXIES", "127.0.0.1/32,10.0.0.0/8,172.16.0.0/12")
-	t.Setenv("SECURITY_FORWARDED_CLIENT_IP_HEADERS", "CF-Connecting-IP,X-Real-IP")
 	t.Setenv("TURNSTILE_REQUIRED", "true")
 
 	cfg, err := Load()
 	require.NoError(t, err)
-	require.False(t, cfg.TrustForwardedIPForAPIKeyACL())
-	require.True(t, cfg.Security.TrustForwardedIPForAPIKeyACLExplicit)
-	require.True(t, cfg.Server.TrustedProxiesConfigured)
-	require.Equal(t, []string{"127.0.0.1/32", "10.0.0.0/8", "172.16.0.0/12"}, cfg.Server.TrustedProxies)
-	require.True(t, cfg.Security.ForwardedClientIPHeadersExplicit)
-	require.Equal(t, []string{"Cf-Connecting-Ip", "X-Real-Ip"}, cfg.ForwardedClientIPSettings().Headers)
 	require.True(t, cfg.Turnstile.Required)
 }
 

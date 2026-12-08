@@ -365,8 +365,6 @@ func (s *SettingService) LoadForwardedClientIPSettings(ctx context.Context) erro
 			enabled = false
 			headers = []string{}
 			headersErr = fmt.Errorf("load forwarded client ip headers: %w", headersErr)
-		} else if len(headers) == 0 && s.cfg.Security.ForwardedClientIPHeadersExplicit && len(s.cfg.Security.ForwardedClientIPHeaders) > 0 {
-			headers = append([]string(nil), s.cfg.Security.ForwardedClientIPHeaders...)
 		}
 	}
 
@@ -382,15 +380,12 @@ func (s *SettingService) LoadForwardedClientIPSettings(ctx context.Context) erro
 	}
 	if values[settingKeyForwardedClientIPModeV2] != "true" {
 		updates[settingKeyForwardedClientIPModeV2] = "true"
-		// Restore compatibility only when legacy trust is explicitly enabled in config
-		// and no trusted-proxy policy was configured.
-		if headersErr == nil && hasStoredValue && !enabled && s.cfg.Security.TrustForwardedIPForAPIKeyACL && !s.cfg.Server.TrustedProxiesConfigured {
+		// Before this migration, new installations persisted false by default.
+		// Restore compatibility only when no trusted-proxy policy was configured.
+		if headersErr == nil && hasStoredValue && !enabled && !s.cfg.Server.TrustedProxiesConfigured {
 			enabled = true
 			updates[SettingKeyAPIKeyACLTrustForwardedIP] = "true"
 		}
-	}
-	if s.cfg.Security.TrustForwardedIPForAPIKeyACLExplicit && !s.cfg.Security.TrustForwardedIPForAPIKeyACL {
-		enabled = false
 	}
 	if len(updates) > 0 {
 		if err := s.settingRepo.SetMultiple(ctx, updates); err != nil {

@@ -38,7 +38,6 @@ func TestGetClientIPPreservesLegacyDockerForwardedHeaders(t *testing.T) {
 	r := gin.New()
 	require.NoError(t, r.SetTrustedProxies(nil))
 	r.GET("/t", func(c *gin.Context) {
-		SetLegacyForwardedIPTrust(c, true)
 		c.String(200, GetClientIP(c))
 	})
 
@@ -294,61 +293,4 @@ func TestGetSecurityClientIPRequestSnapshotOverridesLiveFallback(t *testing.T) {
 			require.Equal(t, test.want, w.Body.String())
 		})
 	}
-}
-
-func TestGetClientIPFailsClosedWithoutRequestSnapshot(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	r := gin.New()
-	require.NoError(t, r.SetTrustedProxies(nil))
-	r.GET("/t", func(c *gin.Context) {
-		c.String(200, GetClientIP(c))
-	})
-
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest("GET", "/t", nil)
-	req.RemoteAddr = "9.9.9.9:12345"
-	req.Header.Set("CF-Connecting-IP", "1.2.3.4")
-	req.Header.Set("X-Real-IP", "1.2.3.4")
-	req.Header.Set("X-Forwarded-For", "1.2.3.4")
-	r.ServeHTTP(w, req)
-
-	require.Equal(t, 200, w.Code)
-	require.Equal(t, "9.9.9.9", w.Body.String())
-}
-
-func TestGetClientIPUntrustedPeerCannotSpoofHeadersWhenTrustedProxiesConfigured(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	r := gin.New()
-	require.NoError(t, r.SetTrustedProxies([]string{"10.0.0.0/8", "172.16.0.0/12"}))
-	r.RemoteIPHeaders = []string{"Cf-Connecting-Ip", "X-Real-Ip", "X-Forwarded-For"}
-	r.GET("/t", func(c *gin.Context) {
-		SetForwardedIPSettings(c, false, []string{"Cf-Connecting-Ip", "X-Real-Ip"})
-		c.String(200, GetClientIP(c))
-	})
-
-	t.Run("direct untrusted peer cannot spoof headers", func(t *testing.T) {
-		w := httptest.NewRecorder()
-		req := httptest.NewRequest("GET", "/t", nil)
-		req.RemoteAddr = "198.51.100.99:54321"
-		req.Header.Set("CF-Connecting-IP", "203.0.113.5")
-		req.Header.Set("X-Real-IP", "203.0.113.5")
-		req.Header.Set("X-Forwarded-For", "203.0.113.5")
-		r.ServeHTTP(w, req)
-
-		require.Equal(t, "198.51.100.99", w.Body.String())
-	})
-
-	t.Run("trusted caddy proxy extracts real client IP from Cloudflare header", func(t *testing.T) {
-		w := httptest.NewRecorder()
-		req := httptest.NewRequest("GET", "/t", nil)
-		req.RemoteAddr = "10.0.1.5:54321"
-		req.Header.Set("CF-Connecting-IP", "203.0.113.5")
-		req.Header.Set("X-Real-IP", "203.0.113.5")
-		req.Header.Set("X-Forwarded-For", "203.0.113.5, 172.70.10.2")
-		r.ServeHTTP(w, req)
-
-		require.Equal(t, "203.0.113.5", w.Body.String())
-	})
 }

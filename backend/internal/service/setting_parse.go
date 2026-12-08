@@ -44,10 +44,8 @@ func (s *SettingService) InitializeDefaultSettings(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	trustForwardedIPDefault := false
 	forwardedClientIPHeaders := []string{}
 	if s != nil && s.cfg != nil {
-		trustForwardedIPDefault = s.cfg.Security.TrustForwardedIPForAPIKeyACL
 		forwardedClientIPHeaders = s.cfg.ForwardedClientIPSettings().Headers
 	}
 	forwardedClientIPHeadersJSON, err := json.Marshal(forwardedClientIPHeaders)
@@ -66,7 +64,7 @@ func (s *SettingService) InitializeDefaultSettings(ctx context.Context) error {
 		SettingKeyLoginAgreementMode:                        defaultLoginAgreementMode,
 		SettingKeyLoginAgreementUpdatedAt:                   defaultLoginAgreementDate,
 		SettingKeyLoginAgreementDocuments:                   loginAgreementDocumentsJSON,
-		SettingKeyAPIKeyACLTrustForwardedIP:                 strconv.FormatBool(trustForwardedIPDefault),
+		SettingKeyAPIKeyACLTrustForwardedIP:                 "true",
 		SettingKeyForwardedClientIPHeaders:                  string(forwardedClientIPHeadersJSON),
 		settingKeyForwardedClientIPModeV2:                   "true",
 		SettingKeySiteName:                                  "Sub2API",
@@ -321,9 +319,6 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 	}
 	if value, ok := settings[SettingKeyAPIKeyACLTrustForwardedIP]; ok {
 		apiKeyACLTrustForwardedIP = value == "true"
-	}
-	if s != nil && s.cfg != nil && s.cfg.Security.TrustForwardedIPForAPIKeyACLExplicit && !s.cfg.Security.TrustForwardedIPForAPIKeyACL {
-		apiKeyACLTrustForwardedIP = false
 	}
 	if value, ok := settings[SettingKeyForwardedClientIPHeaders]; ok {
 		parsed, err := parseForwardedClientIPHeadersSetting(value)
