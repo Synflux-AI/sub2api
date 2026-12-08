@@ -24,7 +24,7 @@ import (
 //     AccountAccounting；
 //   - Gemini：账号记账（handleGeminiUpstreamError）在接线点**之前**就已经跑完（无论
 //     内置最终判不判定 failover），但内置判定不 failover 的分支仍会继续走到
-//     writeGeminiMappedError/writeGeminiChatCompletionsMappedError，那里会问
+//     writeGeminiMappedError/writeGeminiOpenAIMappedError，那里会问
 //     applyErrorPassthroughRule。
 //
 // 所以 Gemini 侧接线必须传：
