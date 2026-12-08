@@ -45,6 +45,11 @@ func poolModeModelNotFoundCases() []poolModeModelNotFoundCase {
 func poolModeModelNotFoundAccount() *Account {
 	account := openAIModelNotFoundTempAccount()
 	account.Credentials["pool_mode"] = true
+	// 池模式只跳过默认冷却；管理员显式配置的临时停调规则仍然生效（与
+	// HandleUpstreamError 的池模式分支一致，上游 v0.2.28 起的语义）。这里验证的是
+	// 默认冷却被跳过，所以去掉夹具里的显式规则。
+	delete(account.Credentials, "temp_unschedulable_enabled")
+	delete(account.Credentials, "temp_unschedulable_rules")
 	return account
 }
 

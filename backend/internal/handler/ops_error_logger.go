@@ -495,9 +495,13 @@ func setOpsSelectedAccount(c *gin.Context, account *service.Account) {
 	if c == nil || account == nil || account.ID <= 0 {
 		return
 	}
+	// 尝试级元数据随账号切换重置：Handler 在账号 failover 间复用同一个 Gin
+	// context，上一账号的实际出站端点/模型不得泄漏到下一账号的失败日志。
 	service.ClearOpsUpstreamModel(c)
 	service.ClearOpsUpstreamError(c)
 	service.ClearOpsAttemptRequestAttributes(c)
+	service.ClearOpsUpstreamEndpoint(c)
+	service.ClearActualOpenAIUpstreamEndpoint(c)
 	service.SetOpsSelectedAccountConcurrency(c, account)
 	c.Set(opsAccountIDKey, account.ID)
 	if c.Request != nil {

@@ -201,6 +201,12 @@ type usageErrorAccountRepo struct {
 	clearCalls int
 }
 
+// UpdateExtra 吸收 persistAntigravityUsageSnapshot 的异步快照写入（#376），
+// 否则嵌入的 nil AccountRepository 会在后台 goroutine 里 panic。
+func (r *usageErrorAccountRepo) UpdateExtra(context.Context, int64, map[string]any) error {
+	return nil
+}
+
 func (r *usageErrorAccountRepo) ClearError(ctx context.Context, id int64) error {
 	r.clearCalls++
 	account, err := r.GetByID(ctx, id)
