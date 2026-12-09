@@ -888,8 +888,11 @@ func (s *OpenAIGatewayService) observeOpenAIOAuthCapacityShed(
 
 	accountSnapshot := cloneAccountSnapshotForQuarantine(account)
 	if decision.action == OpenAIOAuthOverloadActionDisableSchedulable {
-		// Immediately block in-process routing before the async DB write completes.
-		s.BlockAccountScheduling(accountSnapshot, decision.quarantineUntil, "codex_overload_quarantine")
+		// Immediately bridge in-process routing with the short 2-minute stop-scheduling
+		// cooldown (time.Time{} -> openAIStopSchedulingBridgeCooldown) until the async
+		// SetSchedulable(false) + snapshot cache refresh lands. Never pin the full
+		// quarantine_hours in memory so manual admin re-enable is never silently blocked.
+		s.BlockAccountScheduling(accountSnapshot, time.Time{}, "codex_overload_quarantine")
 		s.clearOpenAICodexTurnStateOriginsForAccount(accountSnapshot.ID)
 	}
 
@@ -899,6 +902,7 @@ func (s *OpenAIGatewayService) observeOpenAIOAuthCapacityShed(
 		defer func() {
 			if r := recover(); r != nil {
 				if decision.action == OpenAIOAuthOverloadActionDisableSchedulable {
+					s.ClearAccountSchedulingBlock(accountSnapshot.ID)
 					tracker.finishQuarantine(accountSnapshot.ID, false)
 				}
 				slog.Error("openai_oauth_overload_quarantine_async_panic",
@@ -1080,6 +1084,7 @@ func (s *OpenAIGatewayService) executeOpenAIOAuthOverloadQuarantineAction(
 				"account_id", account.ID,
 				"error", err,
 			)
+			s.ClearAccountSchedulingBlock(account.ID)
 			tracker.finishQuarantine(account.ID, false)
 			return
 		}

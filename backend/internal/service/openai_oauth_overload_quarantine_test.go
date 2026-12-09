@@ -133,6 +133,33 @@ func (r *overloadQuarantineAccountRepoStub) GetByID(_ context.Context, id int64)
 	return cloneAccountSnapshotForQuarantine(acc), nil
 }
 
+func (r *overloadQuarantineAccountRepoStub) GetByIDs(_ context.Context, ids []int64) ([]*Account, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]*Account, 0, len(ids))
+	for _, id := range ids {
+		if acc, ok := r.accounts[id]; ok {
+			out = append(out, cloneAccountSnapshotForQuarantine(acc))
+		}
+	}
+	return out, nil
+}
+
+func (r *overloadQuarantineAccountRepoStub) BulkUpdate(_ context.Context, ids []int64, updates AccountBulkUpdate) (int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var updated int64
+	for _, id := range ids {
+		if acc, ok := r.accounts[id]; ok {
+			if updates.Schedulable != nil {
+				acc.Schedulable = *updates.Schedulable
+			}
+			updated++
+		}
+	}
+	return updated, nil
+}
+
 func (r *overloadQuarantineAccountRepoStub) SetSchedulable(_ context.Context, id int64, schedulable bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -722,8 +749,12 @@ func TestOpenAIOAuthOverloadQuarantine_DisableSchedulable_IndependentOfDisableTe
 	require.Equal(t, map[string]any{"gpt-5.4": "gpt-5.4-codex"}, stored.Credentials["model_mapping"])
 	require.False(t, stored.Schedulable)
 
-	// Scheduler snapshot cache & turn-state origin & runtime block must be updated/evicted immediately.
-	require.True(t, svc.isOpenAIAccountRuntimeBlocked(account))
+	// Scheduler snapshot cache & turn-state origin & runtime block must be updated/evicted immediately,
+	// and the in-process runtime block must use the short 2-minute bridge cooldown (NOT 36h).
+	blockSnapshot := svc.peekOpenAIAccountRuntimeBlock(account)
+	require.True(t, blockSnapshot.blocked)
+	require.LessOrEqual(t, time.Until(blockSnapshot.until), openAIStopSchedulingBridgeCooldown+time.Second)
+	require.Less(t, time.Until(blockSnapshot.until), 10*time.Minute, "runtime block must use short bridge cooldown rather than 36h quarantine duration")
 	_, turnStillPresent := svc.openaiCodexTurnStateOrigins.Load("sess-1")
 	require.False(t, turnStillPresent)
 	require.NotEmpty(t, cacheStub.setAccounts)
@@ -799,4 +830,177 @@ func TestOpenAIOAuthOverloadQuarantine_LarkDisabledAndNoSecretLeakInLogs(t *test
 	svc2.handleOpenAIAccountUpstreamError(context.Background(), acc, http.StatusServiceUnavailable, nil, []byte(`{"error":{"code":"server_is_overloaded"}}`), "gpt-5.4")
 	svc2.waitOpenAIOAuthOverloadQuarantineAsync()
 	require.Zero(t, called.Load())
+}
+
+func TestOpenAIOAuthOverloadQuarantine_SetSchedulableFailureClearsRuntimeBlock(t *testing.T) {
+	cfg := DefaultOpenAIOAuthOverloadQuarantineSettings()
+	cfg.Enabled = true
+	cfg.ConsecutiveOverloadLimit = 1
+	cfg.Action = OpenAIOAuthOverloadActionDisableSchedulable
+	cfg.NotifyLarkEnabled = false
+
+	settingSvc := newTestSettingServiceWithOverloadQuarantine(t, cfg, nil)
+	account := &Account{
+		ID:          701,
+		Name:        "codex-db-fail",
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
+		Schedulable: true,
+	}
+	accountRepo := newOverloadQuarantineAccountRepoStub(account)
+	accountRepo.setSchedulableErr = errors.New("postgres unavailable")
+
+	svc := &OpenAIGatewayService{
+		accountRepo:    accountRepo,
+		settingService: settingSvc,
+	}
+	overloadBody := []byte(`{"error":{"code":"server_is_overloaded","message":"Our servers are currently overloaded."}}`)
+	svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusServiceUnavailable, nil, overloadBody, "gpt-5.4")
+	svc.waitOpenAIOAuthOverloadQuarantineAsync()
+
+	require.False(t, svc.isOpenAIAccountRuntimeBlocked(account), "failed SetSchedulable must clear the in-process bridge block")
+	require.Empty(t, accountRepo.setSchedulableLog)
+	require.Empty(t, accountRepo.updateExtraLog)
+
+	// Once DB recovers, the tracker must allow a subsequent trigger.
+	accountRepo.mu.Lock()
+	accountRepo.setSchedulableErr = nil
+	accountRepo.mu.Unlock()
+	svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusServiceUnavailable, nil, overloadBody, "gpt-5.4")
+	svc.waitOpenAIOAuthOverloadQuarantineAsync()
+	require.Len(t, accountRepo.setSchedulableLog, 1)
+	require.False(t, accountRepo.setSchedulableLog[0].schedulable)
+}
+
+type panickingSetSchedulableAccountRepoStub struct {
+	*overloadQuarantineAccountRepoStub
+}
+
+func (r *panickingSetSchedulableAccountRepoStub) SetSchedulable(_ context.Context, _ int64, _ bool) error {
+	panic("simulated async panic")
+}
+
+func TestOpenAIOAuthOverloadQuarantine_AsyncPanicClearsRuntimeBlock(t *testing.T) {
+	cfg := DefaultOpenAIOAuthOverloadQuarantineSettings()
+	cfg.Enabled = true
+	cfg.ConsecutiveOverloadLimit = 1
+	cfg.Action = OpenAIOAuthOverloadActionDisableSchedulable
+	cfg.NotifyLarkEnabled = false
+
+	settingSvc := newTestSettingServiceWithOverloadQuarantine(t, cfg, nil)
+	account := &Account{
+		ID:          702,
+		Name:        "codex-panic",
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
+		Schedulable: true,
+	}
+	repo := &panickingSetSchedulableAccountRepoStub{
+		overloadQuarantineAccountRepoStub: newOverloadQuarantineAccountRepoStub(account),
+	}
+	svc := &OpenAIGatewayService{
+		accountRepo:    repo,
+		settingService: settingSvc,
+	}
+	svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusServiceUnavailable, nil, []byte(`{"error":{"code":"server_is_overloaded"}}`), "gpt-5.4")
+	svc.waitOpenAIOAuthOverloadQuarantineAsync()
+
+	require.False(t, svc.isOpenAIAccountRuntimeBlocked(account), "recovered async panic must clear the in-process bridge block")
+}
+
+type recordingRuntimeBlockerStub struct {
+	mu         sync.Mutex
+	clearedIDs []int64
+}
+
+func (b *recordingRuntimeBlockerStub) BlockAccountScheduling(*Account, time.Time, string) {}
+
+func (b *recordingRuntimeBlockerStub) ClearAccountSchedulingBlock(accountID int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.clearedIDs = append(b.clearedIDs, accountID)
+}
+
+func (b *recordingRuntimeBlockerStub) snapshotClearedIDs() []int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]int64(nil), b.clearedIDs...)
+}
+
+func TestAdminService_ReEnablingSchedulableClearsRuntimeBlock(t *testing.T) {
+	acc1 := &Account{ID: 801, Name: "codex-801", Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: false}
+	acc2 := &Account{ID: 802, Name: "codex-802", Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: false}
+	repo := newOverloadQuarantineAccountRepoStub(acc1, acc2)
+	blocker := &recordingRuntimeBlockerStub{}
+	adminSvc := &adminServiceImpl{
+		accountRepo:    repo,
+		runtimeBlocker: blocker,
+	}
+
+	// Disabling schedulable must not clear runtime block.
+	_, err := adminSvc.SetAccountSchedulable(context.Background(), acc1.ID, false)
+	require.NoError(t, err)
+	require.Empty(t, blocker.snapshotClearedIDs())
+
+	// Re-enabling schedulable=true clears runtime block immediately.
+	updated, err := adminSvc.SetAccountSchedulable(context.Background(), acc1.ID, true)
+	require.NoError(t, err)
+	require.True(t, updated.Schedulable)
+	require.Equal(t, []int64{801}, blocker.snapshotClearedIDs())
+
+	// BulkUpdateAccounts with schedulable=false does not clear runtime block.
+	falseVal := false
+	_, err = adminSvc.BulkUpdateAccounts(context.Background(), &BulkUpdateAccountsInput{
+		AccountIDs:  []int64{801, 802},
+		Schedulable: &falseVal,
+	})
+	require.NoError(t, err)
+	require.Equal(t, []int64{801}, blocker.snapshotClearedIDs())
+
+	// BulkUpdateAccounts with schedulable=true clears runtime block for every updated account.
+	trueVal := true
+	bulkRes, err := adminSvc.BulkUpdateAccounts(context.Background(), &BulkUpdateAccountsInput{
+		AccountIDs:  []int64{801, 802},
+		Schedulable: &trueVal,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 2, bulkRes.Success)
+	require.Equal(t, []int64{801, 801, 802}, blocker.snapshotClearedIDs())
+}
+
+func TestHandleErrorResponsePassthrough_PropagatesRequestedModelForExcludePattern(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	cfg := DefaultOpenAIOAuthOverloadQuarantineSettings()
+	cfg.Enabled = true
+	cfg.ConsecutiveOverloadLimit = 1
+	cfg.ExcludeModelPatterns = []string{"luna"}
+	cfg.Action = OpenAIOAuthOverloadActionDisableSchedulable
+	cfg.NotifyLarkEnabled = false
+
+	settingSvc := newTestSettingServiceWithOverloadQuarantine(t, cfg, nil)
+	account := &Account{
+		ID:          901,
+		Name:        "codex-passthrough-exclude",
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
+		Schedulable: true,
+		Credentials: map[string]any{
+			"model_mapping": map[string]any{"gpt-luna-alias": "gpt-5.4"},
+		},
+	}
+	accountRepo := newOverloadQuarantineAccountRepoStub(account)
+	svc := &OpenAIGatewayService{
+		accountRepo:    accountRepo,
+		settingService: settingSvc,
+	}
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	resp := &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}}
+	overloadBody := []byte(`{"error":{"code":"server_is_overloaded","message":"Our servers are currently overloaded."}}`)
+	_ = svc.handleErrorResponsePassthrough(context.Background(), resp, c, account, []byte(`{"model":"gpt-luna-alias"}`), overloadBody)
+	svc.waitOpenAIOAuthOverloadQuarantineAsync()
+
+	require.Empty(t, accountRepo.setSchedulableLog, "requestedModel matching exclude_model_patterns must be excluded even when mapped to a non-matching canonicalModel")
 }

@@ -1357,6 +1357,17 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	if _, err := s.accountRepo.BulkUpdate(ctx, input.AccountIDs, repoUpdates); err != nil {
 		return nil, err
 	}
+	if input.Schedulable != nil && *input.Schedulable {
+		reEnabledIDs := append([]int64(nil), input.AccountIDs...)
+		AfterAccountCommit(ctx, func(context.Context) {
+			if s.runtimeBlocker == nil {
+				return
+			}
+			for _, accountID := range reEnabledIDs {
+				s.runtimeBlocker.ClearAccountSchedulingBlock(accountID)
+			}
+		})
+	}
 
 	// 将 proxy 变更传播到每个目标账号的 spark 影子账号
 	if repoUpdates.ProxyID != nil {
@@ -1600,6 +1611,13 @@ func (s *adminServiceImpl) SetAccountSchedulable(ctx context.Context, id int64, 
 	updated, err := s.accountRepo.GetByID(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	if schedulable {
+		AfterAccountCommit(ctx, func(context.Context) {
+			if s.runtimeBlocker != nil {
+				s.runtimeBlocker.ClearAccountSchedulingBlock(id)
+			}
+		})
 	}
 	return updated, nil
 }
