@@ -1176,7 +1176,7 @@ func TestOpenAIOAuthOverloadQuarantine_AliasModelExcludedAcrossAllEntryPoints(t 
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
-		setOpenAIRequestedModelOnContext(nil, c, "gpt-5-luna")
+		setOpenAIRequestedModelOnGinContext(c, "gpt-5-luna")
 		resp := &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}}
 		failoverErr := svc.failoverOpenAIUpstreamHTTPError(context.Background(), c, account, resp, httpOverloadBody, "overloaded", "gpt-5.4")
 		require.NotNil(t, failoverErr)

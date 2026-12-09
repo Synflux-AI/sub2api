@@ -2013,7 +2013,11 @@ func (s *OpenAIGatewayService) handleOpenAIStreamTerminalAccountSideEffects(
 	headers http.Header,
 	canonicalModel ...string,
 ) (int, bool) {
-	return s.handleOpenAIStreamTerminalAccountSideEffectsWithContext(nil, c, account, payload, message, headers, canonicalModel...)
+	ctx := context.Background()
+	if c != nil && c.Request != nil {
+		ctx = c.Request.Context()
+	}
+	return s.handleOpenAIStreamTerminalAccountSideEffectsWithContext(ctx, c, account, payload, message, headers, canonicalModel...)
 }
 
 func (s *OpenAIGatewayService) handleOpenAIStreamTerminalAccountSideEffectsWithContext(
@@ -2905,7 +2909,7 @@ func (s *OpenAIGatewayService) handleNonStreamingResponsePassthrough(
 // preserving passthrough payloads, except compact-only model remapping may
 // rewrite model fields back to the original requested model.
 func (s *OpenAIGatewayService) handlePassthroughSSEToJSON(resp *http.Response, c *gin.Context, account *Account, body []byte, originalModel string, mappedModel string) (*openaiNonStreamingResultPassthrough, error) {
-	setOpenAIRequestedModelOnContext(nil, c, originalModel)
+	setOpenAIRequestedModelOnGinContext(c, originalModel)
 	bodyText := string(body)
 	terminalType, terminalPayload, terminalOK := extractOpenAISSETerminalEvent(bodyText)
 	if terminalOK && (terminalType == "response.failed" || terminalType == "error") {

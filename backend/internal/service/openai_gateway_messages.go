@@ -638,7 +638,7 @@ func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
 	upstreamModel string,
 	startTime time.Time,
 ) (*OpenAIForwardResult, error) {
-	setOpenAIRequestedModelOnContext(nil, c, originalModel)
+	setOpenAIRequestedModelOnGinContext(c, originalModel)
 	requestID := resp.Header.Get("x-request-id")
 
 	finalResponse, usage, acc, prior, err := s.readOpenAICompatBufferedTerminal(resp, c, account, "openai messages buffered", requestID)
@@ -1052,7 +1052,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 	upstreamModel string,
 	startTime time.Time,
 ) (*OpenAIForwardResult, error) {
-	setOpenAIRequestedModelOnContext(nil, c, originalModel)
+	setOpenAIRequestedModelOnGinContext(c, originalModel)
 	requestID := resp.Header.Get("x-request-id")
 	writeStreamHeaders := s.newStreamHeaderWriter(c, resp.Header)
 

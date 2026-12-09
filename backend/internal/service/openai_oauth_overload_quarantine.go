@@ -590,6 +590,16 @@ func clearOpenAIOAuthScheduleFailureReported(ctx context.Context) {
 	}
 }
 
+func setOpenAIRequestedModelOnGinContext(c *gin.Context, requestedModel string) {
+	if c == nil {
+		return
+	}
+	ensureOpenAIOAuthAttemptScheduleState(c)
+	if model := strings.TrimSpace(requestedModel); model != "" {
+		c.Set(openAIRequestedModelGinKey, model)
+	}
+}
+
 func setOpenAIRequestedModelOnContext(ctx context.Context, c *gin.Context, requestedModel string) context.Context {
 	ctx = WithOpenAIOAuthAttemptScheduleTracker(ctx, c)
 	model := strings.TrimSpace(requestedModel)
