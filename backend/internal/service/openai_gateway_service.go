@@ -373,6 +373,7 @@ func ClearActualOpenAIUpstreamEndpoint(c *gin.Context) {
 		return
 	}
 	c.Set(openAIUpstreamEndpointContextKey, "")
+	ResetOpenAIOAuthAttemptScheduleFailure(c)
 }
 
 // GetActualOpenAIUpstreamEndpoint returns the endpoint recorded by the latest
@@ -507,6 +508,8 @@ type OpenAIGatewayService struct {
 	openaiWSSessionPreemptions     openAIWSSessionPreemptRegistry
 	openaiAccountStats             *openAIAccountRuntimeStats
 	openaiModelTransient           *openAIAccountModelTransientState
+	openaiOAuthOverloadTracker     atomic.Pointer[openAIOAuthOverloadQuarantineTracker]
+	larkService                    atomic.Pointer[LarkService]
 	openaiProxyStreamCircuit       *openAIProxyStreamCircuit
 	openaiProxyStreamFailOpenLogAt atomic.Int64
 

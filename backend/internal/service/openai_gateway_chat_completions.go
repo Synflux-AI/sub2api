@@ -111,6 +111,7 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	rememberOpenCodeInboundBody(c, body)
 	beginUpstreamResponseModelObservation(c)
 	ClearActualOpenAIUpstreamEndpoint(c)
+	ctx = setOpenAIRequestedModelOnContext(ctx, c, gjson.GetBytes(body, "model").String())
 	clientBody := body
 	if account != nil && account.IsOpenAI() {
 		normalizedBody, err := normalizeOpenAIResponsesReasoningEffortForAccount(account, body)
@@ -205,6 +206,7 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 		return nil, fmt.Errorf("parse chat completions request: %w", err)
 	}
 	originalModel := chatReq.Model
+	ctx = setOpenAIRequestedModelOnContext(ctx, c, originalModel)
 	clientStream := chatReq.Stream
 
 	// 2. Resolve model mapping early so compat prompt_cache_key injection can
@@ -730,11 +732,12 @@ func (s *OpenAIGatewayService) handleChatBufferedStreamingResponse(
 	upstreamModel string,
 	startTime time.Time,
 ) (*OpenAIForwardResult, error) {
+	setOpenAIRequestedModelOnGinContext(c, originalModel)
 	requestID := resp.Header.Get("x-request-id")
 
 	finalResponse, usage, acc, priorModels, err := s.readOpenAICompatBufferedTerminal(resp, c, account, "openai chat_completions buffered", requestID)
 	if err != nil {
-		return nil, s.newOpenAICompatBufferedReadFailoverError(c, account, resp, requestID, err)
+		return nil, s.newOpenAICompatBufferedReadFailoverError(c, account, resp, requestID, upstreamModel, err)
 	}
 
 	if finalResponse == nil {
@@ -842,6 +845,7 @@ func (s *OpenAIGatewayService) newOpenAICompatBufferedReadFailoverError(
 	account *Account,
 	resp *http.Response,
 	requestID string,
+	upstreamModel string,
 	err error,
 ) error {
 	var readErr *openAICompatBufferedReadError
@@ -872,7 +876,7 @@ func (s *OpenAIGatewayService) newOpenAICompatBufferedReadFailoverError(
 	if resp != nil {
 		responseHeaders = resp.Header
 	}
-	failoverErr := s.newOpenAIStreamFailoverError(c, account, false, requestID, payload, message, responseHeaders)
+	failoverErr := s.newOpenAIStreamFailoverErrorWithModel(c, account, false, requestID, payload, message, upstreamModel, responseHeaders)
 	// 保留稳定错误码，确保重试耗尽后客户端和错误透传规则仍能识别传输故障。
 	failoverErr.ResponseBody = payload
 	return failoverErr
@@ -890,6 +894,7 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 	startTime time.Time,
 	requestBodyLen int,
 ) (*OpenAIForwardResult, error) {
+	setOpenAIRequestedModelOnGinContext(c, originalModel)
 	requestID := resp.Header.Get("x-request-id")
 	writeStreamHeaders := s.newStreamHeaderWriter(c, resp.Header)
 

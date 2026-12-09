@@ -1054,6 +1054,7 @@ func (s *OpenAIGatewayService) handleFailoverErrorResponsePassthrough(
 	setOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
 	logOpenAIInstructionsRequiredDebug(ctx, c, account, resp.StatusCode, upstreamMsg, requestBody, body)
 	reqModel, _, _ := extractOpenAIRequestMetaFromBody(requestBody)
+	ctx = setOpenAIRequestedModelOnContext(ctx, c, reqModel)
 	canonicalModel := canonicalOpenAIAccountSchedulingModel(account, reqModel)
 	shouldDisable := s.handleOpenAIAccountUpstreamError(ctx, account, resp.StatusCode, resp.Header, body, canonicalModel)
 	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
@@ -1121,8 +1122,9 @@ func (s *OpenAIGatewayService) handleErrorResponsePassthrough(
 	// 刚被限流的账号。cyber 例外：不冷却账号。
 	if !cyberHit {
 		reqModel, _, _ := extractOpenAIRequestMetaFromBody(requestBody)
+		errCtx := setOpenAIRequestedModelOnContext(ctx, c, reqModel)
 		canonicalModel := canonicalOpenAIAccountSchedulingModel(account, reqModel)
-		_ = s.handleOpenAIAccountUpstreamError(ctx, account, resp.StatusCode, resp.Header, body, canonicalModel)
+		_ = s.handleOpenAIAccountUpstreamError(errCtx, account, resp.StatusCode, resp.Header, body, canonicalModel)
 	}
 	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
 		ProxyID:              opsUpstreamProxyID(account),
@@ -2011,6 +2013,22 @@ func (s *OpenAIGatewayService) handleOpenAIStreamTerminalAccountSideEffects(
 	headers http.Header,
 	canonicalModel ...string,
 ) (int, bool) {
+	ctx := context.Background()
+	if c != nil && c.Request != nil {
+		ctx = c.Request.Context()
+	}
+	return s.handleOpenAIStreamTerminalAccountSideEffectsWithContext(ctx, c, account, payload, message, headers, canonicalModel...)
+}
+
+func (s *OpenAIGatewayService) handleOpenAIStreamTerminalAccountSideEffectsWithContext(
+	ctx context.Context,
+	c *gin.Context,
+	account *Account,
+	payload []byte,
+	message string,
+	headers http.Header,
+	canonicalModel ...string,
+) (int, bool) {
 	statusCode := openAIStreamFailureStatus(payload, message)
 	if statusCode == http.StatusServiceUnavailable && (account == nil || account.Platform != PlatformOpenAI) {
 		return statusCode, false
@@ -2022,9 +2040,18 @@ func (s *OpenAIGatewayService) handleOpenAIStreamTerminalAccountSideEffects(
 		}
 		fallthrough
 	case http.StatusUnauthorized, http.StatusTooManyRequests, http.StatusServiceUnavailable, 529:
-		ctx := context.Background()
-		if c != nil && c.Request != nil {
-			ctx = c.Request.Context()
+		if ctx == nil {
+			if c != nil && c.Request != nil {
+				ctx = c.Request.Context()
+			} else {
+				ctx = context.Background()
+			}
+		}
+		ctx = WithOpenAIOAuthAttemptScheduleTracker(ctx, c)
+		if openAIRequestedModelFromContext(ctx) == "" {
+			if reqModel := openAIRequestedModelFromGinContext(c); reqModel != "" {
+				ctx = withOpenAIRequestedModel(ctx, reqModel)
+			}
 		}
 		model := firstNonEmpty(canonicalModel...)
 		if model == "" {
@@ -2047,12 +2074,20 @@ func openAIStreamFailedEventRetryableOnSameAccount(account *Account, payload []b
 }
 
 func openAIStreamFailedEventRetryableOnSameAccountWithHeaders(account *Account, headers http.Header, payload []byte, message string) bool {
+	return openAIStreamFailedEventRetryableOnSameAccountWithPolicy(account, headers, payload, message, -1)
+}
+
+func openAIStreamFailedEventRetryableOnSameAccountWithPolicy(account *Account, headers http.Header, payload []byte, message string, oauthSameAccountRetryMax int) bool {
 	if account == nil {
 		return false
 	}
-	// 容量降载是请求级信号，不是账号级故障：短时过载先在同一账号上做有界重试；
+	// 容量降载是请求级信号，不是账号级故障：短时过载默认先在同一账号上做有界重试；
+	// 若管理员为 OpenAI OAuth 显式配置了 oauth_same_account_retry_max = 0，则直接切号不原地重试；
 	// 若上游明确建议等待时长超过单次同号重试预算上限，非池模式单凭据账号不再盲目原地重放，直接优先尝试其他可用账号。
 	if isOpenAIUpstreamCapacityShedEvent(payload) {
+		if isStrictOpenAIOAuthAccount(account) && oauthSameAccountRetryMax == 0 {
+			return false
+		}
 		upstreamRetryAfter, _ := parseUpstreamRetryAfterDelay(headers, payload)
 		if openAICapacityShedAllowsSameAccountRetry(upstreamRetryAfter) {
 			return true
@@ -2161,7 +2196,15 @@ func (s *OpenAIGatewayService) newOpenAIStreamFailoverErrorWithModel(
 			"message": message,
 		},
 	})
-	retryableOnSameAccount := openAIStreamFailedEventRetryableOnSameAccountWithHeaders(account, headers, payload, message)
+	oauthSameAccountRetryMax := -1
+	if isStrictOpenAIOAuthAccount(account) && isOpenAIUpstreamCapacityShedEvent(payload) {
+		policyCtx := context.Background()
+		if c != nil && c.Request != nil {
+			policyCtx = c.Request.Context()
+		}
+		oauthSameAccountRetryMax = s.getOpenAIOAuthOverloadQuarantineSettings(policyCtx).OAuthSameAccountRetryMax
+	}
+	retryableOnSameAccount := openAIStreamFailedEventRetryableOnSameAccountWithPolicy(account, headers, payload, message, oauthSameAccountRetryMax)
 	// 流终止事件承载在 HTTP 200 内，外层响应头描述的是成功流状态，而不是语义上的
 	// 429 事件。仅在配额分类时忽略这些头；故障转移错误仍保留它们，使 Retry-After
 	// 和请求 ID 能继续传递给后续处理。
@@ -2273,6 +2316,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 	}
 
 	usage := &OpenAIUsage{}
+	ctx = setOpenAIRequestedModelOnContext(ctx, c, originalModel)
 	imageCounter := newOpenAIImageOutputCounter()
 	var firstTokenMs *int
 	responseID := ""
@@ -2865,6 +2909,7 @@ func (s *OpenAIGatewayService) handleNonStreamingResponsePassthrough(
 // preserving passthrough payloads, except compact-only model remapping may
 // rewrite model fields back to the original requested model.
 func (s *OpenAIGatewayService) handlePassthroughSSEToJSON(resp *http.Response, c *gin.Context, account *Account, body []byte, originalModel string, mappedModel string) (*openaiNonStreamingResultPassthrough, error) {
+	setOpenAIRequestedModelOnGinContext(c, originalModel)
 	bodyText := string(body)
 	terminalType, terminalPayload, terminalOK := extractOpenAISSETerminalEvent(bodyText)
 	if terminalOK && (terminalType == "response.failed" || terminalType == "error") {

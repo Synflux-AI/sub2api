@@ -154,7 +154,7 @@ func (s *OpenAIGatewayService) ForwardEmbeddings(
 				Message:            upstreamMsg,
 				Detail:             upstreamDetail,
 			})
-			shouldDisable := s.handleOpenAIAccountUpstreamError(ctx, account, resp.StatusCode, resp.Header, respBody, upstreamModel)
+			shouldDisable := s.handleOpenAIAccountUpstreamError(setOpenAIRequestedModelOnContext(ctx, c, originalModel), account, resp.StatusCode, resp.Header, respBody, upstreamModel)
 			if ruleHandled {
 				return nil, ruleErr
 			}
@@ -165,7 +165,12 @@ func (s *OpenAIGatewayService) ForwardEmbeddings(
 			if isOpenAIHTTPUpstreamAccessStateError(resp.StatusCode, upstreamMsg, respBody) {
 				return nil, newOpenAIUpstreamFailoverError(resp.StatusCode, resp.Header, respBody, upstreamMsg, retryableOnSameAccount)
 			}
-			return nil, &UpstreamFailoverError{StatusCode: resp.StatusCode, ResponseBody: respBody, RetryableOnSameAccount: retryableOnSameAccount}
+			return nil, &UpstreamFailoverError{
+				StatusCode:              resp.StatusCode,
+				ResponseBody:            respBody,
+				RetryableOnSameAccount:  retryableOnSameAccount,
+				ScheduleFailureReported: s.openAIOAuthCapacityShedScheduleFailureReported(ctx, account, respBody),
+			}
 		}
 		if ruleHandled {
 			return nil, ruleErr

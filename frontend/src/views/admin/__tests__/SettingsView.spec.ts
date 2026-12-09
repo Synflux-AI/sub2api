@@ -19,6 +19,8 @@ const {
   getOverloadCooldownSettings,
   getRateLimit429CooldownSettings,
   updateRateLimit429CooldownSettings,
+  getOpenAIOAuthOverloadQuarantineSettings,
+  updateOpenAIOAuthOverloadQuarantineSettings,
   getPanelRateLimitSettings,
   updatePanelRateLimitSettings,
   getStreamTimeoutSettings,
@@ -50,6 +52,26 @@ const {
   getOverloadCooldownSettings: vi.fn(),
   getRateLimit429CooldownSettings: vi.fn(),
   updateRateLimit429CooldownSettings: vi.fn(),
+  getOpenAIOAuthOverloadQuarantineSettings: vi.fn().mockResolvedValue({
+    oauth_same_account_retry_max: -1,
+    feed_sticky_escape: false,
+    enabled: false,
+    window_seconds: 180,
+    min_samples: 20,
+    overload_rate_threshold: 0.2,
+    consecutive_overload_limit: 0,
+    exclude_model_patterns: ["luna"],
+    quarantine_hours: 36,
+    action: "shadow",
+    notify_lark_enabled: true,
+    notify_lark_webhook_url: "",
+    notify_lark_webhook_configured: false,
+    alert_cooldown_minutes: 30,
+  }),
+  updateOpenAIOAuthOverloadQuarantineSettings: vi.fn().mockImplementation(async (payload) => ({
+    ...payload,
+    notify_lark_webhook_configured: Boolean(payload.notify_lark_webhook_url),
+  })),
   getPanelRateLimitSettings: vi.fn().mockResolvedValue({
     enabled: true,
     user_rpm: 240,
@@ -100,6 +122,8 @@ vi.mock("@/api", () => ({
       getOverloadCooldownSettings,
       getRateLimit429CooldownSettings,
       updateRateLimit429CooldownSettings,
+      getOpenAIOAuthOverloadQuarantineSettings,
+      updateOpenAIOAuthOverloadQuarantineSettings,
       getPanelRateLimitSettings,
       updatePanelRateLimitSettings,
       getStreamTimeoutSettings,
@@ -2801,5 +2825,85 @@ describe("admin SettingsView email transport settings", () => {
       smtp_from_name: "Sub2API",
       smtp_use_tls: true,
     });
+  });
+
+  it("loads, validates, and saves OpenAI OAuth overload quarantine settings", async () => {
+    getOpenAIOAuthOverloadQuarantineSettings.mockResolvedValueOnce({
+      oauth_same_account_retry_max: 0,
+      feed_sticky_escape: true,
+      enabled: true,
+      window_seconds: 180,
+      min_samples: 20,
+      overload_rate_threshold: 0.2,
+      consecutive_overload_limit: 5,
+      exclude_model_patterns: ["luna"],
+      quarantine_hours: 36,
+      action: "shadow",
+      notify_lark_enabled: true,
+      notify_lark_webhook_url: "https://open.feishu.cn/open-apis/bot/v2/hook/abcd****7890",
+      notify_lark_webhook_configured: true,
+      alert_cooldown_minutes: 30,
+    });
+    updateOpenAIOAuthOverloadQuarantineSettings.mockClear();
+    showError.mockClear();
+    showSuccess.mockClear();
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    expect(
+      wrapper.find('[data-testid="openai-oauth-overload-quarantine-card"]').exists(),
+    ).toBe(true);
+    expect(
+      (wrapper.find('[data-testid="openai-overload-webhook-url"]').element as HTMLInputElement)
+        .value,
+    ).toBe("https://open.feishu.cn/open-apis/bot/v2/hook/abcd****7890");
+
+    // Reject invalid overload_rate_threshold > 1 before submitting.
+    await wrapper.find('[data-testid="openai-overload-rate-threshold"]').setValue("1.5");
+    await wrapper.find('[data-testid="save-openai-overload-quarantine"]').trigger("click");
+    await flushPromises();
+    expect(updateOpenAIOAuthOverloadQuarantineSettings).not.toHaveBeenCalled();
+    expect(showError).toHaveBeenCalledWith(
+      "admin.settings.openaiOAuthOverloadQuarantine.invalidThreshold",
+    );
+
+    // Clearing retry_max to empty string must NOT coerce to 0 and submit.
+    await wrapper.find('[data-testid="openai-overload-rate-threshold"]').setValue("0.25");
+    await wrapper.find('[data-testid="openai-overload-retry-max"]').setValue("");
+    await wrapper.find('[data-testid="save-openai-overload-quarantine"]').trigger("click");
+    await flushPromises();
+    expect(updateOpenAIOAuthOverloadQuarantineSettings).not.toHaveBeenCalled();
+    expect(showError).toHaveBeenCalledWith(
+      "admin.settings.openaiOAuthOverloadQuarantine.invalidRetryMax",
+    );
+
+    // Valid values submit cleanly and split exclude_model_patterns across commas and newlines.
+    const excludePatternsEl = wrapper.find('[data-testid="openai-overload-exclude-patterns"]');
+    expect(excludePatternsEl.element.tagName).toBe("TEXTAREA");
+    await wrapper.find('[data-testid="openai-overload-retry-max"]').setValue("1");
+    await excludePatternsEl.setValue("luna\npreview, canary");
+    await wrapper.find('[data-testid="openai-overload-action"]').setValue("disable_schedulable");
+    await wrapper.find('[data-testid="save-openai-overload-quarantine"]').trigger("click");
+    await flushPromises();
+
+    expect(updateOpenAIOAuthOverloadQuarantineSettings).toHaveBeenCalledWith({
+      oauth_same_account_retry_max: 1,
+      feed_sticky_escape: true,
+      enabled: true,
+      window_seconds: 180,
+      min_samples: 20,
+      overload_rate_threshold: 0.25,
+      consecutive_overload_limit: 5,
+      exclude_model_patterns: ["luna", "preview", "canary"],
+      quarantine_hours: 36,
+      action: "disable_schedulable",
+      notify_lark_enabled: true,
+      notify_lark_webhook_url: "https://open.feishu.cn/open-apis/bot/v2/hook/abcd****7890",
+      alert_cooldown_minutes: 30,
+    });
+    expect(showSuccess).toHaveBeenCalledWith(
+      "admin.settings.openaiOAuthOverloadQuarantine.saved",
+    );
   });
 });

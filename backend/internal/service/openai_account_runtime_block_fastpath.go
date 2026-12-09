@@ -107,9 +107,12 @@ func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Cont
 	// Capacity shedding describes this request, not account health. Keep the
 	// account schedulable while the request-local retry budget handles recovery.
 	if account != nil && account.Platform == PlatformOpenAI && isOpenAIRequestScopedCapacityShed("", responseBody) {
+		model := firstRequestedModel(canonicalModel)
+		if s != nil {
+			s.observeOpenAIOAuthCapacityShed(ctx, account, openAIRequestedModelFromContext(ctx), model)
+		}
 		// An explicit model-scoped rule overrides the default retry policy without
 		// turning a request-level overload into an account-wide health failure.
-		model := firstRequestedModel(canonicalModel)
 		if s != nil && s.rateLimitService != nil && model != "" && account.IsTempUnschedulableEnabled() {
 			ruleBody := openAICapacityShedRuleBody(responseBody)
 			matches := matchTempUnschedulableRules(account, statusCode, ruleBody)
@@ -402,7 +405,7 @@ func (s *OpenAIGatewayService) blockAccountSchedulingLocked(account *Account, un
 	}
 }
 
-func (s *OpenAIGatewayService) ClearAccountSchedulingBlock(accountID int64) {
+func (s *OpenAIGatewayService) clearAccountSchedulingBlockOnly(accountID int64) {
 	if s == nil || accountID <= 0 {
 		return
 	}
@@ -412,6 +415,14 @@ func (s *OpenAIGatewayService) ClearAccountSchedulingBlock(accountID int64) {
 	s.openaiAccountRuntimeBlockUntil.Delete(accountID)
 	s.openaiOAuth429RetryStartedAt.Delete(accountID)
 	s.openaiAccountRuntimeBlockGeneration.Store(accountID, s.openaiAccountRuntimeBlockSequence.Add(1))
+}
+
+func (s *OpenAIGatewayService) ClearAccountSchedulingBlock(accountID int64) {
+	if s == nil || accountID <= 0 {
+		return
+	}
+	s.clearAccountSchedulingBlockOnly(accountID)
+	s.resetOpenAIOAuthOverloadQuarantineAccount(accountID)
 }
 
 func (s *OpenAIGatewayService) isOpenAIAccountRuntimeBlocked(account *Account) bool {

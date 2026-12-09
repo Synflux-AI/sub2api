@@ -2679,6 +2679,21 @@ func (s *OpenAIGatewayService) isOpenAIAccountTransportCompatible(account *Accou
 }
 
 func (s *OpenAIGatewayService) ReportOpenAIAccountScheduleResult(account *Account, model string, success bool, firstTokenMs *int, observedErr ...error) bool {
+	return s.ReportOpenAIAccountScheduleResultWithModel(context.Background(), account, "", model, success, firstTokenMs, observedErr...)
+}
+
+// ReportOpenAIAccountScheduleResultWithModel records scheduler result and, on
+// successful completion, feeds the OpenAI OAuth sliding-window overload tracker
+// using both requestedModel and canonicalModel for exclusion matching.
+func (s *OpenAIGatewayService) ReportOpenAIAccountScheduleResultWithModel(
+	ctx context.Context,
+	account *Account,
+	requestedModel string,
+	canonicalModel string,
+	success bool,
+	firstTokenMs *int,
+	observedErr ...error,
+) bool {
 	if account == nil {
 		return false
 	}
@@ -2693,7 +2708,11 @@ func (s *OpenAIGatewayService) ReportOpenAIAccountScheduleResult(account *Accoun
 	}
 	if success {
 		s.openaiOAuth429RetryStartedAt.Delete(accountID)
-		s.clearOpenAIAccountModelTransientState(accountID, normalizeOpenAIAccountModelTransientModel(model))
+		s.clearOpenAIAccountModelTransientState(accountID, normalizeOpenAIAccountModelTransientModel(canonicalModel))
+		s.observeOpenAIOAuthOverloadSuccess(ctx, account, requestedModel, canonicalModel)
+		clearOpenAIOAuthScheduleFailureReported(ctx)
+	} else if consumeOpenAIOAuthScheduleFailureReported(ctx, accountID) {
+		return healthTripped
 	}
 	scheduler := s.getOpenAIAccountScheduler(context.Background())
 	if scheduler == nil {

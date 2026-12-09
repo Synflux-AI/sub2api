@@ -116,6 +116,9 @@ func sameAccountRetryAllowed(failoverErr *service.UpstreamFailoverError, retryCo
 	if failoverErr == nil || !failoverErr.RetryableOnSameAccount {
 		return false
 	}
+	if failoverErr.RuleRetryLimit == nil && failoverErr.SameAccountRetryMaxOverride != nil && *failoverErr.SameAccountRetryMaxOverride <= 0 {
+		return false
+	}
 	if !sameAccountRetryDeadlineAllows(failoverErr) {
 		return false
 	}
@@ -210,6 +213,16 @@ func effectiveSameAccountRetryLimit(failoverErr *service.UpstreamFailoverError, 
 	}
 	if failoverErr != nil && failoverErr.RuleRetryLimit != nil {
 		return *failoverErr.RuleRetryLimit
+	}
+	if failoverErr != nil && failoverErr.SameAccountRetryMaxOverride != nil {
+		if *failoverErr.SameAccountRetryMaxOverride <= 0 {
+			return 0
+		}
+		limit := *failoverErr.SameAccountRetryMaxOverride
+		if failoverErr.SameAccountRetryMax > 0 && failoverErr.SameAccountRetryMax < limit {
+			return failoverErr.SameAccountRetryMax
+		}
+		return limit
 	}
 	limit := account.GetPoolModeRetryCount()
 	if limit > 0 && failoverErr != nil && failoverErr.SameAccountRetryMax > 0 && failoverErr.SameAccountRetryMax < limit {
