@@ -1240,4 +1240,22 @@ func TestEffectiveSameAccountRetryLimit_ExplicitZeroOverrideDoesNotFallback(t *t
 		}
 		require.Equal(t, 3, effectiveSameAccountRetryLimit(err, oauthAccount))
 	})
+
+	t.Run("rule retry limit takes precedence over zero override", func(t *testing.T) {
+		two := 2
+		err := &service.UpstreamFailoverError{
+			StatusCode:                  http.StatusServiceUnavailable,
+			RetryableOnSameAccount:      true,
+			RequestScopedTransient:      true,
+			RuleRetryLimit:              &two,
+			SameAccountRetryMaxOverride: &zero,
+		}
+		limit := effectiveSameAccountRetryLimit(err, oauthAccount)
+		require.Equal(t, 2, limit)
+		require.True(t, sameAccountRetryAllowed(err, 0, limit))
+		require.True(t, sameAccountRetryAllowed(err, 1, limit))
+		require.False(t, sameAccountRetryAllowed(err, 2, limit))
+		require.True(t, wsSameAccountRetryAllowed(oauthAccount, err, 0))
+		require.False(t, wsSameAccountRetryAllowed(oauthAccount, err, 2))
+	})
 }

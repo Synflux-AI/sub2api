@@ -758,6 +758,7 @@ func (s *OpenAIGatewayService) ForwardImages(
 	if parsed == nil {
 		return nil, fmt.Errorf("parsed images request is required")
 	}
+	ctx = setOpenAIRequestedModelOnContext(ctx, c, parsed.Model)
 	var result *OpenAIForwardResult
 	var err error
 	switch account.Type {
@@ -888,7 +889,7 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesAPIKey(
 				Kind:               "failover",
 				Message:            upstreamMsg,
 			})
-			shouldDisable := s.handleFailoverSideEffects(upstreamCtx, resp, account, respBody, upstreamModel)
+			shouldDisable := s.handleFailoverSideEffects(setOpenAIRequestedModelOnContext(upstreamCtx, c, parsed.Model), resp, account, respBody, upstreamModel)
 			if ruleHandled {
 				return nil, ruleErr
 			}
@@ -899,7 +900,12 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesAPIKey(
 			if isOpenAIHTTPUpstreamAccessStateError(resp.StatusCode, upstreamMsg, respBody) {
 				return nil, newOpenAIUpstreamFailoverError(resp.StatusCode, resp.Header, respBody, upstreamMsg, retryableOnSameAccount)
 			}
-			return nil, &UpstreamFailoverError{StatusCode: resp.StatusCode, ResponseBody: respBody, RetryableOnSameAccount: retryableOnSameAccount}
+			return nil, &UpstreamFailoverError{
+				StatusCode:              resp.StatusCode,
+				ResponseBody:            respBody,
+				RetryableOnSameAccount:  retryableOnSameAccount,
+				ScheduleFailureReported: s.openAIOAuthCapacityShedScheduleFailureReported(upstreamCtx, account, respBody),
+			}
 		}
 		if ruleHandled {
 			return nil, ruleErr

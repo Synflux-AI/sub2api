@@ -2013,6 +2013,18 @@ func (s *OpenAIGatewayService) handleOpenAIStreamTerminalAccountSideEffects(
 	headers http.Header,
 	canonicalModel ...string,
 ) (int, bool) {
+	return s.handleOpenAIStreamTerminalAccountSideEffectsWithContext(nil, c, account, payload, message, headers, canonicalModel...)
+}
+
+func (s *OpenAIGatewayService) handleOpenAIStreamTerminalAccountSideEffectsWithContext(
+	ctx context.Context,
+	c *gin.Context,
+	account *Account,
+	payload []byte,
+	message string,
+	headers http.Header,
+	canonicalModel ...string,
+) (int, bool) {
 	statusCode := openAIStreamFailureStatus(payload, message)
 	if statusCode == http.StatusServiceUnavailable && (account == nil || account.Platform != PlatformOpenAI) {
 		return statusCode, false
@@ -2024,12 +2036,18 @@ func (s *OpenAIGatewayService) handleOpenAIStreamTerminalAccountSideEffects(
 		}
 		fallthrough
 	case http.StatusUnauthorized, http.StatusTooManyRequests, http.StatusServiceUnavailable, 529:
-		ctx := context.Background()
-		if c != nil && c.Request != nil {
-			ctx = c.Request.Context()
+		if ctx == nil {
+			if c != nil && c.Request != nil {
+				ctx = c.Request.Context()
+			} else {
+				ctx = context.Background()
+			}
 		}
-		if reqModel := openAIRequestedModelFromGinContext(c); reqModel != "" {
-			ctx = withOpenAIRequestedModel(ctx, reqModel)
+		ctx = WithOpenAIOAuthAttemptScheduleTracker(ctx, c)
+		if openAIRequestedModelFromContext(ctx) == "" {
+			if reqModel := openAIRequestedModelFromGinContext(c); reqModel != "" {
+				ctx = withOpenAIRequestedModel(ctx, reqModel)
+			}
 		}
 		model := firstNonEmpty(canonicalModel...)
 		if model == "" {
@@ -2887,6 +2905,7 @@ func (s *OpenAIGatewayService) handleNonStreamingResponsePassthrough(
 // preserving passthrough payloads, except compact-only model remapping may
 // rewrite model fields back to the original requested model.
 func (s *OpenAIGatewayService) handlePassthroughSSEToJSON(resp *http.Response, c *gin.Context, account *Account, body []byte, originalModel string, mappedModel string) (*openaiNonStreamingResultPassthrough, error) {
+	setOpenAIRequestedModelOnContext(nil, c, originalModel)
 	bodyText := string(body)
 	terminalType, terminalPayload, terminalOK := extractOpenAISSETerminalEvent(bodyText)
 	if terminalOK && (terminalType == "response.failed" || terminalType == "error") {

@@ -807,10 +807,10 @@
                           )
                         }}
                       </label>
-                      <input
+                      <textarea
                         v-model="openaiOAuthOverloadExcludePatternsText"
                         data-testid="openai-overload-exclude-patterns"
-                        type="text"
+                        rows="2"
                         :placeholder="
                           t(
                             'admin.settings.openaiOAuthOverloadQuarantine.excludeModelPatternsPlaceholder',
@@ -13541,6 +13541,24 @@ function parseExcludeModelPatterns(raw: string): string[] {
     .filter((item) => item.length > 0);
 }
 
+function parseRequiredNumberInput(raw: unknown): number | null {
+  if (raw === null || raw === undefined) {
+    return null;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (trimmed === "") {
+      return null;
+    }
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) ? raw : null;
+  }
+  return null;
+}
+
 async function loadOpenAIOAuthOverloadQuarantineSettings() {
   openaiOAuthOverloadQuarantineLoading.value = true;
   try {
@@ -13558,48 +13576,57 @@ async function loadOpenAIOAuthOverloadQuarantineSettings() {
 }
 
 async function saveOpenAIOAuthOverloadQuarantineSettings() {
-  const retryMax = Number(
+  const retryMax = parseRequiredNumberInput(
     openaiOAuthOverloadQuarantineForm.oauth_same_account_retry_max,
   );
-  if (!Number.isInteger(retryMax) || retryMax < -1 || retryMax > 20) {
+  if (retryMax === null || !Number.isInteger(retryMax) || retryMax < -1 || retryMax > 20) {
     appStore.showError(
       t("admin.settings.openaiOAuthOverloadQuarantine.invalidRetryMax"),
     );
     return;
   }
-  const threshold = Number(
+  const threshold = parseRequiredNumberInput(
     openaiOAuthOverloadQuarantineForm.overload_rate_threshold,
   );
-  if (!Number.isFinite(threshold) || threshold <= 0 || threshold > 1) {
+  if (threshold === null || threshold <= 0 || threshold > 1) {
     appStore.showError(
       t("admin.settings.openaiOAuthOverloadQuarantine.invalidThreshold"),
     );
     return;
   }
-  const windowSeconds = Number(openaiOAuthOverloadQuarantineForm.window_seconds);
-  const minSamples = Number(openaiOAuthOverloadQuarantineForm.min_samples);
-  const consecutive = Number(
+  const windowSeconds = parseRequiredNumberInput(
+    openaiOAuthOverloadQuarantineForm.window_seconds,
+  );
+  const minSamples = parseRequiredNumberInput(
+    openaiOAuthOverloadQuarantineForm.min_samples,
+  );
+  const consecutive = parseRequiredNumberInput(
     openaiOAuthOverloadQuarantineForm.consecutive_overload_limit,
   );
-  const quarantineHours = Number(
+  const quarantineHours = parseRequiredNumberInput(
     openaiOAuthOverloadQuarantineForm.quarantine_hours,
   );
-  const alertCooldown = Number(
+  const alertCooldown = parseRequiredNumberInput(
     openaiOAuthOverloadQuarantineForm.alert_cooldown_minutes,
   );
   if (
+    windowSeconds === null ||
     !Number.isInteger(windowSeconds) ||
     windowSeconds < 10 ||
     windowSeconds > 3600 ||
+    minSamples === null ||
     !Number.isInteger(minSamples) ||
     minSamples < 1 ||
     minSamples > 10000 ||
+    consecutive === null ||
     !Number.isInteger(consecutive) ||
     consecutive < 0 ||
     consecutive > 1000 ||
+    quarantineHours === null ||
     !Number.isInteger(quarantineHours) ||
     quarantineHours < 1 ||
     quarantineHours > 720 ||
+    alertCooldown === null ||
     !Number.isInteger(alertCooldown) ||
     alertCooldown < 1 ||
     alertCooldown > 1440

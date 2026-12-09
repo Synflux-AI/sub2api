@@ -2710,6 +2710,9 @@ func (s *OpenAIGatewayService) ReportOpenAIAccountScheduleResultWithModel(
 		s.openaiOAuth429RetryStartedAt.Delete(accountID)
 		s.clearOpenAIAccountModelTransientState(accountID, normalizeOpenAIAccountModelTransientModel(canonicalModel))
 		s.observeOpenAIOAuthOverloadSuccess(ctx, account, requestedModel, canonicalModel)
+		clearOpenAIOAuthScheduleFailureReported(ctx)
+	} else if consumeOpenAIOAuthScheduleFailureReported(ctx, accountID) {
+		return healthTripped
 	}
 	scheduler := s.getOpenAIAccountScheduler(context.Background())
 	if scheduler == nil {

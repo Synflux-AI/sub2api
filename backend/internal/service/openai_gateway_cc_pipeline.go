@@ -171,7 +171,13 @@ func (s *OpenAIGatewayService) failoverOpenAIUpstreamHTTPError(
 	})
 	shouldDisable := tempUnscheduled
 	if account.Platform != PlatformGrok && !tempUnscheduled {
-		shouldDisable = s.handleOpenAIAccountUpstreamError(ctx, account, resp.StatusCode, resp.Header, respBody, upstreamModel)
+		errCtx := WithOpenAIOAuthAttemptScheduleTracker(ctx, c)
+		if openAIRequestedModelFromContext(errCtx) == "" {
+			if reqModel := openAIRequestedModelFromGinContext(c); reqModel != "" {
+				errCtx = withOpenAIRequestedModel(errCtx, reqModel)
+			}
+		}
+		shouldDisable = s.handleOpenAIAccountUpstreamError(errCtx, account, resp.StatusCode, resp.Header, respBody, upstreamModel)
 	}
 	// 副作用（停号等）已按原顺序跑完，规则只接管「动作」。
 	if ruleHandled {

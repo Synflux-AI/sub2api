@@ -142,10 +142,13 @@ func TestOpenAIOAuthOverloadQuarantineSettings_ValidationAndSSRFRejections(t *te
 		{"cooldown_zero", map[string]any{"alert_cooldown_minutes": 0}},
 		{"webhook_http_rejected", map[string]any{"notify_lark_webhook_url": "http://open.feishu.cn/open-apis/bot/v2/hook/abc"}},
 		{"webhook_localhost_rejected", map[string]any{"notify_lark_webhook_url": "https://localhost/hook/abc"}},
+		{"webhook_localhost_trailing_dot_rejected", map[string]any{"notify_lark_webhook_url": "https://localhost./hook/abc"}},
 		{"webhook_loopback_ip_rejected", map[string]any{"notify_lark_webhook_url": "https://127.0.0.1/hook/abc"}},
 		{"webhook_private_ip_rejected", map[string]any{"notify_lark_webhook_url": "https://10.0.0.5/hook/abc"}},
+		{"webhook_ipv6_zone_id_rejected", map[string]any{"notify_lark_webhook_url": "https://[fe80::1%25eth0]/hook/abc"}},
 		{"webhook_metadata_ip_rejected", map[string]any{"notify_lark_webhook_url": "https://169.254.169.254/latest/meta-data"}},
 		{"webhook_metadata_host_rejected", map[string]any{"notify_lark_webhook_url": "https://metadata.google.internal/computeMetadata/v1/"}},
+		{"webhook_metadata_host_trailing_dot_rejected", map[string]any{"notify_lark_webhook_url": "https://metadata.google.internal./computeMetadata/v1/"}},
 		{"webhook_userinfo_rejected", map[string]any{"notify_lark_webhook_url": "https://user:pass@open.feishu.cn/hook/abc"}},
 		{"webhook_invalid_mask_rejected", map[string]any{"notify_lark_webhook_url": "https://open.feishu.cn/open-apis/bot/v2/hook/fake****mask"}},
 	}

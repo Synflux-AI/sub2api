@@ -116,7 +116,7 @@ func sameAccountRetryAllowed(failoverErr *service.UpstreamFailoverError, retryCo
 	if failoverErr == nil || !failoverErr.RetryableOnSameAccount {
 		return false
 	}
-	if failoverErr.SameAccountRetryMaxOverride != nil && *failoverErr.SameAccountRetryMaxOverride <= 0 {
+	if failoverErr.RuleRetryLimit == nil && failoverErr.SameAccountRetryMaxOverride != nil && *failoverErr.SameAccountRetryMaxOverride <= 0 {
 		return false
 	}
 	if !sameAccountRetryDeadlineAllows(failoverErr) {

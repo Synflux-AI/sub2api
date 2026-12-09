@@ -593,8 +593,8 @@ func TestOpenAIOAuthOverloadQuarantine_ShadowModeDoesNotMutateDBAndSendsLark(t *
 	svc := &OpenAIGatewayService{
 		accountRepo:    accountRepo,
 		settingService: settingSvc,
-		larkService:    NewLarkServiceWithHTTPClient(larkServer.Client()),
 	}
+	svc.SetLarkService(NewLarkServiceWithHTTPClient(larkServer.Client()))
 
 	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 	tracker := svc.getOpenAIOAuthOverloadQuarantineTracker()
@@ -706,8 +706,8 @@ func TestOpenAIOAuthOverloadQuarantine_DisableSchedulable_IndependentOfDisableTe
 		accountRepo:       accountRepo,
 		schedulerSnapshot: snapshotSvc,
 		settingService:    settingSvc,
-		larkService:       NewLarkServiceWithHTTPClient(customLarkServer.Client()),
 	}
+	svc.SetLarkService(NewLarkServiceWithHTTPClient(customLarkServer.Client()))
 	svc.openaiCodexTurnStateOrigins.Store("sess-1", openAICodexTurnStateOrigin{accountID: account.ID})
 
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
@@ -803,8 +803,8 @@ func TestOpenAIOAuthOverloadQuarantine_LarkDisabledAndNoSecretLeakInLogs(t *test
 	settingSvc := newTestSettingServiceWithOverloadQuarantine(t, cfg, nil)
 	svc := &OpenAIGatewayService{
 		settingService: settingSvc,
-		larkService:    larkSvc,
 	}
+	svc.SetLarkService(larkSvc)
 	acc := &Account{ID: 601, Name: "codex-secret-test", Platform: PlatformOpenAI, Type: AccountTypeOAuth}
 	svc.handleOpenAIAccountUpstreamError(context.Background(), acc, http.StatusServiceUnavailable, nil, []byte(`{"error":{"code":"server_is_overloaded"}}`), "gpt-5.4")
 	svc.waitOpenAIOAuthOverloadQuarantineAsync()
@@ -825,8 +825,8 @@ func TestOpenAIOAuthOverloadQuarantine_LarkDisabledAndNoSecretLeakInLogs(t *test
 	settingSvc2 := newTestSettingServiceWithOverloadQuarantine(t, &cfgDisabled, nil)
 	svc2 := &OpenAIGatewayService{
 		settingService: settingSvc2,
-		larkService:    NewLarkServiceWithHTTPClient(countingClient),
 	}
+	svc2.SetLarkService(NewLarkServiceWithHTTPClient(countingClient))
 	svc2.handleOpenAIAccountUpstreamError(context.Background(), acc, http.StatusServiceUnavailable, nil, []byte(`{"error":{"code":"server_is_overloaded"}}`), "gpt-5.4")
 	svc2.waitOpenAIOAuthOverloadQuarantineAsync()
 	require.Zero(t, called.Load())
@@ -1003,4 +1003,398 @@ func TestHandleErrorResponsePassthrough_PropagatesRequestedModelForExcludePatter
 	svc.waitOpenAIOAuthOverloadQuarantineAsync()
 
 	require.Empty(t, accountRepo.setSchedulableLog, "requestedModel matching exclude_model_patterns must be excluded even when mapped to a non-matching canonicalModel")
+}
+
+func TestOpenAIOAuthOverloadQuarantine_GetAndSetLarkServiceConcurrentRaceFree(t *testing.T) {
+	svc := &OpenAIGatewayService{}
+	var wg sync.WaitGroup
+	results := make([]*LarkService, 32)
+	for i := 0; i < 32; i++ {
+		idx := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[idx] = svc.getLarkService()
+		}()
+	}
+	wg.Wait()
+	require.NotNil(t, results[0])
+	for i := 1; i < len(results); i++ {
+		require.Same(t, results[0], results[i], "concurrent getLarkService calls must converge to a single instance")
+	}
+
+	custom := NewLarkServiceWithHTTPClient(&http.Client{})
+	for i := 0; i < 16; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			svc.SetLarkService(custom)
+		}()
+		go func() {
+			defer wg.Done()
+			_ = svc.getLarkService()
+		}()
+	}
+	wg.Wait()
+	require.Same(t, custom, svc.getLarkService())
+}
+
+func TestOpenAIOAuthOverloadQuarantine_AliasModelExcludedAcrossAllEntryPoints(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	newFixture := func(t *testing.T) (*OpenAIGatewayService, *Account, *overloadQuarantineAccountRepoStub) {
+		t.Helper()
+		cfg := DefaultOpenAIOAuthOverloadQuarantineSettings()
+		cfg.Enabled = true
+		cfg.ConsecutiveOverloadLimit = 1
+		cfg.ExcludeModelPatterns = []string{"luna"}
+		cfg.Action = OpenAIOAuthOverloadActionDisableSchedulable
+		cfg.NotifyLarkEnabled = false
+		settingSvc := newTestSettingServiceWithOverloadQuarantine(t, cfg, nil)
+		account := &Account{
+			ID:          951,
+			Name:        "codex-alias-exclude",
+			Platform:    PlatformOpenAI,
+			Type:        AccountTypeOAuth,
+			Schedulable: true,
+		}
+		accountRepo := newOverloadQuarantineAccountRepoStub(account)
+		svc := &OpenAIGatewayService{
+			accountRepo:    accountRepo,
+			settingService: settingSvc,
+		}
+		return svc, account, accountRepo
+	}
+
+	sseFailedOverload := "event: response.failed\n" +
+		"data: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_1\",\"status\":\"failed\",\"model\":\"gpt-5.4\",\"error\":{\"code\":\"server_is_overloaded\",\"message\":\"Our servers are currently overloaded.\"}}}\n\n"
+	wsFailedOverload := []byte(`{"type":"response.failed","response":{"id":"resp_ws","status":"failed","model":"gpt-5.4","error":{"code":"server_is_overloaded","message":"Our servers are currently overloaded."}}}`)
+	ws529Overload := []byte(`{"type":"error","error":{"type":"overloaded_error","code":"server_is_overloaded","message":"Our servers are currently overloaded."}}`)
+	httpOverloadBody := []byte(`{"error":{"code":"server_is_overloaded","message":"Our servers are currently overloaded."}}`)
+
+	t.Run("handleSSEToJSON excludes requested alias model", func(t *testing.T) {
+		svc, account, repo := newFixture(t)
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}}
+		_, err := svc.handleSSEToJSON(resp, c, account, []byte(sseFailedOverload), "gpt-5-luna", "gpt-5.4")
+		require.Error(t, err)
+		svc.waitOpenAIOAuthOverloadQuarantineAsync()
+		require.Empty(t, repo.setSchedulableLog)
+	})
+
+	t.Run("handlePassthroughSSEToJSON excludes requested alias model", func(t *testing.T) {
+		svc, account, repo := newFixture(t)
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}}
+		_, err := svc.handlePassthroughSSEToJSON(resp, c, account, []byte(sseFailedOverload), "gpt-5-luna", "gpt-5.4")
+		require.Error(t, err)
+		svc.waitOpenAIOAuthOverloadQuarantineAsync()
+		require.Empty(t, repo.setSchedulableLog)
+	})
+
+	t.Run("handleChatBufferedStreamingResponse and handleChatStreamingResponse exclude requested alias model", func(t *testing.T) {
+		svc, account, repo := newFixture(t)
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		resp := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader(sseFailedOverload)),
+		}
+		_, err := svc.handleChatBufferedStreamingResponse(resp, c, account, "gpt-5-luna", "gpt-5-luna", "gpt-5.4", time.Now())
+		require.Error(t, err)
+		svc.waitOpenAIOAuthOverloadQuarantineAsync()
+		require.Empty(t, repo.setSchedulableLog)
+
+		rec2 := httptest.NewRecorder()
+		c2, _ := gin.CreateTestContext(rec2)
+		c2.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		resp2 := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader(sseFailedOverload)),
+		}
+		_, err = svc.handleChatStreamingResponse(resp2, c2, account, "gpt-5-luna", "gpt-5-luna", "gpt-5.4", time.Now(), 128)
+		require.Error(t, err)
+		svc.waitOpenAIOAuthOverloadQuarantineAsync()
+		require.Empty(t, repo.setSchedulableLog)
+	})
+
+	t.Run("handleAnthropicBufferedStreamingResponse and handleAnthropicStreamingResponse exclude requested alias model", func(t *testing.T) {
+		svc, account, repo := newFixture(t)
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+		resp := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader(sseFailedOverload)),
+		}
+		_, err := svc.handleAnthropicBufferedStreamingResponse(resp, c, account, "gpt-5-luna", "gpt-5-luna", "gpt-5.4", time.Now())
+		require.Error(t, err)
+		svc.waitOpenAIOAuthOverloadQuarantineAsync()
+		require.Empty(t, repo.setSchedulableLog)
+
+		rec2 := httptest.NewRecorder()
+		c2, _ := gin.CreateTestContext(rec2)
+		c2.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+		resp2 := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader(sseFailedOverload)),
+		}
+		_, err = svc.handleAnthropicStreamingResponse(resp2, c2, account, "gpt-5-luna", "gpt-5-luna", "gpt-5.4", time.Now())
+		require.Error(t, err)
+		svc.waitOpenAIOAuthOverloadQuarantineAsync()
+		require.Empty(t, repo.setSchedulableLog)
+	})
+
+	t.Run("handleOpenAIWSFailureAccountSideEffects preserves ctx requestedModel on both 529 and 503 paths", func(t *testing.T) {
+		svc, account, repo := newFixture(t)
+		ctxWithAlias := withOpenAIRequestedModel(context.Background(), "gpt-5-luna")
+		applied := svc.handleOpenAIWSFailureAccountSideEffects(ctxWithAlias, account, "gpt-5.4", http.Header{}, ws529Overload)
+		require.True(t, applied)
+		applied = svc.handleOpenAIWSFailureAccountSideEffects(ctxWithAlias, account, "gpt-5.4", http.Header{}, wsFailedOverload)
+		require.True(t, applied)
+		svc.waitOpenAIOAuthOverloadQuarantineAsync()
+		require.Empty(t, repo.setSchedulableLog, "WS failure paths must preserve ctx requestedModel so alias matches exclude_model_patterns")
+
+		// Non-excluded model on the same WS path MUST still trigger quarantine.
+		ctxNormal := withOpenAIRequestedModel(context.Background(), "gpt-5.4")
+		applied = svc.handleOpenAIWSFailureAccountSideEffects(ctxNormal, account, "gpt-5.4", http.Header{}, ws529Overload)
+		require.True(t, applied)
+		svc.waitOpenAIOAuthOverloadQuarantineAsync()
+		require.Len(t, repo.setSchedulableLog, 1)
+	})
+
+	t.Run("failoverOpenAIUpstreamHTTPError falls back to gin requestedModel", func(t *testing.T) {
+		svc, account, repo := newFixture(t)
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		setOpenAIRequestedModelOnContext(nil, c, "gpt-5-luna")
+		resp := &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}}
+		failoverErr := svc.failoverOpenAIUpstreamHTTPError(context.Background(), c, account, resp, httpOverloadBody, "overloaded", "gpt-5.4")
+		require.NotNil(t, failoverErr)
+		svc.waitOpenAIOAuthOverloadQuarantineAsync()
+		require.Empty(t, repo.setSchedulableLog)
+	})
+}
+
+type countingOpenAISchedulerStub struct {
+	mu       sync.Mutex
+	failures map[int64]int
+	success  map[int64]int
+}
+
+func newCountingOpenAISchedulerStub() *countingOpenAISchedulerStub {
+	return &countingOpenAISchedulerStub{
+		failures: make(map[int64]int),
+		success:  make(map[int64]int),
+	}
+}
+
+func (s *countingOpenAISchedulerStub) Select(context.Context, OpenAIAccountScheduleRequest) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
+	return nil, OpenAIAccountScheduleDecision{}, nil
+}
+
+func (s *countingOpenAISchedulerStub) ReportResult(accountID int64, success bool, _ *int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if success {
+		s.success[accountID]++
+	} else {
+		s.failures[accountID]++
+	}
+}
+
+func (s *countingOpenAISchedulerStub) ReportSwitch() {}
+
+func (s *countingOpenAISchedulerStub) SnapshotMetrics() OpenAIAccountSchedulerMetricsSnapshot {
+	return OpenAIAccountSchedulerMetricsSnapshot{}
+}
+
+func (s *countingOpenAISchedulerStub) failureCount(accountID int64) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.failures[accountID]
+}
+
+func TestOpenAIOAuthOverloadQuarantine_FeedStickyEscapeReportsOncePerAttempt(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	cfg := DefaultOpenAIOAuthOverloadQuarantineSettings()
+	cfg.FeedStickyEscape = true
+	cfg.Enabled = false
+
+	settingSvc := newTestSettingServiceWithOverloadQuarantine(t, cfg, map[string]string{
+		openAIAdvancedSchedulerSettingKey: "true",
+	})
+	resetOpenAIAdvancedSchedulerSettingCacheForTest()
+	t.Cleanup(resetOpenAIAdvancedSchedulerSettingCacheForTest)
+
+	sched := newCountingOpenAISchedulerStub()
+	svc := &OpenAIGatewayService{
+		settingService:   settingSvc,
+		rateLimitService: &RateLimitService{settingService: settingSvc},
+		openaiScheduler:  sched,
+	}
+	svc.openaiSchedulerOnce.Do(func() {})
+
+	acc1 := &Account{ID: 1101, Name: "oauth-1", Platform: PlatformOpenAI, Type: AccountTypeOAuth, Schedulable: true}
+	acc2 := &Account{ID: 1102, Name: "oauth-2", Platform: PlatformOpenAI, Type: AccountTypeOAuth, Schedulable: true}
+	overloadPayload := []byte(`{"type":"response.failed","response":{"status":"failed","error":{"code":"server_is_overloaded","message":"Our servers are currently overloaded."}}}`)
+	httpOverloadBody := []byte(`{"error":{"code":"server_is_overloaded","message":"Our servers are currently overloaded."}}`)
+
+	// 1. Mid-stream failure after output started: handleOpenAIStreamTerminalAccountSideEffects
+	// reports 1 failure, then handler calls ReportOpenAIAccountScheduleResultWithModel(..., false, ...)
+	// which MUST deduplicate so total failure count for acc1 is 1 (not 2).
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	ResetOpenAIOAuthAttemptScheduleFailure(c)
+
+	svc.handleOpenAIStreamTerminalAccountSideEffects(c, acc1, overloadPayload, "overloaded", http.Header{}, "gpt-5.4")
+	svc.ReportOpenAIAccountScheduleResultWithModel(c.Request.Context(), acc1, "gpt-5.4", "gpt-5.4", false, nil, errors.New("stream failed"))
+	require.Equal(t, 1, sched.failureCount(acc1.ID), "post-output SSE failure must only report 1 EWMA failure sample")
+
+	// 2. Switching to acc2 on next attempt: failure on acc2 must NOT be suppressed.
+	ResetOpenAIOAuthAttemptScheduleFailure(c)
+	svc.ReportOpenAIAccountScheduleResultWithModel(c.Request.Context(), acc2, "gpt-5.4", "gpt-5.4", false, nil, errors.New("network error"))
+	require.Equal(t, 1, sched.failureCount(acc2.ID), "subsequent attempt on another account must still report failure")
+
+	// 3. WS bridge / passthrough AfterTurn: handleOpenAIWSFailureAccountSideEffects reports once,
+	// then AfterTurn calls ReportOpenAIAccountScheduleResultWithModel(wsAttemptCtx, ..., false, ...)
+	// which MUST deduplicate so total count increments by 1 (not 2).
+	ResetOpenAIOAuthAttemptScheduleFailure(c)
+	wsAttemptCtx := WithOpenAIOAuthAttemptScheduleTracker(context.Background(), c)
+	applied := svc.handleOpenAIWSFailureAccountSideEffects(wsAttemptCtx, acc1, "gpt-5.4", http.Header{}, overloadPayload)
+	require.True(t, applied)
+	svc.ReportOpenAIAccountScheduleResultWithModel(wsAttemptCtx, acc1, "gpt-5.4", "gpt-5.4", false, nil)
+	require.Equal(t, 2, sched.failureCount(acc1.ID), "WS AfterTurn must only report 1 EWMA failure sample per turn")
+
+	// 4. ForwardAlphaSearch 503 server_is_overloaded marks ScheduleFailureReported=true
+	// and deduplicates handler reporting so total failure count increments by 1 (not 2).
+	svc.httpUpstream = &overloadStubHTTPUpstream{
+		statusCode: http.StatusServiceUnavailable,
+		body:       string(httpOverloadBody),
+	}
+	acc1.Credentials = map[string]any{"access_token": "oauth-token", "chatgpt_account_id": "chatgpt-account"}
+	ResetOpenAIOAuthAttemptScheduleFailure(c)
+	_, alphaErr := svc.ForwardAlphaSearch(c.Request.Context(), c, acc1, []byte(`{"model":"gpt-5.4","commands":{"search_query":[{"q":"test"}]}}`))
+	var alphaFailover *UpstreamFailoverError
+	require.ErrorAs(t, alphaErr, &alphaFailover)
+	require.True(t, alphaFailover.ScheduleFailureReported)
+	require.False(t, alphaFailover.ShouldReportAccountScheduleFailure())
+	// Even if a caller bypasses ShouldReportAccountScheduleFailure and invokes
+	// ReportOpenAIAccountScheduleResultWithModel with the attempt ctx, dedup still prevents double-counting.
+	svc.ReportOpenAIAccountScheduleResultWithModel(c.Request.Context(), acc1, "gpt-5.4", "gpt-5.4", false, nil, alphaErr)
+	require.Equal(t, 3, sched.failureCount(acc1.ID), "ForwardAlphaSearch capacity shed must only report 1 EWMA failure sample")
+
+	// 5. openAIOAuthCapacityShedScheduleFailureReported helper accurately marks failover errors
+	// for Images/Embeddings/AlphaSearch paths.
+	require.True(t, svc.openAIOAuthCapacityShedScheduleFailureReported(context.Background(), acc1, httpOverloadBody))
+	apiKeyAcc := &Account{ID: 1103, Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
+	require.False(t, svc.openAIOAuthCapacityShedScheduleFailureReported(context.Background(), apiKeyAcc, httpOverloadBody))
+}
+
+type overloadStubHTTPUpstream struct {
+	HTTPUpstream
+	statusCode int
+	body       string
+}
+
+func (u *overloadStubHTTPUpstream) Do(*http.Request, string, int64, int) (*http.Response, error) {
+	return &http.Response{
+		StatusCode: u.statusCode,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(u.body)),
+	}, nil
+}
+
+func TestOpenAIOAuthOverloadQuarantine_ManualReEnableCanReQuarantineWithinAlertCooldown(t *testing.T) {
+	var cardCount atomic.Int32
+	larkServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cardCount.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":0,"msg":"ok"}`))
+	}))
+	defer larkServer.Close()
+
+	cfg := DefaultOpenAIOAuthOverloadQuarantineSettings()
+	cfg.Enabled = true
+	cfg.ConsecutiveOverloadLimit = 2
+	cfg.Action = OpenAIOAuthOverloadActionDisableSchedulable
+	cfg.NotifyLarkEnabled = true
+	cfg.AlertCooldownMinutes = 60
+
+	settingSvc := newTestSettingServiceWithOverloadQuarantine(t, cfg, nil)
+	cfgCached := *cfg
+	cfgCached.NotifyLarkWebhookURL = larkServer.URL + "/open-apis/bot/v2/hook/re-enable-test-token-123456"
+	settingSvc.storeOpenAIOAuthOverloadQuarantineCache(cfgCached, time.Hour)
+
+	account := &Account{
+		ID:          1201,
+		Name:        "codex-reenable-acc",
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
+		Schedulable: true,
+	}
+	accountRepo := newOverloadQuarantineAccountRepoStub(account)
+	svc := &OpenAIGatewayService{
+		accountRepo:    accountRepo,
+		settingService: settingSvc,
+	}
+	svc.SetLarkService(NewLarkServiceWithHTTPClient(larkServer.Client()))
+
+	now := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+	svc.getOpenAIOAuthOverloadQuarantineTracker().nowFunc = func() time.Time { return now }
+
+	overloadBody := []byte(`{"error":{"code":"server_is_overloaded","message":"Our servers are currently overloaded."}}`)
+
+	// First wave triggers quarantine + 1 Lark card.
+	svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusServiceUnavailable, nil, overloadBody, "gpt-5.4")
+	svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusServiceUnavailable, nil, overloadBody, "gpt-5.4")
+	svc.waitOpenAIOAuthOverloadQuarantineAsync()
+	require.Len(t, accountRepo.setSchedulableLog, 1)
+	require.Equal(t, int32(1), cardCount.Load())
+
+	// Admin manually re-enables account 5 minutes later (well inside 60-min alert_cooldown_minutes).
+	now = now.Add(5 * time.Minute)
+	svc.ClearAccountSchedulingBlock(account.ID)
+
+	// Fresh overloads MUST immediately re-quarantine the account, while Lark alerts remain throttled!
+	svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusServiceUnavailable, nil, overloadBody, "gpt-5.4")
+	svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusServiceUnavailable, nil, overloadBody, "gpt-5.4")
+	svc.waitOpenAIOAuthOverloadQuarantineAsync()
+	require.Len(t, accountRepo.setSchedulableLog, 2, "manual re-enable must allow immediate re-quarantine even within alert_cooldown_minutes")
+	require.Equal(t, int32(1), cardCount.Load(), "Lark notification must remain throttled by alert_cooldown_minutes")
+}
+
+func TestOpenAIOAuthOverloadQuarantine_URLValidationMaskingAndTokenSanitization(t *testing.T) {
+	// P2-6: trailing dot hostnames and IPv6 Zone IDs must be rejected.
+	badURLs := []string{
+		"https://localhost./open-apis/bot/v2/hook/abc",
+		"https://metadata.google.internal./computeMetadata/v1/",
+		"https://[fe80::1%25eth0]/open-apis/bot/v2/hook/abc",
+		"https://[fe80::1%eth0]/open-apis/bot/v2/hook/abc",
+	}
+	for _, raw := range badURLs {
+		_, err := ValidateLarkWebhookURL(raw)
+		require.Error(t, err, "expected ValidateLarkWebhookURL to reject %q", raw)
+	}
+
+	// Nit 8: maskSecretToken fully masks tokens <= 12 runes, and partially masks > 12 runes.
+	require.Equal(t, "****", maskSecretToken("123456789012"))
+	require.Equal(t, "1234****0123", maskSecretToken("1234567890123"))
+
+	// Nit 9: SanitizeLarkWebhookError strips bare secret token even if only the token appears in error text.
+	secretToken := "secret-token-abcdef-987654"
+	rawWebhook := "https://open.feishu.cn/open-apis/bot/v2/hook/" + secretToken
+	sanitized := SanitizeLarkWebhookError(errors.New("lark rejected hook token "+secretToken+" with 403"), rawWebhook)
+	require.NotContains(t, sanitized, secretToken)
+	require.Contains(t, sanitized, "secr****7654")
 }

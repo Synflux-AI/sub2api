@@ -2868,10 +2868,21 @@ describe("admin SettingsView email transport settings", () => {
       "admin.settings.openaiOAuthOverloadQuarantine.invalidThreshold",
     );
 
-    // Valid values submit cleanly and split exclude_model_patterns.
+    // Clearing retry_max to empty string must NOT coerce to 0 and submit.
     await wrapper.find('[data-testid="openai-overload-rate-threshold"]').setValue("0.25");
+    await wrapper.find('[data-testid="openai-overload-retry-max"]').setValue("");
+    await wrapper.find('[data-testid="save-openai-overload-quarantine"]').trigger("click");
+    await flushPromises();
+    expect(updateOpenAIOAuthOverloadQuarantineSettings).not.toHaveBeenCalled();
+    expect(showError).toHaveBeenCalledWith(
+      "admin.settings.openaiOAuthOverloadQuarantine.invalidRetryMax",
+    );
+
+    // Valid values submit cleanly and split exclude_model_patterns across commas and newlines.
+    const excludePatternsEl = wrapper.find('[data-testid="openai-overload-exclude-patterns"]');
+    expect(excludePatternsEl.element.tagName).toBe("TEXTAREA");
     await wrapper.find('[data-testid="openai-overload-retry-max"]').setValue("1");
-    await wrapper.find('[data-testid="openai-overload-exclude-patterns"]').setValue("luna, preview");
+    await excludePatternsEl.setValue("luna\npreview, canary");
     await wrapper.find('[data-testid="openai-overload-action"]').setValue("disable_schedulable");
     await wrapper.find('[data-testid="save-openai-overload-quarantine"]').trigger("click");
     await flushPromises();
@@ -2884,7 +2895,7 @@ describe("admin SettingsView email transport settings", () => {
       min_samples: 20,
       overload_rate_threshold: 0.25,
       consecutive_overload_limit: 5,
-      exclude_model_patterns: ["luna", "preview"],
+      exclude_model_patterns: ["luna", "preview", "canary"],
       quarantine_hours: 36,
       action: "disable_schedulable",
       notify_lark_enabled: true,

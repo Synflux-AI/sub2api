@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/util/urlvalidator"
@@ -32,6 +33,10 @@ const (
 	openAIOAuthOverloadQuarantineErrorTTL  = 5 * time.Second
 	openAIOAuthOverloadQuarantineDBTimeout = 2 * time.Second
 	openAIOAuthOverloadAsyncOpTimeout      = 10 * time.Second
+	// Short wave debounce for disable_schedulable so concurrent in-flight
+	// overload storms do not trigger duplicate DB writes, decoupled from
+	// alert_cooldown_minutes (which throttles Lark alerts and shadow logs).
+	openAIOAuthOverloadDisableWaveDebounce = 2 * time.Minute
 
 	openAIOAuthSameAccountRetryMaxLimit     = 20
 	openAIOAuthOverloadMinWindowSeconds     = 10
@@ -168,7 +173,7 @@ func MaskLarkWebhookURL(raw string) string {
 
 func maskSecretToken(token string) string {
 	r := []rune(token)
-	if len(r) <= 8 {
+	if len(r) <= 12 {
 		return "****"
 	}
 	return string(r[:4]) + "****" + string(r[len(r)-4:])
@@ -189,8 +194,12 @@ func ValidateLarkWebhookURL(raw string) (string, error) {
 	if parsed.User != nil {
 		return "", fmt.Errorf("%w: notify_lark_webhook_url must not contain credentials", ErrOpenAIOAuthOverloadQuarantineSettingsInvalid)
 	}
-	host := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
-	if isBlockedHostname(host) {
+	rawHostname := parsed.Hostname()
+	if strings.Contains(parsed.Host, "%") || strings.Contains(rawHostname, "%") {
+		return "", fmt.Errorf("%w: notify_lark_webhook_url host is not allowed", ErrOpenAIOAuthOverloadQuarantineSettingsInvalid)
+	}
+	host := strings.TrimRight(strings.ToLower(strings.TrimSpace(rawHostname)), ".")
+	if host == "" || isBlockedHostname(host) || urlvalidator.IsBlockedHost(host) {
 		return "", fmt.Errorf("%w: notify_lark_webhook_url host is not allowed", ErrOpenAIOAuthOverloadQuarantineSettingsInvalid)
 	}
 	if ip := net.ParseIP(host); ip != nil && isPrivateIP(ip) {
@@ -491,7 +500,98 @@ func withOpenAIRequestedModel(ctx context.Context, requestedModel string) contex
 	return context.WithValue(ctx, openAIRequestedModelContextKey{}, model)
 }
 
+type openAIOAuthAttemptScheduleState struct {
+	reportedAccountID atomic.Int64
+}
+
+type openAIOAuthAttemptScheduleStateContextKey struct{}
+
+const openAIOAuthAttemptScheduleStateGinKey = "openai_oauth_attempt_schedule_state"
+
+func ensureOpenAIOAuthAttemptScheduleState(c *gin.Context) *openAIOAuthAttemptScheduleState {
+	if c == nil {
+		return nil
+	}
+	if existing, ok := c.Get(openAIOAuthAttemptScheduleStateGinKey); ok {
+		if st, ok := existing.(*openAIOAuthAttemptScheduleState); ok && st != nil {
+			if c.Request != nil {
+				if cur, ok := c.Request.Context().Value(openAIOAuthAttemptScheduleStateContextKey{}).(*openAIOAuthAttemptScheduleState); !ok || cur != st {
+					c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), openAIOAuthAttemptScheduleStateContextKey{}, st))
+				}
+			}
+			return st
+		}
+	}
+	st := &openAIOAuthAttemptScheduleState{}
+	c.Set(openAIOAuthAttemptScheduleStateGinKey, st)
+	if c.Request != nil {
+		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), openAIOAuthAttemptScheduleStateContextKey{}, st))
+	}
+	return st
+}
+
+// ResetOpenAIOAuthAttemptScheduleFailure initializes (if needed) and clears the
+// per-attempt schedule-failure deduplication marker on the Gin context so each
+// forwarding attempt / WS turn starts clean and never suppresses failure reports
+// after switching accounts or advancing to the next attempt.
+func ResetOpenAIOAuthAttemptScheduleFailure(c *gin.Context) {
+	if st := ensureOpenAIOAuthAttemptScheduleState(c); st != nil {
+		st.reportedAccountID.Store(0)
+	}
+}
+
+// WithOpenAIOAuthAttemptScheduleTracker attaches the Gin context's per-attempt
+// schedule-failure deduplication state to ctx when ctx does not already carry it.
+func WithOpenAIOAuthAttemptScheduleTracker(ctx context.Context, c *gin.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if cur, ok := ctx.Value(openAIOAuthAttemptScheduleStateContextKey{}).(*openAIOAuthAttemptScheduleState); ok && cur != nil {
+		return ctx
+	}
+	if st := ensureOpenAIOAuthAttemptScheduleState(c); st != nil {
+		return context.WithValue(ctx, openAIOAuthAttemptScheduleStateContextKey{}, st)
+	}
+	return ctx
+}
+
+func openAIOAuthAttemptScheduleStateFromContext(ctx context.Context) *openAIOAuthAttemptScheduleState {
+	if ctx == nil {
+		return nil
+	}
+	if st, ok := ctx.Value(openAIOAuthAttemptScheduleStateContextKey{}).(*openAIOAuthAttemptScheduleState); ok && st != nil {
+		return st
+	}
+	return nil
+}
+
+func markOpenAIOAuthScheduleFailureReported(ctx context.Context, accountID int64) {
+	if accountID <= 0 {
+		return
+	}
+	if st := openAIOAuthAttemptScheduleStateFromContext(ctx); st != nil {
+		st.reportedAccountID.Store(accountID)
+	}
+}
+
+func consumeOpenAIOAuthScheduleFailureReported(ctx context.Context, accountID int64) bool {
+	if accountID <= 0 {
+		return false
+	}
+	if st := openAIOAuthAttemptScheduleStateFromContext(ctx); st != nil {
+		return st.reportedAccountID.CompareAndSwap(accountID, 0)
+	}
+	return false
+}
+
+func clearOpenAIOAuthScheduleFailureReported(ctx context.Context) {
+	if st := openAIOAuthAttemptScheduleStateFromContext(ctx); st != nil {
+		st.reportedAccountID.Store(0)
+	}
+}
+
 func setOpenAIRequestedModelOnContext(ctx context.Context, c *gin.Context, requestedModel string) context.Context {
+	ctx = WithOpenAIOAuthAttemptScheduleTracker(ctx, c)
 	model := strings.TrimSpace(requestedModel)
 	if model == "" {
 		return ctx
@@ -641,10 +741,10 @@ func (t *openAIOAuthOverloadQuarantineTracker) recordSuccess(accountID int64, se
 	if window <= 0 {
 		window = 180 * time.Second
 	}
-	now := t.now()
 	st := t.stateFor(accountID)
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	now := t.now()
 	st.appendLocked(now, false, window)
 	st.consecutiveOverloads = 0
 }
@@ -666,10 +766,10 @@ func (t *openAIOAuthOverloadQuarantineTracker) recordOverload(accountID int64, s
 		quarantineDur = 36 * time.Hour
 	}
 
-	now := t.now()
 	st := t.stateFor(accountID)
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	now := t.now()
 
 	total, overloaded := st.appendLocked(now, true, window)
 	st.consecutiveOverloads++
@@ -718,11 +818,13 @@ func (t *openAIOAuthOverloadQuarantineTracker) recordOverload(accountID int64, s
 	}
 
 	// disable_schedulable mode: serialize quarantine execution per account and
-	// debounce concurrent in-flight overload storms in the same wave.
+	// debounce concurrent in-flight overload storms in the same wave using a
+	// short dedicated debounce window, decoupled from alert_cooldown_minutes so
+	// manual admin re-enable is never blocked from re-quarantining on new overloads.
 	if st.inFlightQuarantine {
 		return openAIOAuthOverloadTriggerDecision{}
 	}
-	if !st.lastQuarantineAt.IsZero() && now.Sub(st.lastQuarantineAt) < cooldown {
+	if !st.lastQuarantineAt.IsZero() && now.Sub(st.lastQuarantineAt) < openAIOAuthOverloadDisableWaveDebounce {
 		return openAIOAuthOverloadTriggerDecision{}
 	}
 	st.inFlightQuarantine = true
@@ -767,6 +869,27 @@ func (t *openAIOAuthOverloadQuarantineTracker) finishQuarantine(accountID int64,
 	}
 }
 
+func (t *openAIOAuthOverloadQuarantineTracker) resetAccount(accountID int64) {
+	if t == nil || accountID <= 0 {
+		return
+	}
+	existing, ok := t.states.Load(accountID)
+	if !ok {
+		return
+	}
+	st, ok := existing.(*openAIOAuthOverloadAccountState)
+	if !ok || st == nil {
+		return
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.resetWindowLocked()
+	// Reset quarantine wave debounce so a manually re-enabled account can be
+	// re-quarantined immediately if fresh overloads arrive, while keeping
+	// lastAlertAt intact so Lark notifications remain throttled by alert_cooldown_minutes.
+	st.lastQuarantineAt = time.Time{}
+}
+
 // =============================================================================
 // OpenAIGatewayService integration
 // =============================================================================
@@ -775,22 +898,28 @@ func (s *OpenAIGatewayService) SetLarkService(larkSvc *LarkService) {
 	if s == nil {
 		return
 	}
-	s.larkService = larkSvc
+	s.larkService.Store(larkSvc)
 }
 
 func (s *OpenAIGatewayService) getLarkService() *LarkService {
 	if s == nil {
 		return nil
 	}
-	if s.larkService != nil {
-		return s.larkService
+	if existing := s.larkService.Load(); existing != nil {
+		return existing
 	}
-	s.larkServiceOnce.Do(func() {
-		if s.larkService == nil {
-			s.larkService = NewLarkServiceWithSafeWebhookTransport()
-		}
-	})
-	return s.larkService
+	created := NewLarkServiceWithSafeWebhookTransport()
+	if s.larkService.CompareAndSwap(nil, created) {
+		return created
+	}
+	return s.larkService.Load()
+}
+
+func (s *OpenAIGatewayService) resetOpenAIOAuthOverloadQuarantineAccount(accountID int64) {
+	if s == nil || accountID <= 0 || s.openaiOAuthOverloadTracker == nil {
+		return
+	}
+	s.openaiOAuthOverloadTracker.resetAccount(accountID)
 }
 
 func (s *OpenAIGatewayService) getOpenAIOAuthOverloadQuarantineTracker() *openAIOAuthOverloadQuarantineTracker {
@@ -848,6 +977,16 @@ func (s *OpenAIGatewayService) observeOpenAIOAuthOverloadSuccess(
 	tracker.recordSuccess(account.ID, settings)
 }
 
+func (s *OpenAIGatewayService) openAIOAuthCapacityShedScheduleFailureReported(ctx context.Context, account *Account, responseBody []byte) bool {
+	if s == nil || !isStrictOpenAIOAuthAccount(account) {
+		return false
+	}
+	if !isOpenAIRequestScopedCapacityShed("", responseBody) {
+		return false
+	}
+	return s.getOpenAIOAuthOverloadQuarantineSettings(ctx).FeedStickyEscape
+}
+
 // observeOpenAIOAuthCapacityShed handles Feature A (feed_sticky_escape) and
 // Feature B (in-process sliding-window overload quarantine) when an OpenAI OAuth
 // account receives an upstream OpenAI capacity-shed signal.
@@ -866,6 +1005,7 @@ func (s *OpenAIGatewayService) observeOpenAIOAuthCapacityShed(
 	if settings.FeedStickyEscape {
 		if scheduler := s.getOpenAIAccountScheduler(ctx); scheduler != nil {
 			scheduler.ReportResult(account.ID, false, nil)
+			markOpenAIOAuthScheduleFailureReported(ctx, account.ID)
 		}
 	}
 
@@ -1213,30 +1353,62 @@ func (s *OpenAIGatewayService) sendOpenAIOAuthOverloadLarkCard(
 	}
 }
 
-// SanitizeLarkWebhookError strips any occurrence of the raw webhook URL from
-// an error string so secrets never appear in structured logs.
+func extractLarkWebhookSecretToken(rawURL string) string {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return ""
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Host == "" {
+		return ""
+	}
+	cleanPath := strings.TrimRight(parsed.Path, "/")
+	if cleanPath == "" {
+		return ""
+	}
+	lastSlash := strings.LastIndex(cleanPath, "/")
+	token := strings.TrimSpace(cleanPath[lastSlash+1:])
+	if len(token) < 4 {
+		return ""
+	}
+	return token
+}
+
+func sanitizeWebhookSecretsInText(text, rawURL, maskedURL, secretToken, maskedToken string) string {
+	if rawURL != "" {
+		text = strings.ReplaceAll(text, rawURL, maskedURL)
+	}
+	if secretToken != "" {
+		text = strings.ReplaceAll(text, secretToken, maskedToken)
+	}
+	return text
+}
+
+// SanitizeLarkWebhookError strips any occurrence of the raw webhook URL and its
+// trailing secret token segment from an error string so secrets never appear in
+// structured logs.
 func SanitizeLarkWebhookError(err error, webhookURL string) string {
 	if err == nil {
 		return ""
 	}
 	rawURL := strings.TrimSpace(webhookURL)
 	masked := MaskLarkWebhookURL(rawURL)
+	secretToken := extractLarkWebhookSecretToken(rawURL)
+	maskedToken := ""
+	if secretToken != "" {
+		maskedToken = maskSecretToken(secretToken)
+	}
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) && urlErr != nil {
 		inner := ""
 		if urlErr.Err != nil {
 			inner = urlErr.Err.Error()
 		}
-		if rawURL != "" {
-			inner = strings.ReplaceAll(inner, rawURL, masked)
-		}
+		inner = sanitizeWebhookSecretsInText(inner, rawURL, masked, secretToken, maskedToken)
 		return fmt.Sprintf("%s %q: %s", urlErr.Op, masked, inner)
 	}
 	msg := err.Error()
-	if rawURL != "" {
-		msg = strings.ReplaceAll(msg, rawURL, masked)
-	}
-	return msg
+	return sanitizeWebhookSecretsInText(msg, rawURL, masked, secretToken, maskedToken)
 }
 
 // NewLarkServiceWithSafeWebhookTransport returns a LarkService whose default
