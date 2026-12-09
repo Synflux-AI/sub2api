@@ -6,8 +6,11 @@ import (
 	"context"
 	"math"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/stretchr/testify/require"
 )
 
@@ -244,4 +247,116 @@ func TestAdminWithdrawQuota_PropagatesRepositoryErrors(t *testing.T) {
 		_, err := svc.AdminWithdrawQuota(context.Background(), 1, 1, testAffiliateWithdrawKey)
 		require.ErrorIs(t, err, want)
 	}
+}
+
+type affiliateCapConcurrencyRepoStub struct {
+	AffiliateRepository
+	mu        sync.Mutex
+	inviterID int64
+	inviteeID int64
+	accrued   float64
+	capCalls  int
+}
+
+func (s *affiliateCapConcurrencyRepoStub) EnsureUserAffiliate(_ context.Context, userID int64) (*AffiliateSummary, error) {
+	summary := &AffiliateSummary{
+		UserID:    userID,
+		AffCode:   "AFFCAPTEST01",
+		CreatedAt: time.Now().Add(-time.Hour),
+	}
+	if userID == s.inviteeID {
+		inv := s.inviterID
+		summary.InviterID = &inv
+	}
+	return summary, nil
+}
+
+func (s *affiliateCapConcurrencyRepoStub) GetAccruedRebateFromInvitee(context.Context, int64, int64) (float64, error) {
+	panic("GetAccruedRebateFromInvitee must not be called outside AccrueQuotaWithCap transaction")
+}
+
+func (s *affiliateCapConcurrencyRepoStub) AccrueQuotaWithCap(
+	_ context.Context,
+	inviterID, inviteeUserID int64,
+	amount float64,
+	perInviteeCap float64,
+	_ int,
+	_ *int64,
+) (float64, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.capCalls++
+	if inviterID != s.inviterID || inviteeUserID != s.inviteeID {
+		return 0, false, nil
+	}
+	actual := amount
+	if perInviteeCap > 0 {
+		if s.accrued >= perInviteeCap {
+			return 0, false, nil
+		}
+		if remaining := perInviteeCap - s.accrued; actual > remaining {
+			actual = math.Floor(remaining*1e8+1e-9) / 1e8
+		}
+		if actual <= 0 {
+			return 0, false, nil
+		}
+	}
+	s.accrued = roundTo(s.accrued+actual, 8)
+	return actual, true, nil
+}
+
+// TestAccrueInviteRebateForOrder_EnforcesPerInviteeCapAtomically verifies that
+// AffiliateService delegates perInviteeCap enforcement to AccrueQuotaWithCap (without
+// reading GetAccruedRebateFromInvitee outside the transaction) and never over-issues
+// under concurrent recharges.
+func TestAccrueInviteRebateForOrder_EnforcesPerInviteeCapAtomically(t *testing.T) {
+	t.Parallel()
+	repo := &affiliateCapConcurrencyRepoStub{
+		inviterID: 100,
+		inviteeID: 200,
+	}
+	settings := NewSettingService(&settingRepoStub{
+		values: map[string]string{
+			SettingKeyAffiliateEnabled:             "true",
+			SettingKeyAffiliateRebateRate:          "20",
+			SettingKeyAffiliateRebatePerInviteeCap: "10",
+			SettingKeyAffiliateRebateDurationDays:  "0",
+			SettingKeyAffiliateRebateFreezeHours:   "0",
+		},
+	}, &config.Config{})
+	svc := NewAffiliateService(repo, settings, nil, nil)
+
+	const workers = 12
+	start := make(chan struct{})
+	results := make(chan float64, workers)
+	errs := make(chan error, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			rebate, err := svc.AccrueInviteRebateForOrder(context.Background(), 200, 15, nil) // 20% of 15 = 3.0 each
+			if err != nil {
+				errs <- err
+				return
+			}
+			results <- rebate
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+	close(errs)
+
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	var total float64
+	for r := range results {
+		total += r
+	}
+	require.InDelta(t, 10.0, total, 1e-8)
+	require.InDelta(t, 10.0, repo.accrued, 1e-8)
+	require.Equal(t, workers, repo.capCalls)
 }

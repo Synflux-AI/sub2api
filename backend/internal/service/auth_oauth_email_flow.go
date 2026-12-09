@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"entgo.io/ent/dialect"
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/redeemcode"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
@@ -163,12 +164,16 @@ func (s *AuthService) RegisterOAuthEmailAccount(
 		SignupSource: signupSource,
 	}
 
-	if err := s.createUserWithRegistrationEmailGuard(ctx, user); err != nil {
+	if err := s.createOAuthUserAndClaimInvitation(ctx, user, invitationCode); err != nil {
 		switch {
 		case errors.Is(err, ErrEmailExists):
 			return nil, nil, ErrEmailExists
 		case errors.Is(err, ErrEmailDomainRegistrationLimit):
 			return nil, nil, ErrEmailDomainRegistrationLimit
+		case errors.Is(err, ErrInvitationCodeRequired):
+			return nil, nil, ErrInvitationCodeRequired
+		case errors.Is(err, ErrInvitationCodeInvalid):
+			return nil, nil, ErrInvitationCodeInvalid
 		default:
 			slog.Error("oauth email register: userRepo.Create failed", "email", email, "signup_source", signupSource, "error", err.Error())
 			return nil, nil, ErrServiceUnavailable
@@ -177,7 +182,9 @@ func (s *AuthService) RegisterOAuthEmailAccount(
 
 	tokenPair, err := s.GenerateTokenPair(ctx, user, "")
 	if err != nil {
-		_ = s.RollbackOAuthEmailAccountCreation(ctx, user.ID, "")
+		if dbent.TxFromContext(ctx) == nil {
+			_ = s.RollbackOAuthEmailAccountCreation(ctx, user.ID, invitationCode)
+		}
 		return nil, nil, fmt.Errorf("generate token pair: %w", err)
 	}
 	return tokenPair, user, nil
@@ -250,12 +257,16 @@ func (s *AuthService) RegisterVerifiedOAuthEmailAccount(
 		SignupSource: signupSource,
 	}
 
-	if err := s.createUserWithRegistrationEmailGuard(ctx, user); err != nil {
+	if err := s.createOAuthUserAndClaimInvitation(ctx, user, invitationCode); err != nil {
 		switch {
 		case errors.Is(err, ErrEmailExists):
 			return nil, nil, ErrEmailExists
 		case errors.Is(err, ErrEmailDomainRegistrationLimit):
 			return nil, nil, ErrEmailDomainRegistrationLimit
+		case errors.Is(err, ErrInvitationCodeRequired):
+			return nil, nil, ErrInvitationCodeRequired
+		case errors.Is(err, ErrInvitationCodeInvalid):
+			return nil, nil, ErrInvitationCodeInvalid
 		default:
 			return nil, nil, ErrServiceUnavailable
 		}
@@ -263,14 +274,145 @@ func (s *AuthService) RegisterVerifiedOAuthEmailAccount(
 
 	tokenPair, err := s.GenerateTokenPair(ctx, user, "")
 	if err != nil {
-		_ = s.RollbackOAuthEmailAccountCreation(ctx, user.ID, "")
+		if dbent.TxFromContext(ctx) == nil {
+			_ = s.RollbackOAuthEmailAccountCreation(ctx, user.ID, invitationCode)
+		}
 		return nil, nil, fmt.Errorf("generate token pair: %w", err)
 	}
 	return tokenPair, user, nil
 }
 
-// FinalizeOAuthEmailAccount applies invitation usage and normal signup bootstrap
-// only after the pending OAuth flow has fully reached its last reversible step.
+// createOAuthUserAndClaimInvitation atomically creates the user and consumes the
+// invitation code (locking the redeem_codes row with SELECT ... FOR UPDATE on Postgres)
+// within a single database transaction. It joins an outer ent transaction in ctx when
+// present, or manages its own transaction otherwise.
+//
+// Lock order matches AuthService.createUserAndClaimInvitation:
+//
+//  1. sorted email/alias/domain advisory locks + users insert (createUserWithRegistrationEmailGuard)
+//  2. redeem_codes row lock (SELECT ... FOR UPDATE) + status transition (unused -> used)
+func (s *AuthService) createOAuthUserAndClaimInvitation(ctx context.Context, user *User, invitationCode string) error {
+	run := func(execCtx context.Context) error {
+		if err := s.createUserWithRegistrationEmailGuard(execCtx, user); err != nil {
+			return err
+		}
+		return s.lockAndConsumeOAuthRegistrationInvitation(execCtx, invitationCode, user.ID)
+	}
+
+	if dbent.TxFromContext(ctx) != nil || s.entClient == nil {
+		if err := run(ctx); err != nil {
+			if dbent.TxFromContext(ctx) == nil && user != nil && user.ID > 0 && s.userRepo != nil {
+				_ = s.userRepo.Delete(ctx, user.ID)
+			}
+			return err
+		}
+		return nil
+	}
+
+	tx, err := s.entClient.Tx(ctx)
+	if err != nil {
+		slog.Error("oauth email register: failed to start transaction", "email", user.Email, "error", err.Error())
+		return ErrServiceUnavailable
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	txCtx := dbent.NewTxContext(ctx, tx)
+	if err := run(txCtx); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		slog.Error("oauth email register: failed to commit transaction", "email", user.Email, "error", err.Error())
+		return ErrServiceUnavailable
+	}
+	return nil
+}
+
+func (s *AuthService) lockAndConsumeOAuthRegistrationInvitation(ctx context.Context, invitationCode string, userID int64) error {
+	return s.claimOAuthRegistrationInvitation(ctx, invitationCode, userID, false)
+}
+
+func (s *AuthService) ensureOAuthRegistrationInvitationConsumed(ctx context.Context, invitationCode string, userID int64) error {
+	return s.claimOAuthRegistrationInvitation(ctx, invitationCode, userID, true)
+}
+
+func (s *AuthService) claimOAuthRegistrationInvitation(ctx context.Context, invitationCode string, userID int64, allowAlreadyUsedBySelf bool) error {
+	if s == nil || s.settingService == nil || !s.settingService.IsInvitationCodeEnabled(ctx) {
+		return nil
+	}
+	if s.redeemRepo == nil && s.oauthEmailFlowClient(ctx) == nil {
+		return ErrServiceUnavailable
+	}
+
+	invitationCode = strings.TrimSpace(invitationCode)
+	if invitationCode == "" {
+		return ErrInvitationCodeRequired
+	}
+	if userID <= 0 {
+		return ErrServiceUnavailable
+	}
+
+	now := time.Now().UTC()
+	if client := s.oauthEmailFlowClient(ctx); client != nil {
+		query := client.RedeemCode.Query().Where(redeemcode.CodeEQ(invitationCode))
+		if drv := client.Driver(); drv != nil && drv.Dialect() == dialect.Postgres {
+			query = query.ForUpdate()
+		}
+		entity, err := query.Only(ctx)
+		if err != nil {
+			if dbent.IsNotFound(err) {
+				return ErrInvitationCodeInvalid
+			}
+			return err
+		}
+		if entity.Type != RedeemTypeInvitation {
+			return ErrInvitationCodeInvalid
+		}
+		if allowAlreadyUsedBySelf && entity.Status == StatusUsed && entity.UsedBy != nil && *entity.UsedBy == userID {
+			return nil
+		}
+		if entity.Status != StatusUnused || (entity.ExpiresAt != nil && !entity.ExpiresAt.After(now)) {
+			return ErrInvitationCodeInvalid
+		}
+		affected, err := client.RedeemCode.Update().
+			Where(
+				redeemcode.IDEQ(entity.ID),
+				redeemcode.StatusEQ(StatusUnused),
+				redeemcode.Or(redeemcode.ExpiresAtIsNil(), redeemcode.ExpiresAtGT(now)),
+			).
+			SetStatus(StatusUsed).
+			SetUsedBy(userID).
+			SetUsedAt(now).
+			Save(ctx)
+		if err != nil {
+			return err
+		}
+		if affected == 0 {
+			return ErrInvitationCodeInvalid
+		}
+		return nil
+	}
+
+	rc, err := s.redeemRepo.GetByCode(ctx, invitationCode)
+	if err != nil {
+		return ErrInvitationCodeInvalid
+	}
+	if rc.Type != RedeemTypeInvitation {
+		return ErrInvitationCodeInvalid
+	}
+	if allowAlreadyUsedBySelf && rc.Status == StatusUsed && rc.UsedBy != nil && *rc.UsedBy == userID {
+		return nil
+	}
+	if !rc.CanUse() {
+		return ErrInvitationCodeInvalid
+	}
+	if err := s.redeemRepo.Use(ctx, rc.ID, userID); err != nil {
+		return ErrInvitationCodeInvalid
+	}
+	return nil
+}
+
+// FinalizeOAuthEmailAccount applies invitation usage (idempotent when already claimed
+// atomically during account creation in the same transaction) and normal signup bootstrap.
 func (s *AuthService) FinalizeOAuthEmailAccount(
 	ctx context.Context,
 	user *User,
@@ -283,14 +425,8 @@ func (s *AuthService) FinalizeOAuthEmailAccount(
 	}
 
 	signupSource = normalizeOAuthSignupSource(signupSource)
-	invitationRedeemCode, err := s.validateOAuthRegistrationInvitation(ctx, invitationCode)
-	if err != nil {
+	if err := s.ensureOAuthRegistrationInvitationConsumed(ctx, invitationCode, user.ID); err != nil {
 		return err
-	}
-	if invitationRedeemCode != nil {
-		if err := s.useOAuthRegistrationInvitation(ctx, invitationRedeemCode.ID, user.ID); err != nil {
-			return ErrInvitationCodeInvalid
-		}
 	}
 
 	s.updateOAuthSignupSource(ctx, user.ID, signupSource)
@@ -385,29 +521,6 @@ func (s *AuthService) loadOAuthRegistrationInvitation(ctx context.Context, invit
 		}, nil
 	}
 	return s.redeemRepo.GetByCode(ctx, invitationCode)
-}
-
-func (s *AuthService) useOAuthRegistrationInvitation(ctx context.Context, invitationID, userID int64) error {
-	if client := s.oauthEmailFlowClient(ctx); client != nil {
-		affected, err := client.RedeemCode.Update().
-			Where(
-				redeemcode.IDEQ(invitationID),
-				redeemcode.StatusEQ(StatusUnused),
-				redeemcode.Or(redeemcode.ExpiresAtIsNil(), redeemcode.ExpiresAtGT(time.Now().UTC())),
-			).
-			SetStatus(StatusUsed).
-			SetUsedBy(userID).
-			SetUsedAt(time.Now().UTC()).
-			Save(ctx)
-		if err != nil {
-			return err
-		}
-		if affected == 0 {
-			return ErrRedeemCodeUsed
-		}
-		return nil
-	}
-	return s.redeemRepo.Use(ctx, invitationID, userID)
 }
 
 func (s *AuthService) updateOAuthRegistrationInvitation(ctx context.Context, code *RedeemCode) error {

@@ -927,7 +927,7 @@ func TestCompleteOIDCOAuthRegistrationRejectsIdentityOwnershipConflictBeforeUser
 	require.Nil(t, storedSession.ConsumedAt)
 }
 
-func TestTryOIDCVerifiedEmailFastPathCreatesUserAndIdentity(t *testing.T) {
+func TestTryOIDCVerifiedEmailFastPathCreatesUserAndPendingSession(t *testing.T) {
 	handler, client := newOAuthPendingFlowTestHandler(t, false)
 	t.Cleanup(func() { _ = client.Close() })
 
@@ -945,6 +945,7 @@ func TestTryOIDCVerifiedEmailFastPathCreatesUserAndIdentity(t *testing.T) {
 		c,
 		"/auth/oidc/callback",
 		"/dashboard",
+		"browser-fast-path",
 		identity,
 		"fastpath@example.com",
 		"fastpath_user",
@@ -957,10 +958,16 @@ func TestTryOIDCVerifiedEmailFastPathCreatesUserAndIdentity(t *testing.T) {
 	require.Equal(t, http.StatusFound, recorder.Code)
 
 	location := recorder.Header().Get("Location")
-	require.Contains(t, location, "/auth/oidc/callback")
-	require.Contains(t, location, "access_token=")
-	require.Contains(t, location, "refresh_token=")
-	require.Contains(t, location, "token_type=Bearer")
+	require.Equal(t, "/auth/oidc/callback", location)
+	require.NotContains(t, location, "#")
+	require.NotContains(t, location, "access_token")
+	require.NotContains(t, location, "refresh_token")
+
+	sessionCookie := findCookie(recorder.Result().Cookies(), oauthPendingSessionCookieName)
+	require.NotNil(t, sessionCookie)
+	require.True(t, sessionCookie.HttpOnly)
+	require.NotEmpty(t, sessionCookie.Value)
+	require.Nil(t, findCookie(recorder.Result().Cookies(), oauthPendingBrowserCookieName))
 
 	user, err := client.User.Query().Where(dbuser.EmailEQ("fastpath@example.com")).Only(ctx)
 	require.NoError(t, err)
@@ -977,12 +984,18 @@ func TestTryOIDCVerifiedEmailFastPathCreatesUserAndIdentity(t *testing.T) {
 	require.Equal(t, "fastpath@example.com", identityRecord.Metadata["email"])
 	require.Equal(t, true, identityRecord.Metadata["email_verified"])
 
-	pendingCount, err := client.PendingAuthSession.Query().Count(ctx)
+	session, err := client.PendingAuthSession.Query().
+		Where(pendingauthsession.SessionTokenEQ(decodeCookieValueForTest(t, sessionCookie.Value))).
+		Only(ctx)
 	require.NoError(t, err)
-	require.Zero(t, pendingCount)
+	require.Equal(t, oauthIntentLogin, session.Intent)
+	require.NotNil(t, session.TargetUserID)
+	require.Equal(t, user.ID, *session.TargetUserID)
+	require.Equal(t, "browser-fast-path", session.BrowserSessionKey)
+	require.Nil(t, session.ConsumedAt)
 }
 
-func TestOIDCOAuthCallbackVerifiedEmailFastPathIssuesTokenWithoutPendingSession(t *testing.T) {
+func TestOIDCOAuthCallbackVerifiedEmailFastPathUsesPendingCookieAndOneTimeExchange(t *testing.T) {
 	cfg, cleanup := newOIDCTestProvider(t, oidcProviderFixture{
 		Subject:           "oidc-fast-callback-subject",
 		PreferredUsername: "oidc_fast_callback",
@@ -1011,20 +1024,71 @@ func TestOIDCOAuthCallbackVerifiedEmailFastPathIssuesTokenWithoutPendingSession(
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	location := recorder.Header().Get("Location")
-	require.Contains(t, location, "/auth/oidc/callback#")
-	require.Contains(t, location, "access_token=")
-	require.Contains(t, location, "refresh_token=")
-	require.Contains(t, location, "token_type=Bearer")
-	fragmentValues := parseOAuthRedirectFragment(t, location)
-	require.Equal(t, "/dashboard", fragmentValues.Get("redirect"))
-	requireCookieCleared(t, recorder, oauthPendingSessionCookieName)
-	requireCookieCleared(t, recorder, oauthPendingBrowserCookieName)
+	require.Equal(t, "/auth/oidc/callback", location)
+	require.NotContains(t, location, "#")
+	require.NotContains(t, location, "access_token")
+	require.NotContains(t, location, "refresh_token")
+	require.Equal(t, "no-store", recorder.Header().Get("Cache-Control"))
+
+	sessionCookie := findCookie(recorder.Result().Cookies(), oauthPendingSessionCookieName)
+	require.NotNil(t, sessionCookie)
+	require.True(t, sessionCookie.HttpOnly)
+	require.Equal(t, oauthPendingSessionCookiePath, sessionCookie.Path)
+	require.Greater(t, sessionCookie.MaxAge, 0)
+	require.Nil(t, findCookie(recorder.Result().Cookies(), oauthPendingBrowserCookieName))
 
 	ctx := context.Background()
 	user, err := client.User.Query().Where(dbuser.EmailEQ("oidc-fast-callback@example.com")).Only(ctx)
 	require.NoError(t, err)
 	require.Equal(t, "oidc_fast_callback", user.Username)
 	require.Equal(t, "oidc", user.SignupSource)
+
+	session, err := client.PendingAuthSession.Query().
+		Where(pendingauthsession.SessionTokenEQ(decodeCookieValueForTest(t, sessionCookie.Value))).
+		Only(ctx)
+	require.NoError(t, err)
+	require.Equal(t, oauthIntentLogin, session.Intent)
+	require.NotNil(t, session.TargetUserID)
+	require.Equal(t, user.ID, *session.TargetUserID)
+	require.Nil(t, session.ConsumedAt)
+
+	completion, ok := session.LocalFlowState[oauthCompletionResponseKey].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "/dashboard", completion["redirect"])
+	_, hasAccessToken := completion["access_token"]
+	require.False(t, hasAccessToken)
+	_, hasRefreshToken := completion["refresh_token"]
+	require.False(t, hasRefreshToken)
+
+	// Exchange once via POST /api/v1/auth/oauth/pending/exchange.
+	exchangeRecorder := httptest.NewRecorder()
+	exchangeCtx, _ := gin.CreateTestContext(exchangeRecorder)
+	exchangeReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/oauth/pending/exchange", nil)
+	exchangeReq.AddCookie(sessionCookie)
+	exchangeReq.AddCookie(encodedCookie(oauthPendingBrowserCookieName, "browser-fast-callback"))
+	exchangeCtx.Request = exchangeReq
+
+	handler.ExchangePendingOAuthCompletion(exchangeCtx)
+
+	require.Equal(t, http.StatusOK, exchangeRecorder.Code)
+	var exchangeBody struct {
+		Code int            `json:"code"`
+		Data map[string]any `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(exchangeRecorder.Body.Bytes(), &exchangeBody))
+	require.Equal(t, 0, exchangeBody.Code)
+	require.NotEmpty(t, exchangeBody.Data["access_token"])
+	require.NotEmpty(t, exchangeBody.Data["refresh_token"])
+	require.Equal(t, "Bearer", exchangeBody.Data["token_type"])
+	require.Equal(t, "/dashboard", exchangeBody.Data["redirect"])
+	_, adoptionRequired := exchangeBody.Data["adoption_required"]
+	require.False(t, adoptionRequired, "fast-path exchange must not prompt for profile adoption")
+	requireCookieCleared(t, exchangeRecorder, oauthPendingSessionCookieName)
+	requireCookieCleared(t, exchangeRecorder, oauthPendingBrowserCookieName)
+
+	consumedSession, err := client.PendingAuthSession.Get(ctx, session.ID)
+	require.NoError(t, err)
+	require.NotNil(t, consumedSession.ConsumedAt)
 
 	identity, err := client.AuthIdentity.Query().Where(
 		authidentity.ProviderTypeEQ("oidc"),
@@ -1038,9 +1102,18 @@ func TestOIDCOAuthCallbackVerifiedEmailFastPathIssuesTokenWithoutPendingSession(
 	require.Equal(t, "OIDC Fast Callback", identity.Metadata["suggested_display_name"])
 	require.NotEqual(t, identity.Metadata["email"], identity.Metadata["synthetic_email"])
 
-	pendingCount, err := client.PendingAuthSession.Query().Count(ctx)
-	require.NoError(t, err)
-	require.Zero(t, pendingCount)
+	// Replay exchange must fail (one-time consumption).
+	replayRecorder := httptest.NewRecorder()
+	replayCtx, _ := gin.CreateTestContext(replayRecorder)
+	replayReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/oauth/pending/exchange", nil)
+	replayReq.AddCookie(sessionCookie)
+	replayReq.AddCookie(encodedCookie(oauthPendingBrowserCookieName, "browser-fast-callback"))
+	replayCtx.Request = replayReq
+
+	handler.ExchangePendingOAuthCompletion(replayCtx)
+	require.Equal(t, http.StatusUnauthorized, replayRecorder.Code)
+	require.Contains(t, replayRecorder.Body.String(), "PENDING_AUTH_SESSION_CONSUMED")
+	require.NotContains(t, replayRecorder.Body.String(), "access_token")
 }
 
 func TestOIDCOAuthCallbackVerifiedEmailFastPathBackendModeBlocksBeforeUserCreation(t *testing.T) {
@@ -1107,6 +1180,7 @@ func TestTryOIDCVerifiedEmailFastPathSkippedWhenInvitationCodeRequired(t *testin
 		c,
 		"/auth/oidc/callback",
 		"/dashboard",
+		"browser-invite-only",
 		identity,
 		"invite-only@example.com",
 		"invite_only_user",
@@ -1141,6 +1215,7 @@ func TestTryOIDCVerifiedEmailFastPathSkippedWhenForceEmailEnabled(t *testing.T) 
 		c,
 		"/auth/oidc/callback",
 		"/dashboard",
+		"browser-force-email",
 		identity,
 		"force-email@example.com",
 		"force_email_user",

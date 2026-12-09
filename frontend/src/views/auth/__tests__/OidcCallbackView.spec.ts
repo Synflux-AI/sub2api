@@ -193,6 +193,40 @@ describe('OidcCallbackView', () => {
     expect(exchangePendingOAuthCompletion).toHaveBeenCalledWith()
   })
 
+  it('completes verified-email fast-path login via pending exchange without fragment tokens', async () => {
+    window.location.hash = ''
+    exchangePendingOAuthCompletion.mockResolvedValue({
+      access_token: 'fast-path-access-token',
+      refresh_token: 'fast-path-refresh-token',
+      expires_in: 3600,
+      token_type: 'Bearer',
+      redirect: '/dashboard',
+      suggested_display_name: 'OIDC Fast Callback',
+      suggested_avatar_url: 'https://cdn.example/oidc-fast.png'
+    })
+    setToken.mockResolvedValue({})
+
+    mount(OidcCallbackView, {
+      global: {
+        stubs: {
+          AuthLayout: { template: '<div><slot /></div>' },
+          Icon: true,
+          RouterLink: { template: '<a><slot /></a>' },
+          transition: false
+        }
+      }
+    })
+
+    await flushPromises()
+
+    expect(exchangePendingOAuthCompletion).toHaveBeenCalledTimes(1)
+    expect(exchangePendingOAuthCompletion).toHaveBeenCalledWith()
+    expect(setToken).toHaveBeenCalledWith('fast-path-access-token')
+    expect(localStorage.getItem('refresh_token')).toBe('fast-path-refresh-token')
+    expect(showSuccess).toHaveBeenCalledWith('auth.loginSuccess')
+    expect(replace).toHaveBeenCalledWith('/dashboard')
+  })
+
   it('waits for explicit adoption confirmation before finishing a non-invitation login', async () => {
     exchangePendingOAuthCompletion
       .mockResolvedValueOnce({

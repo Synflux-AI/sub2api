@@ -138,6 +138,18 @@ func (r *paymentFulfillmentAffiliateRepoStub) AccrueQuota(_ context.Context, inv
 	return true, nil
 }
 
+func (r *paymentFulfillmentAffiliateRepoStub) AccrueQuotaWithCap(ctx context.Context, inviterID, inviteeUserID int64, amount float64, perInviteeCap float64, freezeHours int, sourceOrderID *int64) (float64, bool, error) {
+	actual := amount
+	if perInviteeCap > 0 && actual > perInviteeCap {
+		actual = perInviteeCap
+	}
+	applied, err := r.AccrueQuota(ctx, inviterID, inviteeUserID, actual, freezeHours, sourceOrderID)
+	if err != nil || !applied {
+		return 0, false, err
+	}
+	return actual, true, nil
+}
+
 func (r *paymentFulfillmentAffiliateRepoStub) GetAccruedRebateFromInvitee(context.Context, int64, int64) (float64, error) {
 	return 0, nil
 }

@@ -1853,6 +1853,162 @@ func TestCreateOIDCOAuthAccountRollsBackPostBindFailureBeforeIdentityCanCommit(t
 	require.Nil(t, storedSession.ConsumedAt)
 }
 
+func TestCreateOIDCOAuthAccount_SingleUseInvitationAtomicRollbackOnPreCommitFailure(t *testing.T) {
+	handler, client := newOAuthPendingFlowTestHandlerWithDependencies(t, oauthPendingFlowTestHandlerOptions{
+		invitationEnabled:  true,
+		emailVerifyEnabled: true,
+		emailCache: &oauthPendingFlowEmailCacheStub{
+			verificationCodes: map[string]*service.VerificationCodeData{
+				service.OAuthPendingVerifyCodeKey("invite-rollback@example.com"): {
+					Code:      "246810",
+					CreatedAt: time.Now().UTC(),
+					ExpiresAt: time.Now().UTC().Add(15 * time.Minute),
+				},
+			},
+		},
+	})
+	ctx := context.Background()
+
+	invCode, err := client.RedeemCode.Create().
+		SetCode("INV-ROLLBACK-001").
+		SetType(service.RedeemTypeInvitation).
+		SetStatus(service.StatusUnused).
+		SetValue(0).
+		Save(ctx)
+	require.NoError(t, err)
+
+	session, err := client.PendingAuthSession.Create().
+		SetSessionToken("invite-rollback-session-token").
+		SetIntent("login").
+		SetProviderType("oidc").
+		SetProviderKey("https://issuer.example").
+		SetProviderSubject("oidc-invite-rollback-123").
+		SetBrowserSessionKey("invite-rollback-browser-session-key").
+		SetUpstreamIdentityClaims(map[string]any{"username": "oidc_user"}).
+		SetRedirectTo("/profile").
+		SetExpiresAt(time.Now().UTC().Add(10 * time.Minute)).
+		Save(ctx)
+	require.NoError(t, err)
+
+	pendingOAuthCreateAccountPreCommitHook = func(context.Context, *dbent.PendingAuthSession) error {
+		return errors.New("forced pre-commit failure")
+	}
+	t.Cleanup(func() {
+		pendingOAuthCreateAccountPreCommitHook = nil
+	})
+
+	body := bytes.NewBufferString(`{"email":"invite-rollback@example.com","verify_code":"246810","password":"secret-123","invitation_code":"INV-ROLLBACK-001"}`)
+	recorder := httptest.NewRecorder()
+	ginCtx, _ := gin.CreateTestContext(recorder)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/oauth/oidc/create-account", body)
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(&http.Cookie{Name: oauthPendingSessionCookieName, Value: encodeCookieValue(session.SessionToken)})
+	req.AddCookie(&http.Cookie{Name: oauthPendingBrowserCookieName, Value: encodeCookieValue("invite-rollback-browser-session-key")})
+	ginCtx.Request = req
+
+	handler.CreateOIDCOAuthAccount(ginCtx)
+
+	require.Equal(t, http.StatusInternalServerError, recorder.Code)
+
+	userCount, err := client.User.Query().Where(dbuser.EmailEQ("invite-rollback@example.com")).Count(ctx)
+	require.NoError(t, err)
+	require.Zero(t, userCount, "user creation must roll back atomically")
+
+	afterCode, err := client.RedeemCode.Get(ctx, invCode.ID)
+	require.NoError(t, err)
+	require.Equal(t, service.StatusUnused, afterCode.Status, "invitation code must roll back to unused")
+	require.Nil(t, afterCode.UsedBy)
+
+	storedSession, err := client.PendingAuthSession.Get(ctx, session.ID)
+	require.NoError(t, err)
+	require.Nil(t, storedSession.ConsumedAt)
+}
+
+func TestCreateOIDCOAuthAccount_SingleUseInvitationAllowsOnlyOneRegistration(t *testing.T) {
+	handler, client := newOAuthPendingFlowTestHandlerWithDependencies(t, oauthPendingFlowTestHandlerOptions{
+		invitationEnabled:  true,
+		emailVerifyEnabled: true,
+		emailCache: &oauthPendingFlowEmailCacheStub{
+			verificationCodes: map[string]*service.VerificationCodeData{
+				service.OAuthPendingVerifyCodeKey("first-invite@example.com"): {
+					Code:      "111111",
+					CreatedAt: time.Now().UTC(),
+					ExpiresAt: time.Now().UTC().Add(15 * time.Minute),
+				},
+				service.OAuthPendingVerifyCodeKey("second-invite@example.com"): {
+					Code:      "222222",
+					CreatedAt: time.Now().UTC(),
+					ExpiresAt: time.Now().UTC().Add(15 * time.Minute),
+				},
+			},
+		},
+	})
+	ctx := context.Background()
+
+	invCode, err := client.RedeemCode.Create().
+		SetCode("INV-ONCE-001").
+		SetType(service.RedeemTypeInvitation).
+		SetStatus(service.StatusUnused).
+		SetValue(0).
+		Save(ctx)
+	require.NoError(t, err)
+
+	createSession := func(token, subject, browserKey string) *dbent.PendingAuthSession {
+		s, saveErr := client.PendingAuthSession.Create().
+			SetSessionToken(token).
+			SetIntent("login").
+			SetProviderType("oidc").
+			SetProviderKey("https://issuer.example").
+			SetProviderSubject(subject).
+			SetBrowserSessionKey(browserKey).
+			SetUpstreamIdentityClaims(map[string]any{"username": "oidc_user"}).
+			SetRedirectTo("/profile").
+			SetExpiresAt(time.Now().UTC().Add(10 * time.Minute)).
+			Save(ctx)
+		require.NoError(t, saveErr)
+		return s
+	}
+
+	s1 := createSession("inv-once-session-1", "oidc-inv-once-1", "inv-once-browser-1")
+	s2 := createSession("inv-once-session-2", "oidc-inv-once-2", "inv-once-browser-2")
+
+	// First registration succeeds and consumes invitation atomically.
+	rec1 := httptest.NewRecorder()
+	gc1, _ := gin.CreateTestContext(rec1)
+	req1 := httptest.NewRequest(http.MethodPost, "/api/v1/auth/oauth/oidc/create-account",
+		bytes.NewBufferString(`{"email":"first-invite@example.com","verify_code":"111111","password":"secret-123","invitation_code":"INV-ONCE-001"}`))
+	req1.Header.Set("Content-Type", "application/json")
+	req1.AddCookie(&http.Cookie{Name: oauthPendingSessionCookieName, Value: encodeCookieValue(s1.SessionToken)})
+	req1.AddCookie(&http.Cookie{Name: oauthPendingBrowserCookieName, Value: encodeCookieValue("inv-once-browser-1")})
+	gc1.Request = req1
+	handler.CreateOIDCOAuthAccount(gc1)
+	require.Equal(t, http.StatusOK, rec1.Code)
+
+	// Second registration with the same invitation code must fail and leave no orphan user.
+	rec2 := httptest.NewRecorder()
+	gc2, _ := gin.CreateTestContext(rec2)
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/auth/oauth/oidc/create-account",
+		bytes.NewBufferString(`{"email":"second-invite@example.com","verify_code":"222222","password":"secret-123","invitation_code":"INV-ONCE-001"}`))
+	req2.Header.Set("Content-Type", "application/json")
+	req2.AddCookie(&http.Cookie{Name: oauthPendingSessionCookieName, Value: encodeCookieValue(s2.SessionToken)})
+	req2.AddCookie(&http.Cookie{Name: oauthPendingBrowserCookieName, Value: encodeCookieValue("inv-once-browser-2")})
+	gc2.Request = req2
+	handler.CreateOIDCOAuthAccount(gc2)
+	require.Equal(t, http.StatusBadRequest, rec2.Code)
+
+	firstUser, err := client.User.Query().Where(dbuser.EmailEQ("first-invite@example.com")).Only(ctx)
+	require.NoError(t, err)
+	secondUserCount, err := client.User.Query().Where(dbuser.EmailEQ("second-invite@example.com")).Count(ctx)
+	require.NoError(t, err)
+	require.Zero(t, secondUserCount, "rejected registration must not create orphan user")
+
+	afterCode, err := client.RedeemCode.Get(ctx, invCode.ID)
+	require.NoError(t, err)
+	require.Equal(t, service.StatusUsed, afterCode.Status)
+	require.NotNil(t, afterCode.UsedBy)
+	require.Equal(t, firstUser.ID, *afterCode.UsedBy)
+}
+
 func TestBindOIDCOAuthLoginBindsExistingUserAndConsumesSession(t *testing.T) {
 	handler, client := newOAuthPendingFlowTestHandler(t, false)
 	ctx := context.Background()
@@ -3118,8 +3274,15 @@ type oauthPendingFlowUserRepoOptions struct {
 	rejectDeleteWhileAuthIdentityExists bool
 }
 
+func (r *oauthPendingFlowUserRepo) entClient(ctx context.Context) *dbent.Client {
+	if tx := dbent.TxFromContext(ctx); tx != nil {
+		return tx.Client()
+	}
+	return r.client
+}
+
 func (r *oauthPendingFlowUserRepo) Create(ctx context.Context, user *service.User) error {
-	entity, err := r.client.User.Create().
+	entity, err := r.entClient(ctx).User.Create().
 		SetEmail(user.Email).
 		SetUsername(user.Username).
 		SetNotes(user.Notes).
@@ -3161,7 +3324,7 @@ func (r *oauthPendingFlowUserRepo) CountUsersByEmailDomain(ctx context.Context, 
 	if domain == "" {
 		return 0, nil
 	}
-	emails, err := r.client.User.Query().Select(dbuser.FieldEmail).Strings(ctx)
+	emails, err := r.entClient(ctx).User.Query().Select(dbuser.FieldEmail).Strings(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -3186,7 +3349,7 @@ func (r *oauthPendingFlowUserRepo) CreateWithEmailAliasGuardAndDomainLimit(ctx c
 }
 
 func (r *oauthPendingFlowUserRepo) GetByID(ctx context.Context, id int64) (*service.User, error) {
-	entity, err := r.client.User.Get(ctx, id)
+	entity, err := r.entClient(ctx).User.Get(ctx, id)
 	if err != nil {
 		if dbent.IsNotFound(err) {
 			return nil, service.ErrUserNotFound
@@ -3197,7 +3360,7 @@ func (r *oauthPendingFlowUserRepo) GetByID(ctx context.Context, id int64) (*serv
 }
 
 func (r *oauthPendingFlowUserRepo) GetByEmail(ctx context.Context, email string) (*service.User, error) {
-	entity, err := r.client.User.Query().Where(dbuser.EmailEQ(email)).Only(ctx)
+	entity, err := r.entClient(ctx).User.Query().Where(dbuser.EmailEQ(email)).Only(ctx)
 	if err != nil {
 		if dbent.IsNotFound(err) {
 			return nil, service.ErrUserNotFound
@@ -3212,7 +3375,7 @@ func (r *oauthPendingFlowUserRepo) GetFirstAdmin(context.Context) (*service.User
 }
 
 func (r *oauthPendingFlowUserRepo) Update(ctx context.Context, user *service.User, fields service.UserUpdateFields) error {
-	entity, err := r.client.User.UpdateOneID(user.ID).
+	entity, err := r.entClient(ctx).User.UpdateOneID(user.ID).
 		SetEmail(user.Email).
 		SetUsername(user.Username).
 		SetNotes(user.Notes).
@@ -3237,12 +3400,13 @@ func (r *oauthPendingFlowUserRepo) Update(ctx context.Context, user *service.Use
 }
 
 func (r *oauthPendingFlowUserRepo) UpdateUserLastActiveAt(ctx context.Context, userID int64, activeAt time.Time) error {
-	return r.client.User.UpdateOneID(userID).SetLastActiveAt(activeAt).Exec(ctx)
+	return r.entClient(ctx).User.UpdateOneID(userID).SetLastActiveAt(activeAt).Exec(ctx)
 }
 
 func (r *oauthPendingFlowUserRepo) Delete(ctx context.Context, id int64) error {
+	client := r.entClient(ctx)
 	if r.options.rejectDeleteWhileAuthIdentityExists {
-		count, err := r.client.AuthIdentity.Query().Where(authidentity.UserIDEQ(id)).Count(ctx)
+		count, err := client.AuthIdentity.Query().Where(authidentity.UserIDEQ(id)).Count(ctx)
 		if err != nil {
 			return err
 		}
@@ -3250,7 +3414,7 @@ func (r *oauthPendingFlowUserRepo) Delete(ctx context.Context, id int64) error {
 			return errors.New("cannot delete user while auth identities still exist")
 		}
 	}
-	return r.client.User.DeleteOneID(id).Exec(ctx)
+	return client.User.DeleteOneID(id).Exec(ctx)
 }
 
 func (r *oauthPendingFlowUserRepo) GetUserAvatar(ctx context.Context, userID int64) (*service.UserAvatar, error) {
@@ -3396,13 +3560,13 @@ func (r *oauthPendingFlowUserRepo) GetLatestUsedAtByUserID(context.Context, int6
 }
 
 func (r *oauthPendingFlowUserRepo) ExistsByEmail(ctx context.Context, email string) (bool, error) {
-	count, err := r.client.User.Query().Where(dbuser.EmailEQ(email)).Count(ctx)
+	count, err := r.entClient(ctx).User.Query().Where(dbuser.EmailEQ(email)).Count(ctx)
 	return count > 0, err
 }
 
 func (r *oauthPendingFlowUserRepo) ExistsByEmailAlias(ctx context.Context, email string) (bool, error) {
 	identity := service.NormalizeEmailForAliasDedup(email)
-	emails, err := r.client.User.Query().Select(dbuser.FieldEmail).Strings(ctx)
+	emails, err := r.entClient(ctx).User.Query().Select(dbuser.FieldEmail).Strings(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -3427,7 +3591,7 @@ func (r *oauthPendingFlowUserRepo) RemoveGroupFromUserAllowedGroups(context.Cont
 }
 
 func (r *oauthPendingFlowUserRepo) ListUserAuthIdentities(ctx context.Context, userID int64) ([]service.UserAuthIdentityRecord, error) {
-	identities, err := r.client.AuthIdentity.Query().
+	identities, err := r.entClient(ctx).AuthIdentity.Query().
 		Where(authidentity.UserIDEQ(userID)).
 		All(ctx)
 	if err != nil {
