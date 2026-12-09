@@ -926,22 +926,28 @@ func (s *OpenAIGatewayService) getLarkService() *LarkService {
 }
 
 func (s *OpenAIGatewayService) resetOpenAIOAuthOverloadQuarantineAccount(accountID int64) {
-	if s == nil || accountID <= 0 || s.openaiOAuthOverloadTracker == nil {
+	if s == nil || accountID <= 0 {
 		return
 	}
-	s.openaiOAuthOverloadTracker.resetAccount(accountID)
+	tracker := s.openaiOAuthOverloadTracker.Load()
+	if tracker == nil {
+		return
+	}
+	tracker.resetAccount(accountID)
 }
 
 func (s *OpenAIGatewayService) getOpenAIOAuthOverloadQuarantineTracker() *openAIOAuthOverloadQuarantineTracker {
 	if s == nil {
 		return nil
 	}
-	s.openaiOAuthOverloadTrackerOnce.Do(func() {
-		if s.openaiOAuthOverloadTracker == nil {
-			s.openaiOAuthOverloadTracker = newOpenAIOAuthOverloadQuarantineTracker()
-		}
-	})
-	return s.openaiOAuthOverloadTracker
+	if existing := s.openaiOAuthOverloadTracker.Load(); existing != nil {
+		return existing
+	}
+	created := newOpenAIOAuthOverloadQuarantineTracker()
+	if s.openaiOAuthOverloadTracker.CompareAndSwap(nil, created) {
+		return created
+	}
+	return s.openaiOAuthOverloadTracker.Load()
 }
 
 func (s *OpenAIGatewayService) getOpenAIOAuthOverloadQuarantineSettings(ctx context.Context) OpenAIOAuthOverloadQuarantineSettings {
@@ -1052,7 +1058,7 @@ func (s *OpenAIGatewayService) observeOpenAIOAuthCapacityShed(
 		defer func() {
 			if r := recover(); r != nil {
 				if decision.action == OpenAIOAuthOverloadActionDisableSchedulable {
-					s.ClearAccountSchedulingBlock(accountSnapshot.ID)
+					s.clearAccountSchedulingBlockOnly(accountSnapshot.ID)
 					tracker.finishQuarantine(accountSnapshot.ID, false)
 				}
 				slog.Error("openai_oauth_overload_quarantine_async_panic",
@@ -1234,7 +1240,7 @@ func (s *OpenAIGatewayService) executeOpenAIOAuthOverloadQuarantineAction(
 				"account_id", account.ID,
 				"error", err,
 			)
-			s.ClearAccountSchedulingBlock(account.ID)
+			s.clearAccountSchedulingBlockOnly(account.ID)
 			tracker.finishQuarantine(account.ID, false)
 			return
 		}

@@ -405,16 +405,23 @@ func (s *OpenAIGatewayService) blockAccountSchedulingLocked(account *Account, un
 	}
 }
 
-func (s *OpenAIGatewayService) ClearAccountSchedulingBlock(accountID int64) {
+func (s *OpenAIGatewayService) clearAccountSchedulingBlockOnly(accountID int64) {
 	if s == nil || accountID <= 0 {
 		return
 	}
 	mu := s.openAIAccountRuntimeBlockLock(accountID)
 	mu.Lock()
+	defer mu.Unlock()
 	s.openaiAccountRuntimeBlockUntil.Delete(accountID)
 	s.openaiOAuth429RetryStartedAt.Delete(accountID)
 	s.openaiAccountRuntimeBlockGeneration.Store(accountID, s.openaiAccountRuntimeBlockSequence.Add(1))
-	mu.Unlock()
+}
+
+func (s *OpenAIGatewayService) ClearAccountSchedulingBlock(accountID int64) {
+	if s == nil || accountID <= 0 {
+		return
+	}
+	s.clearAccountSchedulingBlockOnly(accountID)
 	s.resetOpenAIOAuthOverloadQuarantineAccount(accountID)
 }
 

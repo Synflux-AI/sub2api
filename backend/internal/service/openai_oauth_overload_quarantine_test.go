@@ -1398,3 +1398,109 @@ func TestOpenAIOAuthOverloadQuarantine_URLValidationMaskingAndTokenSanitization(
 	require.NotContains(t, sanitized, secretToken)
 	require.Contains(t, sanitized, "secr****7654")
 }
+
+func TestOpenAIOAuthOverloadQuarantine_TrackerInitAndClearBlockConcurrentRaceFree(t *testing.T) {
+	cfg := DefaultOpenAIOAuthOverloadQuarantineSettings()
+	cfg.Enabled = true
+	cfg.Action = OpenAIOAuthOverloadActionShadow
+	cfg.NotifyLarkEnabled = false
+	settingSvc := newTestSettingServiceWithOverloadQuarantine(t, cfg, nil)
+
+	account := &Account{
+		ID:          1301,
+		Name:        "codex-concurrent-tracker-init",
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
+		Schedulable: true,
+	}
+
+	// Run multiple rounds on brand-new OpenAIGatewayService instances (where
+	// openaiOAuthOverloadTracker starts nil) to exercise first-init vs
+	// ClearAccountSchedulingBlock interleavings under -race.
+	for round := 0; round < 8; round++ {
+		svc := &OpenAIGatewayService{
+			settingService: settingSvc,
+		}
+		const workers = 16
+		trackers := make([]*openAIOAuthOverloadQuarantineTracker, workers)
+		var wg sync.WaitGroup
+		for i := 0; i < workers; i++ {
+			idx := i
+			wg.Add(3)
+			go func() {
+				defer wg.Done()
+				svc.ClearAccountSchedulingBlock(account.ID)
+			}()
+			go func() {
+				defer wg.Done()
+				trackers[idx] = svc.getOpenAIOAuthOverloadQuarantineTracker()
+			}()
+			go func() {
+				defer wg.Done()
+				svc.observeOpenAIOAuthOverloadSuccess(context.Background(), account, "gpt-5.4", "gpt-5.4")
+			}()
+		}
+		wg.Wait()
+		require.NotNil(t, trackers[0])
+		for i := 1; i < len(trackers); i++ {
+			require.Same(t, trackers[0], trackers[i], "all goroutines must observe the same tracker instance")
+		}
+	}
+}
+
+func TestOpenAIOAuthOverloadQuarantine_SetSchedulableFailurePreservesWindowAndRetriggersOnNextOverload(t *testing.T) {
+	cfg := DefaultOpenAIOAuthOverloadQuarantineSettings()
+	cfg.Enabled = true
+	cfg.WindowSeconds = 180
+	cfg.MinSamples = 3
+	cfg.OverloadRateThreshold = 0.5
+	cfg.ConsecutiveOverloadLimit = 0
+	cfg.Action = OpenAIOAuthOverloadActionDisableSchedulable
+	cfg.NotifyLarkEnabled = false
+
+	settingSvc := newTestSettingServiceWithOverloadQuarantine(t, cfg, nil)
+	account := &Account{
+		ID:          1401,
+		Name:        "codex-rollback-preserve-window",
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
+		Schedulable: true,
+	}
+	accountRepo := newOverloadQuarantineAccountRepoStub(account)
+	accountRepo.setSchedulableErr = errors.New("postgres transient timeout")
+
+	svc := &OpenAIGatewayService{
+		accountRepo:    accountRepo,
+		settingService: settingSvc,
+	}
+	now := time.Date(2026, 12, 9, 16, 0, 0, 0, time.UTC)
+	svc.getOpenAIOAuthOverloadQuarantineTracker().nowFunc = func() time.Time { return now }
+
+	overloadBody := []byte(`{"error":{"code":"server_is_overloaded","message":"Our servers are currently overloaded."}}`)
+
+	// Build 3 samples (1 ok + 2 overloaded = 66.7% >= 50%, meets MinSamples=3).
+	svc.ReportOpenAIAccountScheduleResultWithModel(context.Background(), account, "gpt-5.4", "gpt-5.4", true, nil)
+	svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusServiceUnavailable, nil, overloadBody, "gpt-5.4")
+	svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusServiceUnavailable, nil, overloadBody, "gpt-5.4")
+	svc.waitOpenAIOAuthOverloadQuarantineAsync()
+
+	// DB SetSchedulable(false) failed: runtime block MUST be cleared, and DB log remains empty.
+	require.False(t, svc.isOpenAIAccountRuntimeBlocked(account), "failed SetSchedulable rollback must release in-process runtime block")
+	accountRepo.mu.Lock()
+	require.Empty(t, accountRepo.setSchedulableLog)
+	accountRepo.setSchedulableErr = nil
+	accountRepo.mu.Unlock()
+
+	// Verify window samples were preserved (not cleared by rollback): just 1 more overload
+	// (3/4 = 75% >= 50%) must immediately re-trigger SetSchedulable(false) without needing
+	// to rebuild MinSamples=3 from scratch.
+	now = now.Add(5 * time.Second)
+	svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusServiceUnavailable, nil, overloadBody, "gpt-5.4")
+	svc.waitOpenAIOAuthOverloadQuarantineAsync()
+
+	accountRepo.mu.Lock()
+	require.Len(t, accountRepo.setSchedulableLog, 1, "rollback must preserve sliding-window samples so next overload immediately re-triggers after DB recovery")
+	require.Equal(t, account.ID, accountRepo.setSchedulableLog[0].id)
+	require.False(t, accountRepo.setSchedulableLog[0].schedulable)
+	accountRepo.mu.Unlock()
+}
