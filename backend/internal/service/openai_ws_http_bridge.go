@@ -595,6 +595,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		actualModel = canonicalOpenAIAccountSchedulingModel(account, originalModel)
 	}
 	SetOpsUpstreamModel(c, actualModel)
+	ctx = setOpenAIRequestedModelOnContext(ctx, c, originalModel)
 	setOpsOpenAIRequestAttributes(c,
 		ApplyThinkingEnabledFallback(extractOpenAIReasoningEffortFromBody(body, actualModel, originalModel), body, actualModel),
 		extractOpenAIServiceTierFromBody(body))

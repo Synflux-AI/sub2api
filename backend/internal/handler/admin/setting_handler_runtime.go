@@ -241,6 +241,134 @@ func (h *SettingHandler) UpdateOpenAIImagesOAuthUnavailableCooldownSettings(c *g
 	response.Success(c, dto.OpenAIImagesOAuthUnavailableCooldownSettings{CooldownMinutes: settings.CooldownMinutes})
 }
 
+func toDTOOpenAIOAuthOverloadQuarantineSettings(settings *service.OpenAIOAuthOverloadQuarantineSettings) dto.OpenAIOAuthOverloadQuarantineSettings {
+	if settings == nil {
+		settings = service.DefaultOpenAIOAuthOverloadQuarantineSettings()
+	}
+	patterns := append([]string(nil), settings.ExcludeModelPatterns...)
+	if patterns == nil {
+		patterns = []string{}
+	}
+	return dto.OpenAIOAuthOverloadQuarantineSettings{
+		OAuthSameAccountRetryMax:    settings.OAuthSameAccountRetryMax,
+		FeedStickyEscape:            settings.FeedStickyEscape,
+		Enabled:                     settings.Enabled,
+		WindowSeconds:               settings.WindowSeconds,
+		MinSamples:                  settings.MinSamples,
+		OverloadRateThreshold:       settings.OverloadRateThreshold,
+		ConsecutiveOverloadLimit:    settings.ConsecutiveOverloadLimit,
+		ExcludeModelPatterns:        patterns,
+		QuarantineHours:             settings.QuarantineHours,
+		Action:                      settings.Action,
+		NotifyLarkEnabled:           settings.NotifyLarkEnabled,
+		NotifyLarkWebhookURL:        service.MaskLarkWebhookURL(settings.NotifyLarkWebhookURL),
+		NotifyLarkWebhookConfigured: strings.TrimSpace(settings.NotifyLarkWebhookURL) != "",
+		AlertCooldownMinutes:        settings.AlertCooldownMinutes,
+	}
+}
+
+// GetOpenAIOAuthOverloadQuarantineSettings 获取 OpenAI OAuth 过载重试与滑窗熔断配置
+// GET /api/v1/admin/settings/openai-oauth-overload-quarantine
+func (h *SettingHandler) GetOpenAIOAuthOverloadQuarantineSettings(c *gin.Context) {
+	settings, err := h.settingService.GetOpenAIOAuthOverloadQuarantineSettings(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, toDTOOpenAIOAuthOverloadQuarantineSettings(settings))
+}
+
+// UpdateOpenAIOAuthOverloadQuarantineSettingsRequest 更新 OpenAI OAuth 过载重试与滑窗熔断配置请求
+type UpdateOpenAIOAuthOverloadQuarantineSettingsRequest struct {
+	OAuthSameAccountRetryMax *int      `json:"oauth_same_account_retry_max"`
+	FeedStickyEscape         *bool     `json:"feed_sticky_escape"`
+	Enabled                  *bool     `json:"enabled"`
+	WindowSeconds            *int      `json:"window_seconds"`
+	MinSamples               *int      `json:"min_samples"`
+	OverloadRateThreshold    *float64  `json:"overload_rate_threshold"`
+	ConsecutiveOverloadLimit *int      `json:"consecutive_overload_limit"`
+	ExcludeModelPatterns     *[]string `json:"exclude_model_patterns"`
+	QuarantineHours          *int      `json:"quarantine_hours"`
+	Action                   *string   `json:"action"`
+	NotifyLarkEnabled        *bool     `json:"notify_lark_enabled"`
+	NotifyLarkWebhookURL     *string   `json:"notify_lark_webhook_url"`
+	AlertCooldownMinutes     *int      `json:"alert_cooldown_minutes"`
+}
+
+// UpdateOpenAIOAuthOverloadQuarantineSettings 更新 OpenAI OAuth 过载重试与滑窗熔断配置
+// PUT /api/v1/admin/settings/openai-oauth-overload-quarantine
+func (h *SettingHandler) UpdateOpenAIOAuthOverloadQuarantineSettings(c *gin.Context) {
+	var req UpdateOpenAIOAuthOverloadQuarantineSettingsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+
+	current, err := h.settingService.GetOpenAIOAuthOverloadQuarantineSettings(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	settings := *current
+	settings.ExcludeModelPatterns = append([]string(nil), current.ExcludeModelPatterns...)
+
+	if req.OAuthSameAccountRetryMax != nil {
+		settings.OAuthSameAccountRetryMax = *req.OAuthSameAccountRetryMax
+	}
+	if req.FeedStickyEscape != nil {
+		settings.FeedStickyEscape = *req.FeedStickyEscape
+	}
+	if req.Enabled != nil {
+		settings.Enabled = *req.Enabled
+	}
+	if req.WindowSeconds != nil {
+		settings.WindowSeconds = *req.WindowSeconds
+	}
+	if req.MinSamples != nil {
+		settings.MinSamples = *req.MinSamples
+	}
+	if req.OverloadRateThreshold != nil {
+		settings.OverloadRateThreshold = *req.OverloadRateThreshold
+	}
+	if req.ConsecutiveOverloadLimit != nil {
+		settings.ConsecutiveOverloadLimit = *req.ConsecutiveOverloadLimit
+	}
+	if req.ExcludeModelPatterns != nil {
+		settings.ExcludeModelPatterns = append([]string(nil), (*req.ExcludeModelPatterns)...)
+	}
+	if req.QuarantineHours != nil {
+		settings.QuarantineHours = *req.QuarantineHours
+	}
+	if req.Action != nil {
+		settings.Action = *req.Action
+	}
+	if req.NotifyLarkEnabled != nil {
+		settings.NotifyLarkEnabled = *req.NotifyLarkEnabled
+	}
+	if req.NotifyLarkWebhookURL != nil {
+		settings.NotifyLarkWebhookURL = *req.NotifyLarkWebhookURL
+	}
+	if req.AlertCooldownMinutes != nil {
+		settings.AlertCooldownMinutes = *req.AlertCooldownMinutes
+	}
+
+	if err := h.settingService.SetOpenAIOAuthOverloadQuarantineSettings(c.Request.Context(), &settings); err != nil {
+		if errors.Is(err, service.ErrOpenAIOAuthOverloadQuarantineSettingsInvalid) {
+			response.BadRequest(c, err.Error())
+			return
+		}
+		response.ErrorFrom(c, err)
+		return
+	}
+
+	updated, err := h.settingService.GetOpenAIOAuthOverloadQuarantineSettings(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, toDTOOpenAIOAuthOverloadQuarantineSettings(updated))
+}
+
 // GetPanelRateLimitSettings 获取面板 API 限流配置
 // GET /api/v1/admin/settings/panel-rate-limit
 func (h *SettingHandler) GetPanelRateLimitSettings(c *gin.Context) {

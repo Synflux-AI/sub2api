@@ -425,6 +425,16 @@ func (s *SchedulerSnapshotService) UpdateAccountInCache(ctx context.Context, acc
 	return s.cache.SetAccount(ctx, fresh)
 }
 
+// RefreshAccountBuckets immediately rebuilds scheduler buckets affected by an
+// account state transition (e.g. schedulable=false quarantine) so routing does
+// not wait for the outbox polling interval.
+func (s *SchedulerSnapshotService) RefreshAccountBuckets(ctx context.Context, account *Account, reason string) error {
+	if s == nil || s.cache == nil || s.accountRepo == nil || account == nil {
+		return nil
+	}
+	return s.rebuildByAccount(ctx, account, account.GroupIDs, reason, nil)
+}
+
 func (s *SchedulerSnapshotService) runInitialRebuild() {
 	if s.cache == nil {
 		return

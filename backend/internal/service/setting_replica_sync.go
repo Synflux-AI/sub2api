@@ -82,6 +82,7 @@ func (s *SettingService) ReloadCachedSettingsFromStore(ctx context.Context) erro
 	}
 	s.refreshCachedSettings(stored)
 	s.reloadPayloadCaptureSettings(ctx)
+	s.reloadOpenAIOAuthOverloadQuarantineSettings(ctx)
 	return nil
 }
 

@@ -447,6 +447,511 @@
             </div>
           </div>
 
+          <!-- OpenAI OAuth Overload Retry & Sliding-Window Quarantine Settings -->
+          <div class="card" data-testid="openai-oauth-overload-quarantine-card">
+            <div
+              class="border-b border-gray-100 px-6 py-4 dark:border-dark-700"
+            >
+              <h2 class="text-lg font-semibold text-gray-900 dark:text-white">
+                {{ t("admin.settings.openaiOAuthOverloadQuarantine.title") }}
+              </h2>
+              <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                {{
+                  t("admin.settings.openaiOAuthOverloadQuarantine.description")
+                }}
+              </p>
+            </div>
+            <div class="space-y-5 p-6">
+              <div
+                v-if="openaiOAuthOverloadQuarantineLoading"
+                class="flex items-center gap-2 text-gray-500"
+              >
+                <div
+                  class="h-4 w-4 animate-spin rounded-full border-b-2 border-primary-600"
+                ></div>
+                {{ t("common.loading") }}
+              </div>
+
+              <template v-else>
+                <!-- Feature A: Retry & Sticky Escape -->
+                <div class="space-y-4">
+                  <h3
+                    class="text-sm font-semibold text-gray-900 dark:text-white"
+                  >
+                    {{
+                      t(
+                        "admin.settings.openaiOAuthOverloadQuarantine.retrySectionTitle",
+                      )
+                    }}
+                  </h3>
+
+                  <div>
+                    <label
+                      class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      {{
+                        t(
+                          "admin.settings.openaiOAuthOverloadQuarantine.oauthSameAccountRetryMax",
+                        )
+                      }}
+                    </label>
+                    <input
+                      v-model.number="
+                        openaiOAuthOverloadQuarantineForm.oauth_same_account_retry_max
+                      "
+                      data-testid="openai-overload-retry-max"
+                      type="number"
+                      min="-1"
+                      max="20"
+                      class="input w-36"
+                    />
+                    <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                      {{
+                        t(
+                          "admin.settings.openaiOAuthOverloadQuarantine.oauthSameAccountRetryMaxHint",
+                        )
+                      }}
+                    </p>
+                  </div>
+
+                  <div class="flex items-center justify-between gap-4">
+                    <div>
+                      <label class="font-medium text-gray-900 dark:text-white">{{
+                        t(
+                          "admin.settings.openaiOAuthOverloadQuarantine.feedStickyEscape",
+                        )
+                      }}</label>
+                      <p class="text-sm text-gray-500 dark:text-gray-400">
+                        {{
+                          t(
+                            "admin.settings.openaiOAuthOverloadQuarantine.feedStickyEscapeHint",
+                          )
+                        }}
+                      </p>
+                    </div>
+                    <Toggle
+                      v-model="
+                        openaiOAuthOverloadQuarantineForm.feed_sticky_escape
+                      "
+                    />
+                  </div>
+                </div>
+
+                <!-- Feature B: In-process Sliding-Window Quarantine -->
+                <div
+                  class="space-y-4 border-t border-gray-100 pt-5 dark:border-dark-700"
+                >
+                  <h3
+                    class="text-sm font-semibold text-gray-900 dark:text-white"
+                  >
+                    {{
+                      t(
+                        "admin.settings.openaiOAuthOverloadQuarantine.quarantineSectionTitle",
+                      )
+                    }}
+                  </h3>
+
+                  <div class="flex items-center justify-between gap-4">
+                    <div>
+                      <label class="font-medium text-gray-900 dark:text-white">{{
+                        t(
+                          "admin.settings.openaiOAuthOverloadQuarantine.enabled",
+                        )
+                      }}</label>
+                      <p class="text-sm text-gray-500 dark:text-gray-400">
+                        {{
+                          t(
+                            "admin.settings.openaiOAuthOverloadQuarantine.enabledHint",
+                          )
+                        }}
+                      </p>
+                    </div>
+                    <Toggle
+                      v-model="openaiOAuthOverloadQuarantineForm.enabled"
+                    />
+                  </div>
+
+                  <div class="space-y-4 pt-2">
+                    <div>
+                      <label
+                        class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                      >
+                        {{
+                          t(
+                            "admin.settings.openaiOAuthOverloadQuarantine.action",
+                          )
+                        }}
+                      </label>
+                      <select
+                        v-model="openaiOAuthOverloadQuarantineForm.action"
+                        data-testid="openai-overload-action"
+                        class="input max-w-md"
+                      >
+                        <option value="shadow">
+                          {{
+                            t(
+                              "admin.settings.openaiOAuthOverloadQuarantine.actionShadow",
+                            )
+                          }}
+                        </option>
+                        <option value="disable_schedulable">
+                          {{
+                            t(
+                              "admin.settings.openaiOAuthOverloadQuarantine.actionDisableSchedulable",
+                            )
+                          }}
+                        </option>
+                      </select>
+                      <p
+                        class="mt-1.5 text-xs text-amber-600 dark:text-amber-400"
+                      >
+                        {{
+                          t(
+                            "admin.settings.openaiOAuthOverloadQuarantine.actionHint",
+                          )
+                        }}
+                      </p>
+                    </div>
+
+                    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                      <div>
+                        <label
+                          class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                        >
+                          {{
+                            t(
+                              "admin.settings.openaiOAuthOverloadQuarantine.windowSeconds",
+                            )
+                          }}
+                        </label>
+                        <input
+                          v-model.number="
+                            openaiOAuthOverloadQuarantineForm.window_seconds
+                          "
+                          type="number"
+                          min="10"
+                          max="3600"
+                          class="input w-full"
+                        />
+                        <p
+                          class="mt-1 text-xs text-gray-500 dark:text-gray-400"
+                        >
+                          {{
+                            t(
+                              "admin.settings.openaiOAuthOverloadQuarantine.windowSecondsHint",
+                            )
+                          }}
+                        </p>
+                      </div>
+
+                      <div>
+                        <label
+                          class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                        >
+                          {{
+                            t(
+                              "admin.settings.openaiOAuthOverloadQuarantine.minSamples",
+                            )
+                          }}
+                        </label>
+                        <input
+                          v-model.number="
+                            openaiOAuthOverloadQuarantineForm.min_samples
+                          "
+                          type="number"
+                          min="1"
+                          max="10000"
+                          class="input w-full"
+                        />
+                        <p
+                          class="mt-1 text-xs text-gray-500 dark:text-gray-400"
+                        >
+                          {{
+                            t(
+                              "admin.settings.openaiOAuthOverloadQuarantine.minSamplesHint",
+                            )
+                          }}
+                        </p>
+                      </div>
+
+                      <div>
+                        <label
+                          class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                        >
+                          {{
+                            t(
+                              "admin.settings.openaiOAuthOverloadQuarantine.overloadRateThreshold",
+                            )
+                          }}
+                        </label>
+                        <input
+                          v-model.number="
+                            openaiOAuthOverloadQuarantineForm.overload_rate_threshold
+                          "
+                          data-testid="openai-overload-rate-threshold"
+                          type="number"
+                          step="0.01"
+                          min="0.01"
+                          max="1"
+                          class="input w-full"
+                        />
+                        <p
+                          class="mt-1 text-xs text-gray-500 dark:text-gray-400"
+                        >
+                          {{
+                            t(
+                              "admin.settings.openaiOAuthOverloadQuarantine.overloadRateThresholdHint",
+                            )
+                          }}
+                        </p>
+                      </div>
+
+                      <div>
+                        <label
+                          class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                        >
+                          {{
+                            t(
+                              "admin.settings.openaiOAuthOverloadQuarantine.consecutiveOverloadLimit",
+                            )
+                          }}
+                        </label>
+                        <input
+                          v-model.number="
+                            openaiOAuthOverloadQuarantineForm.consecutive_overload_limit
+                          "
+                          type="number"
+                          min="0"
+                          max="1000"
+                          class="input w-full"
+                        />
+                        <p
+                          class="mt-1 text-xs text-gray-500 dark:text-gray-400"
+                        >
+                          {{
+                            t(
+                              "admin.settings.openaiOAuthOverloadQuarantine.consecutiveOverloadLimitHint",
+                            )
+                          }}
+                        </p>
+                      </div>
+
+                      <div>
+                        <label
+                          class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                        >
+                          {{
+                            t(
+                              "admin.settings.openaiOAuthOverloadQuarantine.quarantineHours",
+                            )
+                          }}
+                        </label>
+                        <input
+                          v-model.number="
+                            openaiOAuthOverloadQuarantineForm.quarantine_hours
+                          "
+                          type="number"
+                          min="1"
+                          max="720"
+                          class="input w-full"
+                        />
+                        <p
+                          class="mt-1 text-xs text-gray-500 dark:text-gray-400"
+                        >
+                          {{
+                            t(
+                              "admin.settings.openaiOAuthOverloadQuarantine.quarantineHoursHint",
+                            )
+                          }}
+                        </p>
+                      </div>
+
+                      <div>
+                        <label
+                          class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                        >
+                          {{
+                            t(
+                              "admin.settings.openaiOAuthOverloadQuarantine.alertCooldownMinutes",
+                            )
+                          }}
+                        </label>
+                        <input
+                          v-model.number="
+                            openaiOAuthOverloadQuarantineForm.alert_cooldown_minutes
+                          "
+                          type="number"
+                          min="1"
+                          max="1440"
+                          class="input w-full"
+                        />
+                        <p
+                          class="mt-1 text-xs text-gray-500 dark:text-gray-400"
+                        >
+                          {{
+                            t(
+                              "admin.settings.openaiOAuthOverloadQuarantine.alertCooldownMinutesHint",
+                            )
+                          }}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                      >
+                        {{
+                          t(
+                            "admin.settings.openaiOAuthOverloadQuarantine.excludeModelPatterns",
+                          )
+                        }}
+                      </label>
+                      <input
+                        v-model="openaiOAuthOverloadExcludePatternsText"
+                        data-testid="openai-overload-exclude-patterns"
+                        type="text"
+                        :placeholder="
+                          t(
+                            'admin.settings.openaiOAuthOverloadQuarantine.excludeModelPatternsPlaceholder',
+                          )
+                        "
+                        class="input w-full max-w-xl"
+                      />
+                      <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                        {{
+                          t(
+                            "admin.settings.openaiOAuthOverloadQuarantine.excludeModelPatternsHint",
+                          )
+                        }}
+                      </p>
+                    </div>
+
+                    <div
+                      class="space-y-4 border-t border-gray-100 pt-4 dark:border-dark-700"
+                    >
+                      <div class="flex items-center justify-between gap-4">
+                        <div>
+                          <label
+                            class="font-medium text-gray-900 dark:text-white"
+                            >{{
+                              t(
+                                "admin.settings.openaiOAuthOverloadQuarantine.notifyLarkEnabled",
+                              )
+                            }}</label
+                          >
+                          <p class="text-sm text-gray-500 dark:text-gray-400">
+                            {{
+                              t(
+                                "admin.settings.openaiOAuthOverloadQuarantine.notifyLarkEnabledHint",
+                              )
+                            }}
+                          </p>
+                        </div>
+                        <Toggle
+                          v-model="
+                            openaiOAuthOverloadQuarantineForm.notify_lark_enabled
+                          "
+                        />
+                      </div>
+
+                      <div
+                        v-if="
+                          openaiOAuthOverloadQuarantineForm.notify_lark_enabled
+                        "
+                      >
+                        <div class="mb-2 flex items-center gap-2">
+                          <label
+                            class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                          >
+                            {{
+                              t(
+                                "admin.settings.openaiOAuthOverloadQuarantine.notifyLarkWebhookUrl",
+                              )
+                            }}
+                          </label>
+                          <span
+                            v-if="
+                              openaiOAuthOverloadQuarantineForm.notify_lark_webhook_configured
+                            "
+                            class="rounded bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300"
+                          >
+                            {{
+                              t(
+                                "admin.settings.openaiOAuthOverloadQuarantine.notifyLarkWebhookConfiguredBadge",
+                              )
+                            }}
+                          </span>
+                        </div>
+                        <input
+                          v-model="
+                            openaiOAuthOverloadQuarantineForm.notify_lark_webhook_url
+                          "
+                          data-testid="openai-overload-webhook-url"
+                          type="text"
+                          autocomplete="off"
+                          :placeholder="
+                            t(
+                              'admin.settings.openaiOAuthOverloadQuarantine.notifyLarkWebhookUrlPlaceholder',
+                            )
+                          "
+                          class="input w-full max-w-xl font-mono text-xs"
+                        />
+                        <p
+                          class="mt-1 text-xs text-gray-500 dark:text-gray-400"
+                        >
+                          {{
+                            t(
+                              "admin.settings.openaiOAuthOverloadQuarantine.notifyLarkWebhookUrlHint",
+                            )
+                          }}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  class="flex justify-end border-t border-gray-100 pt-4 dark:border-dark-700"
+                >
+                  <button
+                    type="button"
+                    data-testid="save-openai-overload-quarantine"
+                    @click="saveOpenAIOAuthOverloadQuarantineSettings"
+                    :disabled="openaiOAuthOverloadQuarantineSaving"
+                    class="btn btn-primary btn-sm"
+                  >
+                    <svg
+                      v-if="openaiOAuthOverloadQuarantineSaving"
+                      class="mr-1 h-4 w-4 animate-spin"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                    >
+                      <circle
+                        class="opacity-25"
+                        cx="12"
+                        cy="12"
+                        r="10"
+                        stroke="currentColor"
+                        stroke-width="4"
+                      ></circle>
+                      <path
+                        class="opacity-75"
+                        fill="currentColor"
+                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                      ></path>
+                    </svg>
+                    {{
+                      openaiOAuthOverloadQuarantineSaving
+                        ? t("common.saving")
+                        : t("common.save")
+                    }}
+                  </button>
+                </div>
+              </template>
+            </div>
+          </div>
+
           <!-- Stream Timeout Settings -->
           <div class="card">
             <div
@@ -9776,6 +10281,27 @@ const rateLimit429CooldownForm = reactive({
   cooldown_seconds: 5,
 });
 
+// OpenAI OAuth 过载重试与滑窗熔断状态
+const openaiOAuthOverloadQuarantineLoading = ref(true);
+const openaiOAuthOverloadQuarantineSaving = ref(false);
+const openaiOAuthOverloadExcludePatternsText = ref("luna");
+const openaiOAuthOverloadQuarantineForm = reactive({
+  oauth_same_account_retry_max: -1,
+  feed_sticky_escape: false,
+  enabled: false,
+  window_seconds: 180,
+  min_samples: 20,
+  overload_rate_threshold: 0.2,
+  consecutive_overload_limit: 0,
+  exclude_model_patterns: ["luna"] as string[],
+  quarantine_hours: 36,
+  action: "shadow" as "shadow" | "disable_schedulable",
+  notify_lark_enabled: true,
+  notify_lark_webhook_url: "",
+  notify_lark_webhook_configured: false,
+  alert_cooldown_minutes: 30,
+});
+
 // Panel API Rate Limit 状态
 const panelRateLimitLoading = ref(true);
 const panelRateLimitSaving = ref(false);
@@ -13007,6 +13533,126 @@ async function saveRateLimit429CooldownSettings() {
   }
 }
 
+// OpenAI OAuth 过载重试与滑窗熔断方法
+function parseExcludeModelPatterns(raw: string): string[] {
+  return raw
+    .split(/[,\n]/)
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+}
+
+async function loadOpenAIOAuthOverloadQuarantineSettings() {
+  openaiOAuthOverloadQuarantineLoading.value = true;
+  try {
+    const settings =
+      await adminAPI.settings.getOpenAIOAuthOverloadQuarantineSettings();
+    Object.assign(openaiOAuthOverloadQuarantineForm, settings);
+    openaiOAuthOverloadExcludePatternsText.value = (
+      settings.exclude_model_patterns || []
+    ).join(", ");
+  } catch (_error: unknown) {
+    // Silent fail - settings will use defaults
+  } finally {
+    openaiOAuthOverloadQuarantineLoading.value = false;
+  }
+}
+
+async function saveOpenAIOAuthOverloadQuarantineSettings() {
+  const retryMax = Number(
+    openaiOAuthOverloadQuarantineForm.oauth_same_account_retry_max,
+  );
+  if (!Number.isInteger(retryMax) || retryMax < -1 || retryMax > 20) {
+    appStore.showError(
+      t("admin.settings.openaiOAuthOverloadQuarantine.invalidRetryMax"),
+    );
+    return;
+  }
+  const threshold = Number(
+    openaiOAuthOverloadQuarantineForm.overload_rate_threshold,
+  );
+  if (!Number.isFinite(threshold) || threshold <= 0 || threshold > 1) {
+    appStore.showError(
+      t("admin.settings.openaiOAuthOverloadQuarantine.invalidThreshold"),
+    );
+    return;
+  }
+  const windowSeconds = Number(openaiOAuthOverloadQuarantineForm.window_seconds);
+  const minSamples = Number(openaiOAuthOverloadQuarantineForm.min_samples);
+  const consecutive = Number(
+    openaiOAuthOverloadQuarantineForm.consecutive_overload_limit,
+  );
+  const quarantineHours = Number(
+    openaiOAuthOverloadQuarantineForm.quarantine_hours,
+  );
+  const alertCooldown = Number(
+    openaiOAuthOverloadQuarantineForm.alert_cooldown_minutes,
+  );
+  if (
+    !Number.isInteger(windowSeconds) ||
+    windowSeconds < 10 ||
+    windowSeconds > 3600 ||
+    !Number.isInteger(minSamples) ||
+    minSamples < 1 ||
+    minSamples > 10000 ||
+    !Number.isInteger(consecutive) ||
+    consecutive < 0 ||
+    consecutive > 1000 ||
+    !Number.isInteger(quarantineHours) ||
+    quarantineHours < 1 ||
+    quarantineHours > 720 ||
+    !Number.isInteger(alertCooldown) ||
+    alertCooldown < 1 ||
+    alertCooldown > 1440
+  ) {
+    appStore.showError(
+      t("admin.settings.openaiOAuthOverloadQuarantine.invalidRange"),
+    );
+    return;
+  }
+
+  openaiOAuthOverloadQuarantineSaving.value = true;
+  try {
+    const excludePatterns = parseExcludeModelPatterns(
+      openaiOAuthOverloadExcludePatternsText.value,
+    );
+    const updated =
+      await adminAPI.settings.updateOpenAIOAuthOverloadQuarantineSettings({
+        oauth_same_account_retry_max: retryMax,
+        feed_sticky_escape:
+          openaiOAuthOverloadQuarantineForm.feed_sticky_escape,
+        enabled: openaiOAuthOverloadQuarantineForm.enabled,
+        window_seconds: windowSeconds,
+        min_samples: minSamples,
+        overload_rate_threshold: threshold,
+        consecutive_overload_limit: consecutive,
+        exclude_model_patterns: excludePatterns,
+        quarantine_hours: quarantineHours,
+        action: openaiOAuthOverloadQuarantineForm.action,
+        notify_lark_enabled:
+          openaiOAuthOverloadQuarantineForm.notify_lark_enabled,
+        notify_lark_webhook_url:
+          openaiOAuthOverloadQuarantineForm.notify_lark_webhook_url.trim(),
+        alert_cooldown_minutes: alertCooldown,
+      });
+    Object.assign(openaiOAuthOverloadQuarantineForm, updated);
+    openaiOAuthOverloadExcludePatternsText.value = (
+      updated.exclude_model_patterns || []
+    ).join(", ");
+    appStore.showSuccess(
+      t("admin.settings.openaiOAuthOverloadQuarantine.saved"),
+    );
+  } catch (error: unknown) {
+    appStore.showError(
+      extractApiErrorMessage(
+        error,
+        t("admin.settings.openaiOAuthOverloadQuarantine.saveFailed"),
+      ),
+    );
+  } finally {
+    openaiOAuthOverloadQuarantineSaving.value = false;
+  }
+}
+
 // Stream Timeout 方法
 async function loadStreamTimeoutSettings() {
   streamTimeoutLoading.value = true;
@@ -13649,6 +14295,7 @@ onMounted(() => {
   loadOpenCodeGoUsageSettings();
   loadOverloadCooldownSettings();
   loadRateLimit429CooldownSettings();
+  loadOpenAIOAuthOverloadQuarantineSettings();
   loadPanelRateLimitSettings();
   loadStreamTimeoutSettings();
   loadRectifierSettings();

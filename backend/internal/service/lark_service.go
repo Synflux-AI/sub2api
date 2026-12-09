@@ -46,6 +46,33 @@ func NewLarkService() *LarkService {
 	}
 }
 
+// NewLarkServiceWithHTTPClient creates a LarkService with a custom HTTP client (e.g. for tests).
+func NewLarkServiceWithHTTPClient(client *http.Client) *LarkService {
+	if client == nil {
+		return NewLarkService()
+	}
+	return &LarkService{
+		httpClient: client,
+	}
+}
+
+// OpenAIOAuthOverloadQuarantineNotifyInfo holds fields rendered in the Codex OAuth overload quarantine card.
+type OpenAIOAuthOverloadQuarantineNotifyInfo struct {
+	AccountID        int64
+	AccountName      string
+	ProxySummary     string
+	Action           string // "shadow" or "disable_schedulable"
+	TriggerMode      string
+	OverloadedCount  int
+	TotalSamples     int
+	OverloadRate     float64
+	ConsecutiveCount int
+	WindowSeconds    int
+	QuarantineUntil  time.Time
+	QuarantineCount  int
+	Reason           string
+}
+
 // PaymentOrderNotifyInfo holds the data needed to build a payment order notification card.
 type PaymentOrderNotifyInfo struct {
 	OrderID     int64
@@ -84,6 +111,16 @@ func (s *LarkService) SendAccountAnomalyCard(ctx context.Context, cfg *OpsLarkNo
 		return nil
 	}
 	card := buildAccountAnomalyCard(accountName, platform, status, reason)
+	return s.sendCard(ctx, cfg, card)
+}
+
+// SendOpenAIOAuthOverloadQuarantineCard sends a Codex OAuth sliding-window overload
+// quarantine (or shadow observation) interactive card.
+func (s *LarkService) SendOpenAIOAuthOverloadQuarantineCard(ctx context.Context, cfg *OpsLarkNotificationConfig, info *OpenAIOAuthOverloadQuarantineNotifyInfo) error {
+	if s == nil || cfg == nil || !cfg.Enabled || info == nil {
+		return nil
+	}
+	card := buildOpenAIOAuthOverloadQuarantineCard(info)
 	return s.sendCard(ctx, cfg, card)
 }
 
@@ -140,13 +177,13 @@ func (s *LarkService) sendViaWebhook(ctx context.Context, cfg *OpsLarkNotificati
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, webhookURL, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("lark: create request: %w", err)
+		return fmt.Errorf("lark: create request: %s", SanitizeLarkWebhookError(err, webhookURL))
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("lark: send webhook: %w", err)
+		return fmt.Errorf("lark: send webhook: %s", SanitizeLarkWebhookError(err, webhookURL))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -822,6 +859,99 @@ func buildPaymentOrderCard(o *PaymentOrderNotifyInfo) map[string]any {
 				"tag": "note",
 				"elements": []any{
 					map[string]any{"tag": "plain_text", "content": "sub2api payment notify"},
+				},
+			},
+		},
+	}
+}
+
+func buildOpenAIOAuthOverloadQuarantineCard(info *OpenAIOAuthOverloadQuarantineNotifyInfo) map[string]any {
+	modeLabel := "SHADOW"
+	headerColor := "orange"
+	titlePrefix := "[SHADOW] Codex OAuth 过载观察"
+	if info.Action == OpenAIOAuthOverloadActionDisableSchedulable {
+		modeLabel = "已停调度静置"
+		headerColor = "red"
+		titlePrefix = "[熔断] Codex OAuth 过载停调度静置"
+	}
+
+	accountName := strings.TrimSpace(info.AccountName)
+	if accountName == "" {
+		accountName = fmt.Sprintf("account#%d", info.AccountID)
+	}
+	proxySummary := strings.TrimSpace(info.ProxySummary)
+	if proxySummary == "" {
+		proxySummary = "无代理"
+	}
+
+	windowStats := fmt.Sprintf("%d / %d (%.1f%%)", info.OverloadedCount, info.TotalSamples, info.OverloadRate*100)
+	if info.ConsecutiveCount > 0 {
+		windowStats = fmt.Sprintf("%s · 连续 %d 次", windowStats, info.ConsecutiveCount)
+	}
+
+	untilText := "-"
+	if !info.QuarantineUntil.IsZero() {
+		untilText = info.QuarantineUntil.UTC().Format(time.RFC3339)
+	}
+
+	fields := []any{
+		map[string]any{
+			"is_short": true,
+			"text":     map[string]any{"tag": "lark_md", "content": fmt.Sprintf("**账号 ID**\n%d", info.AccountID)},
+		},
+		map[string]any{
+			"is_short": true,
+			"text":     map[string]any{"tag": "lark_md", "content": fmt.Sprintf("**账号名**\n%s", accountName)},
+		},
+		map[string]any{
+			"is_short": true,
+			"text":     map[string]any{"tag": "lark_md", "content": fmt.Sprintf("**触发模式**\n%s", modeLabel)},
+		},
+		map[string]any{
+			"is_short": true,
+			"text":     map[string]any{"tag": "lark_md", "content": fmt.Sprintf("**绑定代理**\n%s", proxySummary)},
+		},
+		map[string]any{
+			"is_short": true,
+			"text":     map[string]any{"tag": "lark_md", "content": fmt.Sprintf("**窗口统计 (%ds)**\n%s", info.WindowSeconds, windowStats)},
+		},
+		map[string]any{
+			"is_short": true,
+			"text":     map[string]any{"tag": "lark_md", "content": fmt.Sprintf("**预计满静置时间**\n%s", untilText)},
+		},
+	}
+
+	detailLines := []string{
+		fmt.Sprintf("**触发原因**: %s", strings.TrimSpace(info.Reason)),
+	}
+	if info.QuarantineCount > 0 {
+		detailLines = append(detailLines, fmt.Sprintf("**累计静置次数**: %d", info.QuarantineCount))
+	}
+
+	return map[string]any{
+		"config": map[string]any{"wide_screen_mode": true, "enable_forward": true},
+		"header": map[string]any{
+			"title":    map[string]any{"tag": "plain_text", "content": fmt.Sprintf("%s · %s", titlePrefix, accountName)},
+			"subtitle": map[string]any{"tag": "plain_text", "content": fmt.Sprintf("account_id=%d · %s", info.AccountID, modeLabel)},
+			"template": headerColor,
+		},
+		"elements": []any{
+			map[string]any{
+				"tag":    "div",
+				"fields": fields,
+			},
+			map[string]any{
+				"tag": "div",
+				"text": map[string]any{
+					"tag":     "lark_md",
+					"content": strings.Join(detailLines, "\n"),
+				},
+			},
+			map[string]any{"tag": "hr"},
+			map[string]any{
+				"tag": "note",
+				"elements": []any{
+					map[string]any{"tag": "plain_text", "content": "sub2api codex oauth overload quarantine"},
 				},
 			},
 		},

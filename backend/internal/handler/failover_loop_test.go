@@ -1179,3 +1179,65 @@ func TestWSSameAccountRetryRetainsBoundedRequestScopedCapacityRetry(t *testing.T
 		require.True(t, wsSameAccountRetryAllowed(account, rateLimit, 0))
 	})
 }
+
+func TestEffectiveSameAccountRetryLimit_ExplicitZeroOverrideDoesNotFallback(t *testing.T) {
+	oauthAccount := &service.Account{
+		ID:       88,
+		Platform: service.PlatformOpenAI,
+		Type:     service.AccountTypeOAuth,
+	}
+	require.Equal(t, 3, oauthAccount.GetPoolModeRetryCount())
+
+	zero := 0
+	one := 1
+	five := 5
+
+	t.Run("override zero returns zero instead of default 3", func(t *testing.T) {
+		err := &service.UpstreamFailoverError{
+			StatusCode:                  http.StatusServiceUnavailable,
+			RetryableOnSameAccount:      true,
+			RequestScopedTransient:      true,
+			SameAccountRetryMaxOverride: &zero,
+		}
+		require.Equal(t, 0, effectiveSameAccountRetryLimit(err, oauthAccount))
+		require.False(t, sameAccountRetryAllowed(err, 0, effectiveSameAccountRetryLimit(err, oauthAccount)))
+		require.False(t, wsSameAccountRetryAllowed(oauthAccount, err, 0))
+	})
+
+	t.Run("override 1 allows exactly 1 retry", func(t *testing.T) {
+		err := &service.UpstreamFailoverError{
+			StatusCode:                  http.StatusServiceUnavailable,
+			RetryableOnSameAccount:      true,
+			RequestScopedTransient:      true,
+			SameAccountRetryMaxOverride: &one,
+		}
+		limit := effectiveSameAccountRetryLimit(err, oauthAccount)
+		require.Equal(t, 1, limit)
+		require.True(t, sameAccountRetryAllowed(err, 0, limit))
+		require.False(t, sameAccountRetryAllowed(err, 1, limit))
+		require.True(t, wsSameAccountRetryAllowed(oauthAccount, err, 0))
+		require.False(t, wsSameAccountRetryAllowed(oauthAccount, err, 1))
+	})
+
+	t.Run("override 5 overrides default 3", func(t *testing.T) {
+		err := &service.UpstreamFailoverError{
+			StatusCode:                  http.StatusServiceUnavailable,
+			RetryableOnSameAccount:      true,
+			RequestScopedTransient:      true,
+			SameAccountRetryMaxOverride: &five,
+		}
+		limit := effectiveSameAccountRetryLimit(err, oauthAccount)
+		require.Equal(t, 5, limit)
+		require.True(t, sameAccountRetryAllowed(err, 4, limit))
+		require.False(t, sameAccountRetryAllowed(err, 5, limit))
+	})
+
+	t.Run("nil override falls back to account default 3", func(t *testing.T) {
+		err := &service.UpstreamFailoverError{
+			StatusCode:             http.StatusServiceUnavailable,
+			RetryableOnSameAccount: true,
+			RequestScopedTransient: true,
+		}
+		require.Equal(t, 3, effectiveSameAccountRetryLimit(err, oauthAccount))
+	})
+}

@@ -1335,7 +1335,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 					Detail:             upstreamDetail,
 				})
 
-				shouldDisable := s.handleFailoverSideEffects(ctx, resp, account, respBody, upstreamModel)
+				shouldDisable := s.handleFailoverSideEffects(setOpenAIRequestedModelOnContext(ctx, c, originalModel), resp, account, respBody, upstreamModel)
 				if ruleHandled {
 					return nil, ruleErr
 				}

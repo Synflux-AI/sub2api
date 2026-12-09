@@ -413,9 +413,17 @@ func (s *OpenAIGatewayService) newOpenAIAccountFailoverErrorWithClassificationHe
 	shouldDisable bool,
 	retryableOnSameAccount bool,
 ) *UpstreamFailoverError {
+	requestScopedCapacity := isOpenAIRequestScopedCapacityShed(upstreamMsg, responseBody)
+	strictOAuthCapacity := requestScopedCapacity && isStrictOpenAIOAuthAccount(account)
+	var oauthCapacityPolicy OpenAIOAuthOverloadQuarantineSettings
+	if strictOAuthCapacity {
+		oauthCapacityPolicy = s.getOpenAIOAuthOverloadQuarantineSettings(context.Background())
+	}
 	oauth429Retry := s.shouldRetryOpenAIOAuth429OnSameAccountWithResponse(account, statusCode, shouldDisable, classificationHeaders, responseBody)
-	if oauth429Retry && isOpenAIRequestScopedCapacityShed(upstreamMsg, responseBody) {
-		if upstreamRetryAfter, ok := parseUpstreamRetryAfterDelay(responseHeaders, responseBody); ok && !openAICapacityShedAllowsSameAccountRetry(upstreamRetryAfter) {
+	if oauth429Retry && requestScopedCapacity {
+		if strictOAuthCapacity && oauthCapacityPolicy.OAuthSameAccountRetryMax == 0 {
+			oauth429Retry = false
+		} else if upstreamRetryAfter, ok := parseUpstreamRetryAfterDelay(responseHeaders, responseBody); ok && !openAICapacityShedAllowsSameAccountRetry(upstreamRetryAfter) {
 			oauth429Retry = false
 		}
 	}
@@ -439,6 +447,25 @@ func (s *OpenAIGatewayService) newOpenAIAccountFailoverErrorWithClassificationHe
 		// 规则的 RetryLimit 放宽就又能在单账号上以 8s 节奏打十几次（#248）。
 		// SameAccountRetryMax 只向下夹，不会覆盖账号显式设成 0（禁用原地重试）。
 		failoverErr.SameAccountRetryMax = openAIOAuth429MaxAccountAttempts
+	}
+	if strictOAuthCapacity && failoverErr.RequestScopedTransient {
+		switch {
+		case oauthCapacityPolicy.OAuthSameAccountRetryMax == 0:
+			failoverErr.RetryableOnSameAccount = false
+			zero := 0
+			failoverErr.SameAccountRetryMaxOverride = &zero
+		case oauthCapacityPolicy.OAuthSameAccountRetryMax >= 1:
+			if failoverErr.RetryableOnSameAccount {
+				maxRetries := oauthCapacityPolicy.OAuthSameAccountRetryMax
+				failoverErr.SameAccountRetryMaxOverride = &maxRetries
+				if oauth429Retry {
+					failoverErr.SameAccountRetryMax = 0
+				}
+			}
+		}
+		if oauthCapacityPolicy.FeedStickyEscape {
+			failoverErr.ScheduleFailureReported = true
+		}
 	}
 	return failoverErr
 }

@@ -496,6 +496,24 @@ type RateLimit429CooldownSettings struct {
 	CooldownSeconds int  `json:"cooldown_seconds"`
 }
 
+// OpenAIOAuthOverloadQuarantineSettings OpenAI OAuth 过载重试与滑窗熔断配置 DTO
+type OpenAIOAuthOverloadQuarantineSettings struct {
+	OAuthSameAccountRetryMax    int      `json:"oauth_same_account_retry_max"`
+	FeedStickyEscape            bool     `json:"feed_sticky_escape"`
+	Enabled                     bool     `json:"enabled"`
+	WindowSeconds               int      `json:"window_seconds"`
+	MinSamples                  int      `json:"min_samples"`
+	OverloadRateThreshold       float64  `json:"overload_rate_threshold"`
+	ConsecutiveOverloadLimit    int      `json:"consecutive_overload_limit"`
+	ExcludeModelPatterns        []string `json:"exclude_model_patterns"`
+	QuarantineHours             int      `json:"quarantine_hours"`
+	Action                      string   `json:"action"`
+	NotifyLarkEnabled           bool     `json:"notify_lark_enabled"`
+	NotifyLarkWebhookURL        string   `json:"notify_lark_webhook_url"`
+	NotifyLarkWebhookConfigured bool     `json:"notify_lark_webhook_configured"`
+	AlertCooldownMinutes        int      `json:"alert_cooldown_minutes"`
+}
+
 type OpenAIImagesOAuthUnavailableCooldownSettings struct {
 	CooldownMinutes int `json:"cooldown_minutes"`
 }

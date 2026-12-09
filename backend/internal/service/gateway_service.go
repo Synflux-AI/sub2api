@@ -813,9 +813,15 @@ type UpstreamFailoverError struct {
 	UpstreamRetryAfter       time.Duration // 上游原始 Retry-After 建议时长（未截断），用于决策与可观测日志
 	SameAccountRetryDeadline time.Time     // 同账号重试截止时间；零值表示仅受 retryLimit 限制
 	SameAccountRetryMax      int           // 可选的错误级同账号重试上限，低于 handler 默认预算时优先采用
-	RequestScopedTransient   bool          // 故障因素与账号无关（如上游按客户端身份/模型容量降载）：可同账号重试，但不得据此对账号做临时封禁
-	SafeToFailoverAfterWrite bool          // 仅写出 SSE 注释等非语义字节时，仍可在同一客户端流中切换账号
-	BoundUpstreamPassthrough bool          // 绑定显式缓存的请求在上游网关账号上收到的 429 / 5xx：反映持有缓存的上游账号状态，原样回写不走错误映射
+	// SameAccountRetryMaxOverride 显式覆盖同账号重试上限（可为 0，避免 0 被当成未设置而回落到默认 3 次）。
+	// 优先级次于 RuleRetryLimit（错误处理规则），高于账号默认 pool-mode 基数。
+	SameAccountRetryMaxOverride *int
+	// ScheduleFailureReported 标记本次失败已同步上报给调度器（例如 OpenAI OAuth
+	// capacity shed 开启 feed_sticky_escape 时在 service 层即时上报），避免 handler 重复上报同一失败样本。
+	ScheduleFailureReported  bool
+	RequestScopedTransient   bool // 故障因素与账号无关（如上游按客户端身份/模型容量降载）：可同账号重试，但不得据此对账号做临时封禁
+	SafeToFailoverAfterWrite bool // 仅写出 SSE 注释等非语义字节时，仍可在同一客户端流中切换账号
+	BoundUpstreamPassthrough bool // 绑定显式缓存的请求在上游网关账号上收到的 429 / 5xx：反映持有缓存的上游账号状态，原样回写不走错误映射
 	Stage                    GatewayFailureStage
 	Scope                    GatewayFailureScope
 	Reason                   GatewayFailureReason
@@ -871,7 +877,7 @@ func (e *UpstreamFailoverError) IsCredentialFailure() bool {
 // credential failures and local request incompatibility from being misattributed
 // to account health. Legacy and inference failures retain their existing behavior.
 func (e *UpstreamFailoverError) ShouldReportAccountScheduleFailure() bool {
-	if e == nil || e.Stage == GatewayFailureStageRequestCompatibility {
+	if e == nil || e.Stage == GatewayFailureStageRequestCompatibility || e.ScheduleFailureReported {
 		return false
 	}
 	return !e.IsCredentialFailure() || e.Scope == GatewayFailureScopeAccount

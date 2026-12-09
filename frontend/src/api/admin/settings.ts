@@ -1420,6 +1420,49 @@ export async function updateRateLimit429CooldownSettings(
   return data;
 }
 
+// ==================== OpenAI OAuth Overload Quarantine Settings ====================
+
+export type OpenAIOAuthOverloadAction = "shadow" | "disable_schedulable";
+
+export interface OpenAIOAuthOverloadQuarantineSettings {
+  oauth_same_account_retry_max: number;
+  feed_sticky_escape: boolean;
+  enabled: boolean;
+  window_seconds: number;
+  min_samples: number;
+  overload_rate_threshold: number;
+  consecutive_overload_limit: number;
+  exclude_model_patterns: string[];
+  quarantine_hours: number;
+  action: OpenAIOAuthOverloadAction;
+  notify_lark_enabled: boolean;
+  notify_lark_webhook_url: string;
+  notify_lark_webhook_configured: boolean;
+  alert_cooldown_minutes: number;
+}
+
+export type UpdateOpenAIOAuthOverloadQuarantineSettingsRequest = Omit<
+  OpenAIOAuthOverloadQuarantineSettings,
+  "notify_lark_webhook_configured"
+>;
+
+export async function getOpenAIOAuthOverloadQuarantineSettings(): Promise<OpenAIOAuthOverloadQuarantineSettings> {
+  const { data } = await apiClient.get<OpenAIOAuthOverloadQuarantineSettings>(
+    "/admin/settings/openai-oauth-overload-quarantine",
+  );
+  return data;
+}
+
+export async function updateOpenAIOAuthOverloadQuarantineSettings(
+  settings: UpdateOpenAIOAuthOverloadQuarantineSettingsRequest,
+): Promise<OpenAIOAuthOverloadQuarantineSettings> {
+  const { data } = await apiClient.put<OpenAIOAuthOverloadQuarantineSettings>(
+    "/admin/settings/openai-oauth-overload-quarantine",
+    settings,
+  );
+  return data;
+}
+
 // ==================== Panel Rate Limit Settings ====================
 
 /**
@@ -1875,6 +1918,8 @@ export const settingsAPI = {
   updateOverloadCooldownSettings,
   getRateLimit429CooldownSettings,
   updateRateLimit429CooldownSettings,
+  getOpenAIOAuthOverloadQuarantineSettings,
+  updateOpenAIOAuthOverloadQuarantineSettings,
   getRegistrationEmailBlacklist,
   updateRegistrationEmailBlacklist,
   getPanelRateLimitSettings,
