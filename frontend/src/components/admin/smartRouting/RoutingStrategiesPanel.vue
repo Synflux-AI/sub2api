@@ -92,7 +92,7 @@
     <BaseDialog
       :show="showEditDialog"
       :title="isEditing ? t('admin.routingStrategies.edit') : t('admin.routingStrategies.create')"
-      width="wide"
+      width="extra-wide"
       @close="closeEdit"
     >
       <form id="routing-strategy-form" @submit.prevent="handleSave" class="space-y-4">
@@ -202,48 +202,186 @@
 
         <!-- Target accounts -->
         <div>
-          <label class="input-label">{{ t('admin.routingStrategies.accounts') }}</label>
-          <p class="input-hint">{{ t('admin.routingStrategies.accountsHint') }}</p>
-          <input
-            v-model="accountSearch"
-            type="text"
-            class="input mt-1"
-            :placeholder="t('admin.routingStrategies.selectAccounts')"
-          />
-          <p class="input-hint mt-1">{{ t('admin.routingStrategies.accountPriorityHint') }}</p>
-          <div class="mt-2 max-h-48 overflow-y-auto rounded-lg border border-gray-200 p-2 dark:border-dark-600">
-            <div
-              v-for="acc in filteredAccounts"
-              :key="acc.id"
-              class="flex flex-col items-stretch gap-2 rounded px-2 py-2 hover:bg-gray-50 dark:hover:bg-dark-700 sm:flex-row sm:items-center sm:py-1"
-            >
-              <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-                <input
-                  type="checkbox"
-                  :checked="form.account_ids.includes(acc.id)"
-                  @change="toggleAccount(acc.id)"
-                />
-                <span class="truncate text-sm text-gray-800 dark:text-gray-200">{{ acc.name }}</span>
-                <span class="shrink-0 text-xs text-gray-400">{{ acc.platform }} · #{{ acc.id }}</span>
-              </label>
-              <div
-                v-if="form.account_ids.includes(acc.id)"
-                class="flex shrink-0 items-center justify-end gap-1 sm:justify-start"
-                :title="t('admin.routingStrategies.accountPriorityHint')"
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <label class="input-label mb-0">{{ t('admin.routingStrategies.accounts') }}</label>
+              <span
+                :class="[
+                  'badge text-xs',
+                  form.account_ids.length > 0 ? 'badge-primary' : 'badge-gray'
+                ]"
               >
-                <span class="text-xs text-gray-400">{{ t('admin.routingStrategies.accountPriorityLabel') }}</span>
-                <input
-                  type="number"
-                  min="0"
-                  class="input h-7 w-16 px-2 py-0 text-sm"
-                  :value="getAccountPriority(acc.id)"
-                  @input="setAccountPriority(acc.id, ($event.target as HTMLInputElement).value)"
-                />
-              </div>
+                {{ t('admin.routingStrategies.selectedAccountsCount', { count: form.account_ids.length }) }}
+              </span>
             </div>
-            <p v-if="filteredAccounts.length === 0" class="px-2 py-1 text-sm text-gray-400">
-              {{ t('empty.noData') }}
-            </p>
+            <button
+              type="button"
+              data-testid="selected-only-toggle"
+              :aria-pressed="showSelectedAccountsOnly"
+              @click="showSelectedAccountsOnly = !showSelectedAccountsOnly"
+              :class="[
+                'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors',
+                showSelectedAccountsOnly
+                  ? 'border-primary-500 bg-primary-50 text-primary-700 dark:border-primary-400 dark:bg-primary-900/30 dark:text-primary-300'
+                  : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-300 dark:hover:bg-dark-700'
+              ]"
+            >
+              <span>{{ t('admin.routingStrategies.selectedOnly') }}</span>
+              <span class="font-mono text-[11px] opacity-80">({{ form.account_ids.length }})</span>
+            </button>
+          </div>
+          <p class="input-hint mt-1">{{ t('admin.routingStrategies.accountsHint') }}</p>
+
+          <!-- Search & Status Filter -->
+          <div class="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center">
+            <SearchInput
+              v-model="accountSearch"
+              :placeholder="t('admin.accounts.searchAccounts')"
+              class="min-w-0 flex-1"
+            />
+            <Select
+              v-model="accountStatusFilter"
+              data-testid="account-status-filter"
+              :options="accountStatusOptions"
+              :aria-label="t('admin.accounts.columns.status')"
+              class="w-full sm:w-44"
+            />
+          </div>
+
+          <p class="input-hint mt-1.5">{{ t('admin.routingStrategies.accountPriorityHint') }}</p>
+
+          <!-- Account List Table -->
+          <div class="mt-2 overflow-hidden rounded-lg border border-gray-200 dark:border-dark-600">
+            <div class="max-h-72 overflow-auto">
+              <table
+                data-testid="target-accounts-table"
+                class="min-w-full divide-y divide-gray-200 text-sm dark:divide-dark-700"
+              >
+                <thead class="sticky top-0 z-10 bg-gray-50 text-xs font-medium text-gray-500 dark:bg-dark-800 dark:text-dark-400">
+                  <tr>
+                    <th scope="col" class="w-10 px-3 py-2.5 text-center">
+                      <input
+                        type="checkbox"
+                        class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                        :checked="allFilteredSelected"
+                        :indeterminate.prop="someFilteredSelected"
+                        :disabled="filteredAccounts.length === 0"
+                        :aria-label="t('admin.routingStrategies.selectAllVisible')"
+                        @change="toggleAllFilteredAccounts"
+                      />
+                    </th>
+                    <th scope="col" class="px-3 py-2.5 text-left font-medium">
+                      {{ t('admin.accounts.columns.name') }}
+                    </th>
+                    <th scope="col" class="w-20 whitespace-nowrap px-3 py-2.5 text-left font-medium">
+                      {{ t('admin.accounts.columns.id') }}
+                    </th>
+                    <th scope="col" class="whitespace-nowrap px-3 py-2.5 text-left font-medium">
+                      {{ t('admin.accounts.columns.platformType') }}
+                    </th>
+                    <th scope="col" class="whitespace-nowrap px-3 py-2.5 text-left font-medium">
+                      {{ t('admin.accounts.columns.capacity') }}
+                    </th>
+                    <th scope="col" class="whitespace-nowrap px-3 py-2.5 text-left font-medium">
+                      {{ t('admin.accounts.columns.status') }}
+                    </th>
+                    <th scope="col" class="w-28 whitespace-nowrap px-3 py-2.5 text-right font-medium">
+                      {{ t('admin.routingStrategies.accountPriorityLabel') }}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100 bg-white dark:divide-dark-700/60 dark:bg-dark-900/40">
+                  <tr
+                    v-for="acc in filteredAccounts"
+                    :key="acc.id"
+                    data-testid="target-account-row"
+                    :class="[
+                      'cursor-pointer transition-colors hover:bg-gray-50 dark:hover:bg-dark-700/60',
+                      selectedAccountIdSet.has(acc.id) && 'bg-primary-50/50 dark:bg-primary-900/15'
+                    ]"
+                    @click="toggleAccount(acc.id)"
+                  >
+                    <td class="px-3 py-2 text-center" @click.stop>
+                      <input
+                        type="checkbox"
+                        class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                        :checked="selectedAccountIdSet.has(acc.id)"
+                        :aria-label="acc.name"
+                        @change="toggleAccount(acc.id)"
+                      />
+                    </td>
+                    <td class="max-w-[220px] px-3 py-2">
+                      <div class="truncate font-medium text-gray-900 dark:text-white" :title="acc.name">
+                        {{ acc.name }}
+                      </div>
+                    </td>
+                    <td class="whitespace-nowrap px-3 py-2">
+                      <span class="font-mono text-xs text-gray-500 dark:text-gray-400">#{{ acc.id }}</span>
+                    </td>
+                    <td class="whitespace-nowrap px-3 py-2">
+                      <PlatformTypeBadge :platform="acc.platform" :type="acc.type" />
+                    </td>
+                    <td class="whitespace-nowrap px-3 py-2">
+                      <CapacityBadge
+                        v-if="acc.concurrency > 0"
+                        :color-class="accountConcurrencyClass(acc)"
+                        :current="acc.current_concurrency || 0"
+                        :max="acc.concurrency"
+                      >
+                        <svg class="h-2.5 w-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                          <path
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z"
+                          />
+                        </svg>
+                      </CapacityBadge>
+                      <span v-else class="text-xs text-gray-400 dark:text-dark-500">—</span>
+                    </td>
+                    <td class="whitespace-nowrap px-3 py-2">
+                      <AccountStatusIndicator v-if="acc.status" :account="acc" />
+                      <span v-else class="text-xs text-gray-400 dark:text-dark-500">—</span>
+                    </td>
+                    <td class="whitespace-nowrap px-3 py-2 text-right" @click.stop>
+                      <input
+                        v-if="selectedAccountIdSet.has(acc.id)"
+                        type="number"
+                        min="0"
+                        class="input ml-auto h-7 w-16 px-2 py-0 text-right text-sm"
+                        :title="t('admin.routingStrategies.accountPriorityHint')"
+                        :value="getAccountPriority(acc.id)"
+                        @input="setAccountPriority(acc.id, ($event.target as HTMLInputElement).value)"
+                      />
+                      <span v-else class="text-xs text-gray-400 dark:text-dark-500">—</span>
+                    </td>
+                  </tr>
+                  <tr v-if="filteredAccounts.length === 0">
+                    <td colspan="7" class="px-4 py-8 text-center text-sm text-gray-400 dark:text-dark-400">
+                      {{ t('empty.noData') }}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200 bg-gray-50/70 px-3 py-2 text-xs text-gray-500 dark:border-dark-700 dark:bg-dark-800/60 dark:text-dark-400">
+              <span>
+                {{
+                  t('admin.routingStrategies.showingAccountsCount', {
+                    visible: filteredAccounts.length,
+                    total: platformAccounts.length
+                  })
+                }}
+              </span>
+              <button
+                v-if="hasActiveAccountFilters"
+                type="button"
+                data-testid="reset-account-filters"
+                class="font-medium text-primary-600 hover:text-primary-700 dark:text-primary-400 dark:hover:text-primary-300"
+                @click="resetAccountFilters"
+              >
+                {{ t('admin.routingStrategies.resetAccountFilters') }}
+              </button>
+            </div>
           </div>
         </div>
 
@@ -353,9 +491,14 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select from '@/components/common/Select.vue'
 import MultiSelect from '@/components/common/MultiSelect.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
+import PlatformTypeBadge from '@/components/common/PlatformTypeBadge.vue'
+import AccountStatusIndicator from '@/components/account/AccountStatusIndicator.vue'
+import CapacityBadge from '@/components/account/CapacityBadge.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import Icon from '@/components/icons/Icon.vue'
+import { matchesAccountStatusFilter, type AccountStatusFilterValue } from '@/utils/accountStatusFilter'
 
 const { t } = useI18n()
 const appStore = useAppStore()
@@ -499,14 +642,67 @@ function setAccountPriority(id: number, value: string) {
 }
 
 const accountSearch = ref('')
+const accountStatusFilter = ref<AccountStatusFilterValue>('')
+const showSelectedAccountsOnly = ref(false)
+
+const accountStatusOptions = computed(() => [
+  { value: '', label: t('admin.accounts.allStatus') },
+  { value: 'active', label: t('admin.accounts.status.active') },
+  { value: 'inactive', label: t('admin.accounts.status.inactive') },
+  { value: 'error', label: t('admin.accounts.status.error') },
+  { value: 'rate_limited', label: t('admin.accounts.status.rateLimited') },
+  { value: 'temp_unschedulable', label: t('admin.accounts.status.tempUnschedulable') },
+  { value: 'unschedulable', label: t('admin.accounts.status.unschedulable') }
+])
+
+const selectedAccountIdSet = computed(() => new Set(form.account_ids))
+
+const platformAccounts = computed(() => {
+  if (!form.platform) return accounts.value
+  return accounts.value.filter((a) => a.platform === form.platform)
+})
+
 const filteredAccounts = computed(() => {
   const q = accountSearch.value.trim().toLowerCase()
-  return accounts.value.filter((a) => {
-    if (form.platform && a.platform !== form.platform) return false
-    if (q && !a.name.toLowerCase().includes(q) && !String(a.id).includes(q)) return false
+  const qNoHash = q.startsWith('#') ? q.slice(1) : q
+  const nowMs = Date.now()
+  return platformAccounts.value.filter((a) => {
+    if (showSelectedAccountsOnly.value && !selectedAccountIdSet.value.has(a.id)) return false
+    if (!matchesAccountStatusFilter(a, accountStatusFilter.value, nowMs)) return false
+    if (q && !a.name.toLowerCase().includes(q) && !String(a.id).includes(qNoHash || q)) return false
     return true
   })
 })
+
+const hasActiveAccountFilters = computed(
+  () => Boolean(accountSearch.value.trim() || accountStatusFilter.value || showSelectedAccountsOnly.value)
+)
+
+const allFilteredSelected = computed(
+  () =>
+    filteredAccounts.value.length > 0 &&
+    filteredAccounts.value.every((a) => selectedAccountIdSet.value.has(a.id))
+)
+
+const someFilteredSelected = computed(
+  () =>
+    !allFilteredSelected.value &&
+    filteredAccounts.value.some((a) => selectedAccountIdSet.value.has(a.id))
+)
+
+function resetAccountFilters() {
+  accountSearch.value = ''
+  accountStatusFilter.value = ''
+  showSelectedAccountsOnly.value = false
+}
+
+function accountConcurrencyClass(acc: Account): string {
+  const current = acc.current_concurrency || 0
+  const max = acc.concurrency || 0
+  if (max > 0 && current >= max) return 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400'
+  if (current > 0) return 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400'
+  return 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400'
+}
 
 async function loadStrategies() {
   try {
@@ -581,7 +777,7 @@ function resetForm() {
   form.action = 'restrict'
   form.account_ids = []
   form.account_priorities = []
-  accountSearch.value = ''
+  resetAccountFilters()
 }
 
 // 仅在「用户手动改 platform」时剔除分组，绝不用 watch(() => form.platform)：
@@ -618,7 +814,7 @@ function openEditDialog(row: RoutingStrategy) {
   form.account_ids = [...(row.account_ids || [])]
   // 与 account_ids 对齐补齐优先级（缺失默认 1）
   form.account_priorities = form.account_ids.map((_, i) => row.account_priorities?.[i] ?? 1)
-  accountSearch.value = ''
+  resetAccountFilters()
   showEditDialog.value = true
 }
 
@@ -658,6 +854,30 @@ function toggleAccount(id: number) {
   } else {
     form.account_ids.splice(i, 1)
     form.account_priorities.splice(i, 1) // 保持与 account_ids 对齐
+  }
+}
+
+function toggleAllFilteredAccounts() {
+  if (filteredAccounts.value.length === 0) return
+  const visibleIds = new Set(filteredAccounts.value.map((a) => a.id))
+  if (allFilteredSelected.value) {
+    const nextIds: number[] = []
+    const nextPriorities: number[] = []
+    form.account_ids.forEach((id, idx) => {
+      if (!visibleIds.has(id)) {
+        nextIds.push(id)
+        nextPriorities.push(form.account_priorities[idx] ?? 1)
+      }
+    })
+    form.account_ids = nextIds
+    form.account_priorities = nextPriorities
+  } else {
+    for (const acc of filteredAccounts.value) {
+      if (!selectedAccountIdSet.value.has(acc.id)) {
+        form.account_ids.push(acc.id)
+        form.account_priorities.push(1)
+      }
+    }
   }
 }
 
