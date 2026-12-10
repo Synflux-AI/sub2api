@@ -139,6 +139,75 @@ func TestShouldClearStickySession(t *testing.T) {
 			requestedModel: "",
 			want:           true,
 		},
+		{
+			name: "draining active schedulable keeps sticky",
+			account: &Account{
+				Status:      StatusActive,
+				Schedulable: true,
+				Extra:       map[string]any{AccountExtraDrainingKey: true},
+			},
+			requestedModel: "",
+			want:           false,
+		},
+		{
+			name: "draining plus schedulable false clears sticky",
+			account: &Account{
+				Status:      StatusActive,
+				Schedulable: false,
+				Extra:       map[string]any{AccountExtraDrainingKey: true},
+			},
+			requestedModel: "",
+			want:           true,
+		},
+		{
+			name: "draining plus rate limited clears sticky",
+			account: &Account{
+				Status:           StatusActive,
+				Schedulable:      true,
+				RateLimitResetAt: &future,
+				Extra:            map[string]any{AccountExtraDrainingKey: true},
+			},
+			requestedModel: "",
+			want:           true,
+		},
+		{
+			name: "draining plus overloaded clears sticky",
+			account: &Account{
+				Status:        StatusActive,
+				Schedulable:   true,
+				OverloadUntil: &future,
+				Extra:         map[string]any{AccountExtraDrainingKey: true},
+			},
+			requestedModel: "",
+			want:           true,
+		},
+		{
+			name: "draining plus status error clears sticky",
+			account: &Account{
+				Status:      StatusError,
+				Schedulable: true,
+				Extra:       map[string]any{AccountExtraDrainingKey: true},
+			},
+			requestedModel: "",
+			want:           true,
+		},
+		{
+			name: "draining plus model rate limited clears sticky",
+			account: &Account{
+				Status:      StatusActive,
+				Schedulable: true,
+				Extra: map[string]any{
+					AccountExtraDrainingKey: true,
+					"model_rate_limits": map[string]any{
+						"gpt-5": map[string]any{
+							"rate_limit_reset_at": longRateLimitReset,
+						},
+					},
+				},
+			},
+			requestedModel: "gpt-5",
+			want:           true,
+		},
 	}
 
 	for _, tt := range tests {

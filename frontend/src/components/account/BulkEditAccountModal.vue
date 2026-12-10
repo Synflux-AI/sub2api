@@ -985,6 +985,56 @@
         </div>
       </div>
 
+      <!-- Account Drain -->
+      <div class="border-t border-gray-200 pt-4 dark:border-dark-600">
+        <div class="mb-3 flex items-center justify-between">
+          <div class="flex-1 pr-4">
+            <label
+              id="bulk-edit-draining-label"
+              class="input-label mb-0"
+              for="bulk-edit-draining-enabled"
+            >
+              {{ t('admin.accounts.draining') }}
+            </label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.drainingHint') }}
+            </p>
+          </div>
+          <input
+            v-model="enableDraining"
+            id="bulk-edit-draining-enabled"
+            type="checkbox"
+            aria-controls="bulk-edit-draining-body"
+            class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+          />
+        </div>
+        <div
+          id="bulk-edit-draining-body"
+          :class="!enableDraining && 'pointer-events-none opacity-50'"
+          role="group"
+          aria-labelledby="bulk-edit-draining-label"
+        >
+          <button
+            id="bulk-edit-draining-toggle"
+            type="button"
+            role="switch"
+            :aria-checked="drainingEnabled"
+            :class="[
+              'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2',
+              drainingEnabled ? 'bg-amber-500' : 'bg-gray-200 dark:bg-dark-600'
+            ]"
+            @click="drainingEnabled = !drainingEnabled"
+          >
+            <span
+              :class="[
+                'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                drainingEnabled ? 'translate-x-5' : 'translate-x-0'
+              ]"
+            />
+          </button>
+        </div>
+      </div>
+
       <!-- OpenAI OAuth WS mode -->
       <div v-if="allOpenAIOAuth" class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <div class="mb-3 flex items-center justify-between">
@@ -1812,6 +1862,8 @@ const enableLoadFactor = ref(false)
 const enablePriority = ref(false)
 const enableRateMultiplier = ref(false)
 const enableStatus = ref(false)
+const enableDraining = ref(false)
+const drainingEnabled = ref(false)
 const enableGroups = ref(false)
 const enableOpenAIPassthrough = ref(false)
 const enableOpenAIPassthroughModelFilter = ref(false)
@@ -2129,6 +2181,10 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     updates.status = status.value
   }
 
+  if (enableDraining.value) {
+    updates.draining = drainingEnabled.value
+  }
+
   if (enableGroups.value) {
     updates.group_ids = groupIds.value
   }
@@ -2414,6 +2470,7 @@ const handleSubmit = async () => {
     enablePriority.value ||
     enableRateMultiplier.value ||
     enableStatus.value ||
+    enableDraining.value ||
     enableGroups.value ||
     enableOpenAIWSMode.value ||
     enableOpenAIAPIKeyWSMode.value ||
@@ -2562,6 +2619,8 @@ watch(
       enablePriority.value = false
       enableRateMultiplier.value = false
       enableStatus.value = false
+      enableDraining.value = false
+      drainingEnabled.value = false
       enableGroups.value = false
       enableOpenAIPassthrough.value = false
       enableOpenAIPassthroughModelFilter.value = false

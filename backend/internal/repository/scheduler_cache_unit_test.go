@@ -1338,3 +1338,29 @@ func TestBuildSchedulerMetadataAccount_KeepsRPMFieldsForRPMGate(t *testing.T) {
 			"投影裁掉 rpm_strategy 会让粘性豁免账号退回三区判定")
 	})
 }
+
+func TestSchedulerMetadataAccount_PreservesDrainingFlag(t *testing.T) {
+	account := service.Account{
+		ID:          1201,
+		Name:        "drain-account",
+		Platform:    service.PlatformOpenAI,
+		Type:        service.AccountTypeAPIKey,
+		Status:      service.StatusActive,
+		Schedulable: true,
+		Extra: map[string]any{
+			service.AccountExtraDrainingKey: true,
+		},
+	}
+
+	projected := buildSchedulerMetadataAccount(account)
+	require.True(t, projected.IsDraining(), "scheduler projection must preserve draining flag")
+	require.True(t, projected.IsSchedulable(), "draining account must remain schedulable for sticky lookup")
+	require.False(t, projected.CanAcceptNewSessions(), "draining account must not accept new sessions")
+
+	raw, err := json.Marshal(projected)
+	require.NoError(t, err)
+	var restored service.Account
+	require.NoError(t, json.Unmarshal(raw, &restored))
+	require.True(t, restored.IsDraining())
+	require.True(t, restored.IsSchedulable())
+}

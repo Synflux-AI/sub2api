@@ -101,6 +101,13 @@ type OpenAIEndpointCapability string
 
 const openAILongContextBillingEnabledKey = "openai_long_context_billing_enabled"
 
+// AccountExtraDrainingKey marks an account as draining in accounts.extra.
+// When true (and the account itself remains active, schedulable, and healthy),
+// new sessions and failover re-selection skip this account while already-bound
+// sticky sessions continue hitting it until their sticky TTL expires or the
+// account becomes unschedulable (hard-stopped, rate-limited, overloaded, etc.).
+const AccountExtraDrainingKey = "draining"
+
 const (
 	OpenAIEndpointCapabilityChatCompletions OpenAIEndpointCapability = "chat_completions"
 	OpenAIEndpointCapabilityEmbeddings      OpenAIEndpointCapability = "embeddings"
@@ -240,6 +247,36 @@ func (a *Account) IsSchedulable() bool {
 		return false
 	}
 	return true
+}
+
+// IsDraining reports whether the account is in drain mode (rejecting new
+// sessions while continuing to serve already-bound sticky sessions).
+func (a *Account) IsDraining() bool {
+	if a == nil || a.Extra == nil {
+		return false
+	}
+	draining, ok := a.Extra[AccountExtraDrainingKey].(bool)
+	return ok && draining
+}
+
+// SetDraining updates the account's drain switch in Extra.
+func (a *Account) SetDraining(draining bool) {
+	if a == nil {
+		return
+	}
+	if a.Extra == nil {
+		if !draining {
+			return
+		}
+		a.Extra = make(map[string]any)
+	}
+	a.Extra[AccountExtraDrainingKey] = draining
+}
+
+// CanAcceptNewSessions reports whether the account can be selected for a brand
+// new session (or failover re-selection): schedulable and not draining.
+func (a *Account) CanAcceptNewSessions() bool {
+	return a != nil && a.IsSchedulable() && !a.IsDraining()
 }
 
 // IsCredentialUsableForShadow 报告本账号(作为某 spark 影子的母账号)的凭据/传输是否可被影子透传使用。

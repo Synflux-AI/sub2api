@@ -366,8 +366,11 @@ func (s *GeminiMessagesCompatService) selectBestGeminiAccount(
 	for i := range accounts {
 		acc := &accounts[i]
 
-		// 跳过被排除的账号
+		// 跳过被排除或处于排空状态的账号
 		if _, excluded := excludedIDs[acc.ID]; excluded {
+			continue
+		}
+		if acc.IsDraining() {
 			continue
 		}
 

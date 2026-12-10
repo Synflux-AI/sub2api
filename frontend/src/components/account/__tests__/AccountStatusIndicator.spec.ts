@@ -251,4 +251,43 @@ describe('AccountStatusIndicator', () => {
     // AICredits 积分耗尽状态应显示
     expect(wrapper.text()).toContain('admin.accounts.status.creditsExhausted')
   })
+
+  it('排空且正常可调度时显示排空中标签及提示', () => {
+    const wrapper = mount(AccountStatusIndicator, {
+      props: {
+        account: makeAccount({
+          id: 10,
+          name: 'drain-acc',
+          status: 'active',
+          schedulable: true,
+          draining: true
+        })
+      },
+      global: { stubs: { Icon: true } }
+    })
+
+    const badge = wrapper.find('.badge')
+    expect(badge.text()).toBe('admin.accounts.status.draining')
+    expect(badge.classes()).toContain('badge-warning')
+    expect(badge.attributes('title')).toBe('admin.accounts.status.drainingHint')
+  })
+
+  it('硬停（schedulable=false）优先于排空中显示', () => {
+    const wrapper = mount(AccountStatusIndicator, {
+      props: {
+        account: makeAccount({
+          id: 11,
+          name: 'hard-stop-drain-acc',
+          status: 'active',
+          schedulable: false,
+          draining: true
+        })
+      },
+      global: { stubs: { Icon: true } }
+    })
+
+    const badge = wrapper.find('.badge')
+    expect(badge.text()).toBe('admin.accounts.status.paused')
+    expect(badge.classes()).toContain('badge-gray')
+  })
 })

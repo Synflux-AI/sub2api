@@ -190,6 +190,7 @@
           @select-page="selectPage"
           @select-all-results="handleSelectAllResults"
           @toggle-schedulable="handleBulkToggleSchedulable"
+          @toggle-draining="handleBulkToggleDraining"
         />
         <div ref="accountTableRef" class="flex min-h-0 flex-1 flex-col overflow-hidden" :aria-busy="loading" :inert="loading && accounts.length > 0">
         <DataTable
@@ -305,9 +306,26 @@
             </div>
           </template>
           <template #cell-schedulable="{ row }">
-            <button @click="handleToggleSchedulable(row)" :disabled="togglingSchedulable === row.id" class="relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:focus:ring-offset-dark-800" :class="[row.schedulable ? 'bg-primary-500 hover:bg-primary-600' : 'bg-gray-200 hover:bg-gray-300 dark:bg-dark-600 dark:hover:bg-dark-500']" :title="row.schedulable ? t('admin.accounts.schedulableEnabled') : t('admin.accounts.schedulableDisabled')">
-              <span class="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out" :class="[row.schedulable ? 'translate-x-4' : 'translate-x-0']" />
-            </button>
+            <div class="flex items-center gap-1.5">
+              <button @click="handleToggleSchedulable(row)" :disabled="togglingSchedulable === row.id" class="relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:focus:ring-offset-dark-800" :class="[row.schedulable ? 'bg-primary-500 hover:bg-primary-600' : 'bg-gray-200 hover:bg-gray-300 dark:bg-dark-600 dark:hover:bg-dark-500']" :title="row.schedulable ? t('admin.accounts.schedulableEnabled') : t('admin.accounts.schedulableDisabled')">
+                <span class="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out" :class="[row.schedulable ? 'translate-x-4' : 'translate-x-0']" />
+              </button>
+              <button
+                v-if="row.schedulable || isAccountDraining(row)"
+                type="button"
+                @click="handleToggleDraining(row)"
+                :disabled="togglingDraining === row.id"
+                class="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                :class="[
+                  isAccountDraining(row)
+                    ? 'bg-amber-100 text-amber-700 hover:bg-amber-200 dark:bg-amber-900/40 dark:text-amber-300 dark:hover:bg-amber-900/60'
+                    : 'bg-gray-100 text-gray-500 hover:bg-amber-50 hover:text-amber-700 dark:bg-dark-700 dark:text-gray-400 dark:hover:bg-amber-900/30 dark:hover:text-amber-300'
+                ]"
+                :title="isAccountDraining(row) ? t('admin.accounts.stopDraining') : t('admin.accounts.drainingHint')"
+              >
+                {{ isAccountDraining(row) ? t('admin.accounts.status.draining') : t('admin.accounts.drainingShort') }}
+              </button>
+            </div>
           </template>
           <template #cell-today_stats="{ row }">
             <AccountTodayStatsCell
@@ -491,7 +509,7 @@
     <AccountTestModal :show="showTest" :account="testingAcc" @close="closeTestModal" />
     <AccountStatsModal :show="showStats" :account="statsAcc" @close="closeStatsModal" />
     <ScheduledTestsPanel :show="showSchedulePanel" :account-id="scheduleAcc?.id ?? null" :model-options="scheduleModelOptions" @close="closeSchedulePanel" />
-    <AccountActionMenu :show="menu.show" :account="menu.acc" :anchor-rect="menu.anchorRect" @close="menu.show = false" @test="handleTest" @stats="handleViewStats" @schedule="handleSchedule" @duplicate="handleDuplicateAccount" @reauth="handleReAuth" @refresh-token="handleRefresh" @recover-state="handleRecoverState" @reset-quota="handleResetQuota" @set-privacy="handleSetPrivacy" @create-spark-shadow="handleCreateSparkShadow" />
+    <AccountActionMenu :show="menu.show" :account="menu.acc" :anchor-rect="menu.anchorRect" @close="menu.show = false" @test="handleTest" @stats="handleViewStats" @schedule="handleSchedule" @toggle-draining="handleToggleDraining" @duplicate="handleDuplicateAccount" @reauth="handleReAuth" @refresh-token="handleRefresh" @recover-state="handleRecoverState" @reset-quota="handleResetQuota" @set-privacy="handleSetPrivacy" @create-spark-shadow="handleCreateSparkShadow" />
     <SyncFromCrsModal :show="showSync" @close="showSync = false" @synced="reload" />
     <ImportDataModal :show="showImportData" @close="showImportData = false" @imported="handleDataImported" />
     <BulkEditAccountModal
@@ -681,6 +699,11 @@ const showSchedulePanel = ref(false)
 const scheduleAcc = ref<Account | null>(null)
 const scheduleModelOptions = ref<SelectOption[]>([])
 const togglingSchedulable = ref<number | null>(null)
+const togglingDraining = ref<number | null>(null)
+const isAccountDraining = (account: Account) => {
+  const extra = account.extra as Record<string, unknown> | undefined
+  return Boolean(account.draining || extra?.draining === true)
+}
 const menu = reactive<{show:boolean, acc:Account|null, anchorRect:DOMRect|null}>({ show: false, acc: null, anchorRect: null })
 const exportingData = ref(false)
 const probingUpstreamBilling = reactive(new Set<number>())
@@ -733,7 +756,7 @@ const loadInitialAccountFilterValues = (): AccountFilterValues => {
     return {
       platform: typeof values.platform === 'string' && CONCRETE_PLATFORM_OPTIONS.some(option => option.value === values.platform)
         ? values.platform : '',
-      status: typeof values.status === 'string' && ['active', 'inactive', 'error', 'rate_limited', 'temp_unschedulable', 'unschedulable'].includes(values.status)
+      status: typeof values.status === 'string' && ['active', 'draining', 'inactive', 'error', 'rate_limited', 'temp_unschedulable', 'unschedulable'].includes(values.status)
         ? values.status : ''
     }
   } catch {
@@ -1516,6 +1539,7 @@ const shouldReplaceAutoRefreshRow = (current: Account, next: Account) => {
     current.current_window_cost !== next.current_window_cost ||
     current.active_sessions !== next.active_sessions ||
     current.schedulable !== next.schedulable ||
+    isAccountDraining(current) !== isAccountDraining(next) ||
     current.status !== next.status ||
     current.rate_limit_reset_at !== next.rate_limit_reset_at ||
     current.overload_until !== next.overload_until ||
@@ -2080,6 +2104,15 @@ const updateSchedulableInList = (accountIds: number[], schedulable: boolean) => 
   const idSet = new Set(accountIds)
   accounts.value = accounts.value.map((account) => (idSet.has(account.id) ? { ...account, schedulable } : account))
 }
+const updateDrainingInList = (accountIds: number[], draining: boolean) => {
+  if (accountIds.length === 0) return
+  const idSet = new Set(accountIds)
+  accounts.value = accounts.value.map((account) => {
+    if (!idSet.has(account.id)) return account
+    const nextExtra = { ...(account.extra as Record<string, unknown> | undefined), draining }
+    return { ...account, draining, extra: nextExtra }
+  })
+}
 const normalizeBulkSchedulableResult = (
   result: {
     success?: number
@@ -2174,6 +2207,43 @@ const handleBulkToggleSchedulable = async (schedulable: boolean) => {
     }
   } catch (error) {
     console.error('Failed to bulk toggle schedulable:', error)
+    appStore.showError(t('common.error'))
+  }
+}
+const handleBulkToggleDraining = async (draining: boolean) => {
+  const accountIds = [...selIds.value]
+  try {
+    const result = await adminAPI.accounts.bulkUpdate(accountIds, { draining })
+    const { successIds, failedIds, successCount, failedCount, hasIds, hasCounts } = normalizeBulkSchedulableResult(result, accountIds)
+    if (!hasIds && !hasCounts) {
+      appStore.showError(t('admin.accounts.bulkDrainingResultUnknown'))
+      setSelectedIds(accountIds)
+      load().catch((error) => {
+        console.error('Failed to refresh accounts:', error)
+      })
+      return
+    }
+    if (successIds.length > 0) {
+      updateDrainingInList(successIds, draining)
+    }
+    if (successCount > 0 && failedCount === 0) {
+      const message = draining
+        ? t('admin.accounts.bulkDrainingEnabled', { count: successCount })
+        : t('admin.accounts.bulkDrainingDisabled', { count: successCount })
+      appStore.showSuccess(message)
+    }
+    if (failedCount > 0) {
+      const message = hasCounts || hasIds
+        ? t('admin.accounts.bulkDrainingPartial', { success: successCount, failed: failedCount })
+        : t('admin.accounts.bulkDrainingResultUnknown')
+      appStore.showError(message)
+      setSelectedIds(failedIds.length > 0 ? failedIds : accountIds)
+    } else {
+      if (hasIds) clearSelection()
+      else setSelectedIds(accountIds)
+    }
+  } catch (error) {
+    console.error('Failed to bulk toggle draining:', error)
     appStore.showError(t('common.error'))
   }
 }
@@ -2280,6 +2350,8 @@ const accountMatchesCurrentFilters = (account: Account) => {
 
     if (filters.status === 'active') {
       if (account.status !== 'active' || isRateLimited || isTempUnschedulable || !account.schedulable) return false
+    } else if (filters.status === 'draining') {
+      if (account.status !== 'active' || !account.schedulable || isRateLimited || isTempUnschedulable || !isAccountDraining(account)) return false
     } else if (filters.status === 'rate_limited') {
       if (account.status !== 'active' || !isRateLimited || isTempUnschedulable) return false
     } else if (filters.status === 'temp_unschedulable') {
@@ -2624,6 +2696,22 @@ const handleToggleSchedulable = async (a: Account) => {
     appStore.showError(t('admin.accounts.failedToToggleSchedulable'))
   } finally {
     togglingSchedulable.value = null
+  }
+}
+const handleToggleDraining = async (a: Account) => {
+  const nextDraining = !isAccountDraining(a)
+  togglingDraining.value = a.id
+  try {
+    const updated = await adminAPI.accounts.setDraining(a.id, nextDraining)
+    const resolvedDraining = updated ? isAccountDraining(updated) : nextDraining
+    updateDrainingInList([a.id], resolvedDraining)
+    appStore.showSuccess(resolvedDraining ? t('admin.accounts.drainingEnabled') : t('admin.accounts.drainingDisabled'))
+    enterAutoRefreshSilentWindow()
+  } catch (error) {
+    console.error('Failed to toggle draining:', error)
+    appStore.showError(t('admin.accounts.failedToToggleDraining'))
+  } finally {
+    togglingDraining.value = null
   }
 }
 const handleShowTempUnsched = (a: Account) => { tempUnschedAcc.value = a; showTempUnsched.value = true }

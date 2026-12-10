@@ -602,6 +602,19 @@ export async function setSchedulable(id: number, schedulable: boolean): Promise<
 }
 
 /**
+ * Set account draining status (pause new sessions while keeping sticky sessions)
+ * @param id - Account ID
+ * @param draining - Whether the account should drain
+ * @returns Updated account
+ */
+export async function setDraining(id: number, draining: boolean): Promise<Account> {
+  const { data } = await apiClient.post<Account>(`/admin/accounts/${id}/draining`, {
+    draining
+  })
+  return data
+}
+
+/**
  * Get available models for an account
  * @param id - Account ID
  * @returns List of available models for this account
@@ -1182,6 +1195,7 @@ export const accountsAPI = {
   getTempUnschedulableStatus,
   resetTempUnschedulable,
   setSchedulable,
+  setDraining,
   getAvailableModels,
   syncUpstreamModels,
   syncUpstreamModelsPreview,

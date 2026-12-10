@@ -50,6 +50,8 @@
         <button @click="$emit('probe-upstream-billing')" class="btn btn-secondary btn-sm">{{ t('admin.accounts.bulkActions.probeUpstreamBilling') }}</button>
         <button @click="$emit('toggle-schedulable', true)" class="btn btn-success btn-sm">{{ t('admin.accounts.bulkActions.enableScheduling') }}</button>
         <button @click="$emit('toggle-schedulable', false)" class="btn btn-warning btn-sm">{{ t('admin.accounts.bulkActions.disableScheduling') }}</button>
+        <button @click="$emit('toggle-draining', true)" class="btn btn-warning btn-sm" :title="t('admin.accounts.drainingHint')">{{ t('admin.accounts.bulkActions.startDraining') }}</button>
+        <button @click="$emit('toggle-draining', false)" class="btn btn-secondary btn-sm">{{ t('admin.accounts.bulkActions.stopDraining') }}</button>
         <button @click="$emit('edit-selected')" class="btn btn-primary btn-sm">{{ t('admin.accounts.bulkActions.edit') }}</button>
       </template>
       <button @click="$emit('edit-filtered')" class="btn btn-primary btn-sm">
@@ -77,6 +79,7 @@ defineEmits([
   'select-page',
   'select-all-results',
   'toggle-schedulable',
+  'toggle-draining',
   'reset-status',
   'refresh-token',
   'probe-upstream-billing'

@@ -1694,6 +1694,9 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		"quota_weekly_reset_hour",
 		"quota_reset_timezone",
 		"mixed_scheduling",
+		// 账号排空开关必须进投影：候选过滤(ListSchedulableAccounts)与粘性路径共用本投影，
+		// 缺该键会导致排空号继续被新会话选中。
+		service.AccountExtraDrainingKey,
 		"window_cost_limit",
 		"window_cost_sticky_reserve",
 		// RPM 门与窗口费用门一样跑在本投影上：isAccountSchedulableForRPM 读 base_rpm，

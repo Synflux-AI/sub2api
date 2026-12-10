@@ -27,7 +27,7 @@
           {{ tempUnschedRecoveryText }}
         </span>
       </div>
-      <span v-else :class="['badge text-xs', statusClass]">
+      <span v-else :class="['badge text-xs', statusClass]" :title="statusTitle">
         {{ statusText }}
       </span>
     </template>
@@ -296,6 +296,11 @@ const isQuotaExceeded = computed(() => {
   )
 })
 
+const isDraining = computed(() => {
+  const extra = props.account.extra as Record<string, unknown> | undefined
+  return Boolean(props.account.draining || extra?.draining === true)
+})
+
 // Computed: countdown text for rate limit (429)
 const rateLimitCountdown = computed(() => {
   return formatCountdown(props.account.rate_limit_reset_at)
@@ -335,6 +340,9 @@ const statusClass = computed(() => {
   if (!props.account.schedulable) {
     return 'badge-gray'
   }
+  if (isDraining.value) {
+    return 'badge-warning'
+  }
   return 'badge-success'
 })
 
@@ -355,7 +363,24 @@ const statusText = computed(() => {
   if (!props.account.schedulable) {
     return t('admin.accounts.status.paused')
   }
+  if (isDraining.value) {
+    return t('admin.accounts.status.draining')
+  }
   return t(`admin.accounts.status.${props.account.status}`)
+})
+
+const statusTitle = computed(() => {
+  if (
+    !hasError.value &&
+    !isTempUnschedulable.value &&
+    props.account.status === 'active' &&
+    !isQuotaExceeded.value &&
+    props.account.schedulable &&
+    isDraining.value
+  ) {
+    return t('admin.accounts.status.drainingHint')
+  }
+  return undefined
 })
 
 const handleTempUnschedClick = () => {
