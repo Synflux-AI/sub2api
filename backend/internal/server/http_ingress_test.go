@@ -105,6 +105,96 @@ func TestConfigureTrustedProxies(t *testing.T) {
 	}
 }
 
+func TestConfigureRemoteIPHeadersOnlyHonoredFromTrustedProxies(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	tests := []struct {
+		name           string
+		cfg            config.ServerConfig
+		customHeaders  []string
+		remoteAddr     string
+		requestHeaders map[string]string
+		want           string
+	}{
+		{
+			name: "cloudflare through trusted caddy resolves CF-Connecting-IP instead of CF edge IP",
+			cfg: config.ServerConfig{
+				TrustedProxies:           []string{"10.0.0.0/8", "172.16.0.0/12"},
+				TrustedProxiesConfigured: true,
+			},
+			customHeaders: []string{"CF-Connecting-IP", "X-Real-IP"},
+			remoteAddr:    "10.0.1.5:43210",
+			requestHeaders: map[string]string{
+				"CF-Connecting-IP": "203.0.113.42",
+				"X-Real-IP":        "203.0.113.42",
+				"X-Forwarded-For":  "203.0.113.42, 172.70.10.2",
+			},
+			want: "203.0.113.42",
+		},
+		{
+			name: "direct client through trusted caddy falls back to X-Real-IP when CF header stripped",
+			cfg: config.ServerConfig{
+				TrustedProxies:           []string{"10.0.0.0/8"},
+				TrustedProxiesConfigured: true,
+			},
+			customHeaders: []string{"CF-Connecting-IP", "X-Real-IP"},
+			remoteAddr:    "10.0.1.5:43210",
+			requestHeaders: map[string]string{
+				"X-Real-IP":       "198.51.100.7",
+				"X-Forwarded-For": "1.1.1.1, 198.51.100.7",
+			},
+			want: "198.51.100.7",
+		},
+		{
+			name: "untrusted peer spoofing CF-Connecting-IP is ignored",
+			cfg: config.ServerConfig{
+				TrustedProxies:           []string{"10.0.0.0/8"},
+				TrustedProxiesConfigured: true,
+			},
+			customHeaders: []string{"CF-Connecting-IP", "X-Real-IP"},
+			remoteAddr:    "9.9.9.9:12345",
+			requestHeaders: map[string]string{
+				"CF-Connecting-IP": "1.2.3.4",
+				"X-Real-IP":        "1.2.3.4",
+				"X-Forwarded-For":  "1.2.3.4",
+			},
+			want: "9.9.9.9",
+		},
+		{
+			name:          "unconfigured trusted_proxies ignores all forwarded headers",
+			cfg:           config.ServerConfig{TrustedProxiesConfigured: false},
+			customHeaders: []string{"CF-Connecting-IP", "X-Real-IP"},
+			remoteAddr:    "9.9.9.9:12345",
+			requestHeaders: map[string]string{
+				"CF-Connecting-IP": "1.2.3.4",
+				"X-Real-IP":        "1.2.3.4",
+				"X-Forwarded-For":  "1.2.3.4",
+			},
+			want: "9.9.9.9",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := gin.New()
+			configureTrustedProxies(r, tc.cfg)
+			configureRemoteIPHeaders(r, tc.customHeaders)
+			r.GET("/t", func(c *gin.Context) { c.String(http.StatusOK, c.ClientIP()) })
+
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/t", nil)
+			req.RemoteAddr = tc.remoteAddr
+			for k, v := range tc.requestHeaders {
+				req.Header.Set(k, v)
+			}
+			r.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusOK, w.Code)
+			require.Equal(t, tc.want, w.Body.String())
+		})
+	}
+}
+
 func TestHTTPServerRejectsOversizedHTTP1Header(t *testing.T) {
 	r := gin.New()
 	r.GET("/", func(c *gin.Context) { c.Status(http.StatusOK) })
