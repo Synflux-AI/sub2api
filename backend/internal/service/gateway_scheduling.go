@@ -303,7 +303,7 @@ func (s *GatewayService) selectUnguardedAccountWithLoadAwareness(ctx context.Con
 				continue
 			}
 			account, ok := accountByID[routingAccountID]
-			if !ok || !s.isAccountSchedulableForSelection(account) {
+			if !ok || !s.isAccountSchedulableForSelection(account) || account.IsDraining() {
 				if !ok {
 					filteredMissing++
 				} else {
@@ -357,100 +357,108 @@ func (s *GatewayService) selectUnguardedAccountWithLoadAwareness(ctx context.Con
 			}
 		}
 
-		if len(routingCandidates) > 0 {
-			// 1.5. 在路由账号范围内检查粘性会话
-			if sessionHash != "" && stickyAccountID > 0 {
-				gatewayLog(ctx).Debug("sticky.layer1_5_checking",
-					zap.Int64("sticky_account_id", stickyAccountID),
-					zap.Bool("in_routing_list", containsInt64(routingAccountIDs, stickyAccountID)),
-					zap.Bool("is_excluded", isExcluded(stickyAccountID)),
-					zap.Bool("in_account_map", func() bool { _, ok := accountByID[stickyAccountID]; return ok }()),
-					zap.String("session", shortSessionHash(sessionHash)),
-				)
-				if containsInt64(routingAccountIDs, stickyAccountID) && !isExcluded(stickyAccountID) {
-					// 粘性账号在路由列表中，优先使用
-					if stickyAccount, ok := accountByID[stickyAccountID]; ok {
-						var stickyCacheMissReason string
-
-						gatePass := s.isAccountSchedulableForSelection(stickyAccount) &&
-							s.isGatewayAccountProfitEligible(ctx, stickyAccount) &&
-							s.gatewaySchedulingPlatformMatchesAccount(ctx, stickyAccount, platform, useMixed) &&
-							(requestedModel == "" || s.gatewaySchedulingModelSupported(ctx, stickyAccount, requestedModel)) &&
-							!isChannelRestricted(stickyAccount) &&
-							s.isAccountSchedulableForModelSelection(ctx, stickyAccount, requestedModel) &&
-							s.isAccountSchedulableForQuota(stickyAccount) &&
-							s.isAccountSchedulableForWindowCost(ctx, stickyAccount, true) &&
-							s.stickyHealthOK(ctx, stickyAccount)
-
-						rpmPass := gatePass && s.isAccountSchedulableForRPM(ctx, stickyAccount, true)
-
-						if rpmPass { // 粘性会话窗口费用+RPM 检查
-							result, err := s.tryAcquireAccountSlot(ctx, stickyAccountID, stickyAccount.Concurrency)
-							if err == nil && result.Acquired {
-								// 会话数量限制检查
-								if !s.checkAndRegisterSession(ctx, stickyAccount, sessionHash) {
-									result.ReleaseFunc() // 释放槽位
-									stickyCacheMissReason = "session_limit"
-									// 继续到负载感知选择
-								} else {
-									gatewayLog(ctx).Debug("sticky.layer1_5_hit",
-										zap.Int64("account_id", stickyAccountID),
-										zap.String("session", shortSessionHash(sessionHash)),
-										zap.String("result", "slot_acquired"),
-									)
-									if s.debugModelRoutingEnabled() {
-										logger.CtxPrintf(ctx, "service.gateway", "[ModelRoutingDebug] routed sticky hit: group_id=%v model=%s session=%s account=%d", derefGroupID(groupID), requestedModel, shortSessionHash(sessionHash), stickyAccountID)
-									}
-									return s.newSelectionResult(ctx, groupID, stickyAccount, true, result.ReleaseFunc, nil)
-								}
-							}
-
-							if stickyCacheMissReason == "" {
-								waitingCount, _ := s.concurrencyService.GetAccountWaitingCount(ctx, stickyAccountID)
-								if waitingCount < cfg.StickySessionMaxWaiting {
-									// 会话数量限制检查（等待计划也需要占用会话配额）
-									if !s.checkAndRegisterSession(ctx, stickyAccount, sessionHash) {
-										stickyCacheMissReason = "session_limit"
-										// 会话限制已满，继续到负载感知选择
-									} else {
-										// 必须走 newSelectionResult 以 hydrate 账号凭证：
-										// 调度快照中的账号是精简版（OAuth token 等被剥离），
-										// 直接返回会导致后续转发缺少凭证而鉴权失败。
-										return s.newSelectionResult(ctx, groupID, stickyAccount, false, nil, &AccountWaitPlan{
-											AccountID:      stickyAccountID,
-											MaxConcurrency: stickyAccount.Concurrency,
-											Timeout:        cfg.StickySessionWaitTimeout,
-											MaxWaiting:     cfg.StickySessionMaxWaiting,
-										})
-									}
-								} else {
-									stickyCacheMissReason = "wait_queue_full"
-								}
-							}
-							// 粘性账号槽位满且等待队列已满，继续使用负载感知选择
-						} else if !gatePass {
-							stickyCacheMissReason = "gate_check"
-						} else {
-							stickyCacheMissReason = "rpm_red"
-						}
-
-						// 记录粘性缓存未命中的结构化日志
-						if stickyCacheMissReason != "" {
-							baseRPM := stickyAccount.GetBaseRPM()
-							var currentRPM int
-							if count, ok := rpmFromPrefetchContext(ctx, stickyAccount.ID); ok {
-								currentRPM = count
-							}
-							logger.CtxPrintf(ctx, "service.gateway", "[StickyCacheMiss] reason=%s account_id=%d session=%s current_rpm=%d base_rpm=%d",
-								stickyCacheMissReason, stickyAccountID, shortSessionHash(sessionHash), currentRPM, baseRPM)
-						}
-					} else {
+		// 1.5. 在路由账号范围内检查粘性会话（即使路由候选全在排空/仅粘性状态，已绑定老会话仍继续命中）
+		if sessionHash != "" && stickyAccountID > 0 {
+			gatewayLog(ctx).Debug("sticky.layer1_5_checking",
+				zap.Int64("sticky_account_id", stickyAccountID),
+				zap.Bool("in_routing_list", containsInt64(routingAccountIDs, stickyAccountID)),
+				zap.Bool("is_excluded", isExcluded(stickyAccountID)),
+				zap.Bool("in_account_map", func() bool { _, ok := accountByID[stickyAccountID]; return ok }()),
+				zap.String("session", shortSessionHash(sessionHash)),
+			)
+			if containsInt64(routingAccountIDs, stickyAccountID) && !isExcluded(stickyAccountID) {
+				// 粘性账号在路由列表中，优先使用
+				if stickyAccount, ok := accountByID[stickyAccountID]; ok {
+					var stickyCacheMissReason string
+					clearSticky := shouldClearStickySession(stickyAccount, requestedModel)
+					if clearSticky && s.cache != nil {
 						_ = s.cache.DeleteSessionAccountID(ctx, derefGroupID(groupID), sessionHash)
-						logger.CtxPrintf(ctx, "service.gateway", "[StickyCacheMiss] reason=account_cleared account_id=%d session=%s current_rpm=0 base_rpm=0",
-							stickyAccountID, shortSessionHash(sessionHash))
 					}
+
+					gatePass := !clearSticky &&
+						s.isAccountSchedulableForSelection(stickyAccount) &&
+						s.isGatewayAccountProfitEligible(ctx, stickyAccount) &&
+						s.gatewaySchedulingPlatformMatchesAccount(ctx, stickyAccount, platform, useMixed) &&
+						(requestedModel == "" || s.gatewaySchedulingModelSupported(ctx, stickyAccount, requestedModel)) &&
+						!isChannelRestricted(stickyAccount) &&
+						s.isAccountSchedulableForModelSelection(ctx, stickyAccount, requestedModel) &&
+						s.isAccountSchedulableForQuota(stickyAccount) &&
+						s.isAccountSchedulableForWindowCost(ctx, stickyAccount, true) &&
+						s.stickyHealthOK(ctx, stickyAccount)
+
+					rpmPass := gatePass && s.isAccountSchedulableForRPM(ctx, stickyAccount, true)
+
+					if rpmPass { // 粘性会话窗口费用+RPM 检查
+						result, err := s.tryAcquireAccountSlot(ctx, stickyAccountID, stickyAccount.Concurrency)
+						if err == nil && result.Acquired {
+							// 会话数量限制检查
+							if !s.checkAndRegisterSession(ctx, stickyAccount, sessionHash) {
+								result.ReleaseFunc() // 释放槽位
+								stickyCacheMissReason = "session_limit"
+								// 继续到负载感知选择
+							} else {
+								gatewayLog(ctx).Debug("sticky.layer1_5_hit",
+									zap.Int64("account_id", stickyAccountID),
+									zap.String("session", shortSessionHash(sessionHash)),
+									zap.String("result", "slot_acquired"),
+								)
+								if s.debugModelRoutingEnabled() {
+									logger.CtxPrintf(ctx, "service.gateway", "[ModelRoutingDebug] routed sticky hit: group_id=%v model=%s session=%s account=%d", derefGroupID(groupID), requestedModel, shortSessionHash(sessionHash), stickyAccountID)
+								}
+								return s.newSelectionResult(ctx, groupID, stickyAccount, true, result.ReleaseFunc, nil)
+							}
+						}
+
+						if stickyCacheMissReason == "" {
+							waitingCount, _ := s.concurrencyService.GetAccountWaitingCount(ctx, stickyAccountID)
+							if waitingCount < cfg.StickySessionMaxWaiting {
+								// 会话数量限制检查（等待计划也需要占用会话配额）
+								if !s.checkAndRegisterSession(ctx, stickyAccount, sessionHash) {
+									stickyCacheMissReason = "session_limit"
+									// 会话限制已满，继续到负载感知选择
+								} else {
+									// 必须走 newSelectionResult 以 hydrate 账号凭证：
+									// 调度快照中的账号是精简版（OAuth token 等被剥离），
+									// 直接返回会导致后续转发缺少凭证而鉴权失败。
+									return s.newSelectionResult(ctx, groupID, stickyAccount, false, nil, &AccountWaitPlan{
+										AccountID:      stickyAccountID,
+										MaxConcurrency: stickyAccount.Concurrency,
+										Timeout:        cfg.StickySessionWaitTimeout,
+										MaxWaiting:     cfg.StickySessionMaxWaiting,
+									})
+								}
+							} else {
+								stickyCacheMissReason = "wait_queue_full"
+							}
+						}
+						// 粘性账号槽位满且等待队列已满，继续使用负载感知选择
+					} else if !gatePass {
+						stickyCacheMissReason = "gate_check"
+					} else {
+						stickyCacheMissReason = "rpm_red"
+					}
+
+					// 记录粘性缓存未命中的结构化日志
+					if stickyCacheMissReason != "" {
+						baseRPM := stickyAccount.GetBaseRPM()
+						var currentRPM int
+						if count, ok := rpmFromPrefetchContext(ctx, stickyAccount.ID); ok {
+							currentRPM = count
+						}
+						logger.CtxPrintf(ctx, "service.gateway", "[StickyCacheMiss] reason=%s account_id=%d session=%s current_rpm=%d base_rpm=%d",
+							stickyCacheMissReason, stickyAccountID, shortSessionHash(sessionHash), currentRPM, baseRPM)
+					}
+				} else {
+					if s.cache != nil {
+						_ = s.cache.DeleteSessionAccountID(ctx, derefGroupID(groupID), sessionHash)
+					}
+					logger.CtxPrintf(ctx, "service.gateway", "[StickyCacheMiss] reason=account_cleared account_id=%d session=%s current_rpm=0 base_rpm=0",
+						stickyAccountID, shortSessionHash(sessionHash))
 				}
 			}
+		}
+
+		if len(routingCandidates) > 0 {
 
 			// 2. 批量获取负载信息
 			routingLoads := make([]AccountWithConcurrency, 0, len(routingCandidates))
@@ -597,7 +605,7 @@ func (s *GatewayService) selectUnguardedAccountWithLoadAwareness(ctx context.Con
 								zap.String("session", shortSessionHash(sessionHash)),
 								zap.String("result", "slot_acquired"),
 							)
-							if s.cache != nil {
+							if s.cache != nil && !account.IsDraining() {
 								_ = s.cache.RefreshSessionTTL(ctx, derefGroupID(groupID), sessionHash, stickySessionTTL)
 							}
 							return s.newSelectionResult(ctx, groupID, account, true, result.ReleaseFunc, nil)
@@ -674,7 +682,7 @@ func (s *GatewayService) selectUnguardedAccountWithLoadAwareness(ctx context.Con
 		// Scheduler snapshots can be temporarily stale (bucket rebuild is throttled);
 		// re-check schedulability here so recently rate-limited/overloaded accounts
 		// are not selected again before the bucket is rebuilt.
-		if !s.isAccountSchedulableForSelection(acc) {
+		if !s.isAccountSchedulableForSelection(acc) || acc.IsDraining() {
 			continue
 		}
 		if !s.isGatewayAccountProfitEligible(ctx, acc) {
@@ -2256,7 +2264,7 @@ func (s *GatewayService) selectAccountForModelWithPlatform(ctx context.Context, 
 			}
 			// Scheduler snapshots can be temporarily stale; re-check schedulability here to
 			// avoid selecting accounts that were recently rate-limited/overloaded.
-			if !s.isAccountSchedulableForSelection(acc) {
+			if !s.isAccountSchedulableForSelection(acc) || acc.IsDraining() {
 				continue
 			}
 			if !s.isGatewayAccountProfitEligible(ctx, acc) {
@@ -2377,7 +2385,7 @@ func (s *GatewayService) selectAccountForModelWithPlatform(ctx context.Context, 
 		}
 		// Scheduler snapshots can be temporarily stale; re-check schedulability here to
 		// avoid selecting accounts that were recently rate-limited/overloaded.
-		if !s.isAccountSchedulableForSelection(acc) {
+		if !s.isAccountSchedulableForSelection(acc) || acc.IsDraining() {
 			continue
 		}
 		if !s.isGatewayAccountProfitEligible(ctx, acc) {
@@ -2532,7 +2540,7 @@ func (s *GatewayService) selectAccountWithMixedScheduling(ctx context.Context, g
 			}
 			// Scheduler snapshots can be temporarily stale; re-check schedulability here to
 			// avoid selecting accounts that were recently rate-limited/overloaded.
-			if !s.isAccountSchedulableForSelection(acc) {
+			if !s.isAccountSchedulableForSelection(acc) || acc.IsDraining() {
 				continue
 			}
 			if !s.isGatewayAccountProfitEligible(ctx, acc) {
@@ -2654,7 +2662,7 @@ func (s *GatewayService) selectAccountWithMixedScheduling(ctx context.Context, g
 		}
 		// Scheduler snapshots can be temporarily stale; re-check schedulability here to
 		// avoid selecting accounts that were recently rate-limited/overloaded.
-		if !s.isAccountSchedulableForSelection(acc) {
+		if !s.isAccountSchedulableForSelection(acc) || acc.IsDraining() {
 			continue
 		}
 		if !s.isGatewayAccountProfitEligible(ctx, acc) {
@@ -2875,6 +2883,9 @@ func (s *GatewayService) diagnoseSelectionFailure(
 	}
 	if !s.isAccountSchedulableForSelection(acc) {
 		return selectionFailureDiagnosis{Category: "unschedulable", Detail: "generic_unschedulable"}
+	}
+	if acc.IsDraining() {
+		return selectionFailureDiagnosis{Category: "unschedulable", Detail: "draining"}
 	}
 	if isPlatformFilteredForSelection(acc, platform, allowMixedScheduling) {
 		return selectionFailureDiagnosis{

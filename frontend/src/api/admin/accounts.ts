@@ -602,6 +602,26 @@ export async function setSchedulable(id: number, schedulable: boolean): Promise<
 }
 
 /**
+ * Set account draining status (pause new sessions while keeping sticky sessions)
+ * @param id - Account ID
+ * @param draining - Whether the account should drain
+ * @param drainDurationMinutes - Optional max drain duration in minutes (default 15, 0 = unlimited)
+ * @returns Updated account
+ */
+export async function setDraining(
+  id: number,
+  draining: boolean,
+  drainDurationMinutes?: number | null
+): Promise<Account> {
+  const payload: { draining: boolean; drain_duration_minutes?: number } = { draining }
+  if (draining && drainDurationMinutes !== undefined && drainDurationMinutes !== null) {
+    payload.drain_duration_minutes = drainDurationMinutes
+  }
+  const { data } = await apiClient.post<Account>(`/admin/accounts/${id}/draining`, payload)
+  return data
+}
+
+/**
  * Get available models for an account
  * @param id - Account ID
  * @returns List of available models for this account
@@ -1182,6 +1202,7 @@ export const accountsAPI = {
   getTempUnschedulableStatus,
   resetTempUnschedulable,
   setSchedulable,
+  setDraining,
   getAvailableModels,
   syncUpstreamModels,
   syncUpstreamModelsPreview,

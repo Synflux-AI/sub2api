@@ -430,7 +430,7 @@ func (s *defaultOpenAIAccountScheduler) attemptPreviousResponseLayer(
 		decision.StickyPreviousHit = true
 		decision.SelectedAccountID = selection.Account.ID
 		decision.SelectedAccountType = selection.Account.Type
-		if req.SessionHash != "" {
+		if req.SessionHash != "" && !selection.Account.IsDraining() {
 			_ = s.service.bindOpenAIStickySessionDuringSelection(ctx, req.GroupID, req.SessionHash, selection.Account.ID)
 		}
 		return selection, true, nil
@@ -609,7 +609,7 @@ func (s *defaultOpenAIAccountScheduler) selectBySessionHash(
 		return nil, false, acquireErr
 	}
 	if acquireErr == nil && result != nil && result.Acquired {
-		if !req.PreserveStickyBinding {
+		if !req.PreserveStickyBinding && !account.IsDraining() {
 			_ = s.service.refreshStickySessionTTL(ctx, req.GroupID, sessionHash, s.service.openAIWSSessionStickyTTL())
 		}
 		return attachSelectionProfitGate(ctx, &AccountSelectionResult{
@@ -1215,7 +1215,7 @@ func (s *defaultOpenAIAccountScheduler) tryAcquireOpenAISelectionOrderWithBudget
 		}
 
 		fresh := s.service.resolveFreshSchedulableOpenAIAccount(ctx, candidate.account, req.Platform, req.RequestedModel, false, req.RequiredCapability)
-		if fresh == nil || !s.isAccountTransportCompatible(fresh, req.RequiredTransport) || !s.isAccountRequestCompatible(ctx, fresh, req) {
+		if fresh == nil || (fresh.IsDraining() && !isOpenAIWeightedStickyCandidate(req, fresh.ID)) || !s.isAccountTransportCompatible(fresh, req.RequiredTransport) || !s.isAccountRequestCompatible(ctx, fresh, req) {
 			release(result)
 			continue
 		}
@@ -1224,7 +1224,7 @@ func (s *defaultOpenAIAccountScheduler) tryAcquireOpenAISelectionOrderWithBudget
 			break
 		}
 		fresh = s.service.recheckSelectedOpenAIAccountFromDB(ctx, fresh, req.GroupID, req.Platform, req.RequestedModel, false, req.RequiredCapability)
-		if fresh == nil || !s.isAccountTransportCompatible(fresh, req.RequiredTransport) || !s.isAccountRequestCompatible(ctx, fresh, req) {
+		if fresh == nil || (fresh.IsDraining() && !isOpenAIWeightedStickyCandidate(req, fresh.ID)) || !s.isAccountTransportCompatible(fresh, req.RequiredTransport) || !s.isAccountRequestCompatible(ctx, fresh, req) {
 			release(result)
 			continue
 		}
@@ -1247,7 +1247,7 @@ func (s *defaultOpenAIAccountScheduler) tryAcquireOpenAISelectionOrderWithBudget
 				continue
 			}
 		}
-		if req.SessionHash != "" && !req.PreserveStickyBinding {
+		if req.SessionHash != "" && !req.PreserveStickyBinding && !fresh.IsDraining() {
 			_ = s.service.bindOpenAIStickySessionDuringSelection(ctx, req.GroupID, req.SessionHash, fresh.ID)
 		}
 		return attachSelectionProfitGate(ctx, &AccountSelectionResult{
@@ -1343,7 +1343,7 @@ func (s *defaultOpenAIAccountScheduler) tryFallbackToWeightedSticky(
 			return nil, acquireErr
 		}
 		if result != nil && result.Acquired {
-			if req.SessionHash != "" && !req.PreserveStickyBinding {
+			if req.SessionHash != "" && !req.PreserveStickyBinding && !account.IsDraining() {
 				_ = s.service.bindOpenAIStickySessionDuringSelection(ctx, req.GroupID, req.SessionHash, account.ID)
 			}
 			return attachSelectionProfitGate(ctx, &AccountSelectionResult{
@@ -1440,6 +1440,19 @@ func (s openAISelectionFilterStats) summary(extra string) string {
 	return b.String()
 }
 
+func isOpenAIWeightedStickyCandidate(req OpenAIAccountScheduleRequest, accountID int64) bool {
+	if !req.StickyWeighted || accountID <= 0 {
+		return false
+	}
+	if req.StickyAccountID > 0 && accountID == req.StickyAccountID {
+		return true
+	}
+	if req.PreviousResponseCanMove && req.StickyPreviousAccountID > 0 && accountID == req.StickyPreviousAccountID {
+		return true
+	}
+	return false
+}
+
 func (s *defaultOpenAIAccountScheduler) selectByLoadBalance(
 	ctx context.Context,
 	req OpenAIAccountScheduleRequest,
@@ -1488,6 +1501,10 @@ func (s *defaultOpenAIAccountScheduler) selectByLoadBalance(
 		}
 		if !account.IsSchedulable() {
 			filterStats.exclude("not_schedulable")
+			continue
+		}
+		if account.IsDraining() && !isOpenAIWeightedStickyCandidate(req, account.ID) {
+			filterStats.exclude("draining")
 			continue
 		}
 		if !openAISchedulingPlatformMatchesAccount(ctx, account, req.Platform) || !account.IsOpenAICompatible() {
@@ -1746,14 +1763,14 @@ func (s *defaultOpenAIAccountScheduler) finishLoadBalanceSelectionFallback(
 				}
 			}
 			fresh := s.service.resolveFreshSchedulableOpenAIAccount(ctx, candidate.account, req.Platform, req.RequestedModel, false, req.RequiredCapability)
-			if fresh == nil || !s.isAccountTransportCompatible(fresh, req.RequiredTransport) || !s.isAccountRequestCompatible(ctx, fresh, req) {
+			if fresh == nil || (fresh.IsDraining() && !isOpenAIWeightedStickyCandidate(req, fresh.ID)) || !s.isAccountTransportCompatible(fresh, req.RequiredTransport) || !s.isAccountRequestCompatible(ctx, fresh, req) {
 				continue
 			}
 			if !s.consumeOpenAISelectionDBRecheck(budget) {
 				return nil, candidateCount, topK, loadSkew, noAvailableOpenAISelectionError(req.RequestedModel, compactBlocked, filterStats.summary("selection_order_exhausted"))
 			}
 			fresh = s.service.recheckSelectedOpenAIAccountFromDB(ctx, fresh, req.GroupID, req.Platform, req.RequestedModel, false, req.RequiredCapability)
-			if fresh == nil || !s.isAccountTransportCompatible(fresh, req.RequiredTransport) || !s.isAccountRequestCompatible(ctx, fresh, req) {
+			if fresh == nil || (fresh.IsDraining() && !isOpenAIWeightedStickyCandidate(req, fresh.ID)) || !s.isAccountTransportCompatible(fresh, req.RequiredTransport) || !s.isAccountRequestCompatible(ctx, fresh, req) {
 				continue
 			}
 			if req.RequireCompact && openAICompactSupportTier(fresh) == 0 {
@@ -2424,7 +2441,7 @@ func (s *OpenAIGatewayService) selectLegacyAccountByPreviousResponse(
 		}
 		return nil, false, nil
 	}
-	if sessionHash != "" {
+	if sessionHash != "" && !account.IsDraining() {
 		_ = s.bindOpenAIStickySessionDuringSelection(ctx, groupID, sessionHash, account.ID)
 	}
 	return selection, true, nil

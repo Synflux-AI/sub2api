@@ -27,7 +27,19 @@
           {{ tempUnschedRecoveryText }}
         </span>
       </div>
-      <span v-else :class="['badge text-xs', statusClass]">
+      <div v-else-if="showDrainingStatus" class="flex flex-col items-center gap-1">
+        <span :class="['badge text-xs', statusClass]" :title="statusTitle">
+          {{ statusText }}
+        </span>
+        <span
+          class="max-w-[180px] text-center text-[11px] leading-4"
+          :class="isDrainExpired ? 'text-amber-600 dark:text-amber-400' : 'text-gray-400 dark:text-gray-500'"
+          :title="drainUntilExactText || undefined"
+        >
+          {{ drainSubtext }}
+        </span>
+      </div>
+      <span v-else :class="['badge text-xs', statusClass]" :title="statusTitle">
         {{ statusText }}
       </span>
     </template>
@@ -296,6 +308,57 @@ const isQuotaExceeded = computed(() => {
   )
 })
 
+const isDraining = computed(() => {
+  const extra = props.account.extra as Record<string, unknown> | undefined
+  return Boolean(props.account.draining || extra?.draining === true)
+})
+
+const drainUntil = computed<string | null>(() => {
+  if (props.account.drain_until) return props.account.drain_until
+  const extra = props.account.extra as Record<string, unknown> | undefined
+  return typeof extra?.drain_until === 'string' && extra.drain_until.trim() ? extra.drain_until : null
+})
+
+const isDrainExpired = computed(() => {
+  if (!isDraining.value || !drainUntil.value) return false
+  const ts = new Date(drainUntil.value).getTime()
+  return Number.isFinite(ts) && ts <= Date.now()
+})
+
+const drainCountdown = computed(() => {
+  if (!drainUntil.value || isDrainExpired.value) return ''
+  return formatCountdown(drainUntil.value)
+})
+
+const drainUntilExactText = computed(() => {
+  if (!drainUntil.value) return ''
+  return t('admin.accounts.status.drainingUntil', { time: formatDateTime(drainUntil.value) })
+})
+
+const showDrainingStatus = computed(() => {
+  return (
+    !hasError.value &&
+    !isTempUnschedulable.value &&
+    props.account.status === 'active' &&
+    !isQuotaExceeded.value &&
+    props.account.schedulable &&
+    isDraining.value
+  )
+})
+
+const drainSubtext = computed(() => {
+  if (isDrainExpired.value) {
+    return t('admin.accounts.status.drainExpiredHint')
+  }
+  if (drainCountdown.value) {
+    return t('admin.accounts.status.drainingRemaining', { time: drainCountdown.value })
+  }
+  if (drainUntil.value) {
+    return drainUntilExactText.value
+  }
+  return t('admin.accounts.status.drainingUnlimited')
+})
+
 // Computed: countdown text for rate limit (429)
 const rateLimitCountdown = computed(() => {
   return formatCountdown(props.account.rate_limit_reset_at)
@@ -335,6 +398,9 @@ const statusClass = computed(() => {
   if (!props.account.schedulable) {
     return 'badge-gray'
   }
+  if (isDraining.value) {
+    return 'badge-warning'
+  }
   return 'badge-success'
 })
 
@@ -355,7 +421,25 @@ const statusText = computed(() => {
   if (!props.account.schedulable) {
     return t('admin.accounts.status.paused')
   }
+  if (isDraining.value) {
+    return isDrainExpired.value
+      ? t('admin.accounts.status.drainExpired')
+      : t('admin.accounts.status.draining')
+  }
   return t(`admin.accounts.status.${props.account.status}`)
+})
+
+const statusTitle = computed(() => {
+  if (showDrainingStatus.value) {
+    if (isDrainExpired.value) {
+      return drainUntilExactText.value || t('admin.accounts.status.drainExpiredHint')
+    }
+    if (drainUntilExactText.value) {
+      return `${t('admin.accounts.status.drainingHint')} (${drainUntilExactText.value})`
+    }
+    return t('admin.accounts.status.drainingHint')
+  }
+  return undefined
 })
 
 const handleTempUnschedClick = () => {

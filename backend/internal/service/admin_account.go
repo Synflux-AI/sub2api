@@ -339,6 +339,10 @@ func (s *adminServiceImpl) DuplicateAccount(ctx context.Context, id int64, actor
 	}
 	// A copied credential must be reviewed before it can share live traffic with its source.
 	duplicate.Schedulable = false
+	if duplicate.Extra != nil {
+		delete(duplicate.Extra, AccountExtraDrainingKey)
+		delete(duplicate.Extra, AccountExtraDrainUntilKey)
+	}
 	// 保留用户名单原样带过去，由 CreateWithAccountGroups 在同一个事务里写入。
 	duplicate.ReservedUserIDs = slices.Clone(source.ReservedUserIDs)
 	// B2-③ 保存期无价门禁：复制是创建路径的变体，产物与手工创建同样必须过门禁
@@ -755,7 +759,21 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	requestedProbeEnabledUpdate := input.ProbeEnabled
 	requestedRateSyncEnabledUpdate := input.RateSyncEnabled
 	groupSyncUpdate := input.GroupSyncEnabled
+	wasDraining := account.IsDraining()
+	requestedDrainingUpdate := input.Draining
 	if input.Extra != nil {
+		if rawDraining, hasDraining := normalizedExtra[AccountExtraDrainingKey]; hasDraining {
+			enabled, ok := rawDraining.(bool)
+			if !ok {
+				return nil, infraerrors.BadRequest("INVALID_ACCOUNT_DRAINING", "draining must be a boolean")
+			}
+			// Explicit top-level draining takes precedence over cloned extra.draining.
+			if requestedDrainingUpdate == nil {
+				requestedDrainingUpdate = &enabled
+			}
+		}
+		delete(normalizedExtra, AccountExtraDrainingKey)
+		delete(normalizedExtra, AccountExtraDrainUntilKey)
 		requestedProbeEnabled, hasRequestedProbeEnabled := normalizedExtra[UpstreamBillingProbeEnabledExtraKey]
 		if hasRequestedProbeEnabled {
 			enabled, ok := requestedProbeEnabled.(bool)
@@ -799,6 +817,8 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 			OpenAIAutoResetCreditStateExtraKey,
 			OpenCodeGoUsageAutoRefreshExtraKey,
 			OpenCodeGoUsageSnapshotExtraKey,
+			AccountExtraDrainingKey,
+			AccountExtraDrainUntilKey,
 		} {
 			if v, ok := account.Extra[key]; ok {
 				normalizedExtra[key] = v
@@ -872,6 +892,25 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	}
 	if groupSyncUpdate != nil {
 		account.Extra[UpstreamBillingGroupSyncEnabledExtraKey] = *groupSyncUpdate
+	}
+	if requestedDrainingUpdate != nil {
+		if !*requestedDrainingUpdate {
+			account.SetDrain(false, nil)
+		} else if input.DrainDurationMinutes != nil || !wasDraining {
+			drainUntil, err := ResolveDrainUntil(true, input.DrainDurationMinutes, time.Now())
+			if err != nil {
+				return nil, infraerrors.BadRequest("INVALID_ACCOUNT_DRAIN_DURATION", err.Error())
+			}
+			account.SetDrain(true, drainUntil)
+		} else {
+			account.SetDraining(true)
+		}
+	} else if input.DrainDurationMinutes != nil && account.IsDraining() {
+		drainUntil, err := ResolveDrainUntil(true, input.DrainDurationMinutes, time.Now())
+		if err != nil {
+			return nil, infraerrors.BadRequest("INVALID_ACCOUNT_DRAIN_DURATION", err.Error())
+		}
+		account.SetDrain(true, drainUntil)
 	}
 	// 影子代理恒继承母账号(由 propagateProxyToShadows 同步),不接受独立编辑——外审 B/P1;
 	// 否则要等母账号下次改 proxy 才被覆盖,期间影子会出现"有时继承、有时独立"的漂移。
@@ -1289,11 +1328,55 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	}
 
 	// Prepare bulk updates for columns and JSONB fields.
+	requestedDraining := input.Draining
+	if input.Extra != nil {
+		if rawDraining, hasDraining := input.Extra[AccountExtraDrainingKey]; hasDraining {
+			enabled, ok := rawDraining.(bool)
+			if !ok {
+				return nil, infraerrors.BadRequest("INVALID_ACCOUNT_DRAINING", "draining must be a boolean")
+			}
+			if requestedDraining == nil {
+				requestedDraining = &enabled
+			}
+		}
+	}
+	var (
+		resolvedDrainUntil *time.Time
+		clearDrainUntil    bool
+	)
+	if requestedDraining != nil {
+		if *requestedDraining {
+			var drainErr error
+			resolvedDrainUntil, drainErr = ResolveDrainUntil(true, input.DrainDurationMinutes, time.Now())
+			if drainErr != nil {
+				return nil, infraerrors.BadRequest("INVALID_ACCOUNT_DRAIN_DURATION", drainErr.Error())
+			}
+			clearDrainUntil = resolvedDrainUntil == nil
+		} else {
+			clearDrainUntil = true
+		}
+	}
 	repoUpdates := AccountBulkUpdate{
 		Credentials:                input.Credentials,
 		Extra:                      input.Extra,
 		ProbeEnabled:               input.ProbeEnabled,
+		Draining:                   requestedDraining,
+		DrainUntil:                 resolvedDrainUntil,
+		ClearDrainUntil:            clearDrainUntil,
 		EnsureCodexFingerprintSeed: ShouldEnsureCodexFingerprintSeedForExtraUpdates(input.Extra),
+	}
+	if requestedDraining != nil {
+		extraCopy := make(map[string]any, len(repoUpdates.Extra)+2)
+		for k, v := range repoUpdates.Extra {
+			extraCopy[k] = v
+		}
+		extraCopy[AccountExtraDrainingKey] = *requestedDraining
+		if *requestedDraining && resolvedDrainUntil != nil {
+			extraCopy[AccountExtraDrainUntilKey] = resolvedDrainUntil.UTC().Format(time.RFC3339)
+		} else {
+			delete(extraCopy, AccountExtraDrainUntilKey)
+		}
+		repoUpdates.Extra = extraCopy
 	}
 	if input.ProbeEnabled != nil {
 		if repoUpdates.Extra == nil {
@@ -1620,6 +1703,25 @@ func (s *adminServiceImpl) SetAccountSchedulable(ctx context.Context, id int64, 
 		})
 	}
 	return updated, nil
+}
+
+func (s *adminServiceImpl) SetAccountDraining(ctx context.Context, id int64, draining bool, durationMinutes *int) (*Account, error) {
+	drainUntil, err := ResolveDrainUntil(draining, durationMinutes, time.Now())
+	if err != nil {
+		return nil, infraerrors.BadRequest("INVALID_ACCOUNT_DRAIN_DURATION", err.Error())
+	}
+	patch := map[string]any{
+		AccountExtraDrainingKey: draining,
+	}
+	if draining && drainUntil != nil {
+		patch[AccountExtraDrainUntilKey] = drainUntil.UTC().Format(time.RFC3339)
+	} else {
+		patch[AccountExtraDrainUntilKey] = nil
+	}
+	if err := s.accountRepo.UpdateExtra(ctx, id, patch); err != nil {
+		return nil, err
+	}
+	return s.accountRepo.GetByID(ctx, id)
 }
 
 func (s *adminServiceImpl) RevertAccountProxyFallback(ctx context.Context, id int64) error {

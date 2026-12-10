@@ -101,6 +101,19 @@ type OpenAIEndpointCapability string
 
 const openAILongContextBillingEnabledKey = "openai_long_context_billing_enabled"
 
+// AccountExtraDrainingKey marks an account as draining in accounts.extra.
+// When true (and the account itself remains active, schedulable, and healthy),
+// new sessions and failover re-selection skip this account while already-bound
+// sticky sessions continue hitting it (without refreshing sticky TTL) until
+// their sticky TTL expires, drain_until is reached, or the account becomes
+// unschedulable (hard-stopped, rate-limited, overloaded, etc.).
+const (
+	AccountExtraDrainingKey            = "draining"
+	AccountExtraDrainUntilKey          = "drain_until"
+	DefaultAccountDrainDurationMinutes = 15
+	MaxAccountDrainDurationMinutes     = 1440
+)
+
 const (
 	OpenAIEndpointCapabilityChatCompletions OpenAIEndpointCapability = "chat_completions"
 	OpenAIEndpointCapabilityEmbeddings      OpenAIEndpointCapability = "embeddings"
@@ -236,10 +249,151 @@ func (a *Account) IsSchedulable() bool {
 	if a.TempUnschedulableUntil != nil && now.Before(*a.TempUnschedulableUntil) {
 		return false
 	}
+	if a.IsDrainExpiredAt(now) {
+		return false
+	}
 	if a.SupportsAccountQuota() && a.IsQuotaExceeded() {
 		return false
 	}
 	return true
+}
+
+// IsDraining reports whether the account is in drain mode (rejecting new
+// sessions while continuing to serve already-bound sticky sessions).
+func (a *Account) IsDraining() bool {
+	if a == nil || a.Extra == nil {
+		return false
+	}
+	draining, ok := a.Extra[AccountExtraDrainingKey].(bool)
+	return ok && draining
+}
+
+// GetDrainUntil returns the optional drain fallback deadline stored in Extra.
+// Nil means unlimited drain duration (also used for backward compatibility when
+// extra contains draining=true without drain_until).
+func (a *Account) GetDrainUntil() *time.Time {
+	if a == nil || a.Extra == nil {
+		return nil
+	}
+	raw, ok := a.Extra[AccountExtraDrainUntilKey]
+	if !ok || raw == nil {
+		return nil
+	}
+	switch v := raw.(type) {
+	case string:
+		trimmed := strings.TrimSpace(v)
+		if trimmed == "" {
+			return nil
+		}
+		if parsed, err := time.Parse(time.RFC3339Nano, trimmed); err == nil {
+			t := parsed.UTC()
+			return &t
+		}
+		if parsed, err := time.Parse(time.RFC3339, trimmed); err == nil {
+			t := parsed.UTC()
+			return &t
+		}
+		return nil
+	case time.Time:
+		if v.IsZero() {
+			return nil
+		}
+		t := v.UTC()
+		return &t
+	case *time.Time:
+		if v == nil || v.IsZero() {
+			return nil
+		}
+		t := v.UTC()
+		return &t
+	default:
+		return nil
+	}
+}
+
+// IsDrainExpiredAt reports whether the account is draining and has reached or
+// passed its configured drain_until deadline at now.
+func (a *Account) IsDrainExpiredAt(now time.Time) bool {
+	if !a.IsDraining() {
+		return false
+	}
+	until := a.GetDrainUntil()
+	if until == nil {
+		return false
+	}
+	return !now.Before(*until)
+}
+
+// IsDrainExpired reports whether the account is draining and past drain_until.
+func (a *Account) IsDrainExpired() bool {
+	return a.IsDrainExpiredAt(time.Now())
+}
+
+// SetDraining updates the account's drain switch in Extra.
+// Disabling drain also clears drain_until; enabling via SetDraining leaves
+// drain_until untouched (use SetDrain to set or clear an explicit deadline).
+func (a *Account) SetDraining(draining bool) {
+	if a == nil {
+		return
+	}
+	if !draining {
+		a.SetDrain(false, nil)
+		return
+	}
+	if a.Extra == nil {
+		a.Extra = make(map[string]any)
+	}
+	a.Extra[AccountExtraDrainingKey] = true
+}
+
+// SetDrain updates both the draining switch and optional fallback deadline.
+func (a *Account) SetDrain(draining bool, drainUntil *time.Time) {
+	if a == nil {
+		return
+	}
+	if !draining {
+		if a.Extra != nil {
+			a.Extra[AccountExtraDrainingKey] = false
+			delete(a.Extra, AccountExtraDrainUntilKey)
+		}
+		return
+	}
+	if a.Extra == nil {
+		a.Extra = make(map[string]any)
+	}
+	a.Extra[AccountExtraDrainingKey] = true
+	if drainUntil != nil && !drainUntil.IsZero() {
+		a.Extra[AccountExtraDrainUntilKey] = drainUntil.UTC().Format(time.RFC3339)
+	} else {
+		delete(a.Extra, AccountExtraDrainUntilKey)
+	}
+}
+
+// ResolveDrainUntil computes the drain deadline for a drain toggle/update.
+// When draining is true: nil durationMinutes defaults to 15 minutes, 0 means
+// unlimited (nil deadline), and positive values set now + durationMinutes.
+func ResolveDrainUntil(draining bool, durationMinutes *int, now time.Time) (*time.Time, error) {
+	if !draining {
+		return nil, nil
+	}
+	minutes := DefaultAccountDrainDurationMinutes
+	if durationMinutes != nil {
+		minutes = *durationMinutes
+	}
+	if minutes < 0 || minutes > MaxAccountDrainDurationMinutes {
+		return nil, errors.New("drain_duration_minutes must be between 0 and 1440")
+	}
+	if minutes == 0 {
+		return nil, nil
+	}
+	until := now.UTC().Add(time.Duration(minutes) * time.Minute)
+	return &until, nil
+}
+
+// CanAcceptNewSessions reports whether the account can be selected for a brand
+// new session (or failover re-selection): schedulable and not draining.
+func (a *Account) CanAcceptNewSessions() bool {
+	return a != nil && a.IsSchedulable() && !a.IsDraining()
 }
 
 // IsCredentialUsableForShadow 报告本账号(作为某 spark 影子的母账号)的凭据/传输是否可被影子透传使用。

@@ -251,4 +251,86 @@ describe('AccountStatusIndicator', () => {
     // AICredits 积分耗尽状态应显示
     expect(wrapper.text()).toContain('admin.accounts.status.creditsExhausted')
   })
+
+  it('排空且未设置截止时间（不限时长）时显示排空中标签及不限提示', () => {
+    const wrapper = mount(AccountStatusIndicator, {
+      props: {
+        account: makeAccount({
+          id: 10,
+          name: 'drain-acc',
+          status: 'active',
+          schedulable: true,
+          draining: true
+        })
+      },
+      global: { stubs: { Icon: true } }
+    })
+
+    const badge = wrapper.find('.badge')
+    expect(badge.text()).toBe('admin.accounts.status.draining')
+    expect(badge.classes()).toContain('badge-warning')
+    expect(badge.attributes('title')).toBe('admin.accounts.status.drainingHint')
+    expect(wrapper.text()).toContain('admin.accounts.status.drainingUnlimited')
+  })
+
+  it('排空且设置未来截止时间时展示剩余倒计时', () => {
+    const wrapper = mount(AccountStatusIndicator, {
+      props: {
+        account: makeAccount({
+          id: 12,
+          name: 'drain-timed-acc',
+          status: 'active',
+          schedulable: true,
+          draining: true,
+          drain_until: '2099-01-01T00:00:00Z'
+        })
+      },
+      global: { stubs: { Icon: true } }
+    })
+
+    const badge = wrapper.find('.badge')
+    expect(badge.text()).toBe('admin.accounts.status.draining')
+    expect(badge.classes()).toContain('badge-warning')
+    expect(wrapper.text()).toContain('admin.accounts.status.drainingRemaining')
+  })
+
+  it('排空已过截止时间时展示排空已到期状态', () => {
+    const wrapper = mount(AccountStatusIndicator, {
+      props: {
+        account: makeAccount({
+          id: 13,
+          name: 'drain-expired-acc',
+          status: 'active',
+          schedulable: true,
+          draining: true,
+          drain_until: '2020-01-01T00:00:00Z'
+        })
+      },
+      global: { stubs: { Icon: true } }
+    })
+
+    const badge = wrapper.find('.badge')
+    expect(badge.text()).toBe('admin.accounts.status.drainExpired')
+    expect(badge.classes()).toContain('badge-warning')
+    expect(wrapper.text()).toContain('admin.accounts.status.drainExpiredHint')
+  })
+
+  it('硬停（schedulable=false）优先于排空中显示', () => {
+    const wrapper = mount(AccountStatusIndicator, {
+      props: {
+        account: makeAccount({
+          id: 11,
+          name: 'hard-stop-drain-acc',
+          status: 'active',
+          schedulable: false,
+          draining: true
+        })
+      },
+      global: { stubs: { Icon: true } }
+    })
+
+    const badge = wrapper.find('.badge')
+    expect(badge.text()).toBe('admin.accounts.status.paused')
+    expect(badge.classes()).toContain('badge-gray')
+  })
 })

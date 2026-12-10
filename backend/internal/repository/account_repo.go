@@ -1118,6 +1118,25 @@ func (r *accountRepository) accountListFilteredQuery(platform, accountType, stat
 					))
 				}),
 			)
+		case "draining":
+			q = q.Where(
+				dbaccount.StatusEQ(service.StatusActive),
+				dbaccount.SchedulableEQ(true),
+				dbaccount.Or(
+					dbaccount.RateLimitResetAtIsNil(),
+					dbaccount.RateLimitResetAtLTE(time.Now()),
+				),
+				dbpredicate.Account(func(s *entsql.Selector) {
+					col := s.C("temp_unschedulable_until")
+					s.Where(entsql.Or(
+						entsql.IsNull(col),
+						entsql.LTE(col, entsql.Expr("NOW()")),
+					))
+				}),
+				dbpredicate.Account(func(s *entsql.Selector) {
+					s.Where(sqljson.ValueEQ(dbaccount.FieldExtra, true, sqljson.Path(service.AccountExtraDrainingKey)))
+				}),
+			)
 		default:
 			q = q.Where(dbaccount.StatusEQ(status))
 		}
@@ -2983,7 +3002,8 @@ func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates m
 	}
 
 	clearProbeSnapshot := upstreamBillingProbeExplicitlyDisabled(updates) || upstreamBillingProbeSnapshotClearRequested(updates)
-	durableSchedulerChange := shouldEnqueueSchedulerOutboxForExtraUpdates(updates) || clearProbeSnapshot
+	clearDrainUntil := accountDrainUntilClearRequested(updates)
+	durableSchedulerChange := shouldEnqueueSchedulerOutboxForExtraUpdates(updates) || clearProbeSnapshot || clearDrainUntil
 	baseCtx := ctx
 	contextTx := dbent.TxFromContext(ctx)
 	client := clientFromContext(ctx, r.client)
@@ -3003,6 +3023,9 @@ func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates m
 	extraExpression := "COALESCE(extra, '{}'::jsonb) || $1::jsonb"
 	if clearProbeSnapshot {
 		extraExpression = "(" + extraExpression + ") - 'upstream_billing_probe'"
+	}
+	if clearDrainUntil {
+		extraExpression = "(" + extraExpression + ") - 'drain_until'"
 	}
 	if service.ShouldEnsureCodexFingerprintSeedForExtraUpdates(updates) {
 		extraExpression = ensureCodexFingerprintSeedSQL(extraExpression)
@@ -3254,6 +3277,24 @@ func ollamaCloudUsageSnapshotClearRequested(extra map[string]any) bool {
 	return ok && value == nil
 }
 
+func accountDrainUntilClearRequested(extra map[string]any) bool {
+	if len(extra) == 0 {
+		return false
+	}
+	if draining, ok := extra[service.AccountExtraDrainingKey].(bool); ok && !draining {
+		return true
+	}
+	if value, ok := extra[service.AccountExtraDrainUntilKey]; ok {
+		if value == nil {
+			return true
+		}
+		if s, ok := value.(string); ok && strings.TrimSpace(s) == "" {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates service.AccountBulkUpdate) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
@@ -3323,6 +3364,23 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 		}
 		updates.Extra[service.UpstreamBillingProbeEnabledExtraKey] = *updates.ProbeEnabled
 	}
+	if updates.Draining != nil {
+		if updates.Extra == nil {
+			updates.Extra = make(map[string]any)
+		}
+		updates.Extra[service.AccountExtraDrainingKey] = *updates.Draining
+		if *updates.Draining && updates.DrainUntil != nil && !updates.DrainUntil.IsZero() {
+			updates.Extra[service.AccountExtraDrainUntilKey] = updates.DrainUntil.UTC().Format(time.RFC3339)
+		} else {
+			updates.ClearDrainUntil = true
+			delete(updates.Extra, service.AccountExtraDrainUntilKey)
+		}
+	} else if updates.DrainUntil != nil && !updates.DrainUntil.IsZero() {
+		if updates.Extra == nil {
+			updates.Extra = make(map[string]any)
+		}
+		updates.Extra[service.AccountExtraDrainUntilKey] = updates.DrainUntil.UTC().Format(time.RFC3339)
+	}
 	// JSONB 需要合并而非覆盖，使用 raw SQL 保持旧行为。
 	credentialPlaceholder := ""
 	if len(updates.Credentials) > 0 {
@@ -3386,7 +3444,7 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 				" AND COALESCE(btrim("+credentialPlaceholder+"::jsonb ->> 'account_mode') <> 'zen', true) IS NOT TRUE")
 	}
 
-	if len(updates.Extra) > 0 || len(ollamaGroupIdentityChanges) > 0 || len(opencodeGroupIdentityChanges) > 0 || ollamaProxyIdentityChanged != "" || updates.EnsureCodexFingerprintSeed {
+	if len(updates.Extra) > 0 || updates.ClearDrainUntil || len(ollamaGroupIdentityChanges) > 0 || len(opencodeGroupIdentityChanges) > 0 || ollamaProxyIdentityChanged != "" || updates.EnsureCodexFingerprintSeed {
 		extraExpression := "COALESCE(extra, '{}'::jsonb)"
 		if len(updates.Extra) > 0 {
 			payload, err := json.Marshal(updates.Extra)
@@ -3402,6 +3460,9 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 			if ollamaCloudUsageSnapshotClearRequested(updates.Extra) {
 				extraExpression = "(" + extraExpression + ") - 'ollama_cloud_usage_snapshot'"
 			}
+		}
+		if updates.ClearDrainUntil || accountDrainUntilClearRequested(updates.Extra) {
+			extraExpression = "(" + extraExpression + ") - 'drain_until'"
 		}
 		eligibleAccount := "platform IN (" + ollamaCloudUsagePlatformsSQL + ") AND type = 'apikey'"
 		groupIdentityChanged := ""
@@ -3545,6 +3606,13 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 			shouldSync = true
 		}
 		if updates.Schedulable != nil && !*updates.Schedulable {
+			shouldSync = true
+		}
+		if updates.Draining != nil || updates.DrainUntil != nil || updates.ClearDrainUntil {
+			shouldSync = true
+		} else if _, hasDraining := updates.Extra[service.AccountExtraDrainingKey]; hasDraining {
+			shouldSync = true
+		} else if _, hasDrainUntil := updates.Extra[service.AccountExtraDrainUntilKey]; hasDrainUntil {
 			shouldSync = true
 		}
 		if shouldSync {

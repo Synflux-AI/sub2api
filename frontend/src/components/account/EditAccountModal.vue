@@ -2932,6 +2932,52 @@
         </div>
       </div>
 
+      <div>
+        <div class="flex items-center justify-between">
+          <div>
+            <label class="input-label mb-0">{{ t('admin.accounts.draining') }}</label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.drainingHint') }}
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid="edit-account-draining-toggle"
+            role="switch"
+            :aria-checked="draining"
+            @click="draining = !draining"
+            :class="[
+              'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2',
+              draining ? 'bg-amber-500' : 'bg-gray-200 dark:bg-dark-600'
+            ]"
+          >
+            <span
+              :class="[
+                'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                draining ? 'translate-x-5' : 'translate-x-0'
+              ]"
+            />
+          </button>
+        </div>
+        <div v-if="draining" class="mt-2.5 flex flex-wrap items-center gap-2">
+          <span class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.accounts.drainDurationLabel') }}:</span>
+          <button
+            v-for="opt in editDrainDurationOptions"
+            :key="String(opt.value)"
+            type="button"
+            @click="drainDurationMinutes = opt.value"
+            :class="[
+              'rounded border px-2 py-0.5 text-xs transition-colors',
+              drainDurationMinutes === opt.value
+                ? 'border-amber-500 bg-amber-50 font-medium text-amber-700 dark:border-amber-400 dark:bg-amber-900/30 dark:text-amber-300'
+                : 'border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-dark-600 dark:text-gray-300 dark:hover:bg-dark-700'
+            ]"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
+      </div>
+
       <div
         v-if="account?.platform === 'openai'"
         class="border-t border-gray-200 pt-4 dark:border-dark-600 space-y-4"
@@ -4308,6 +4354,21 @@ const loadGrokMediaEligibility = async (accountID: number): Promise<GrokMediaEli
 
 const interceptWarmupRequests = ref(false)
 const autoPauseOnExpired = ref(false)
+const draining = ref(false)
+const initialDraining = ref(false)
+const drainDurationMinutes = ref<number | null>(15)
+const editDrainDurationOptions = computed<Array<{ value: number | null; label: string }>>(() => {
+  const base: Array<{ value: number | null; label: string }> = [
+    { value: 10, label: t('admin.accounts.drainDuration10m') },
+    { value: 15, label: t('admin.accounts.drainDuration15mDefault') },
+    { value: 30, label: t('admin.accounts.drainDuration30m') },
+    { value: 0, label: t('admin.accounts.drainDurationUnlimited') }
+  ]
+  if (initialDraining.value) {
+    return [{ value: null, label: t('admin.accounts.drainDurationKeepExisting') }, ...base]
+  }
+  return base
+})
 const autoPause5hThreshold = ref<number | null>(null)
 const autoPause7dThreshold = ref<number | null>(null)
 const autoPause5hDisabled = ref(false)
@@ -4897,6 +4958,10 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   const credentials = newAccount.credentials as Record<string, unknown> | undefined
   interceptWarmupRequests.value = credentials?.intercept_warmup_requests === true
   autoPauseOnExpired.value = newAccount.auto_pause_on_expired === true
+  const accountExtraForDrain = newAccount.extra as Record<string, unknown> | undefined
+  draining.value = Boolean(newAccount.draining || accountExtraForDrain?.draining === true)
+  initialDraining.value = draining.value
+  drainDurationMinutes.value = draining.value ? null : 15
   editVertexProjectId.value = ''
   editVertexClientEmail.value = ''
   editVertexLocation.value = 'us-central1'
@@ -6017,6 +6082,10 @@ const handleSubmit = async () => {
       updatePayload.load_factor = 0
     }
     updatePayload.auto_pause_on_expired = autoPauseOnExpired.value
+    updatePayload.draining = draining.value
+    if (draining.value && drainDurationMinutes.value !== null) {
+      updatePayload.drain_duration_minutes = drainDurationMinutes.value
+    }
     // 高级模式：自定义出站请求头。
     // 关闭时显式发送空 map 确保清空后端存储；开启时发送当前 map（可为空）。
     updatePayload.custom_headers_enabled = customHeadersEnabled.value
@@ -6865,6 +6934,10 @@ const handleSubmit = async () => {
         delete newExtra.client_header_passthrough_blocklist
       }
       updatePayload.extra = newExtra
+    }
+    if (updatePayload.extra && typeof updatePayload.extra === 'object') {
+      delete (updatePayload.extra as Record<string, unknown>).draining
+      delete (updatePayload.extra as Record<string, unknown>).drain_until
     }
 
     const canContinue = await ensureAntigravityMixedChannelConfirmed(async () => {

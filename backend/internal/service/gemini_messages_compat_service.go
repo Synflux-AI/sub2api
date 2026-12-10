@@ -260,9 +260,11 @@ func (s *GeminiMessagesCompatService) tryStickySessionHit(
 		return nil
 	}
 
-	// 刷新会话 TTL 并返回账号
-	// Refresh session TTL and return account
-	_ = s.cache.RefreshSessionTTL(ctx, derefGroupID(groupID), cacheKey, geminiStickySessionTTL)
+	// 刷新会话 TTL 并返回账号（排空期间不续期 TTL，让老会话按剩余 TTL 错峰自然过期）
+	// Refresh session TTL and return account (skip refresh while draining)
+	if !account.IsDraining() {
+		_ = s.cache.RefreshSessionTTL(ctx, derefGroupID(groupID), cacheKey, geminiStickySessionTTL)
+	}
 	return account
 }
 
@@ -366,8 +368,11 @@ func (s *GeminiMessagesCompatService) selectBestGeminiAccount(
 	for i := range accounts {
 		acc := &accounts[i]
 
-		// 跳过被排除的账号
+		// 跳过被排除或处于排空状态的账号
 		if _, excluded := excludedIDs[acc.ID]; excluded {
+			continue
+		}
+		if acc.IsDraining() {
 			continue
 		}
 

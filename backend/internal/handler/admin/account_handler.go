@@ -163,6 +163,8 @@ type UpdateAccountRequest struct {
 	RateMultiplier          *float64          `json:"rate_multiplier"`
 	LoadFactor              *int              `json:"load_factor"`
 	Status                  string            `json:"status" binding:"omitempty,oneof=active inactive error"`
+	Draining                *bool             `json:"draining"`
+	DrainDurationMinutes    *int              `json:"drain_duration_minutes"`
 	GroupIDs                *[]int64          `json:"group_ids"`
 	ExpiresAt               *int64            `json:"expires_at"`
 	AutoPauseOnExpired      *bool             `json:"auto_pause_on_expired"`
@@ -185,6 +187,8 @@ type BulkUpdateAccountsRequest struct {
 	LoadFactor              *int                      `json:"load_factor"`
 	Status                  string                    `json:"status" binding:"omitempty,oneof=active inactive error"`
 	Schedulable             *bool                     `json:"schedulable"`
+	Draining                *bool                     `json:"draining"`
+	DrainDurationMinutes    *int                      `json:"drain_duration_minutes"`
 	GroupIDs                *[]int64                  `json:"group_ids"`
 	Credentials             map[string]any            `json:"credentials"`
 	Extra                   map[string]any            `json:"extra"`
@@ -1315,6 +1319,8 @@ func (h *AccountHandler) Update(c *gin.Context) {
 		RateMultiplier:        req.RateMultiplier,
 		LoadFactor:            req.LoadFactor,
 		Status:                req.Status,
+		Draining:              req.Draining,
+		DrainDurationMinutes:  req.DrainDurationMinutes,
 		GroupIDs:              req.GroupIDs,
 		ExpiresAt:             req.ExpiresAt,
 		AutoPauseOnExpired:    req.AutoPauseOnExpired,
@@ -2504,6 +2510,7 @@ func (h *AccountHandler) BulkUpdate(c *gin.Context) {
 		req.LoadFactor != nil ||
 		req.Status != "" ||
 		req.Schedulable != nil ||
+		req.Draining != nil ||
 		req.GroupIDs != nil ||
 		len(req.Credentials) > 0 ||
 		len(req.Extra) > 0 ||
@@ -2525,6 +2532,8 @@ func (h *AccountHandler) BulkUpdate(c *gin.Context) {
 		LoadFactor:            req.LoadFactor,
 		Status:                req.Status,
 		Schedulable:           req.Schedulable,
+		Draining:              req.Draining,
+		DrainDurationMinutes:  req.DrainDurationMinutes,
 		GroupIDs:              req.GroupIDs,
 		Credentials:           req.Credentials,
 		Extra:                 req.Extra,
@@ -2952,6 +2961,36 @@ func (h *AccountHandler) SetSchedulable(c *gin.Context) {
 	}
 
 	account, err := h.adminService.SetAccountSchedulable(c.Request.Context(), accountID, req.Schedulable)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+
+	response.Success(c, h.buildAccountResponseWithRuntime(c.Request.Context(), account))
+}
+
+// SetDrainingRequest represents the request body for setting draining status
+type SetDrainingRequest struct {
+	Draining             bool `json:"draining"`
+	DrainDurationMinutes *int `json:"drain_duration_minutes"`
+}
+
+// SetDraining handles toggling account draining status (pause new sessions, keep sticky sessions)
+// POST /api/v1/admin/accounts/:id/draining
+func (h *AccountHandler) SetDraining(c *gin.Context) {
+	accountID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		response.BadRequest(c, "Invalid account ID")
+		return
+	}
+
+	var req SetDrainingRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+
+	account, err := h.adminService.SetAccountDraining(c.Request.Context(), accountID, req.Draining, req.DrainDurationMinutes)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

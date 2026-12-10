@@ -112,6 +112,7 @@ type AdminService interface {
 	// ForceAntigravityPrivacy 强制重新设置 Antigravity OAuth 账号隐私，无论当前状态。
 	ForceAntigravityPrivacy(ctx context.Context, account *Account) string
 	SetAccountSchedulable(ctx context.Context, id int64, schedulable bool) (*Account, error)
+	SetAccountDraining(ctx context.Context, id int64, draining bool, durationMinutes *int) (*Account, error)
 	BulkUpdateAccounts(ctx context.Context, input *BulkUpdateAccountsInput) (*BulkUpdateAccountsResult, error)
 	CheckMixedChannelRisk(ctx context.Context, currentAccountID int64, currentAccountPlatform string, groupIDs []int64) error
 	// RevertAccountProxyFallback 将账号的 proxy_id 切回 proxy_fallback_origin_id，并清空 origin 字段。
@@ -464,19 +465,21 @@ type UpdateAccountInput struct {
 	// CustomHeadersEnabled 高级模式开关；nil 表示请求中未提供（保持当前值）。
 	CustomHeadersEnabled *bool
 	// CustomHeaders 自定义出站请求头键值对；nil 表示请求中未提供（保持当前值）。
-	CustomHeaders      map[string]string
-	ProxyID            *int64
-	Concurrency        *int     // 使用指针区分"未提供"和"设置为0"
-	Priority           *int     // 使用指针区分"未提供"和"设置为0"
-	RateMultiplier     *float64 // 账号计费倍率（>=0，允许 0）
-	LoadFactor         *int
-	Status             string
-	GroupIDs           *[]int64
-	ExpiresAt          *int64
-	AutoPauseOnExpired *bool
-	ProbeEnabled       *bool
-	GroupSyncEnabled   *bool
-	RateSyncEnabled    *bool
+	CustomHeaders        map[string]string
+	ProxyID              *int64
+	Concurrency          *int     // 使用指针区分"未提供"和"设置为0"
+	Priority             *int     // 使用指针区分"未提供"和"设置为0"
+	RateMultiplier       *float64 // 账号计费倍率（>=0，允许 0）
+	LoadFactor           *int
+	Status               string
+	Draining             *bool
+	DrainDurationMinutes *int
+	GroupIDs             *[]int64
+	ExpiresAt            *int64
+	AutoPauseOnExpired   *bool
+	ProbeEnabled         *bool
+	GroupSyncEnabled     *bool
+	RateSyncEnabled      *bool
 	// ReservedUserIDs 保留用户名单；nil 表示不改，空切片表示清空（不限用户）。
 	ReservedUserIDs       *[]int64
 	SkipMixedChannelCheck bool // 跳过混合渠道检查（用户已确认风险）
@@ -484,20 +487,22 @@ type UpdateAccountInput struct {
 
 // BulkUpdateAccountsInput describes the payload for bulk updating accounts.
 type BulkUpdateAccountsInput struct {
-	AccountIDs     []int64
-	Filters        *BulkUpdateAccountFilters
-	Name           string
-	ProxyID        *int64
-	Concurrency    *int
-	Priority       *int
-	RateMultiplier *float64 // 账号计费倍率（>=0，允许 0）
-	LoadFactor     *int
-	Status         string
-	Schedulable    *bool
-	GroupIDs       *[]int64
-	Credentials    map[string]any
-	Extra          map[string]any
-	ProbeEnabled   *bool
+	AccountIDs           []int64
+	Filters              *BulkUpdateAccountFilters
+	Name                 string
+	ProxyID              *int64
+	Concurrency          *int
+	Priority             *int
+	RateMultiplier       *float64 // 账号计费倍率（>=0，允许 0）
+	LoadFactor           *int
+	Status               string
+	Schedulable          *bool
+	Draining             *bool
+	DrainDurationMinutes *int
+	GroupIDs             *[]int64
+	Credentials          map[string]any
+	Extra                map[string]any
+	ProbeEnabled         *bool
 	// SkipMixedChannelCheck skips the mixed channel risk check when binding groups.
 	// This should only be set when the caller has explicitly confirmed the risk.
 	SkipMixedChannelCheck bool
