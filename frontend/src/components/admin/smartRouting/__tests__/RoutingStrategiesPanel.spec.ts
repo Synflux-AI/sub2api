@@ -55,7 +55,15 @@ vi.mock('vue-i18n', async () => {
     'common.refresh': 'Refresh',
     'common.actions': 'Actions',
     'admin.routingStrategies.globalScope': 'Global (all groups)',
-    'admin.routingStrategies.groupsMore': '+{count}'
+    'admin.routingStrategies.groupsMore': '+{count}',
+    'admin.accounts.allStatus': 'All Status',
+    'admin.accounts.status.active': 'Active',
+    'admin.accounts.status.inactive': 'Inactive',
+    'admin.accounts.status.error': 'Error',
+    'admin.accounts.status.rateLimited': 'Rate Limited',
+    'admin.accounts.status.tempUnschedulable': 'Temp Unschedulable',
+    'admin.accounts.status.unschedulable': 'Unschedulable',
+    'admin.accounts.status.paused': 'Paused'
   }
   return {
     ...actual,
@@ -412,5 +420,184 @@ describe('RoutingStrategiesPanel', () => {
     expect(wrapper.text()).toContain('Global (all groups)')
     expect(wrapper.text()).toContain('ccmax、codex +2')
     expect(wrapper.html()).toContain('title="ccmax、codex、gamma、delta"')
+  })
+
+  it('renders target accounts as a table and filters them by status', async () => {
+    const futureTime = new Date(Date.now() + 60 * 60 * 1000).toISOString()
+    listAccounts.mockResolvedValue({
+      items: [
+        makeAccount({
+          id: 101,
+          name: 'acc-normal',
+          platform: 'anthropic',
+          type: 'apikey',
+          status: 'active',
+          schedulable: true,
+          concurrency: 100,
+          current_concurrency: 3
+        }),
+        makeAccount({
+          id: 102,
+          name: 'acc-disabled',
+          platform: 'anthropic',
+          type: 'oauth',
+          status: 'inactive',
+          schedulable: false,
+          concurrency: 50,
+          current_concurrency: 0
+        }),
+        makeAccount({
+          id: 103,
+          name: 'acc-broken',
+          platform: 'anthropic',
+          type: 'apikey',
+          status: 'error',
+          schedulable: true,
+          concurrency: 20,
+          current_concurrency: 0
+        }),
+        makeAccount({
+          id: 104,
+          name: 'acc-limited',
+          platform: 'anthropic',
+          type: 'apikey',
+          status: 'active',
+          schedulable: true,
+          rate_limit_reset_at: futureTime,
+          concurrency: 20,
+          current_concurrency: 0
+        }),
+        makeAccount({
+          id: 105,
+          name: 'acc-temp-unsched',
+          platform: 'anthropic',
+          type: 'apikey',
+          status: 'active',
+          schedulable: true,
+          temp_unschedulable_until: futureTime,
+          concurrency: 20,
+          current_concurrency: 0
+        }),
+        makeAccount({
+          id: 106,
+          name: 'acc-paused',
+          platform: 'anthropic',
+          type: 'apikey',
+          status: 'active',
+          schedulable: false,
+          concurrency: 20,
+          current_concurrency: 0
+        })
+      ]
+    })
+
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    await wrapper.get('button.btn-primary').trigger('click')
+    await nextTick()
+
+    const table = wrapper.get('[data-testid="target-accounts-table"]')
+    expect(table.findAll('[data-testid="target-account-row"]')).toHaveLength(6)
+    expect(table.text()).toContain('acc-normal')
+    expect(table.text()).toContain('#101')
+    expect(table.text()).toContain('3')
+    expect(table.text()).toContain('100')
+
+    // Filter to Active status only.
+    const statusSelect = wrapper.findComponent('[data-testid="account-status-filter"]') as ReturnType<
+      typeof mountPanel
+    >
+    const statusDropdown = await openMultiSelectDropdown(statusSelect)
+    clickOptionByText(statusDropdown, 'Active', 'div.select-option')
+    await nextTick()
+
+    const activeRows = table.findAll('[data-testid="target-account-row"]')
+    expect(activeRows).toHaveLength(1)
+    expect(activeRows[0].text()).toContain('acc-normal')
+
+    // Filter to Temp Unschedulable.
+    const statusDropdown2 = await openMultiSelectDropdown(statusSelect)
+    clickOptionByText(statusDropdown2, 'Temp Unschedulable', 'div.select-option')
+    await nextTick()
+
+    const tempRows = table.findAll('[data-testid="target-account-row"]')
+    expect(tempRows).toHaveLength(1)
+    expect(tempRows[0].text()).toContain('acc-temp-unsched')
+
+    // Filter to Unschedulable (manually paused).
+    const statusDropdown3 = await openMultiSelectDropdown(statusSelect)
+    clickOptionByText(statusDropdown3, 'Unschedulable', 'div.select-option')
+    await nextTick()
+
+    const unschedRows = table.findAll('[data-testid="target-account-row"]')
+    expect(unschedRows).toHaveLength(1)
+    expect(unschedRows[0].text()).toContain('acc-paused')
+
+    // Reset filters restores all 6 rows.
+    await wrapper.get('[data-testid="reset-account-filters"]').trigger('click')
+    await nextTick()
+    expect(table.findAll('[data-testid="target-account-row"]')).toHaveLength(6)
+  })
+
+  it('supports selected-only filter and visible select-all while preserving priorities of hidden selections', async () => {
+    listAccounts.mockResolvedValue({
+      items: [
+        makeAccount({ id: 201, name: 'acc-active-1', platform: 'anthropic', status: 'active', schedulable: true }),
+        makeAccount({ id: 202, name: 'acc-active-2', platform: 'anthropic', status: 'active', schedulable: true }),
+        makeAccount({ id: 203, name: 'acc-error-1', platform: 'anthropic', status: 'error', schedulable: true })
+      ]
+    })
+    listStrategies.mockResolvedValue([
+      makeStrategy({
+        id: 12,
+        name: 'with-priorities',
+        platform: 'anthropic',
+        account_ids: [203],
+        account_priorities: [5]
+      })
+    ])
+
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    await wrapper.get('[title="Edit"]').trigger('click')
+    await nextTick()
+
+    // Filter to Active status only (hides already-selected id 203).
+    const statusSelect = wrapper.findComponent('[data-testid="account-status-filter"]') as ReturnType<
+      typeof mountPanel
+    >
+    const statusDropdown = await openMultiSelectDropdown(statusSelect)
+    clickOptionByText(statusDropdown, 'Active', 'div.select-option')
+    await nextTick()
+
+    const table = wrapper.get('[data-testid="target-accounts-table"]')
+    expect(table.findAll('[data-testid="target-account-row"]')).toHaveLength(2)
+
+    // Select all visible active accounts via header checkbox.
+    const headerCheckbox = table.get('thead input[type="checkbox"]')
+    await headerCheckbox.setValue(true)
+    await nextTick()
+
+    // Submit and verify hidden selected account 203 kept priority 5, and 201 & 202 were added with default priority 1.
+    await wrapper.get('form#routing-strategy-form').trigger('submit')
+    await flushPromises()
+
+    expect(updateStrategy).toHaveBeenCalledTimes(1)
+    const [, payload] = updateStrategy.mock.calls[0]
+    expect(payload.account_ids).toEqual([203, 201, 202])
+    expect(payload.account_priorities).toEqual([5, 1, 1])
+
+    // Re-open edit dialog and verify "Selected only" filter shows only selected accounts.
+    await wrapper.get('[title="Edit"]').trigger('click')
+    await nextTick()
+
+    await wrapper.get('[data-testid="selected-only-toggle"]').trigger('click')
+    await nextTick()
+
+    const selectedRows = wrapper.findAll('[data-testid="target-account-row"]')
+    expect(selectedRows).toHaveLength(1)
+    expect(selectedRows[0].text()).toContain('acc-error-1')
   })
 })
