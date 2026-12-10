@@ -596,9 +596,13 @@ func (s *stubAdminService) SetAccountSchedulable(ctx context.Context, id int64, 
 	return &account, nil
 }
 
-func (s *stubAdminService) SetAccountDraining(ctx context.Context, id int64, draining bool) (*service.Account, error) {
+func (s *stubAdminService) SetAccountDraining(ctx context.Context, id int64, draining bool, durationMinutes *int) (*service.Account, error) {
 	account := service.Account{ID: id, Name: "account", Status: service.StatusActive, Schedulable: true}
-	account.SetDraining(draining)
+	drainUntil, err := service.ResolveDrainUntil(draining, durationMinutes, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	account.SetDrain(draining, drainUntil)
 	return &account, nil
 }
 

@@ -63,7 +63,11 @@ func (r *drainTestAccountRepo) UpdateExtra(_ context.Context, id int64, updates 
 		acc.Extra = make(map[string]any)
 	}
 	for k, v := range updates {
-		acc.Extra[k] = v
+		if v == nil {
+			delete(acc.Extra, k)
+		} else {
+			acc.Extra[k] = v
+		}
 		r.lastExtraPatch[k] = v
 	}
 	return nil
@@ -90,19 +94,83 @@ func (r *drainTestAccountRepo) BulkUpdate(_ context.Context, ids []int64, update
 		if updates.Draining != nil {
 			acc.Extra[AccountExtraDrainingKey] = *updates.Draining
 		}
+		if updates.DrainUntil != nil {
+			acc.Extra[AccountExtraDrainUntilKey] = updates.DrainUntil.UTC().Format(time.RFC3339)
+		}
+		if updates.ClearDrainUntil {
+			delete(acc.Extra, AccountExtraDrainUntilKey)
+		}
 		count++
 	}
 	return count, nil
+}
+
+type drainTrackingGatewayCache struct {
+	GatewayCache
+	sessionBindings map[string]int64
+	deletedSessions map[string]int
+	refreshCounts   map[string]int
+	setCounts       map[string]int
+}
+
+func newDrainTrackingGatewayCache(bindings map[string]int64) *drainTrackingGatewayCache {
+	copied := make(map[string]int64, len(bindings))
+	for k, v := range bindings {
+		copied[k] = v
+	}
+	return &drainTrackingGatewayCache{
+		sessionBindings: copied,
+		deletedSessions: make(map[string]int),
+		refreshCounts:   make(map[string]int),
+		setCounts:       make(map[string]int),
+	}
+}
+
+func (c *drainTrackingGatewayCache) GetSessionAccountID(_ context.Context, _ int64, sessionHash string) (int64, error) {
+	if id, ok := c.sessionBindings[sessionHash]; ok {
+		return id, nil
+	}
+	return 0, ErrStickySessionNotFound
+}
+
+func (c *drainTrackingGatewayCache) SetSessionAccountID(_ context.Context, _ int64, sessionHash string, accountID int64, _ time.Duration) error {
+	c.sessionBindings[sessionHash] = accountID
+	c.setCounts[sessionHash]++
+	return nil
+}
+
+func (c *drainTrackingGatewayCache) RefreshSessionTTL(_ context.Context, _ int64, sessionHash string, _ time.Duration) error {
+	c.refreshCounts[sessionHash]++
+	return nil
+}
+
+func (c *drainTrackingGatewayCache) DeleteSessionAccountID(_ context.Context, _ int64, sessionHash string) error {
+	delete(c.sessionBindings, sessionHash)
+	c.deletedSessions[sessionHash]++
+	return nil
 }
 
 type drainTestWSStateStore struct {
 	OpenAIWSStateStore
 	responseAccount map[string]int64
 	deleted         map[string]int
+	bindCounts      map[string]int
 }
 
 func (s *drainTestWSStateStore) GetResponseAccount(_ context.Context, _ int64, responseID string) (int64, error) {
 	return s.responseAccount[responseID], nil
+}
+
+func (s *drainTestWSStateStore) BindResponseAccount(_ context.Context, _ int64, responseID string, accountID int64, _ time.Duration) error {
+	if s.responseAccount == nil {
+		s.responseAccount = make(map[string]int64)
+	}
+	if s.bindCounts == nil {
+		s.bindCounts = make(map[string]int)
+	}
+	s.responseAccount[responseID] = accountID
+	s.bindCounts[responseID]++
+	return nil
 }
 
 func (s *drainTestWSStateStore) DeleteResponseAccount(_ context.Context, _ int64, responseID string) error {
@@ -589,32 +657,60 @@ func TestAdminService_AccountDrainPassThrough(t *testing.T) {
 	}
 	svc := &adminServiceImpl{accountRepo: repo}
 
-	// SetAccountDraining toggles extra["draining"] via UpdateExtra.
-	updated, err := svc.SetAccountDraining(ctx, 1, true)
+	// SetAccountDraining toggles extra["draining"] via UpdateExtra and applies default 15m deadline.
+	before := time.Now().UTC()
+	updated, err := svc.SetAccountDraining(ctx, 1, true, nil)
 	require.NoError(t, err)
 	require.True(t, updated.IsDraining())
 	require.True(t, updated.Schedulable, "enabling drain must not alter schedulable")
 	require.Equal(t, int64(1), repo.lastExtraID)
 	require.Equal(t, true, repo.lastExtraPatch[AccountExtraDrainingKey])
+	require.NotNil(t, updated.GetDrainUntil(), "default drain should set 15m deadline")
+	require.WithinDuration(t, before.Add(15*time.Minute), *updated.GetDrainUntil(), 5*time.Second)
 
-	// UpdateAccount preserves draining when Draining is nil even if Extra is submitted without it.
+	// UpdateAccount preserves draining AND existing drain_until when Draining & DrainDurationMinutes are nil.
+	originalUntil := *updated.GetDrainUntil()
 	preserved, err := svc.UpdateAccount(ctx, 1, &UpdateAccountInput{
 		Extra: map[string]any{"custom_key": "updated"},
 	})
 	require.NoError(t, err)
 	require.True(t, preserved.IsDraining())
+	require.NotNil(t, preserved.GetDrainUntil())
+	require.Equal(t, originalUntil, *preserved.GetDrainUntil())
 	require.Equal(t, "updated", preserved.Extra["custom_key"])
 
-	// Explicit top-level Draining=false overrides stale cloned extra["draining"]=true.
+	// UpdateAccount staying draining=true without DrainDurationMinutes keeps existing drain_until.
+	stayDraining, err := svc.UpdateAccount(ctx, 1, &UpdateAccountInput{
+		Draining: boolPtr(true),
+	})
+	require.NoError(t, err)
+	require.True(t, stayDraining.IsDraining())
+	require.NotNil(t, stayDraining.GetDrainUntil())
+	require.Equal(t, originalUntil, *stayDraining.GetDrainUntil())
+
+	// SetAccountDraining with duration=0 means unlimited (clears drain_until).
+	zero := 0
+	unlimited, err := svc.SetAccountDraining(ctx, 1, true, &zero)
+	require.NoError(t, err)
+	require.True(t, unlimited.IsDraining())
+	require.Nil(t, unlimited.GetDrainUntil())
+
+	// Invalid negative duration is rejected.
+	neg := -5
+	_, err = svc.SetAccountDraining(ctx, 1, true, &neg)
+	require.Error(t, err)
+
+	// Explicit top-level Draining=false overrides stale cloned extra["draining"]=true and clears drain_until.
 	cleared, err := svc.UpdateAccount(ctx, 1, &UpdateAccountInput{
 		Draining: boolPtr(false),
 		Extra:    map[string]any{AccountExtraDrainingKey: true, "custom_key": "final"},
 	})
 	require.NoError(t, err)
 	require.False(t, cleared.IsDraining())
+	require.Nil(t, cleared.GetDrainUntil())
 	require.Equal(t, "final", cleared.Extra["custom_key"])
 
-	// BulkUpdateAccounts passes Draining through to repository bulk updates.
+	// BulkUpdateAccounts defaults to 15m drain_until when draining=true and duration omitted.
 	bulkRes, err := svc.BulkUpdateAccounts(ctx, &BulkUpdateAccountsInput{
 		AccountIDs: []int64{1, 2},
 		Draining:   boolPtr(true),
@@ -623,7 +719,433 @@ func TestAdminService_AccountDrainPassThrough(t *testing.T) {
 	require.Equal(t, 2, bulkRes.Success)
 	require.NotNil(t, repo.lastBulkUpdate.Draining)
 	require.True(t, *repo.lastBulkUpdate.Draining)
+	require.NotNil(t, repo.lastBulkUpdate.DrainUntil)
+	require.False(t, repo.lastBulkUpdate.ClearDrainUntil)
 	require.Equal(t, true, repo.lastBulkUpdate.Extra[AccountExtraDrainingKey])
 	require.True(t, repo.accounts[1].IsDraining())
+	require.NotNil(t, repo.accounts[1].GetDrainUntil())
 	require.True(t, repo.accounts[2].IsDraining())
+	require.NotNil(t, repo.accounts[2].GetDrainUntil())
+
+	// BulkUpdateAccounts with duration=0 clears drain_until (unlimited).
+	_, err = svc.BulkUpdateAccounts(ctx, &BulkUpdateAccountsInput{
+		AccountIDs:           []int64{1, 2},
+		Draining:             boolPtr(true),
+		DrainDurationMinutes: &zero,
+	})
+	require.NoError(t, err)
+	require.Nil(t, repo.lastBulkUpdate.DrainUntil)
+	require.True(t, repo.lastBulkUpdate.ClearDrainUntil)
+	require.Nil(t, repo.accounts[1].GetDrainUntil())
+
+	// BulkUpdateAccounts with draining=false disables drain and clears drain_until.
+	_, err = svc.BulkUpdateAccounts(ctx, &BulkUpdateAccountsInput{
+		AccountIDs: []int64{1, 2},
+		Draining:   boolPtr(false),
+	})
+	require.NoError(t, err)
+	require.True(t, repo.lastBulkUpdate.ClearDrainUntil)
+	require.False(t, repo.accounts[1].IsDraining())
+	require.Nil(t, repo.accounts[1].GetDrainUntil())
+}
+
+func TestAccount_DrainDeadlineAndExpiry(t *testing.T) {
+	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+	// Default 15 minutes
+	until, err := ResolveDrainUntil(true, nil, base)
+	require.NoError(t, err)
+	require.NotNil(t, until)
+	require.Equal(t, base.Add(15*time.Minute), *until)
+
+	// Explicit 30 minutes
+	thirty := 30
+	until, err = ResolveDrainUntil(true, &thirty, base)
+	require.NoError(t, err)
+	require.NotNil(t, until)
+	require.Equal(t, base.Add(30*time.Minute), *until)
+
+	// 0 means unlimited
+	zero := 0
+	until, err = ResolveDrainUntil(true, &zero, base)
+	require.NoError(t, err)
+	require.Nil(t, until)
+
+	// Out of range rejected
+	tooLong := MaxAccountDrainDurationMinutes + 1
+	_, err = ResolveDrainUntil(true, &tooLong, base)
+	require.Error(t, err)
+
+	// Expired drain_until turns IsSchedulable() false while active draining keeps it true.
+	future := time.Now().UTC().Add(10 * time.Minute)
+	past := time.Now().UTC().Add(-1 * time.Minute)
+	acc := &Account{ID: 1, Status: StatusActive, Schedulable: true}
+	acc.SetDrain(true, &future)
+	require.True(t, acc.IsSchedulable())
+	require.False(t, acc.IsDrainExpired())
+
+	acc.SetDrain(true, &past)
+	require.True(t, acc.IsDraining())
+	require.True(t, acc.IsDrainExpired())
+	require.False(t, acc.IsSchedulable(), "expired drain_until must mark account unschedulable")
+	require.True(t, shouldClearStickySession(acc, ""))
+
+	// Backward compatibility: draining=true without drain_until never expires.
+	legacy := &Account{ID: 2, Status: StatusActive, Schedulable: true, Extra: map[string]any{AccountExtraDrainingKey: true}}
+	require.Nil(t, legacy.GetDrainUntil())
+	require.False(t, legacy.IsDrainExpired())
+	require.True(t, legacy.IsSchedulable())
+	require.False(t, shouldClearStickySession(legacy, ""))
+}
+
+func TestAccountDrain_ExpiredDeadlineClearsStickyAcrossPlatforms(t *testing.T) {
+	ctx := context.Background()
+	past := time.Now().UTC().Add(-2 * time.Minute)
+	groupID := int64(42)
+
+	t.Run("OpenAI advanced scheduler clears expired drain sticky and fails over", func(t *testing.T) {
+		acc1 := Account{
+			ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
+			Status: StatusActive, Schedulable: true, Priority: 1, Concurrency: 5, GroupIDs: []int64{groupID},
+		}
+		acc1.SetDrain(true, &past)
+		acc2 := Account{
+			ID: 2, Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
+			Status: StatusActive, Schedulable: true, Priority: 50, Concurrency: 5, GroupIDs: []int64{groupID},
+		}
+		cache := newDrainTrackingGatewayCache(map[string]int64{"openai:expired-sess": 1})
+		svc := &OpenAIGatewayService{
+			accountRepo:        schedulerTestOpenAIAccountRepo{accounts: []Account{acc1, acc2}},
+			cache:              cache,
+			concurrencyService: NewConcurrencyService(schedulerTestConcurrencyCache{}),
+			cfg:                &config.Config{RunMode: config.RunModeStandard},
+		}
+		sched := newDefaultOpenAIAccountScheduler(svc, newOpenAIAccountRuntimeStats())
+
+		sel, dec, err := sched.Select(ctx, OpenAIAccountScheduleRequest{
+			GroupID:        &groupID,
+			Platform:       PlatformOpenAI,
+			SessionHash:    "expired-sess",
+			RequestedModel: "gpt-5",
+		})
+		require.NoError(t, err)
+		require.Equal(t, int64(2), sel.Account.ID)
+		require.False(t, dec.StickySessionHit)
+		require.GreaterOrEqual(t, cache.deletedSessions["openai:expired-sess"], 1)
+
+		// StickyWeighted must also reject expired draining account.
+		selWeighted, _, err := sched.Select(ctx, OpenAIAccountScheduleRequest{
+			GroupID:         &groupID,
+			Platform:        PlatformOpenAI,
+			SessionHash:     "expired-weighted",
+			RequestedModel:  "gpt-5",
+			StickyWeighted:  true,
+			StickyAccountID: 1,
+		})
+		require.NoError(t, err)
+		require.Equal(t, int64(2), selWeighted.Account.ID)
+	})
+
+	t.Run("OpenAI previous_response_id clears expired drain binding", func(t *testing.T) {
+		acc1 := Account{
+			ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
+			Status: StatusActive, Schedulable: true, Priority: 1, Concurrency: 5, GroupIDs: []int64{groupID},
+		}
+		acc1.SetDrain(true, &past)
+		wsStore := &drainTestWSStateStore{
+			responseAccount: map[string]int64{"resp_expired": 1},
+			deleted:         map[string]int{},
+		}
+		svc := &OpenAIGatewayService{
+			accountRepo:        schedulerTestOpenAIAccountRepo{accounts: []Account{acc1}},
+			openaiWSStateStore: wsStore,
+			cfg:                &config.Config{RunMode: config.RunModeStandard},
+		}
+		accID, resolved, _, _ := svc.resolveAccountByPreviousResponseIDForCapability(ctx, &groupID, "resp_expired", "gpt-5", nil, "", false)
+		require.Equal(t, int64(0), accID)
+		require.Nil(t, resolved)
+		require.Equal(t, 1, wsStore.deleted["resp_expired"])
+	})
+
+	t.Run("GatewayService clears expired drain sticky and fails over", func(t *testing.T) {
+		acc1 := Account{
+			ID: 1, Platform: PlatformAnthropic, Type: AccountTypeAPIKey,
+			Status: StatusActive, Schedulable: true, Priority: 1, Concurrency: 5, GroupIDs: []int64{groupID},
+		}
+		acc1.SetDrain(true, &past)
+		acc2 := Account{
+			ID: 2, Platform: PlatformAnthropic, Type: AccountTypeAPIKey,
+			Status: StatusActive, Schedulable: true, Priority: 50, Concurrency: 5, GroupIDs: []int64{groupID},
+		}
+		group := &Group{ID: groupID, Platform: PlatformAnthropic, Status: StatusActive}
+		repo := &mockAccountRepoForPlatform{
+			accounts:     []Account{acc1, acc2},
+			accountsByID: map[int64]*Account{1: &acc1, 2: &acc2},
+		}
+		cache := newDrainTrackingGatewayCache(map[string]int64{"gw-expired": 1})
+		cfg := testConfig()
+		cfg.Gateway.Scheduling.LoadBatchEnabled = true
+		svc := &GatewayService{
+			accountRepo:        repo,
+			groupRepo:          &mockGroupRepoForGemini{groups: map[int64]*Group{groupID: group}},
+			cache:              cache,
+			concurrencyService: NewConcurrencyService(schedulerTestConcurrencyCache{}),
+			cfg:                cfg,
+		}
+		sel, err := svc.selectUnguardedAccountWithLoadAwareness(ctx, &groupID, "gw-expired", "claude-sonnet-4-5", nil, "", 0)
+		require.NoError(t, err)
+		require.Equal(t, int64(2), sel.Account.ID)
+	})
+
+	t.Run("Gemini compat clears expired drain sticky and fails over", func(t *testing.T) {
+		acc1 := Account{
+			ID: 1, Platform: PlatformGemini, Type: AccountTypeAPIKey,
+			Status: StatusActive, Schedulable: true, Priority: 1, GroupIDs: []int64{groupID},
+		}
+		acc1.SetDrain(true, &past)
+		acc2 := Account{
+			ID: 2, Platform: PlatformGemini, Type: AccountTypeAPIKey,
+			Status: StatusActive, Schedulable: true, Priority: 50, GroupIDs: []int64{groupID},
+		}
+		group := &Group{ID: groupID, Platform: PlatformGemini, Status: StatusActive, Hydrated: true}
+		repo := &mockAccountRepoForGemini{
+			accounts:     []Account{acc1, acc2},
+			accountsByID: map[int64]*Account{1: &acc1, 2: &acc2},
+		}
+		cache := newDrainTrackingGatewayCache(map[string]int64{"gemini:gem-expired": 1})
+		svc := &GeminiMessagesCompatService{
+			accountRepo: repo,
+			groupRepo:   &mockGroupRepoForGemini{groups: map[int64]*Group{groupID: group}},
+			cache:       cache,
+			cfg:         testConfig(),
+		}
+		got, err := svc.SelectAccountForModelWithExclusions(ctx, &groupID, "gem-expired", "gemini-2.5-pro", nil)
+		require.NoError(t, err)
+		require.Equal(t, int64(2), got.ID)
+		require.GreaterOrEqual(t, cache.deletedSessions["gemini:gem-expired"], 1)
+	})
+}
+
+func TestAccountDrain_NoStickyTTLRefreshWhileDraining_NormalRefreshWhenNotDraining(t *testing.T) {
+	ctx := context.Background()
+	groupID := int64(50)
+	future := time.Now().UTC().Add(15 * time.Minute)
+
+	t.Run("OpenAI advanced scheduler skips refresh while draining and refreshes when active", func(t *testing.T) {
+		drainingAcc := Account{
+			ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
+			Status: StatusActive, Schedulable: true, Priority: 1, Concurrency: 5, GroupIDs: []int64{groupID},
+		}
+		drainingAcc.SetDrain(true, &future)
+		normalAcc := Account{
+			ID: 2, Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
+			Status: StatusActive, Schedulable: true, Priority: 1, Concurrency: 5, GroupIDs: []int64{groupID},
+		}
+
+		cache := newDrainTrackingGatewayCache(map[string]int64{
+			"openai:sess-drain":  1,
+			"openai:sess-normal": 2,
+		})
+		wsStore := &drainTestWSStateStore{
+			responseAccount: map[string]int64{
+				"resp_drain":  1,
+				"resp_normal": 2,
+			},
+		}
+		svc := &OpenAIGatewayService{
+			accountRepo:        schedulerTestOpenAIAccountRepo{accounts: []Account{drainingAcc, normalAcc}},
+			cache:              cache,
+			openaiWSStateStore: wsStore,
+			concurrencyService: NewConcurrencyService(schedulerTestConcurrencyCache{}),
+			cfg:                &config.Config{RunMode: config.RunModeStandard},
+		}
+		sched := newDefaultOpenAIAccountScheduler(svc, newOpenAIAccountRuntimeStats())
+
+		// Session sticky hit on draining account -> NO refresh, NO re-bind.
+		sel, dec, err := sched.Select(ctx, OpenAIAccountScheduleRequest{
+			GroupID:        &groupID,
+			Platform:       PlatformOpenAI,
+			SessionHash:    "sess-drain",
+			RequestedModel: "gpt-5",
+		})
+		require.NoError(t, err)
+		require.Equal(t, int64(1), sel.Account.ID)
+		require.True(t, dec.StickySessionHit)
+		require.Equal(t, 0, cache.refreshCounts["openai:sess-drain"], "draining account must not refresh sticky TTL")
+		require.Equal(t, 0, cache.setCounts["openai:sess-drain"], "draining account must not overwrite sticky TTL")
+
+		// previous_response_id hit on draining account -> NO response TTL refresh and NO session re-bind.
+		selPrev, decPrev, err := sched.Select(ctx, OpenAIAccountScheduleRequest{
+			GroupID:            &groupID,
+			Platform:           PlatformOpenAI,
+			SessionHash:        "sess-drain",
+			PreviousResponseID: "resp_drain",
+			RequestedModel:     "gpt-5",
+		})
+		require.NoError(t, err)
+		require.Equal(t, int64(1), selPrev.Account.ID)
+		require.True(t, decPrev.StickyPreviousHit)
+		require.Equal(t, 0, wsStore.bindCounts["resp_drain"], "previous_response_id hit on draining account must not renew response TTL")
+		require.Equal(t, 0, cache.setCounts["openai:sess-drain"], "previous_response_id hit on draining account must not renew session TTL")
+
+		// previous_response_id hit on non-draining account -> DOES refresh response TTL and session binding.
+		selPrevNorm, decPrevNorm, err := sched.Select(ctx, OpenAIAccountScheduleRequest{
+			GroupID:            &groupID,
+			Platform:           PlatformOpenAI,
+			SessionHash:        "sess-normal",
+			PreviousResponseID: "resp_normal",
+			RequestedModel:     "gpt-5",
+		})
+		require.NoError(t, err)
+		require.Equal(t, int64(2), selPrevNorm.Account.ID)
+		require.True(t, decPrevNorm.StickyPreviousHit)
+		require.Equal(t, 1, wsStore.bindCounts["resp_normal"], "non-draining previous_response_id must refresh response TTL")
+		require.Equal(t, 1, cache.setCounts["openai:sess-normal"], "non-draining previous_response_id must refresh session binding")
+
+		// StickyWeighted hit on draining account -> NO session re-bind.
+		selWeighted, _, err := sched.Select(ctx, OpenAIAccountScheduleRequest{
+			GroupID:         &groupID,
+			Platform:        PlatformOpenAI,
+			SessionHash:     "sess-drain",
+			RequestedModel:  "gpt-5",
+			StickyWeighted:  true,
+			StickyAccountID: 1,
+		})
+		require.NoError(t, err)
+		require.Equal(t, int64(1), selWeighted.Account.ID)
+		require.Equal(t, 0, cache.setCounts["openai:sess-drain"])
+
+		// Normal non-draining account -> MUST refresh sticky TTL as usual.
+		selNorm, decNorm, err := sched.Select(ctx, OpenAIAccountScheduleRequest{
+			GroupID:        &groupID,
+			Platform:       PlatformOpenAI,
+			SessionHash:    "sess-normal",
+			RequestedModel: "gpt-5",
+		})
+		require.NoError(t, err)
+		require.Equal(t, int64(2), selNorm.Account.ID)
+		require.True(t, decNorm.StickySessionHit)
+		require.Equal(t, 1, cache.refreshCounts["openai:sess-normal"], "non-draining account must continue refreshing sticky TTL")
+	})
+
+	t.Run("OpenAI legacy and load-aware paths skip refresh while draining and refresh when active", func(t *testing.T) {
+		drainingAcc := Account{
+			ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
+			Status: StatusActive, Schedulable: true, Priority: 1, Concurrency: 5, GroupIDs: []int64{groupID},
+		}
+		drainingAcc.SetDrain(true, &future)
+		normalAcc := Account{
+			ID: 2, Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
+			Status: StatusActive, Schedulable: true, Priority: 1, Concurrency: 5, GroupIDs: []int64{groupID},
+		}
+		cache := newDrainTrackingGatewayCache(map[string]int64{
+			"openai:legacy-drain":  1,
+			"openai:legacy-normal": 2,
+		})
+		svc := &OpenAIGatewayService{
+			accountRepo:        schedulerTestOpenAIAccountRepo{accounts: []Account{drainingAcc, normalAcc}},
+			cache:              cache,
+			concurrencyService: NewConcurrencyService(schedulerTestConcurrencyCache{}),
+			cfg:                &config.Config{RunMode: config.RunModeStandard},
+		}
+
+		acc, hit, err := svc.selectAccountForModelWithExclusionsStickyHit(ctx, &groupID, PlatformOpenAI, "legacy-drain", "gpt-5", nil, false, 0, "", false)
+		require.NoError(t, err)
+		require.True(t, hit)
+		require.Equal(t, int64(1), acc.ID)
+		require.Equal(t, 0, cache.refreshCounts["openai:legacy-drain"])
+
+		sel, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "legacy-drain", "gpt-5", nil, false, "", false)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), sel.Account.ID)
+		require.Equal(t, 0, cache.refreshCounts["openai:legacy-drain"])
+
+		accNorm, hitNorm, err := svc.selectAccountForModelWithExclusionsStickyHit(ctx, &groupID, PlatformOpenAI, "legacy-normal", "gpt-5", nil, false, 0, "", false)
+		require.NoError(t, err)
+		require.True(t, hitNorm)
+		require.Equal(t, int64(2), accNorm.ID)
+		require.Equal(t, 1, cache.refreshCounts["openai:legacy-normal"])
+
+		selNorm, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "legacy-normal", "gpt-5", nil, false, "", false)
+		require.NoError(t, err)
+		require.Equal(t, int64(2), selNorm.Account.ID)
+		require.Equal(t, 2, cache.refreshCounts["openai:legacy-normal"])
+	})
+
+	t.Run("GatewayService skips refresh while draining and refreshes when active", func(t *testing.T) {
+		drainingAcc := Account{
+			ID: 1, Platform: PlatformAnthropic, Type: AccountTypeAPIKey,
+			Status: StatusActive, Schedulable: true, Priority: 1, Concurrency: 5, GroupIDs: []int64{groupID},
+		}
+		drainingAcc.SetDrain(true, &future)
+		normalAcc := Account{
+			ID: 2, Platform: PlatformAnthropic, Type: AccountTypeAPIKey,
+			Status: StatusActive, Schedulable: true, Priority: 1, Concurrency: 5, GroupIDs: []int64{groupID},
+		}
+		group := &Group{ID: groupID, Platform: PlatformAnthropic, Status: StatusActive}
+		repo := &mockAccountRepoForPlatform{
+			accounts:     []Account{drainingAcc, normalAcc},
+			accountsByID: map[int64]*Account{1: &drainingAcc, 2: &normalAcc},
+		}
+		cache := newDrainTrackingGatewayCache(map[string]int64{
+			"gw-drain":  1,
+			"gw-normal": 2,
+		})
+		cfg := testConfig()
+		cfg.Gateway.Scheduling.LoadBatchEnabled = true
+		svc := &GatewayService{
+			accountRepo:        repo,
+			groupRepo:          &mockGroupRepoForGemini{groups: map[int64]*Group{groupID: group}},
+			cache:              cache,
+			concurrencyService: NewConcurrencyService(schedulerTestConcurrencyCache{}),
+			cfg:                cfg,
+		}
+
+		selDrain, err := svc.selectUnguardedAccountWithLoadAwareness(ctx, &groupID, "gw-drain", "claude-sonnet-4-5", nil, "", 0)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), selDrain.Account.ID)
+		require.Equal(t, 0, cache.refreshCounts["gw-drain"])
+
+		selNorm, err := svc.selectUnguardedAccountWithLoadAwareness(ctx, &groupID, "gw-normal", "claude-sonnet-4-5", nil, "", 0)
+		require.NoError(t, err)
+		require.Equal(t, int64(2), selNorm.Account.ID)
+		require.Equal(t, 1, cache.refreshCounts["gw-normal"])
+	})
+
+	t.Run("Gemini compat skips refresh while draining and refreshes when active", func(t *testing.T) {
+		drainingAcc := Account{
+			ID: 1, Platform: PlatformGemini, Type: AccountTypeAPIKey,
+			Status: StatusActive, Schedulable: true, Priority: 1, GroupIDs: []int64{groupID},
+		}
+		drainingAcc.SetDrain(true, &future)
+		normalAcc := Account{
+			ID: 2, Platform: PlatformGemini, Type: AccountTypeAPIKey,
+			Status: StatusActive, Schedulable: true, Priority: 1, GroupIDs: []int64{groupID},
+		}
+		group := &Group{ID: groupID, Platform: PlatformGemini, Status: StatusActive, Hydrated: true}
+		repo := &mockAccountRepoForGemini{
+			accounts:     []Account{drainingAcc, normalAcc},
+			accountsByID: map[int64]*Account{1: &drainingAcc, 2: &normalAcc},
+		}
+		cache := newDrainTrackingGatewayCache(map[string]int64{
+			"gemini:gem-drain":  1,
+			"gemini:gem-normal": 2,
+		})
+		svc := &GeminiMessagesCompatService{
+			accountRepo: repo,
+			groupRepo:   &mockGroupRepoForGemini{groups: map[int64]*Group{groupID: group}},
+			cache:       cache,
+			cfg:         testConfig(),
+		}
+
+		gotDrain, err := svc.SelectAccountForModelWithExclusions(ctx, &groupID, "gem-drain", "gemini-2.5-pro", nil)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), gotDrain.ID)
+		require.Equal(t, 0, cache.refreshCounts["gemini:gem-drain"])
+
+		gotNorm, err := svc.SelectAccountForModelWithExclusions(ctx, &groupID, "gem-normal", "gemini-2.5-pro", nil)
+		require.NoError(t, err)
+		require.Equal(t, int64(2), gotNorm.ID)
+		require.Equal(t, 1, cache.refreshCounts["gemini:gem-normal"])
+	})
 }

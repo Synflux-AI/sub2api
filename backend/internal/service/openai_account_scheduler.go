@@ -430,7 +430,7 @@ func (s *defaultOpenAIAccountScheduler) attemptPreviousResponseLayer(
 		decision.StickyPreviousHit = true
 		decision.SelectedAccountID = selection.Account.ID
 		decision.SelectedAccountType = selection.Account.Type
-		if req.SessionHash != "" {
+		if req.SessionHash != "" && !selection.Account.IsDraining() {
 			_ = s.service.bindOpenAIStickySessionDuringSelection(ctx, req.GroupID, req.SessionHash, selection.Account.ID)
 		}
 		return selection, true, nil
@@ -609,7 +609,7 @@ func (s *defaultOpenAIAccountScheduler) selectBySessionHash(
 		return nil, false, acquireErr
 	}
 	if acquireErr == nil && result != nil && result.Acquired {
-		if !req.PreserveStickyBinding {
+		if !req.PreserveStickyBinding && !account.IsDraining() {
 			_ = s.service.refreshStickySessionTTL(ctx, req.GroupID, sessionHash, s.service.openAIWSSessionStickyTTL())
 		}
 		return attachSelectionProfitGate(ctx, &AccountSelectionResult{
@@ -1247,7 +1247,7 @@ func (s *defaultOpenAIAccountScheduler) tryAcquireOpenAISelectionOrderWithBudget
 				continue
 			}
 		}
-		if req.SessionHash != "" && !req.PreserveStickyBinding {
+		if req.SessionHash != "" && !req.PreserveStickyBinding && !fresh.IsDraining() {
 			_ = s.service.bindOpenAIStickySessionDuringSelection(ctx, req.GroupID, req.SessionHash, fresh.ID)
 		}
 		return attachSelectionProfitGate(ctx, &AccountSelectionResult{
@@ -1343,7 +1343,7 @@ func (s *defaultOpenAIAccountScheduler) tryFallbackToWeightedSticky(
 			return nil, acquireErr
 		}
 		if result != nil && result.Acquired {
-			if req.SessionHash != "" && !req.PreserveStickyBinding {
+			if req.SessionHash != "" && !req.PreserveStickyBinding && !account.IsDraining() {
 				_ = s.service.bindOpenAIStickySessionDuringSelection(ctx, req.GroupID, req.SessionHash, account.ID)
 			}
 			return attachSelectionProfitGate(ctx, &AccountSelectionResult{
@@ -2441,7 +2441,7 @@ func (s *OpenAIGatewayService) selectLegacyAccountByPreviousResponse(
 		}
 		return nil, false, nil
 	}
-	if sessionHash != "" {
+	if sessionHash != "" && !account.IsDraining() {
 		_ = s.bindOpenAIStickySessionDuringSelection(ctx, groupID, sessionHash, account.ID)
 	}
 	return selection, true, nil

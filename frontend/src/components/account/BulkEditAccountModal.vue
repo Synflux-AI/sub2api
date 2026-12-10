@@ -1032,6 +1032,23 @@
               ]"
             />
           </button>
+          <div v-if="drainingEnabled" class="mt-2.5 flex flex-wrap items-center gap-2">
+            <span class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.accounts.drainDurationLabel') }}:</span>
+            <button
+              v-for="opt in bulkDrainDurationOptions"
+              :key="opt.value"
+              type="button"
+              @click="drainingDurationMinutes = opt.value"
+              :class="[
+                'rounded border px-2 py-0.5 text-xs transition-colors',
+                drainingDurationMinutes === opt.value
+                  ? 'border-amber-500 bg-amber-50 font-medium text-amber-700 dark:border-amber-400 dark:bg-amber-900/30 dark:text-amber-300'
+                  : 'border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-dark-600 dark:text-gray-300 dark:hover:bg-dark-700'
+              ]"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1864,6 +1881,13 @@ const enableRateMultiplier = ref(false)
 const enableStatus = ref(false)
 const enableDraining = ref(false)
 const drainingEnabled = ref(false)
+const drainingDurationMinutes = ref(15)
+const bulkDrainDurationOptions = computed(() => [
+  { value: 10, label: t('admin.accounts.drainDuration10m') },
+  { value: 15, label: t('admin.accounts.drainDuration15mDefault') },
+  { value: 30, label: t('admin.accounts.drainDuration30m') },
+  { value: 0, label: t('admin.accounts.drainDurationUnlimited') }
+])
 const enableGroups = ref(false)
 const enableOpenAIPassthrough = ref(false)
 const enableOpenAIPassthroughModelFilter = ref(false)
@@ -2183,6 +2207,9 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
 
   if (enableDraining.value) {
     updates.draining = drainingEnabled.value
+    if (drainingEnabled.value) {
+      updates.drain_duration_minutes = drainingDurationMinutes.value
+    }
   }
 
   if (enableGroups.value) {
@@ -2621,6 +2648,7 @@ watch(
       enableStatus.value = false
       enableDraining.value = false
       drainingEnabled.value = false
+      drainingDurationMinutes.value = 15
       enableGroups.value = false
       enableOpenAIPassthrough.value = false
       enableOpenAIPassthroughModelFilter.value = false

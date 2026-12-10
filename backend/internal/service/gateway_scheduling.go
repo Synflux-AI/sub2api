@@ -605,7 +605,7 @@ func (s *GatewayService) selectUnguardedAccountWithLoadAwareness(ctx context.Con
 								zap.String("session", shortSessionHash(sessionHash)),
 								zap.String("result", "slot_acquired"),
 							)
-							if s.cache != nil {
+							if s.cache != nil && !account.IsDraining() {
 								_ = s.cache.RefreshSessionTTL(ctx, derefGroupID(groupID), sessionHash, stickySessionTTL)
 							}
 							return s.newSelectionResult(ctx, groupID, account, true, result.ReleaseFunc, nil)

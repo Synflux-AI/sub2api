@@ -39,7 +39,7 @@ func scopedAccountFieldPermissions(fields map[string]json.RawMessage, create boo
 				return nil, infraerrors.BadRequest("SCOPED_ACCOUNT_STATUS", "账户状态无效")
 			}
 			permission = "accounts.status"
-		case "schedulable", "draining":
+		case "schedulable", "draining", "drain_duration_minutes":
 			permission = "accounts.status"
 		case "concurrency", "priority", "load_factor", "expires_at", "auto_pause_on_expired":
 			permission = "accounts.schedule"
@@ -124,7 +124,7 @@ func scopedAccountFieldPermissions(fields map[string]json.RawMessage, create boo
 		}
 		if !create || permission == "accounts.schedule" || permission == "accounts.network" || permission == "accounts.rate.write" {
 			permissions = append(permissions, permission)
-		} else if key == "status" || key == "schedulable" || key == "draining" {
+		} else if key == "status" || key == "schedulable" || key == "draining" || key == "drain_duration_minutes" {
 			return nil, infraerrors.BadRequest("SCOPED_ACCOUNT_INPUT", "创建不支持状态字段")
 		}
 	}
@@ -260,22 +260,23 @@ func (s *adminServiceImpl) ScopedAdminWrite(ctx context.Context, id int64, actio
 			return s.ClearAccountError(txctx, id)
 		}
 		var input struct {
-			ProxyID        *int64         `json:"proxy_id"`
-			ProxyMode      string         `json:"proxy_mode"`
-			RandomProxy    bool           `json:"random_proxy"`
-			Name           string         `json:"name"`
-			Notes          *string        `json:"notes"`
-			Credentials    map[string]any `json:"credentials"`
-			RateMultiplier *float64       `json:"rate_multiplier"`
-			Concurrency    *int           `json:"concurrency"`
-			Priority       *int           `json:"priority"`
-			LoadFactor     *int           `json:"load_factor"`
-			Status         string         `json:"status"`
-			GroupIDs       *[]int64       `json:"group_ids"`
-			ExpiresAt      *int64         `json:"expires_at"`
-			AutoPause      *bool          `json:"auto_pause_on_expired"`
-			Schedulable    *bool          `json:"schedulable"`
-			Draining       *bool          `json:"draining"`
+			ProxyID              *int64         `json:"proxy_id"`
+			ProxyMode            string         `json:"proxy_mode"`
+			RandomProxy          bool           `json:"random_proxy"`
+			Name                 string         `json:"name"`
+			Notes                *string        `json:"notes"`
+			Credentials          map[string]any `json:"credentials"`
+			RateMultiplier       *float64       `json:"rate_multiplier"`
+			Concurrency          *int           `json:"concurrency"`
+			Priority             *int           `json:"priority"`
+			LoadFactor           *int           `json:"load_factor"`
+			Status               string         `json:"status"`
+			GroupIDs             *[]int64       `json:"group_ids"`
+			ExpiresAt            *int64         `json:"expires_at"`
+			AutoPause            *bool          `json:"auto_pause_on_expired"`
+			Schedulable          *bool          `json:"schedulable"`
+			Draining             *bool          `json:"draining"`
+			DrainDurationMinutes *int           `json:"drain_duration_minutes"`
 		}
 		body, _ := json.Marshal(fields)
 		if e = json.Unmarshal(body, &input); e != nil {
@@ -305,7 +306,7 @@ func (s *adminServiceImpl) ScopedAdminWrite(ctx context.Context, id int64, actio
 			maps.Copy(merged, input.Credentials)
 			input.Credentials = merged
 		}
-		updated, e := s.UpdateAccount(txctx, id, &UpdateAccountInput{ProxyID: input.ProxyID, Name: input.Name, Notes: input.Notes, Credentials: input.Credentials, RateMultiplier: input.RateMultiplier, Concurrency: input.Concurrency, Priority: input.Priority, LoadFactor: input.LoadFactor, Status: input.Status, Draining: input.Draining, GroupIDs: input.GroupIDs, ExpiresAt: input.ExpiresAt, AutoPauseOnExpired: input.AutoPause})
+		updated, e := s.UpdateAccount(txctx, id, &UpdateAccountInput{ProxyID: input.ProxyID, Name: input.Name, Notes: input.Notes, Credentials: input.Credentials, RateMultiplier: input.RateMultiplier, Concurrency: input.Concurrency, Priority: input.Priority, LoadFactor: input.LoadFactor, Status: input.Status, Draining: input.Draining, DrainDurationMinutes: input.DrainDurationMinutes, GroupIDs: input.GroupIDs, ExpiresAt: input.ExpiresAt, AutoPauseOnExpired: input.AutoPause})
 		if e != nil {
 			return nil, e
 		}

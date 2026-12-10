@@ -1340,6 +1340,7 @@ func TestBuildSchedulerMetadataAccount_KeepsRPMFieldsForRPMGate(t *testing.T) {
 }
 
 func TestSchedulerMetadataAccount_PreservesDrainingFlag(t *testing.T) {
+	drainUntil := time.Now().UTC().Add(15 * time.Minute).Truncate(time.Second)
 	account := service.Account{
 		ID:          1201,
 		Name:        "drain-account",
@@ -1348,12 +1349,15 @@ func TestSchedulerMetadataAccount_PreservesDrainingFlag(t *testing.T) {
 		Status:      service.StatusActive,
 		Schedulable: true,
 		Extra: map[string]any{
-			service.AccountExtraDrainingKey: true,
+			service.AccountExtraDrainingKey:   true,
+			service.AccountExtraDrainUntilKey: drainUntil.Format(time.RFC3339),
 		},
 	}
 
 	projected := buildSchedulerMetadataAccount(account)
 	require.True(t, projected.IsDraining(), "scheduler projection must preserve draining flag")
+	require.NotNil(t, projected.GetDrainUntil(), "scheduler projection must preserve drain_until")
+	require.Equal(t, drainUntil, *projected.GetDrainUntil())
 	require.True(t, projected.IsSchedulable(), "draining account must remain schedulable for sticky lookup")
 	require.False(t, projected.CanAcceptNewSessions(), "draining account must not accept new sessions")
 
@@ -1362,5 +1366,7 @@ func TestSchedulerMetadataAccount_PreservesDrainingFlag(t *testing.T) {
 	var restored service.Account
 	require.NoError(t, json.Unmarshal(raw, &restored))
 	require.True(t, restored.IsDraining())
+	require.NotNil(t, restored.GetDrainUntil())
+	require.Equal(t, drainUntil, *restored.GetDrainUntil())
 	require.True(t, restored.IsSchedulable())
 }

@@ -526,6 +526,40 @@
     <TempUnschedStatusModal :show="showTempUnsched" :account="tempUnschedAcc" @close="showTempUnsched = false" @reset="handleTempUnschedReset" />
     <ConfirmDialog :show="showDeleteDialog" :title="t('admin.accounts.deleteAccount')" :message="t('admin.accounts.deleteConfirm', { name: deletingAcc?.name })" :confirm-text="t('common.delete')" :cancel-text="t('common.cancel')" :danger="true" @confirm="confirmDelete" @cancel="showDeleteDialog = false" />
     <ConfirmDialog :show="showCreateShadowDialog" :title="t('admin.accounts.createSparkShadow')" :message="t('admin.accounts.createSparkShadowConfirm', { name: creatingShadowAcc?.name })" @confirm="confirmCreateSparkShadow" @cancel="showCreateShadowDialog = false" />
+    <ConfirmDialog
+      :show="showDrainDialog"
+      :title="t('admin.accounts.drainDialogTitle')"
+      :message="drainDialogMessage"
+      :confirm-text="t('admin.accounts.startDraining')"
+      :cancel-text="t('common.cancel')"
+      @confirm="confirmStartDraining"
+      @cancel="closeDrainDialog"
+    >
+      <div class="space-y-2">
+        <label class="block text-xs font-medium text-gray-700 dark:text-gray-300">
+          {{ t('admin.accounts.drainDurationLabel') }}
+        </label>
+        <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <button
+            v-for="opt in drainDurationOptions"
+            :key="opt.value"
+            type="button"
+            @click="drainDialogDurationMinutes = opt.value"
+            :class="[
+              'rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors',
+              drainDialogDurationMinutes === opt.value
+                ? 'border-amber-500 bg-amber-50 text-amber-700 dark:border-amber-400 dark:bg-amber-900/30 dark:text-amber-300'
+                : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-dark-600 dark:bg-dark-700 dark:text-gray-300 dark:hover:bg-dark-600'
+            ]"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
+        <p class="text-xs text-gray-500 dark:text-gray-400">
+          {{ t('admin.accounts.drainDurationHint') }}
+        </p>
+      </div>
+    </ConfirmDialog>
     <ConfirmDialog :show="showExportDataDialog" :title="t('admin.accounts.dataExport')" :message="t('admin.accounts.dataExportConfirmMessage')" :confirm-text="t('admin.accounts.dataExportConfirm')" :cancel-text="t('common.cancel')" @confirm="handleExportData" @cancel="showExportDataDialog = false">
       <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
         <input type="checkbox" class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500" v-model="includeProxyOnExport" />
@@ -700,9 +734,31 @@ const scheduleAcc = ref<Account | null>(null)
 const scheduleModelOptions = ref<SelectOption[]>([])
 const togglingSchedulable = ref<number | null>(null)
 const togglingDraining = ref<number | null>(null)
+const showDrainDialog = ref(false)
+const drainDialogMode = ref<'single' | 'bulk'>('single')
+const drainDialogAccount = ref<Account | null>(null)
+const drainDialogBulkIds = ref<number[]>([])
+const drainDialogDurationMinutes = ref<number>(15)
+const drainDurationOptions = computed(() => [
+  { value: 10, label: t('admin.accounts.drainDuration10m') },
+  { value: 15, label: t('admin.accounts.drainDuration15mDefault') },
+  { value: 30, label: t('admin.accounts.drainDuration30m') },
+  { value: 0, label: t('admin.accounts.drainDurationUnlimited') }
+])
+const drainDialogMessage = computed(() => {
+  if (drainDialogMode.value === 'bulk') {
+    return t('admin.accounts.drainDialogBulkMessage', { count: drainDialogBulkIds.value.length })
+  }
+  return t('admin.accounts.drainDialogSingleMessage', { name: drainDialogAccount.value?.name ?? '' })
+})
 const isAccountDraining = (account: Account) => {
   const extra = account.extra as Record<string, unknown> | undefined
   return Boolean(account.draining || extra?.draining === true)
+}
+const getAccountDrainUntil = (account: Account): string | null => {
+  if (account.drain_until) return account.drain_until
+  const extra = account.extra as Record<string, unknown> | undefined
+  return typeof extra?.drain_until === 'string' && extra.drain_until.trim() ? extra.drain_until : null
 }
 const menu = reactive<{show:boolean, acc:Account|null, anchorRect:DOMRect|null}>({ show: false, acc: null, anchorRect: null })
 const exportingData = ref(false)
@@ -1540,6 +1596,7 @@ const shouldReplaceAutoRefreshRow = (current: Account, next: Account) => {
     current.active_sessions !== next.active_sessions ||
     current.schedulable !== next.schedulable ||
     isAccountDraining(current) !== isAccountDraining(next) ||
+    getAccountDrainUntil(current) !== getAccountDrainUntil(next) ||
     current.status !== next.status ||
     current.rate_limit_reset_at !== next.rate_limit_reset_at ||
     current.overload_until !== next.overload_until ||
@@ -2104,13 +2161,18 @@ const updateSchedulableInList = (accountIds: number[], schedulable: boolean) => 
   const idSet = new Set(accountIds)
   accounts.value = accounts.value.map((account) => (idSet.has(account.id) ? { ...account, schedulable } : account))
 }
-const updateDrainingInList = (accountIds: number[], draining: boolean) => {
+const updateDrainingInList = (accountIds: number[], draining: boolean, drainUntil: string | null = null) => {
   if (accountIds.length === 0) return
   const idSet = new Set(accountIds)
   accounts.value = accounts.value.map((account) => {
     if (!idSet.has(account.id)) return account
-    const nextExtra = { ...(account.extra as Record<string, unknown> | undefined), draining }
-    return { ...account, draining, extra: nextExtra }
+    const nextExtra: Record<string, unknown> = { ...(account.extra as Record<string, unknown> | undefined), draining }
+    if (draining && drainUntil) {
+      nextExtra.drain_until = drainUntil
+    } else {
+      delete nextExtra.drain_until
+    }
+    return { ...account, draining, drain_until: draining ? drainUntil : null, extra: nextExtra }
   })
 }
 const normalizeBulkSchedulableResult = (
@@ -2210,10 +2272,13 @@ const handleBulkToggleSchedulable = async (schedulable: boolean) => {
     appStore.showError(t('common.error'))
   }
 }
-const handleBulkToggleDraining = async (draining: boolean) => {
-  const accountIds = [...selIds.value]
+const executeBulkToggleDraining = async (accountIds: number[], draining: boolean, drainDurationMinutes?: number) => {
   try {
-    const result = await adminAPI.accounts.bulkUpdate(accountIds, { draining })
+    const payload: Record<string, unknown> = { draining }
+    if (draining && drainDurationMinutes !== undefined) {
+      payload.drain_duration_minutes = drainDurationMinutes
+    }
+    const result = await adminAPI.accounts.bulkUpdate(accountIds, payload)
     const { successIds, failedIds, successCount, failedCount, hasIds, hasCounts } = normalizeBulkSchedulableResult(result, accountIds)
     if (!hasIds && !hasCounts) {
       appStore.showError(t('admin.accounts.bulkDrainingResultUnknown'))
@@ -2224,7 +2289,10 @@ const handleBulkToggleDraining = async (draining: boolean) => {
       return
     }
     if (successIds.length > 0) {
-      updateDrainingInList(successIds, draining)
+      const estimatedUntil = draining && (drainDurationMinutes ?? 15) > 0
+        ? new Date(Date.now() + (drainDurationMinutes ?? 15) * 60_000).toISOString()
+        : null
+      updateDrainingInList(successIds, draining, estimatedUntil)
     }
     if (successCount > 0 && failedCount === 0) {
       const message = draining
@@ -2246,6 +2314,19 @@ const handleBulkToggleDraining = async (draining: boolean) => {
     console.error('Failed to bulk toggle draining:', error)
     appStore.showError(t('common.error'))
   }
+}
+const handleBulkToggleDraining = async (draining: boolean) => {
+  const accountIds = [...selIds.value]
+  if (accountIds.length === 0) return
+  if (draining) {
+    drainDialogMode.value = 'bulk'
+    drainDialogAccount.value = null
+    drainDialogBulkIds.value = accountIds
+    drainDialogDurationMinutes.value = 15
+    showDrainDialog.value = true
+    return
+  }
+  await executeBulkToggleDraining(accountIds, false)
 }
 const buildBulkEditFilterSnapshot = () => {
   const rawParams = toRaw(params) as Record<string, unknown>
@@ -2698,13 +2779,13 @@ const handleToggleSchedulable = async (a: Account) => {
     togglingSchedulable.value = null
   }
 }
-const handleToggleDraining = async (a: Account) => {
-  const nextDraining = !isAccountDraining(a)
+const executeSingleToggleDraining = async (a: Account, nextDraining: boolean, drainDurationMinutes?: number) => {
   togglingDraining.value = a.id
   try {
-    const updated = await adminAPI.accounts.setDraining(a.id, nextDraining)
+    const updated = await adminAPI.accounts.setDraining(a.id, nextDraining, nextDraining ? drainDurationMinutes : undefined)
     const resolvedDraining = updated ? isAccountDraining(updated) : nextDraining
-    updateDrainingInList([a.id], resolvedDraining)
+    const resolvedDrainUntil = updated ? getAccountDrainUntil(updated) : null
+    updateDrainingInList([a.id], resolvedDraining, resolvedDrainUntil)
     appStore.showSuccess(resolvedDraining ? t('admin.accounts.drainingEnabled') : t('admin.accounts.drainingDisabled'))
     enterAutoRefreshSilentWindow()
   } catch (error) {
@@ -2712,6 +2793,37 @@ const handleToggleDraining = async (a: Account) => {
     appStore.showError(t('admin.accounts.failedToToggleDraining'))
   } finally {
     togglingDraining.value = null
+  }
+}
+const handleToggleDraining = async (a: Account) => {
+  const nextDraining = !isAccountDraining(a)
+  if (nextDraining) {
+    drainDialogMode.value = 'single'
+    drainDialogAccount.value = a
+    drainDialogBulkIds.value = []
+    drainDialogDurationMinutes.value = 15
+    showDrainDialog.value = true
+    return
+  }
+  await executeSingleToggleDraining(a, false)
+}
+const closeDrainDialog = () => {
+  showDrainDialog.value = false
+  drainDialogAccount.value = null
+  drainDialogBulkIds.value = []
+}
+const confirmStartDraining = async () => {
+  const mode = drainDialogMode.value
+  const account = drainDialogAccount.value
+  const bulkIds = [...drainDialogBulkIds.value]
+  const durationMinutes = drainDialogDurationMinutes.value
+  closeDrainDialog()
+  if (mode === 'bulk') {
+    await executeBulkToggleDraining(bulkIds, true, durationMinutes)
+    return
+  }
+  if (account) {
+    await executeSingleToggleDraining(account, true, durationMinutes)
   }
 }
 const handleShowTempUnsched = (a: Account) => { tempUnschedAcc.value = a; showTempUnsched.value = true }

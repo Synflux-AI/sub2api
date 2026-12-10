@@ -150,6 +150,45 @@ func TestShouldClearStickySession(t *testing.T) {
 			want:           false,
 		},
 		{
+			name: "draining with future drain_until keeps sticky",
+			account: &Account{
+				Status:      StatusActive,
+				Schedulable: true,
+				Extra: map[string]any{
+					AccountExtraDrainingKey:   true,
+					AccountExtraDrainUntilKey: future.UTC().Format(time.RFC3339),
+				},
+			},
+			requestedModel: "",
+			want:           false,
+		},
+		{
+			name: "draining with expired drain_until clears sticky",
+			account: &Account{
+				Status:      StatusActive,
+				Schedulable: true,
+				Extra: map[string]any{
+					AccountExtraDrainingKey:   true,
+					AccountExtraDrainUntilKey: past.UTC().Format(time.RFC3339),
+				},
+			},
+			requestedModel: "",
+			want:           true,
+		},
+		{
+			name: "not draining with stale past drain_until keeps sticky",
+			account: &Account{
+				Status:      StatusActive,
+				Schedulable: true,
+				Extra: map[string]any{
+					AccountExtraDrainingKey:   false,
+					AccountExtraDrainUntilKey: past.UTC().Format(time.RFC3339),
+				},
+			},
+			requestedModel: "",
+			want:           false,
+		},
+		{
 			name: "draining plus schedulable false clears sticky",
 			account: &Account{
 				Status:      StatusActive,
