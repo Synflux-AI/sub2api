@@ -790,10 +790,37 @@ export async function importData(payload: {
   return data
 }
 
-export async function importCodexSession(payload: CodexSessionImportRequest): Promise<CodexSessionImportResult> {
+const CODEX_IMPORT_BASE_TIMEOUT_MS = 120000
+const CODEX_IMPORT_SYNC_MIN_TIMEOUT_MS = 180000
+const CODEX_IMPORT_MODEL_SYNC_PER_ITEM_MS = 15000
+
+export interface ImportCodexSessionOptions {
+  itemCount?: number
+  timeout?: number
+}
+
+export function resolveCodexImportTimeout(
+  payload: Pick<CodexSessionImportRequest, 'sync_upstream_models'>,
+  itemCount = 1
+): number {
+  const count = Number.isFinite(itemCount) && itemCount > 1 ? Math.floor(itemCount) : 1
+  if (!payload.sync_upstream_models) {
+    return CODEX_IMPORT_BASE_TIMEOUT_MS
+  }
+  return Math.max(
+    CODEX_IMPORT_SYNC_MIN_TIMEOUT_MS,
+    CODEX_IMPORT_BASE_TIMEOUT_MS + count * CODEX_IMPORT_MODEL_SYNC_PER_ITEM_MS
+  )
+}
+
+export async function importCodexSession(
+  payload: CodexSessionImportRequest,
+  options?: ImportCodexSessionOptions
+): Promise<CodexSessionImportResult> {
+  // 开启上游模型同步时后端逐条串行拉取模型（单条最多 15s），按导入条数动态放大超时并保底 180s
+  const timeout = options?.timeout ?? resolveCodexImportTimeout(payload, options?.itemCount)
   const { data } = await apiClient.post<CodexSessionImportResult>('/admin/accounts/import/codex-session', payload, {
-    // 开启上游模型同步时逐个账号串行拉取模型（单个最多 15s），放宽到 180s
-    timeout: payload.sync_upstream_models ? 180000 : 120000
+    timeout
   })
   return data
 }

@@ -238,6 +238,7 @@ const resetInput = () => {
   fileName.value = ''
   name.value = ''
   autoName = ''
+  manualModels.value = []
   result.value = null
   if (fileInput.value) fileInput.value.value = ''
 }
@@ -285,17 +286,20 @@ const handleImport = async () => {
   const modelMapping = Object.fromEntries(manualModels.value.map((model) => [model, model]))
   importing.value = true
   try {
-    result.value = await adminAPI.accounts.importCodexSession({
-      content: content.value.trim(),
-      name: name.value.trim(),
-      proxy_id: prefs.proxy_id,
-      concurrency: prefs.concurrency,
-      group_ids: prefs.group_ids,
-      extra: { codex_fingerprint_mode: prefs.codex_fingerprint_mode },
-      credential_extras: !prefs.sync_upstream_models && manualModels.value.length > 0 ? { model_mapping: modelMapping } : undefined,
-      sync_upstream_models: prefs.sync_upstream_models,
-      update_existing: true
-    })
+    result.value = await adminAPI.accounts.importCodexSession(
+      {
+        content: content.value.trim(),
+        name: name.value.trim(),
+        proxy_id: prefs.proxy_id,
+        concurrency: prefs.concurrency,
+        group_ids: prefs.group_ids,
+        extra: { codex_fingerprint_mode: prefs.codex_fingerprint_mode },
+        credential_extras: !prefs.sync_upstream_models && manualModels.value.length > 0 ? { model_mapping: modelMapping } : undefined,
+        sync_upstream_models: prefs.sync_upstream_models,
+        update_existing: true
+      },
+      { itemCount: preview.value.count }
+    )
     if (result.value.created + result.value.updated > 0) emit('imported')
   } catch (error) {
     appStore.showError(extractApiErrorMessage(error, t('admin.accounts.codexJsonImport.failed')))
