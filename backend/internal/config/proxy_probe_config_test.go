@@ -54,11 +54,14 @@ func TestNormalizeProxyBandwidthProbeConfig(t *testing.T) {
 	require.Equal(t, ProxyBandwidthProbeConfig{}, got)
 
 	got, err = normalizeProxyBandwidthProbeConfig(ProxyBandwidthProbeConfig{
-		UploadURL:     " https://speed.cloudflare.com/__up ",
-		DownloadURL:   " https://speed.cloudflare.com/__down?bytes={bytes} ",
-		UploadBytes:   512 * 1024,
-		DownloadBytes: 2 * 1024 * 1024,
-		TimeoutSec:    15,
+		UploadURL:             " https://speed.cloudflare.com/__up ",
+		DownloadURL:           " https://speed.cloudflare.com/__down?bytes={bytes} ",
+		UploadBytes:           512 * 1024,
+		DownloadBytes:         2 * 1024 * 1024,
+		TimeoutSec:            15,
+		Concurrency:           8,
+		ConcurrentUploadBytes: 2 * 1024 * 1024,
+		TotalTimeoutSec:       50,
 	})
 	require.NoError(t, err)
 	require.Equal(t, "https://speed.cloudflare.com/__up", got.UploadURL)
@@ -66,6 +69,9 @@ func TestNormalizeProxyBandwidthProbeConfig(t *testing.T) {
 	require.Equal(t, int64(512*1024), got.UploadBytes)
 	require.Equal(t, int64(2*1024*1024), got.DownloadBytes)
 	require.Equal(t, 15, got.TimeoutSec)
+	require.Equal(t, 8, got.Concurrency)
+	require.Equal(t, int64(2*1024*1024), got.ConcurrentUploadBytes)
+	require.Equal(t, 50, got.TotalTimeoutSec)
 }
 
 func TestNormalizeProxyBandwidthProbeConfigRejectsInvalid(t *testing.T) {
@@ -86,6 +92,12 @@ func TestNormalizeProxyBandwidthProbeConfigRejectsInvalid(t *testing.T) {
 		{name: "download bytes too large", cfg: ProxyBandwidthProbeConfig{DownloadBytes: 50 * 1024 * 1024}, wantErr: "download_bytes must be between"},
 		{name: "timeout too small", cfg: ProxyBandwidthProbeConfig{TimeoutSec: 1}, wantErr: "timeout_sec must be between"},
 		{name: "timeout too large", cfg: ProxyBandwidthProbeConfig{TimeoutSec: 120}, wantErr: "timeout_sec must be between"},
+		{name: "concurrency too large", cfg: ProxyBandwidthProbeConfig{Concurrency: 20}, wantErr: "concurrency must be between"},
+		{name: "concurrent upload bytes too small", cfg: ProxyBandwidthProbeConfig{ConcurrentUploadBytes: 1024}, wantErr: "concurrent_upload_bytes must be between"},
+		{name: "concurrent upload bytes too large", cfg: ProxyBandwidthProbeConfig{ConcurrentUploadBytes: 8 * 1024 * 1024}, wantErr: "concurrent_upload_bytes must be between"},
+		{name: "concurrent total bytes too large", cfg: ProxyBandwidthProbeConfig{Concurrency: 12, ConcurrentUploadBytes: 4 * 1024 * 1024}, wantErr: "must not exceed"},
+		{name: "total timeout too small", cfg: ProxyBandwidthProbeConfig{TotalTimeoutSec: 5}, wantErr: "total_timeout_sec must be between"},
+		{name: "total timeout too large", cfg: ProxyBandwidthProbeConfig{TotalTimeoutSec: 90}, wantErr: "total_timeout_sec must be between"},
 	}
 
 	for _, tt := range tests {

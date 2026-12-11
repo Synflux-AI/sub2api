@@ -619,6 +619,11 @@ func (s *adminServiceImpl) attachProxyLatency(ctx context.Context, proxies []Pro
 		proxies[i].BandwidthDownloadMs = info.BandwidthDownloadMs
 		proxies[i].BandwidthUploadStatus = info.BandwidthUploadStatus
 		proxies[i].BandwidthDownloadStatus = info.BandwidthDownloadStatus
+		proxies[i].BandwidthConcurrentUploadBps = info.BandwidthConcurrentUploadBps
+		proxies[i].BandwidthConcurrentUploadP95Ms = info.BandwidthConcurrentUploadP95Ms
+		proxies[i].BandwidthConcurrentUploadStatus = info.BandwidthConcurrentUploadStatus
+		proxies[i].BandwidthConcurrentUploadSuccess = info.BandwidthConcurrentUploadSuccess
+		proxies[i].BandwidthConcurrentUploadTotal = info.BandwidthConcurrentUploadTotal
 		proxies[i].BandwidthSummary = info.BandwidthSummary
 		proxies[i].BandwidthCheckedAt = info.BandwidthCheckedAt
 		if !info.UpdatedAt.IsZero() {
@@ -653,6 +658,7 @@ func (s *adminServiceImpl) saveProxyLatency(ctx context.Context, proxyID int64, 
 				merged.BandwidthStatus == "" &&
 				merged.BandwidthUploadBps == nil &&
 				merged.BandwidthDownloadBps == nil &&
+				merged.BandwidthConcurrentUploadBps == nil &&
 				merged.BandwidthSummary == "" {
 				merged.BandwidthStatus = existing.BandwidthStatus
 				merged.BandwidthUploadBps = existing.BandwidthUploadBps
@@ -661,6 +667,11 @@ func (s *adminServiceImpl) saveProxyLatency(ctx context.Context, proxyID int64, 
 				merged.BandwidthDownloadMs = existing.BandwidthDownloadMs
 				merged.BandwidthUploadStatus = existing.BandwidthUploadStatus
 				merged.BandwidthDownloadStatus = existing.BandwidthDownloadStatus
+				merged.BandwidthConcurrentUploadBps = existing.BandwidthConcurrentUploadBps
+				merged.BandwidthConcurrentUploadP95Ms = existing.BandwidthConcurrentUploadP95Ms
+				merged.BandwidthConcurrentUploadStatus = existing.BandwidthConcurrentUploadStatus
+				merged.BandwidthConcurrentUploadSuccess = existing.BandwidthConcurrentUploadSuccess
+				merged.BandwidthConcurrentUploadTotal = existing.BandwidthConcurrentUploadTotal
 				merged.BandwidthSummary = existing.BandwidthSummary
 				merged.BandwidthCheckedAt = existing.BandwidthCheckedAt
 			}

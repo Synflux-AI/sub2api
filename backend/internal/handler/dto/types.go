@@ -487,30 +487,35 @@ type Proxy struct {
 
 type ProxyWithAccountCount struct {
 	Proxy
-	AccountCount            int64      `json:"account_count"`
-	LatencyMs               *int64     `json:"latency_ms,omitempty"`
-	LatencyStatus           string     `json:"latency_status,omitempty"`
-	LatencyMessage          string     `json:"latency_message,omitempty"`
-	IPAddress               string     `json:"ip_address,omitempty"`
-	Country                 string     `json:"country,omitempty"`
-	CountryCode             string     `json:"country_code,omitempty"`
-	Region                  string     `json:"region,omitempty"`
-	City                    string     `json:"city,omitempty"`
-	QualityStatus           string     `json:"quality_status,omitempty"`
-	QualityScore            *int       `json:"quality_score,omitempty"`
-	QualityGrade            string     `json:"quality_grade,omitempty"`
-	QualitySummary          string     `json:"quality_summary,omitempty"`
-	QualityChecked          *int64     `json:"quality_checked,omitempty"`
-	BandwidthStatus         string     `json:"bandwidth_status,omitempty"`
-	BandwidthUploadBps      *int64     `json:"bandwidth_upload_bps,omitempty"`
-	BandwidthDownloadBps    *int64     `json:"bandwidth_download_bps,omitempty"`
-	BandwidthUploadMs       *int64     `json:"bandwidth_upload_ms,omitempty"`
-	BandwidthDownloadMs     *int64     `json:"bandwidth_download_ms,omitempty"`
-	BandwidthUploadStatus   string     `json:"bandwidth_upload_status,omitempty"`
-	BandwidthDownloadStatus string     `json:"bandwidth_download_status,omitempty"`
-	BandwidthSummary        string     `json:"bandwidth_summary,omitempty"`
-	BandwidthCheckedAt      *int64     `json:"bandwidth_checked_at,omitempty"`
-	LatencyChecked          *time.Time `json:"latency_checked_at,omitempty"`
+	AccountCount                     int64      `json:"account_count"`
+	LatencyMs                        *int64     `json:"latency_ms,omitempty"`
+	LatencyStatus                    string     `json:"latency_status,omitempty"`
+	LatencyMessage                   string     `json:"latency_message,omitempty"`
+	IPAddress                        string     `json:"ip_address,omitempty"`
+	Country                          string     `json:"country,omitempty"`
+	CountryCode                      string     `json:"country_code,omitempty"`
+	Region                           string     `json:"region,omitempty"`
+	City                             string     `json:"city,omitempty"`
+	QualityStatus                    string     `json:"quality_status,omitempty"`
+	QualityScore                     *int       `json:"quality_score,omitempty"`
+	QualityGrade                     string     `json:"quality_grade,omitempty"`
+	QualitySummary                   string     `json:"quality_summary,omitempty"`
+	QualityChecked                   *int64     `json:"quality_checked,omitempty"`
+	BandwidthStatus                  string     `json:"bandwidth_status,omitempty"`
+	BandwidthUploadBps               *int64     `json:"bandwidth_upload_bps,omitempty"`
+	BandwidthDownloadBps             *int64     `json:"bandwidth_download_bps,omitempty"`
+	BandwidthUploadMs                *int64     `json:"bandwidth_upload_ms,omitempty"`
+	BandwidthDownloadMs              *int64     `json:"bandwidth_download_ms,omitempty"`
+	BandwidthUploadStatus            string     `json:"bandwidth_upload_status,omitempty"`
+	BandwidthDownloadStatus          string     `json:"bandwidth_download_status,omitempty"`
+	BandwidthConcurrentUploadBps     *int64     `json:"bandwidth_concurrent_upload_bps,omitempty"`
+	BandwidthConcurrentUploadP95Ms   *int64     `json:"bandwidth_concurrent_upload_p95_ms,omitempty"`
+	BandwidthConcurrentUploadStatus  string     `json:"bandwidth_concurrent_upload_status,omitempty"`
+	BandwidthConcurrentUploadSuccess *int       `json:"bandwidth_concurrent_upload_success,omitempty"`
+	BandwidthConcurrentUploadTotal   *int       `json:"bandwidth_concurrent_upload_total,omitempty"`
+	BandwidthSummary                 string     `json:"bandwidth_summary,omitempty"`
+	BandwidthCheckedAt               *int64     `json:"bandwidth_checked_at,omitempty"`
+	LatencyChecked                   *time.Time `json:"latency_checked_at,omitempty"`
 
 	// 运行时带宽与上传耗时（纯内存统计，重启清零）。
 	ActiveConns       int64  `json:"active_conns"`
@@ -537,30 +542,35 @@ type AdminProxy struct {
 // AdminProxyWithAccountCount 是管理员接口使用的带账号统计的 proxy DTO。
 type AdminProxyWithAccountCount struct {
 	AdminProxy
-	AccountCount            int64      `json:"account_count"`
-	LatencyMs               *int64     `json:"latency_ms,omitempty"`
-	LatencyStatus           string     `json:"latency_status,omitempty"`
-	LatencyMessage          string     `json:"latency_message,omitempty"`
-	IPAddress               string     `json:"ip_address,omitempty"`
-	Country                 string     `json:"country,omitempty"`
-	CountryCode             string     `json:"country_code,omitempty"`
-	Region                  string     `json:"region,omitempty"`
-	City                    string     `json:"city,omitempty"`
-	QualityStatus           string     `json:"quality_status,omitempty"`
-	QualityScore            *int       `json:"quality_score,omitempty"`
-	QualityGrade            string     `json:"quality_grade,omitempty"`
-	QualitySummary          string     `json:"quality_summary,omitempty"`
-	QualityChecked          *int64     `json:"quality_checked,omitempty"`
-	BandwidthStatus         string     `json:"bandwidth_status,omitempty"`
-	BandwidthUploadBps      *int64     `json:"bandwidth_upload_bps,omitempty"`
-	BandwidthDownloadBps    *int64     `json:"bandwidth_download_bps,omitempty"`
-	BandwidthUploadMs       *int64     `json:"bandwidth_upload_ms,omitempty"`
-	BandwidthDownloadMs     *int64     `json:"bandwidth_download_ms,omitempty"`
-	BandwidthUploadStatus   string     `json:"bandwidth_upload_status,omitempty"`
-	BandwidthDownloadStatus string     `json:"bandwidth_download_status,omitempty"`
-	BandwidthSummary        string     `json:"bandwidth_summary,omitempty"`
-	BandwidthCheckedAt      *int64     `json:"bandwidth_checked_at,omitempty"`
-	LatencyChecked          *time.Time `json:"latency_checked_at,omitempty"`
+	AccountCount                     int64      `json:"account_count"`
+	LatencyMs                        *int64     `json:"latency_ms,omitempty"`
+	LatencyStatus                    string     `json:"latency_status,omitempty"`
+	LatencyMessage                   string     `json:"latency_message,omitempty"`
+	IPAddress                        string     `json:"ip_address,omitempty"`
+	Country                          string     `json:"country,omitempty"`
+	CountryCode                      string     `json:"country_code,omitempty"`
+	Region                           string     `json:"region,omitempty"`
+	City                             string     `json:"city,omitempty"`
+	QualityStatus                    string     `json:"quality_status,omitempty"`
+	QualityScore                     *int       `json:"quality_score,omitempty"`
+	QualityGrade                     string     `json:"quality_grade,omitempty"`
+	QualitySummary                   string     `json:"quality_summary,omitempty"`
+	QualityChecked                   *int64     `json:"quality_checked,omitempty"`
+	BandwidthStatus                  string     `json:"bandwidth_status,omitempty"`
+	BandwidthUploadBps               *int64     `json:"bandwidth_upload_bps,omitempty"`
+	BandwidthDownloadBps             *int64     `json:"bandwidth_download_bps,omitempty"`
+	BandwidthUploadMs                *int64     `json:"bandwidth_upload_ms,omitempty"`
+	BandwidthDownloadMs              *int64     `json:"bandwidth_download_ms,omitempty"`
+	BandwidthUploadStatus            string     `json:"bandwidth_upload_status,omitempty"`
+	BandwidthDownloadStatus          string     `json:"bandwidth_download_status,omitempty"`
+	BandwidthConcurrentUploadBps     *int64     `json:"bandwidth_concurrent_upload_bps,omitempty"`
+	BandwidthConcurrentUploadP95Ms   *int64     `json:"bandwidth_concurrent_upload_p95_ms,omitempty"`
+	BandwidthConcurrentUploadStatus  string     `json:"bandwidth_concurrent_upload_status,omitempty"`
+	BandwidthConcurrentUploadSuccess *int       `json:"bandwidth_concurrent_upload_success,omitempty"`
+	BandwidthConcurrentUploadTotal   *int       `json:"bandwidth_concurrent_upload_total,omitempty"`
+	BandwidthSummary                 string     `json:"bandwidth_summary,omitempty"`
+	BandwidthCheckedAt               *int64     `json:"bandwidth_checked_at,omitempty"`
+	LatencyChecked                   *time.Time `json:"latency_checked_at,omitempty"`
 
 	// 运行时带宽与上传耗时（纯内存统计，重启清零）。
 	ActiveConns       int64  `json:"active_conns"`
