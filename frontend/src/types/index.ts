@@ -1859,6 +1859,7 @@ export interface CodexSessionImportRequest {
   update_existing?: boolean
   skip_default_group_bind?: boolean
   confirm_mixed_channel_risk?: boolean
+  sync_upstream_models?: boolean
 }
 
 export interface OpenAICodexPATCreateRequest {
@@ -1891,6 +1892,8 @@ export interface CodexSessionImportItem {
   action: 'created' | 'updated' | 'skipped' | 'failed'
   account_id?: number
   message?: string
+  synced_models_count?: number
+  model_sync_error?: string
 }
 
 export interface CodexSessionImportResult {

@@ -792,7 +792,8 @@ export async function importData(payload: {
 
 export async function importCodexSession(payload: CodexSessionImportRequest): Promise<CodexSessionImportResult> {
   const { data } = await apiClient.post<CodexSessionImportResult>('/admin/accounts/import/codex-session', payload, {
-    timeout: 120000 // 120s timeout for large session imports
+    // 开启上游模型同步时逐个账号串行拉取模型（单个最多 15s），放宽到 180s
+    timeout: payload.sync_upstream_models ? 180000 : 120000
   })
   return data
 }
