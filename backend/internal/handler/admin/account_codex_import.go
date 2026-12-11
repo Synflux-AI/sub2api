@@ -24,6 +24,9 @@ const codexImportClockSkewSeconds int64 = 120
 // codexImportModelSyncTimeout 限制单个账号的上游模型同步，避免慢代理拖垮整批导入。
 var codexImportModelSyncTimeout = 15 * time.Second
 
+// codexImportTokenRefreshTimeout 限制单个账号导入时用 refresh_token 自动换取 access_token 的超时。
+var codexImportTokenRefreshTimeout = 15 * time.Second
+
 type CodexSessionImportRequest struct {
 	Content                 string         `json:"content"`
 	Contents                []string       `json:"contents"`
@@ -80,33 +83,43 @@ type codexImportEntry struct {
 }
 
 type codexImportAccount struct {
-	Name            string
-	AccessToken     string
-	RefreshToken    string
-	IDToken         string
-	Email           string
-	AccountID       string
-	UserID          string
-	PlanType        string
-	Organization    string
-	AgentRuntimeID  string
-	AgentPrivateKey string
-	AgentTaskID     string
-	AgentFedRAMP    bool
-	IsAgentIdentity bool
-	Credentials     map[string]any
-	Extra           map[string]any
-	TokenExpiresAt  *time.Time
-	IdentityKeys    []string
-	WarningTexts    []string
+	Name               string
+	HasExplicitName    bool
+	AccessToken        string
+	RefreshToken       string
+	IDToken            string
+	ClientID           string
+	Email              string
+	AccountID          string
+	UserID             string
+	PlanType           string
+	Organization       string
+	AgentRuntimeID     string
+	AgentPrivateKey    string
+	AgentTaskID        string
+	AgentFedRAMP       bool
+	IsAgentIdentity    bool
+	AccessTokenExpired bool
+	Credentials        map[string]any
+	Extra              map[string]any
+	TokenExpiresAt     *time.Time
+	IdentityKeys       []string
+	WarningTexts       []string
 }
 
 type codexJWTClaims struct {
-	Sub        string                `json:"sub"`
-	Email      string                `json:"email"`
-	Exp        int64                 `json:"exp"`
-	Iat        int64                 `json:"iat"`
-	OpenAIAuth *codexJWTOpenAIClaims `json:"https://api.openai.com/auth,omitempty"`
+	Sub           string                       `json:"sub"`
+	Name          string                       `json:"name"`
+	Email         string                       `json:"email"`
+	Exp           int64                        `json:"exp"`
+	Iat           int64                        `json:"iat"`
+	OpenAIAuth    *codexJWTOpenAIClaims        `json:"https://api.openai.com/auth,omitempty"`
+	OpenAIProfile *codexJWTOpenAIProfileClaims `json:"https://api.openai.com/profile,omitempty"`
+}
+
+type codexJWTOpenAIProfileClaims struct {
+	Email string `json:"email"`
+	Name  string `json:"name"`
 }
 
 type codexJWTOpenAIClaims struct {
@@ -201,6 +214,7 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 	skipMixedChannelCheck := req.ConfirmMixedChannelRisk != nil && *req.ConfirmMixedChannelRisk
 
 	seenIdentity := map[string]codexSeenIdentity{}
+	proxyURL := h.resolveCodexImportProxyURL(ctx, req.ProxyID)
 	for _, entry := range entries {
 		item, err := normalizeCodexImportEntry(entry)
 		if err != nil {
@@ -215,6 +229,9 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 				Message: err.Error(),
 			})
 			continue
+		}
+		if !item.IsAgentIdentity && item.RefreshToken != "" && (item.AccessToken == "" || item.AccessTokenExpired) {
+			h.refreshCodexImportItemIfPossible(ctx, proxyURL, item, entry.Index)
 		}
 		accountName := buildCodexCreateAccountName(req.Name, item, entry.Index, len(entries))
 		effectiveExpiresAt, credentialExpiresAt, autoPauseOnExpired, expiryWarnings, expiryErr := resolveCodexImportExpiry(req, item)
@@ -461,6 +478,109 @@ func (h *AccountHandler) syncCodexImportModels(ctx context.Context, accountID in
 	return len(mapping), nil
 }
 
+func (h *AccountHandler) resolveCodexImportProxyURL(ctx context.Context, proxyID *int64) string {
+	if proxyID == nil || *proxyID <= 0 || h.adminService == nil {
+		return ""
+	}
+	proxy, err := h.adminService.GetProxy(ctx, *proxyID)
+	if err != nil || proxy == nil {
+		return ""
+	}
+	return proxy.URL()
+}
+
+// refreshCodexImportItemIfPossible 在导入仅含 refresh_token 或 access_token 已过期时，尝试用
+// refresh_token 换取最新凭据；刷新失败不阻断导入，保留 refresh_token 并记录提示。
+func (h *AccountHandler) refreshCodexImportItemIfPossible(ctx context.Context, proxyURL string, item *codexImportAccount, index int) {
+	if item == nil || strings.TrimSpace(item.RefreshToken) == "" {
+		return
+	}
+	refreshFn := h.codexImportTokenRefresh
+	if refreshFn == nil && h.openaiOAuthService != nil {
+		refreshFn = h.openaiOAuthService.RefreshTokenWithClientID
+	}
+	clientID := strings.TrimSpace(item.ClientID)
+	if clientID == "" {
+		clientID = openai.ClientID
+	}
+	if refreshFn == nil {
+		if item.AccessToken == "" && item.TokenExpiresAt == nil {
+			expiredAt := time.Now().UTC().Add(-time.Minute)
+			item.TokenExpiresAt = &expiredAt
+			item.Credentials["expires_at"] = expiredAt.Format(time.RFC3339)
+		}
+		return
+	}
+
+	refreshCtx, cancel := context.WithTimeout(ctx, codexImportTokenRefreshTimeout)
+	tokenInfo, err := refreshFn(refreshCtx, item.RefreshToken, proxyURL, clientID)
+	cancel()
+	if err != nil || tokenInfo == nil || strings.TrimSpace(tokenInfo.AccessToken) == "" {
+		reason := "上游未返回有效 access_token"
+		if err != nil {
+			reason = err.Error()
+		}
+		item.WarningTexts = append(item.WarningTexts, fmt.Sprintf("access_token 缺失或已过期，导入时自动刷新失败（%s），已保留 refresh_token，可在配置代理后手动刷新", reason))
+		if item.TokenExpiresAt == nil {
+			expiredAt := time.Now().UTC().Add(-time.Minute)
+			item.TokenExpiresAt = &expiredAt
+			item.Credentials["expires_at"] = expiredAt.Format(time.RFC3339)
+		}
+		return
+	}
+
+	item.AccessToken = strings.TrimSpace(tokenInfo.AccessToken)
+	item.AccessTokenExpired = false
+	item.Credentials["access_token"] = item.AccessToken
+	if rt := strings.TrimSpace(tokenInfo.RefreshToken); rt != "" {
+		item.RefreshToken = rt
+		item.Credentials["refresh_token"] = rt
+	}
+	if cid := strings.TrimSpace(tokenInfo.ClientID); cid != "" {
+		item.ClientID = cid
+		item.Credentials["client_id"] = cid
+	}
+	if !item.HasExplicitName {
+		item.Name = ""
+	}
+	if idToken := strings.TrimSpace(tokenInfo.IDToken); idToken != "" {
+		item.IDToken = idToken
+		item.Credentials["id_token"] = idToken
+		_ = enrichCodexImportAccountFromJWT(item, idToken, false, time.Now().UTC())
+	}
+	_ = enrichCodexImportAccountFromJWT(item, item.AccessToken, false, time.Now().UTC())
+	if tokenInfo.ExpiresAt > 0 {
+		expiresAt := time.Unix(tokenInfo.ExpiresAt, 0).UTC()
+		item.TokenExpiresAt = &expiresAt
+		item.Credentials["expires_at"] = expiresAt.Format(time.RFC3339)
+	}
+	if item.Email == "" && strings.TrimSpace(tokenInfo.Email) != "" {
+		item.Email = strings.TrimSpace(tokenInfo.Email)
+	}
+	if item.AccountID == "" && strings.TrimSpace(tokenInfo.ChatGPTAccountID) != "" {
+		item.AccountID = strings.TrimSpace(tokenInfo.ChatGPTAccountID)
+	}
+	if item.UserID == "" && strings.TrimSpace(tokenInfo.ChatGPTUserID) != "" {
+		item.UserID = strings.TrimSpace(tokenInfo.ChatGPTUserID)
+	}
+	if item.PlanType == "" && strings.TrimSpace(tokenInfo.PlanType) != "" {
+		item.PlanType = strings.TrimSpace(tokenInfo.PlanType)
+	}
+	if item.Organization == "" && strings.TrimSpace(tokenInfo.OrganizationID) != "" {
+		item.Organization = strings.TrimSpace(tokenInfo.OrganizationID)
+	}
+	setCodexCredentialIfNotEmpty(item.Credentials, "email", item.Email)
+	setCodexCredentialIfNotEmpty(item.Credentials, "chatgpt_account_id", item.AccountID)
+	setCodexCredentialIfNotEmpty(item.Credentials, "chatgpt_user_id", item.UserID)
+	setCodexCredentialIfNotEmpty(item.Credentials, "organization_id", item.Organization)
+	setCodexCredentialIfNotEmpty(item.Credentials, "plan_type", item.PlanType)
+	item.Extra["access_token_sha256"] = codexTokenFingerprint(item.AccessToken)
+	item.IdentityKeys = buildCodexImportIdentityKeys(item.AccountID, item.UserID, item.Email, item.AccessToken, item.RefreshToken)
+	if !item.HasExplicitName {
+		item.Name = buildCodexImportAccountName(item, index)
+	}
+}
+
 func parseCodexSessionImportEntries(req CodexSessionImportRequest) ([]codexImportEntry, error) {
 	contents := make([]string, 0, 1+len(req.Contents))
 	if strings.TrimSpace(req.Content) != "" {
@@ -488,8 +608,14 @@ func parseCodexSessionImportEntries(req CodexSessionImportRequest) ([]codexImpor
 	return entries, nil
 }
 
-func parseCodexSessionImportContent(content string) ([]any, error) {
+func trimCodexImportContent(content string) string {
 	trimmed := strings.TrimSpace(content)
+	trimmed = strings.TrimPrefix(trimmed, "\ufeff")
+	return strings.TrimSpace(trimmed)
+}
+
+func parseCodexSessionImportContent(content string) ([]any, error) {
+	trimmed := trimCodexImportContent(content)
 	if trimmed == "" {
 		return nil, nil
 	}
@@ -551,6 +677,51 @@ func decodeCodexJSONStream(content string) ([]any, error) {
 	return values, nil
 }
 
+func hasDirectCodexCredentialFields(obj map[string]any) bool {
+	directKeys := []string{
+		"access_token", "accessToken", "token",
+		"refresh_token", "refreshToken", "rt",
+		"id_token", "idToken",
+		"tokens", "credentials",
+		"agent_identity", "agentIdentity",
+		"auth_mode", "authMode",
+	}
+	for _, key := range directKeys {
+		if value, ok := obj[key]; ok && value != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// unwrapCodexImportContainer 兼容 sub2api 导出格式（{accounts: [...]}、{data: {accounts: [...]}}）
+// 及常见列表包装（{items: [...]}），仅在对象自身不含直接凭据字段时展开。
+func unwrapCodexImportContainer(obj map[string]any) ([]any, bool) {
+	if hasDirectCodexCredentialFields(obj) {
+		return nil, false
+	}
+	for _, key := range []string{"accounts", "items"} {
+		if raw, ok := obj[key]; ok {
+			if arr, ok := raw.([]any); ok {
+				return arr, true
+			}
+		}
+	}
+	if dataRaw, ok := obj["data"]; ok {
+		if arr, ok := dataRaw.([]any); ok {
+			return arr, true
+		}
+		if dataObj, ok := dataRaw.(map[string]any); ok {
+			if accountsRaw, ok := dataObj["accounts"]; ok {
+				if arr, ok := accountsRaw.([]any); ok {
+					return arr, true
+				}
+			}
+		}
+	}
+	return nil, false
+}
+
 func flattenCodexImportValues(values []any) []any {
 	out := make([]any, 0, len(values))
 	var appendValue func(any)
@@ -560,6 +731,14 @@ func flattenCodexImportValues(values []any) []any {
 				appendValue(item)
 			}
 			return
+		}
+		if obj, ok := value.(map[string]any); ok {
+			if unwrapped, ok := unwrapCodexImportContainer(obj); ok {
+				for _, item := range unwrapped {
+					appendValue(item)
+				}
+				return
+			}
 		}
 		out = append(out, value)
 	}
@@ -583,19 +762,45 @@ func normalizeCodexImportEntry(entry codexImportEntry) (*codexImportAccount, err
 	case string:
 		item.AccessToken = strings.TrimSpace(raw)
 	case map[string]any:
-		if agentIdentity, ok := firstCodexMap(raw, []string{"agent_identity"}, []string{"agentIdentity"}); ok || strings.EqualFold(firstCodexString(raw, []string{"auth_mode"}, []string{"authMode"}), service.OpenAIAuthModeAgentIdentity) {
+		if platform := firstCodexString(raw, []string{"platform"}); platform != "" {
+			lowerPlatform := strings.ToLower(platform)
+			if lowerPlatform != service.PlatformOpenAI && lowerPlatform != "codex" {
+				return nil, fmt.Errorf("不支持的非 OpenAI/Codex 账号平台: %s", platform)
+			}
+		}
+		if accountType := firstCodexString(raw, []string{"type"}); accountType != "" {
+			switch strings.ToLower(accountType) {
+			case service.AccountTypeAPIKey, "api_key", service.AccountTypeUpstream, service.AccountTypeSetupToken, "setup_token":
+				return nil, fmt.Errorf("不支持的非 OAuth 账号类型: %s", accountType)
+			}
+		}
+		agentIdentity, ok := firstCodexMap(raw, []string{"agent_identity"}, []string{"agentIdentity"})
+		authMode := firstCodexString(raw,
+			[]string{"auth_mode"},
+			[]string{"authMode"},
+			[]string{"credentials", "auth_mode"},
+			[]string{"credentials", "authMode"},
+		)
+		if ok || strings.EqualFold(authMode, service.OpenAIAuthModeAgentIdentity) {
 			if !ok {
-				agentIdentity = raw
+				if credMap, hasCred := firstCodexMap(raw, []string{"credentials"}); hasCred &&
+					strings.EqualFold(firstCodexString(credMap, []string{"auth_mode"}, []string{"authMode"}), service.OpenAIAuthModeAgentIdentity) {
+					agentIdentity = credMap
+				} else {
+					agentIdentity = raw
+				}
 			}
 			item.IsAgentIdentity = true
 			item.AgentRuntimeID = firstCodexString(agentIdentity, []string{"agent_runtime_id"}, []string{"agentRuntimeId"})
 			item.AgentPrivateKey = firstCodexString(agentIdentity, []string{"agent_private_key"}, []string{"agentPrivateKey"})
 			item.AgentTaskID = firstCodexString(agentIdentity, []string{"task_id"}, []string{"taskId"})
-			item.AccountID = firstCodexString(agentIdentity, []string{"account_id"}, []string{"accountId"})
+			item.AccountID = firstCodexString(agentIdentity, []string{"chatgpt_account_id"}, []string{"chatgptAccountId"}, []string{"account_id"}, []string{"accountId"})
 			item.UserID = firstCodexString(agentIdentity, []string{"chatgpt_user_id"}, []string{"chatgptUserId"})
 			item.Email = firstCodexString(agentIdentity, []string{"email"})
 			item.PlanType = firstCodexString(agentIdentity, []string{"plan_type"}, []string{"planType"})
 			item.AgentFedRAMP = firstCodexBool(agentIdentity, []string{"chatgpt_account_is_fedramp"}, []string{"chatgptAccountIsFedramp"})
+			item.Name = firstCodexString(raw, []string{"name"}, []string{"user", "name"}, []string{"account", "name"}, []string{"account_name"}, []string{"accountName"})
+			item.HasExplicitName = item.Name != ""
 			if item.AgentRuntimeID == "" || item.AgentPrivateKey == "" || item.AccountID == "" || item.UserID == "" {
 				return nil, errors.New("agent identity 缺少必要字段")
 			}
@@ -621,6 +826,12 @@ func normalizeCodexImportEntry(entry codexImportEntry) (*codexImportAccount, err
 		item.AccessToken = firstCodexString(raw,
 			[]string{"tokens", "access_token"},
 			[]string{"tokens", "accessToken"},
+			[]string{"credentials", "access_token"},
+			[]string{"credentials", "accessToken"},
+			[]string{"auth", "access_token"},
+			[]string{"auth", "accessToken"},
+			[]string{"session", "access_token"},
+			[]string{"session", "accessToken"},
 			[]string{"access_token"},
 			[]string{"accessToken"},
 			[]string{"token"},
@@ -628,21 +839,59 @@ func normalizeCodexImportEntry(entry codexImportEntry) (*codexImportAccount, err
 		item.RefreshToken = firstCodexString(raw,
 			[]string{"tokens", "refresh_token"},
 			[]string{"tokens", "refreshToken"},
+			[]string{"tokens", "rt"},
+			[]string{"credentials", "refresh_token"},
+			[]string{"credentials", "refreshToken"},
+			[]string{"credentials", "rt"},
+			[]string{"auth", "refresh_token"},
+			[]string{"auth", "refreshToken"},
+			[]string{"session", "refresh_token"},
+			[]string{"session", "refreshToken"},
 			[]string{"refresh_token"},
 			[]string{"refreshToken"},
+			[]string{"rt"},
 		)
 		item.IDToken = firstCodexString(raw,
 			[]string{"tokens", "id_token"},
 			[]string{"tokens", "idToken"},
+			[]string{"credentials", "id_token"},
+			[]string{"credentials", "idToken"},
+			[]string{"auth", "id_token"},
+			[]string{"auth", "idToken"},
+			[]string{"session", "id_token"},
+			[]string{"session", "idToken"},
 			[]string{"id_token"},
 			[]string{"idToken"},
 		)
-		item.Email = firstCodexString(raw, []string{"email"}, []string{"user", "email"})
+		item.ClientID = firstCodexString(raw,
+			[]string{"tokens", "client_id"},
+			[]string{"tokens", "clientId"},
+			[]string{"credentials", "client_id"},
+			[]string{"credentials", "clientId"},
+			[]string{"client_id"},
+			[]string{"clientId"},
+		)
+		item.Email = firstCodexString(raw,
+			[]string{"email"},
+			[]string{"user", "email"},
+			[]string{"account", "email"},
+			[]string{"tokens", "email"},
+			[]string{"credentials", "email"},
+			[]string{"auth", "email"},
+		)
 		item.AccountID = firstCodexString(raw,
 			[]string{"chatgpt_account_id"},
 			[]string{"chatgptAccountId"},
 			[]string{"account_id"},
 			[]string{"accountId"},
+			[]string{"tokens", "chatgpt_account_id"},
+			[]string{"tokens", "chatgptAccountId"},
+			[]string{"tokens", "account_id"},
+			[]string{"tokens", "accountId"},
+			[]string{"credentials", "chatgpt_account_id"},
+			[]string{"credentials", "chatgptAccountId"},
+			[]string{"credentials", "account_id"},
+			[]string{"credentials", "accountId"},
 			[]string{"account", "id"},
 			[]string{"account", "account_id"},
 			[]string{"account", "chatgpt_account_id"},
@@ -653,20 +902,43 @@ func normalizeCodexImportEntry(entry codexImportEntry) (*codexImportAccount, err
 			[]string{"user_id"},
 			[]string{"userId"},
 			[]string{"user", "id"},
+			[]string{"tokens", "chatgpt_user_id"},
+			[]string{"tokens", "chatgptUserId"},
+			[]string{"tokens", "user_id"},
+			[]string{"tokens", "userId"},
+			[]string{"credentials", "chatgpt_user_id"},
+			[]string{"credentials", "chatgptUserId"},
+			[]string{"credentials", "user_id"},
+			[]string{"credentials", "userId"},
 		)
 		item.PlanType = firstCodexString(raw,
 			[]string{"plan_type"},
 			[]string{"planType"},
 			[]string{"account", "plan_type"},
 			[]string{"account", "planType"},
+			[]string{"tokens", "plan_type"},
+			[]string{"tokens", "planType"},
+			[]string{"credentials", "plan_type"},
+			[]string{"credentials", "planType"},
 		)
 		item.Organization = firstCodexString(raw,
 			[]string{"organization_id"},
 			[]string{"organizationId"},
 			[]string{"org_id"},
 			[]string{"orgId"},
+			[]string{"tokens", "organization_id"},
+			[]string{"tokens", "organizationId"},
+			[]string{"credentials", "organization_id"},
+			[]string{"credentials", "organizationId"},
 		)
-		item.Name = firstCodexString(raw, []string{"name"}, []string{"user", "name"})
+		item.Name = firstCodexString(raw,
+			[]string{"name"},
+			[]string{"user", "name"},
+			[]string{"account", "name"},
+			[]string{"account_name"},
+			[]string{"accountName"},
+		)
+		item.HasExplicitName = item.Name != ""
 		authProvider := firstCodexString(raw, []string{"auth_provider"}, []string{"authProvider"})
 		if authProvider != "" {
 			item.Extra["auth_provider"] = authProvider
@@ -681,11 +953,19 @@ func normalizeCodexImportEntry(entry codexImportEntry) (*codexImportAccount, err
 		if tokenExpiresAt, ok := firstCodexTime(raw,
 			[]string{"tokens", "expires_at"},
 			[]string{"tokens", "expiresAt"},
+			[]string{"tokens", "expired"},
+			[]string{"credentials", "expires_at"},
+			[]string{"credentials", "expiresAt"},
+			[]string{"credentials", "expired"},
 			[]string{"expires_at"},
 			[]string{"expiresAt"},
+			[]string{"expired"},
 		); ok {
 			if tokenExpiresAt.Unix() <= now.Unix()-codexImportClockSkewSeconds {
-				return nil, fmt.Errorf("access_token 已过期: %s", tokenExpiresAt.Format(time.RFC3339))
+				if item.RefreshToken == "" {
+					return nil, fmt.Errorf("access_token 已过期: %s", tokenExpiresAt.Format(time.RFC3339))
+				}
+				item.AccessTokenExpired = true
 			}
 			item.TokenExpiresAt = &tokenExpiresAt
 			item.Credentials["expires_at"] = tokenExpiresAt.Format(time.RFC3339)
@@ -702,23 +982,34 @@ func normalizeCodexImportEntry(entry codexImportEntry) (*codexImportAccount, err
 	if item.IsAgentIdentity {
 		return item, nil
 	}
-	if item.AccessToken == "" {
-		return nil, errors.New("缺少 accessToken/access_token")
+	if item.AccessToken == "" && item.RefreshToken == "" {
+		return nil, errors.New("缺少 accessToken/access_token 或 refresh_token")
 	}
-	item.Credentials["access_token"] = item.AccessToken
+	if item.AccessToken != "" {
+		item.Credentials["access_token"] = item.AccessToken
+	}
 	if item.RefreshToken != "" {
 		item.Credentials["refresh_token"] = item.RefreshToken
-		item.Credentials["client_id"] = openai.ClientID
+		clientID := item.ClientID
+		if clientID == "" {
+			clientID = openai.ClientID
+		}
+		item.Credentials["client_id"] = clientID
 	}
 	if item.IDToken != "" {
 		item.Credentials["id_token"] = item.IDToken
 		_ = enrichCodexImportAccountFromJWT(item, item.IDToken, false, now)
 	}
-	if err := enrichCodexImportAccountFromJWT(item, item.AccessToken, true, now); err != nil {
-		return nil, err
+	if item.AccessToken != "" {
+		if err := enrichCodexImportAccountFromJWT(item, item.AccessToken, true, now); err != nil {
+			return nil, err
+		}
+		if _, ok := item.Credentials["expires_at"]; !ok {
+			item.WarningTexts = append(item.WarningTexts, "无法从 accessToken 解析过期时间，导入后需自行确认令牌有效性")
+		}
 	}
-	if _, ok := item.Credentials["expires_at"]; !ok {
-		item.WarningTexts = append(item.WarningTexts, "无法从 accessToken 解析过期时间，导入后需自行确认令牌有效性")
+	if strings.TrimSpace(item.Name) != "" {
+		item.HasExplicitName = true
 	}
 	if item.RefreshToken == "" {
 		item.WarningTexts = append(item.WarningTexts, "未包含 refresh_token，accessToken 过期后无法自动续期")
@@ -730,8 +1021,10 @@ func normalizeCodexImportEntry(entry codexImportEntry) (*codexImportAccount, err
 	setCodexCredentialIfNotEmpty(item.Credentials, "organization_id", item.Organization)
 	setCodexCredentialIfNotEmpty(item.Credentials, "plan_type", item.PlanType)
 
-	fingerprint := codexTokenFingerprint(item.AccessToken)
-	item.Extra["access_token_sha256"] = fingerprint
+	if item.AccessToken != "" {
+		fingerprint := codexTokenFingerprint(item.AccessToken)
+		item.Extra["access_token_sha256"] = fingerprint
+	}
 	item.IdentityKeys = buildCodexImportIdentityKeys(item.AccountID, item.UserID, item.Email, item.AccessToken, item.RefreshToken)
 	item.Name = buildCodexImportAccountName(item, entry.Index)
 
@@ -748,14 +1041,28 @@ func enrichCodexImportAccountFromJWT(item *codexImportAccount, token string, val
 	}
 	if validateExpiry && claims.Exp > 0 {
 		if now.Unix() > claims.Exp+codexImportClockSkewSeconds {
-			return fmt.Errorf("access_token 已过期: %s", time.Unix(claims.Exp, 0).UTC().Format(time.RFC3339))
+			if item.RefreshToken == "" {
+				return fmt.Errorf("access_token 已过期: %s", time.Unix(claims.Exp, 0).UTC().Format(time.RFC3339))
+			}
+			item.AccessTokenExpired = true
 		}
 		expiresAt := time.Unix(claims.Exp, 0).UTC()
 		item.TokenExpiresAt = &expiresAt
 		item.Credentials["expires_at"] = expiresAt.Format(time.RFC3339)
 	}
+	if item.Name == "" {
+		if name := strings.TrimSpace(claims.Name); name != "" {
+			item.Name = name
+		} else if claims.OpenAIProfile != nil && strings.TrimSpace(claims.OpenAIProfile.Name) != "" {
+			item.Name = strings.TrimSpace(claims.OpenAIProfile.Name)
+		}
+	}
 	if item.Email == "" {
-		item.Email = strings.TrimSpace(claims.Email)
+		if email := strings.TrimSpace(claims.Email); email != "" {
+			item.Email = email
+		} else if claims.OpenAIProfile != nil && strings.TrimSpace(claims.OpenAIProfile.Email) != "" {
+			item.Email = strings.TrimSpace(claims.OpenAIProfile.Email)
+		}
 	}
 	if claims.OpenAIAuth == nil {
 		if item.UserID == "" {
@@ -973,7 +1280,11 @@ func buildCodexImportIdentityKeys(accountID, userID, email, accessToken, refresh
 	if refreshToken == "" && accessToken != "" {
 		return []string{"access:" + codexTokenFingerprint(accessToken)}
 	}
-	return buildCodexStoredIdentityKeys(accountID, userID, email, accessToken)
+	keys := buildCodexStoredIdentityKeys(accountID, userID, email, accessToken)
+	if len(keys) == 0 && refreshToken != "" {
+		return []string{"refresh:" + codexTokenFingerprint(refreshToken)}
+	}
+	return keys
 }
 
 func buildCodexAgentIdentityKeys(accountID string) []string {

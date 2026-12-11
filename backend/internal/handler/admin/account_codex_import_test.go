@@ -1232,3 +1232,225 @@ func TestImportCodexSessionsSyncUpstreamModelsTimeoutKeepsAccountAndContinues(t 
 		t.Fatalf("second item = %+v, want sync to continue after timeout", result.Items[1])
 	}
 }
+
+func TestParseAndNormalizeCodexImportSupportsSub2apiExportDataFormat(t *testing.T) {
+	idToken := buildCodexImportTestJWT(t, time.Now().Add(time.Hour), map[string]any{
+		"name":  "Alice Export",
+		"email": "alice-export@example.com",
+		"https://api.openai.com/auth": map[string]any{
+			"chatgpt_account_id": "acct-export-1",
+			"chatgpt_user_id":    "user-export-1",
+			"chatgpt_plan_type":  "plus",
+		},
+	})
+	accessToken := buildCodexImportTestJWT(t, time.Now().Add(time.Hour), map[string]any{
+		"https://api.openai.com/profile": map[string]any{
+			"email": "profile@example.com",
+		},
+	})
+	payload := "\ufeff" + fmt.Sprintf(`{
+		"type": "sub2api-data",
+		"version": 1,
+		"proxies": [],
+		"accounts": [
+			{
+				"name": "My Exported Codex",
+				"platform": "openai",
+				"type": "oauth",
+				"credentials": {
+					"access_token": %q,
+					"refresh_token": "rt-export-1",
+					"id_token": %q,
+					"client_id": "custom-client-id"
+				}
+			}
+		]
+	}`, accessToken, idToken)
+
+	entries, err := parseCodexSessionImportEntries(CodexSessionImportRequest{Content: payload})
+	if err != nil {
+		t.Fatalf("parseCodexSessionImportEntries error = %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("len(entries) = %d, want 1", len(entries))
+	}
+
+	item, err := normalizeCodexImportEntry(entries[0])
+	if err != nil {
+		t.Fatalf("normalizeCodexImportEntry error = %v", err)
+	}
+	if item.Name != "My Exported Codex" {
+		t.Fatalf("Name = %q, want My Exported Codex", item.Name)
+	}
+	if item.Email != "alice-export@example.com" {
+		t.Fatalf("Email = %q, want alice-export@example.com", item.Email)
+	}
+	if item.AccountID != "acct-export-1" || item.UserID != "user-export-1" {
+		t.Fatalf("identity = (%q, %q), want (acct-export-1, user-export-1)", item.AccountID, item.UserID)
+	}
+	if item.Credentials["refresh_token"] != "rt-export-1" {
+		t.Fatalf("refresh_token = %v, want rt-export-1", item.Credentials["refresh_token"])
+	}
+	if item.Credentials["client_id"] != "custom-client-id" {
+		t.Fatalf("client_id = %v, want custom-client-id", item.Credentials["client_id"])
+	}
+}
+
+func TestNormalizeCodexImportSupportsAuthJSONWithTokensAccountIDAndProfileEmail(t *testing.T) {
+	accessToken := buildCodexImportTestJWT(t, time.Now().Add(time.Hour), map[string]any{
+		"https://api.openai.com/profile": map[string]any{
+			"email": "profile-only@example.com",
+			"name":  "Profile User",
+		},
+	})
+	raw := map[string]any{
+		"OPENAI_API_KEY": nil,
+		"tokens": map[string]any{
+			"access_token":  accessToken,
+			"refresh_token": "rt-cli-1",
+			"account_id":    "acct-cli-1",
+		},
+	}
+
+	item, err := normalizeCodexImportEntry(codexImportEntry{Index: 1, Value: raw})
+	if err != nil {
+		t.Fatalf("normalizeCodexImportEntry error = %v", err)
+	}
+	if item.Email != "profile-only@example.com" {
+		t.Fatalf("Email = %q, want profile-only@example.com", item.Email)
+	}
+	if item.Name != "Profile User" {
+		t.Fatalf("Name = %q, want Profile User", item.Name)
+	}
+	if item.AccountID != "acct-cli-1" {
+		t.Fatalf("AccountID = %q, want acct-cli-1", item.AccountID)
+	}
+}
+
+func TestImportCodexSessionsSupportsRefreshTokenOnlyAndAutoRefreshes(t *testing.T) {
+	svc := newCodexImportMemoryAdminService(nil)
+	handler := NewAccountHandler(svc, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	freshAccess := buildCodexAccessToken(t, "workspace-rt", "user-rt", time.Now().Add(time.Hour))
+	handler.codexImportTokenRefresh = func(_ context.Context, refreshToken, _ string, _ string) (*service.OpenAITokenInfo, error) {
+		if refreshToken != "rt-only-1" {
+			return nil, fmt.Errorf("unexpected refresh token: %s", refreshToken)
+		}
+		return &service.OpenAITokenInfo{
+			AccessToken:      freshAccess,
+			RefreshToken:     "rt-rotated-1",
+			ExpiresAt:        time.Now().Add(time.Hour).Unix(),
+			Email:            "refreshed@example.com",
+			ChatGPTAccountID: "workspace-rt",
+			ChatGPTUserID:    "user-rt",
+			PlanType:         "plus",
+		}, nil
+	}
+
+	entries, err := parseCodexSessionImportEntries(CodexSessionImportRequest{
+		Content: `{"tokens":{"refresh_token":"rt-only-1"}}`,
+	})
+	if err != nil {
+		t.Fatalf("parseCodexSessionImportEntries error = %v", err)
+	}
+	result, err := handler.importCodexSessions(context.Background(), CodexSessionImportRequest{
+		SkipDefaultGroupBind: boolPtr(true),
+	}, entries)
+	if err != nil {
+		t.Fatalf("importCodexSessions error = %v", err)
+	}
+	if result.Created != 1 || result.Failed != 0 {
+		t.Fatalf("result = %+v, want 1 created without failure", result)
+	}
+	if len(svc.createdAccounts) != 1 {
+		t.Fatalf("created accounts = %d, want 1", len(svc.createdAccounts))
+	}
+	created := svc.createdAccounts[0]
+	if created.Name != "refreshed@example.com" {
+		t.Fatalf("Name = %q, want refreshed@example.com", created.Name)
+	}
+	if created.Credentials["access_token"] != freshAccess {
+		t.Fatalf("access_token = %v, want refreshed access token", created.Credentials["access_token"])
+	}
+	if created.Credentials["refresh_token"] != "rt-rotated-1" {
+		t.Fatalf("refresh_token = %v, want rt-rotated-1", created.Credentials["refresh_token"])
+	}
+}
+
+func TestImportCodexSessionsAllowsExpiredAccessTokenWhenRefreshTokenPresent(t *testing.T) {
+	svc := newCodexImportMemoryAdminService(nil)
+	handler := NewAccountHandler(svc, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	expiredAccess := buildCodexAccessToken(t, "workspace-exp", "user-exp", time.Now().Add(-2*time.Hour))
+	freshAccess := buildCodexAccessToken(t, "workspace-exp", "user-exp", time.Now().Add(time.Hour))
+	handler.codexImportTokenRefresh = func(_ context.Context, _ string, _ string, _ string) (*service.OpenAITokenInfo, error) {
+		return &service.OpenAITokenInfo{
+			AccessToken:  freshAccess,
+			RefreshToken: "rt-new-exp",
+			ExpiresAt:    time.Now().Add(time.Hour).Unix(),
+		}, nil
+	}
+
+	entries, err := parseCodexSessionImportEntries(CodexSessionImportRequest{
+		Content: fmt.Sprintf(`{"type":"codex","email":"exp@example.com","access_token":%q,"refresh_token":"rt-old-exp","expired":"2020-01-01T00:00:00Z"}`, expiredAccess),
+	})
+	if err != nil {
+		t.Fatalf("parseCodexSessionImportEntries error = %v", err)
+	}
+	result, err := handler.importCodexSessions(context.Background(), CodexSessionImportRequest{
+		SkipDefaultGroupBind: boolPtr(true),
+	}, entries)
+	if err != nil {
+		t.Fatalf("importCodexSessions error = %v", err)
+	}
+	if result.Created != 1 || result.Failed != 0 {
+		t.Fatalf("result = %+v, want expired access_token + refresh_token imported cleanly", result)
+	}
+	if svc.createdAccounts[0].Credentials["access_token"] != freshAccess {
+		t.Fatalf("access_token = %v, want freshAccess", svc.createdAccounts[0].Credentials["access_token"])
+	}
+}
+
+func TestImportCodexSessionsRefreshFailureStillKeepsRefreshTokenWithWarning(t *testing.T) {
+	svc := newCodexImportMemoryAdminService(nil)
+	handler := NewAccountHandler(svc, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	handler.codexImportTokenRefresh = func(_ context.Context, _ string, _ string, _ string) (*service.OpenAITokenInfo, error) {
+		return nil, fmt.Errorf("proxy unreachable")
+	}
+
+	entries, err := parseCodexSessionImportEntries(CodexSessionImportRequest{
+		Content: `{"email":"keep-rt@example.com","refresh_token":"rt-keep-1"}`,
+	})
+	if err != nil {
+		t.Fatalf("parseCodexSessionImportEntries error = %v", err)
+	}
+	result, err := handler.importCodexSessions(context.Background(), CodexSessionImportRequest{
+		SkipDefaultGroupBind: boolPtr(true),
+	}, entries)
+	if err != nil {
+		t.Fatalf("importCodexSessions error = %v", err)
+	}
+	if result.Created != 1 || result.Failed != 0 {
+		t.Fatalf("result = %+v, want account kept with warning", result)
+	}
+	if len(result.Warnings) == 0 || !strings.Contains(result.Warnings[0].Message, "proxy unreachable") {
+		t.Fatalf("warnings = %+v, want refresh failure warning", result.Warnings)
+	}
+	if svc.createdAccounts[0].Credentials["refresh_token"] != "rt-keep-1" {
+		t.Fatalf("refresh_token = %v, want rt-keep-1", svc.createdAccounts[0].Credentials["refresh_token"])
+	}
+}
+
+func TestNormalizeCodexImportRejectsNonOpenAIOrAPIKeyExportEntries(t *testing.T) {
+	if _, err := normalizeCodexImportEntry(codexImportEntry{
+		Index: 1,
+		Value: map[string]any{"platform": "anthropic", "type": "oauth", "credentials": map[string]any{"access_token": "t"}},
+	}); err == nil || !strings.Contains(err.Error(), "anthropic") {
+		t.Fatalf("err = %v, want non-openai platform error", err)
+	}
+
+	if _, err := normalizeCodexImportEntry(codexImportEntry{
+		Index: 1,
+		Value: map[string]any{"platform": "openai", "type": "apikey", "credentials": map[string]any{"api_key": "sk-1"}},
+	}); err == nil || !strings.Contains(err.Error(), "apikey") {
+		t.Fatalf("err = %v, want non-oauth type error", err)
+	}
+}

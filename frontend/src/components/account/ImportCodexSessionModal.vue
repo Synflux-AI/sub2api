@@ -17,7 +17,13 @@
             <p v-else-if="item.synced_models_count !== undefined" class="mt-0.5 text-xs text-gray-500 dark:text-dark-400">
               {{ t('admin.accounts.codexJsonImport.syncedModels', { count: item.synced_models_count }) }}
             </p>
-            <p v-else-if="item.message" class="mt-0.5 text-xs text-gray-500 dark:text-dark-400">{{ item.message }}</p>
+            <p
+              v-else-if="item.message"
+              class="mt-0.5 text-xs"
+              :class="item.action === 'failed' ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-dark-400'"
+            >
+              {{ item.message }}
+            </p>
           </div>
           <button
             v-if="item.account_id && (item.action === 'created' || item.action === 'updated')"
@@ -61,7 +67,7 @@
             </button>
           </div>
         </div>
-        <input ref="fileInput" type="file" class="hidden" accept=".json,application/json" @change="handleFileChange" />
+        <input ref="fileInput" type="file" class="hidden" accept=".json,application/json" multiple @change="handleFileChange" />
         <textarea
           v-if="showPaste"
           v-model="content"
@@ -70,6 +76,79 @@
           :placeholder="t('admin.accounts.codexJsonImport.pastePlaceholder')"
           @input="fileName = ''"
         />
+      </div>
+
+      <div
+        v-if="!preview.error && preview.count === 1 && singlePreviewItem"
+        class="rounded-lg border border-primary-200 bg-primary-50/60 px-3.5 py-2.5 dark:border-primary-800/60 dark:bg-primary-900/20"
+        data-testid="codex-import-preview"
+      >
+        <div class="mb-1.5 text-xs font-medium text-primary-700 dark:text-primary-300">
+          {{ t('admin.accounts.codexJsonImport.previewTitle') }}
+        </div>
+        <div class="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
+          <div class="min-w-0">
+            <span class="text-gray-500 dark:text-dark-400">{{ t('admin.accounts.codexJsonImport.previewName') }}：</span>
+            <span class="break-all font-medium text-gray-900 dark:text-white" data-testid="codex-import-preview-name">
+              {{ singlePreviewItem.name || t('admin.accounts.codexJsonImport.notProvided') }}
+            </span>
+            <button
+              v-if="singlePreviewItem.name && name !== singlePreviewItem.name"
+              type="button"
+              class="ml-1.5 text-primary-600 hover:underline dark:text-primary-400"
+              data-testid="codex-import-use-name"
+              @click="applyAccountName(singlePreviewItem.name)"
+            >
+              {{ t('admin.accounts.codexJsonImport.useAsAccountName') }}
+            </button>
+          </div>
+          <div class="min-w-0">
+            <span class="text-gray-500 dark:text-dark-400">{{ t('admin.accounts.codexJsonImport.previewEmail') }}：</span>
+            <span class="break-all font-medium text-gray-900 dark:text-white" data-testid="codex-import-preview-email">
+              {{ singlePreviewItem.email || t('admin.accounts.codexJsonImport.notProvided') }}
+            </span>
+            <button
+              v-if="singlePreviewItem.email && name !== singlePreviewItem.email"
+              type="button"
+              class="ml-1.5 text-primary-600 hover:underline dark:text-primary-400"
+              data-testid="codex-import-use-email"
+              @click="applyAccountName(singlePreviewItem.email)"
+            >
+              {{ t('admin.accounts.codexJsonImport.useAsAccountName') }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div
+        v-else-if="!preview.error && preview.count > 1"
+        class="rounded-lg border border-primary-200 bg-primary-50/40 dark:border-primary-800/60 dark:bg-primary-900/15"
+        data-testid="codex-import-preview"
+      >
+        <div class="border-b border-primary-100 px-3.5 py-2 text-xs font-medium text-primary-700 dark:border-primary-800/50 dark:text-primary-300">
+          {{ t('admin.accounts.codexJsonImport.previewListTitle', { count: preview.count }) }}
+        </div>
+        <ul
+          class="max-h-40 divide-y divide-gray-100 overflow-y-auto px-3.5 py-1 text-xs dark:divide-dark-700"
+          data-testid="codex-import-preview-list"
+        >
+          <li
+            v-for="item in preview.items"
+            :key="item.index"
+            class="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 py-1.5"
+            data-testid="codex-import-preview-item"
+          >
+            <div class="flex min-w-0 items-center gap-2">
+              <span class="shrink-0 font-mono text-gray-400 dark:text-dark-400">#{{ item.index }}</span>
+              <span class="truncate font-medium text-gray-900 dark:text-white">
+                {{ item.name || item.suggestedName || t('admin.accounts.codexJsonImport.notProvided') }}
+              </span>
+            </div>
+            <span class="truncate text-gray-500 dark:text-dark-300">
+              {{ item.email || t('admin.accounts.codexJsonImport.notProvided') }}
+            </span>
+          </li>
+        </ul>
       </div>
 
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -81,7 +160,7 @@
             v-model="name"
             type="text"
             class="input"
-            :placeholder="preview.count > 1 ? t('admin.accounts.codexJsonImport.namePrefixPlaceholder') : ''"
+            :placeholder="preview.count > 1 ? t('admin.accounts.codexJsonImport.namePrefixPlaceholder') : (singlePreviewItem?.suggestedName || '')"
           />
         </div>
         <div>
@@ -90,7 +169,14 @@
         </div>
         <div>
           <label class="input-label">{{ t('admin.accounts.concurrency') }}</label>
-          <input v-model.number="prefs.concurrency" type="number" min="0" class="input" />
+          <input
+            v-model.number="prefs.concurrency"
+            type="number"
+            min="1"
+            step="1"
+            class="input"
+            data-testid="codex-import-concurrency"
+          />
         </div>
         <div>
           <label class="input-label">{{ t('admin.accounts.openai.codexFingerprintMode') }}</label>
@@ -159,6 +245,7 @@ import { adminAPI } from '@/api/admin'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import { previewCodexImport } from '@/utils/codexImportPreview'
+import { parsePositiveConcurrency } from '@/utils/concurrency'
 import type { AdminGroup, CodexSessionImportResult, Proxy } from '@/types'
 
 type FingerprintMode = 'off' | 'device' | 'session' | 'full'
@@ -173,7 +260,7 @@ interface ImportPrefs {
 const PREFS_KEY = 'codex-json-import-prefs'
 const DEFAULT_PREFS: ImportPrefs = {
   proxy_id: null,
-  concurrency: 3,
+  concurrency: 60,
   codex_fingerprint_mode: 'device',
   group_ids: [],
   sync_upstream_models: true
@@ -201,6 +288,7 @@ const otherWarnings = computed(() =>
   (result.value?.warnings || []).filter((warning) => !warning.message.startsWith('同步上游模型失败'))
 )
 const preview = computed(() => previewCodexImport(content.value))
+const singlePreviewItem = computed(() => (preview.value.count === 1 ? preview.value.items[0] || null : null))
 const fingerprintOptions = computed(() =>
   (['device', 'off', 'session', 'full'] as const).map((value) => ({
     value,
@@ -216,14 +304,22 @@ watch(preview, (next) => {
   name.value = autoName
 })
 
+const applyAccountName = (value: string) => {
+  name.value = value
+}
+
 const loadPrefs = () => {
   let saved: Partial<ImportPrefs> = {}
   try {
-    saved = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}')
+    const parsed = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}')
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      saved = parsed
+    }
   } catch {
     // 损坏的缓存直接用默认值
   }
   Object.assign(prefs, DEFAULT_PREFS, saved)
+  prefs.concurrency = parsePositiveConcurrency(saved.concurrency) ?? DEFAULT_PREFS.concurrency
   dropStaleIds()
 }
 
@@ -254,22 +350,30 @@ watch(
 // 代理和分组列表晚于弹窗到达时再过滤一次失效 ID。
 watch([() => props.proxies, () => props.groups], dropStaleIds)
 
-const readFile = async (file?: File) => {
-  if (!file) return
-  fileName.value = file.name
-  content.value = await file.text()
+const readFiles = async (fileList?: FileList | File[] | null) => {
+  const files = Array.from(fileList || [])
+  if (files.length === 0) return
+  name.value = ''
+  autoName = ''
+  fileName.value =
+    files.length === 1 ? files[0].name : t('admin.accounts.selectedCount', { count: files.length })
+  const texts = await Promise.all(files.map((file) => file.text()))
+  content.value = texts
+    .map((text) => text.trim())
+    .filter(Boolean)
+    .join('\n')
 }
 const handleFileChange = async (event: Event) => {
   const input = event.target as HTMLInputElement
   try {
-    await readFile(input.files?.[0])
+    await readFiles(input.files)
   } finally {
     input.value = '' // 允许改过粘贴框后再次选择同一文件
   }
 }
 const handleDrop = (event: DragEvent) => {
   dragActive.value = false
-  void readFile(event.dataTransfer?.files?.[0])
+  void readFiles(event.dataTransfer?.files)
 }
 
 const actionClass = (action: string) =>
@@ -282,6 +386,12 @@ const actionClass = (action: string) =>
 
 const handleImport = async () => {
   if (preview.value.count === 0 || importing.value) return
+  const validConcurrency = parsePositiveConcurrency(prefs.concurrency)
+  if (validConcurrency === null) {
+    appStore.showError(t('admin.accounts.concurrencyInvalid'))
+    return
+  }
+  prefs.concurrency = validConcurrency
   localStorage.setItem(PREFS_KEY, JSON.stringify(prefs))
   const modelMapping = Object.fromEntries(manualModels.value.map((model) => [model, model]))
   importing.value = true

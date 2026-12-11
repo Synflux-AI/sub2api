@@ -73,6 +73,8 @@ type AccountHandler struct {
 	opencodeGoUsage         *service.OpenCodeGoUsageService
 	// codexImportModelSync 仅供测试替换；为空时走 accountTestService.SyncUpstreamModelCatalog。
 	codexImportModelSync func(context.Context, *service.Account) (*service.UpstreamModelCatalog, error)
+	// codexImportTokenRefresh 仅供测试替换；为空时走 openaiOAuthService.RefreshTokenWithClientID。
+	codexImportTokenRefresh func(ctx context.Context, refreshToken, proxyURL, clientID string) (*service.OpenAITokenInfo, error)
 }
 
 // SetUpstreamBillingProbeService attaches the optional remote billing probe service.

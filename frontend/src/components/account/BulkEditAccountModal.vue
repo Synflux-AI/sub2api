@@ -853,11 +853,11 @@
             id="bulk-edit-concurrency"
             type="number"
             min="1"
+            step="1"
             :disabled="!enableConcurrency"
             class="input"
             :class="!enableConcurrency && 'cursor-not-allowed opacity-50'"
             aria-labelledby="bulk-edit-concurrency-label"
-            @input="concurrency = Math.max(1, concurrency || 1)"
           />
         </div>
         <div>
@@ -1732,6 +1732,7 @@ import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
+import { parsePositiveConcurrency } from '@/utils/concurrency'
 import type {
   Proxy as ProxyConfig,
   AdminGroup,
@@ -2571,6 +2572,15 @@ const handleSubmit = async () => {
   if (!hasAnyFieldEnabled) {
     appStore.showError(t('admin.accounts.bulkEdit.noFieldsSelected'))
     return
+  }
+
+  if (enableConcurrency.value) {
+    const validConcurrency = parsePositiveConcurrency(concurrency.value)
+    if (validConcurrency === null) {
+      appStore.showError(t('admin.accounts.concurrencyInvalid'))
+      return
+    }
+    concurrency.value = validConcurrency
   }
 
   // base_url 现在也会作用于 Grok OAuth 订阅账号的转发端点；坏值会让请求期

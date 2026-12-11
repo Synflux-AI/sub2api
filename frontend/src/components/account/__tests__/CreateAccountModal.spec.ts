@@ -12,6 +12,7 @@ const {
   probeUpstreamBillingMock,
   previewUpstreamGroup,
   syncUpstreamModelsMock,
+  showErrorMock,
   showWarningMock,
   importCodexSessionMock,
   createOpenAICodexPATMock,
@@ -22,6 +23,7 @@ const {
   probeUpstreamBillingMock: vi.fn(),
   previewUpstreamGroup: vi.fn(),
   syncUpstreamModelsMock: vi.fn(),
+  showErrorMock: vi.fn(),
   showWarningMock: vi.fn(),
   importCodexSessionMock: vi.fn(),
   createOpenAICodexPATMock: vi.fn(),
@@ -31,7 +33,7 @@ const {
 
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
-    showError: vi.fn(),
+    showError: showErrorMock,
     showSuccess: vi.fn(),
     showWarning: showWarningMock,
   }),
@@ -1637,5 +1639,31 @@ describe('CreateAccountModal Ollama Cloud protocol and quota mode', () => {
     })
     expect('monthly_credit_usd' in credentials).toBe(false)
     expect('api_base_urls' in credentials).toBe(false)
+  })
+
+  it('allows clearing concurrency input completely before typing 50 and validates on submit', async () => {
+    showErrorMock.mockReset()
+    const wrapper = mountModal()
+    await selectOllamaCloudPlatform(wrapper)
+
+    const concurrencyInput = wrapper.get('[data-testid="create-account-concurrency"]')
+    expect((concurrencyInput.element as HTMLInputElement).value).toBe('10')
+
+    await concurrencyInput.setValue('')
+    expect((concurrencyInput.element as HTMLInputElement).value).toBe('')
+
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('concurrency test')
+    await wrapper.get('form#create-account-form input[type="password"]').setValue('sk-ollama')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(createAccountMock).not.toHaveBeenCalled()
+    expect(showErrorMock).toHaveBeenCalledWith('admin.accounts.concurrencyInvalid')
+
+    await concurrencyInput.setValue('50')
+    expect((concurrencyInput.element as HTMLInputElement).value).toBe('50')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(createAccountMock).toHaveBeenCalledTimes(1)
+    expect(createAccountMock.mock.calls[0]?.[0]).toMatchObject({ concurrency: 50 })
   })
 })
