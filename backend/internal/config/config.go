@@ -2471,6 +2471,9 @@ func setDefaults() {
 	viper.SetDefault("security.proxy_probe.bandwidth.upload_bytes", int64(0))
 	viper.SetDefault("security.proxy_probe.bandwidth.download_bytes", int64(0))
 	viper.SetDefault("security.proxy_probe.bandwidth.timeout_sec", 0)
+	viper.SetDefault("security.proxy_probe.bandwidth.concurrency", 0)
+	viper.SetDefault("security.proxy_probe.bandwidth.concurrent_upload_bytes", int64(0))
+	viper.SetDefault("security.proxy_probe.bandwidth.total_timeout_sec", 0)
 	viper.SetDefault("security.trust_forwarded_ip_for_api_key_acl", true)
 
 	// Security - disable direct fallback on proxy error
