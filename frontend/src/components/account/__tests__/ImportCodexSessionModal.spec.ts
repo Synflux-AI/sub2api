@@ -18,11 +18,23 @@ const BaseDialogStub = defineComponent({
   template: '<div v-if="show"><slot /><slot name="footer" /></div>'
 })
 
+const ModelWhitelistSelectorStub = defineComponent({
+  props: { modelValue: { type: Array, default: () => [] } },
+  emits: ['update:modelValue'],
+  template: '<div data-testid="manual-models">{{ modelValue.join(",") }}</div>'
+})
+
 const mountModal = () =>
   mount(ImportCodexSessionModal, {
     props: { show: false, proxies: [{ id: 5 }] as never, groups: [{ id: 9 }] as never },
     global: {
-      stubs: { BaseDialog: BaseDialogStub, ProxySelector: true, GroupSelector: true, Select: true, ModelWhitelistSelector: true }
+      stubs: {
+        BaseDialog: BaseDialogStub,
+        ProxySelector: true,
+        GroupSelector: true,
+        Select: true,
+        ModelWhitelistSelector: ModelWhitelistSelectorStub
+      }
     }
   })
 
@@ -51,15 +63,18 @@ describe('ImportCodexSessionModal', () => {
     await wrapper.find('form').trigger('submit')
     await flushPromises()
 
-    expect(importCodexSessionMock).toHaveBeenCalledWith(expect.objectContaining({
-      name: 'a@x.com',
-      proxy_id: null,
-      group_ids: [9],
-      concurrency: 8,
-      extra: { codex_fingerprint_mode: 'device' },
-      sync_upstream_models: true,
-      credential_extras: undefined
-    }))
+    expect(importCodexSessionMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'a@x.com',
+        proxy_id: null,
+        group_ids: [9],
+        concurrency: 8,
+        extra: { codex_fingerprint_mode: 'device' },
+        sync_upstream_models: true,
+        credential_extras: undefined
+      }),
+      { itemCount: 1 }
+    )
     expect(wrapper.find('[data-testid="codex-import-result"]').text()).toContain('a@x.com')
     await wrapper.find('[data-testid="codex-import-result"] button').trigger('click')
     expect(wrapper.emitted('edit')).toEqual([[42]])
@@ -93,6 +108,88 @@ describe('ImportCodexSessionModal', () => {
     const warnings = wrapper.find('[data-testid="codex-import-warnings"]')
     expect(warnings.text()).toContain('refresh_token')
     expect(warnings.text()).not.toContain('同步上游模型失败')
+  })
+
+  it('passes parsed batch count to importCodexSession for dynamic timeout scaling', async () => {
+    importCodexSessionMock.mockResolvedValue({
+      total: 15, created: 15, updated: 0, skipped: 0, failed: 0, items: []
+    })
+    const wrapper = mountModal()
+    await wrapper.setProps({ show: true })
+
+    const batch = Array.from({ length: 15 }, (_, idx) => ({ accessToken: `t-${idx}`, email: `u${idx}@x.com` }))
+    await wrapper.find('button.btn-secondary.btn-sm').trigger('click')
+    await wrapper.find('textarea').setValue(JSON.stringify(batch))
+
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(importCodexSessionMock).toHaveBeenCalledWith(
+      expect.objectContaining({ sync_upstream_models: true }),
+      { itemCount: 15 }
+    )
+  })
+
+  it('clears manualModels when reopening the modal or clicking continue import', async () => {
+    localStorage.setItem(
+      'codex-json-import-prefs',
+      JSON.stringify({ proxy_id: null, group_ids: [], concurrency: 3, codex_fingerprint_mode: 'device', sync_upstream_models: false })
+    )
+    importCodexSessionMock.mockResolvedValue({
+      total: 1, created: 1, updated: 0, skipped: 0, failed: 0,
+      items: [{ index: 1, name: 'first@x.com', action: 'created', account_id: 1 }]
+    })
+    const wrapper = mountModal()
+    await wrapper.setProps({ show: true })
+
+    await wrapper.find('button.btn-secondary.btn-sm').trigger('click')
+    await wrapper.find('textarea').setValue(JSON.stringify({ accessToken: 't1', email: 'first@x.com' }))
+    wrapper.findComponent(ModelWhitelistSelectorStub).vm.$emit('update:modelValue', ['gpt-5', 'gpt-5-codex'])
+    await flushPromises()
+
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(importCodexSessionMock).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        sync_upstream_models: false,
+        credential_extras: { model_mapping: { 'gpt-5': 'gpt-5', 'gpt-5-codex': 'gpt-5-codex' } }
+      }),
+      { itemCount: 1 }
+    )
+
+    // 点击「继续导入」应清空 manualModels
+    const continueButton = wrapper.findAll('button').find((b) => b.text() === 'admin.accounts.codexJsonImport.continue')
+    expect(continueButton).toBeDefined()
+    await continueButton!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="manual-models"]').text()).toBe('')
+
+    await wrapper.find('textarea').setValue(JSON.stringify({ accessToken: 't2', email: 'second@x.com' }))
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(importCodexSessionMock).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        sync_upstream_models: false,
+        credential_extras: undefined
+      }),
+      { itemCount: 1 }
+    )
+
+    // 关闭弹窗再打开也应清空 manualModels
+    const continueButtonAgain = wrapper.findAll('button').find((b) => b.text() === 'admin.accounts.codexJsonImport.continue')
+    expect(continueButtonAgain).toBeDefined()
+    await continueButtonAgain!.trigger('click')
+    await flushPromises()
+    wrapper.findComponent(ModelWhitelistSelectorStub).vm.$emit('update:modelValue', ['o3'])
+    await flushPromises()
+    expect(wrapper.find('[data-testid="manual-models"]').text()).toBe('o3')
+
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="manual-models"]').text()).toBe('')
   })
 })
 
