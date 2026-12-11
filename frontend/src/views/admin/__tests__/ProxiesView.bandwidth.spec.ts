@@ -224,4 +224,102 @@ describe('proxy bandwidth and upload latency columns', () => {
     expect(tested.text()).toContain('200 KB/s')
     expect(tested.text()).toContain('28 MB/s')
   })
+
+  it('renders cached concurrent upload summary and tooltip on proxy list row', async () => {
+    const view = await mountWith(
+      proxyRow({
+        bandwidth_status: 'critical',
+        bandwidth_upload_bps: 3 * 1024 * 1024,
+        bandwidth_download_bps: 28 * 1024 * 1024,
+        bandwidth_upload_ms: 1300,
+        bandwidth_download_ms: 280,
+        bandwidth_upload_status: 'healthy',
+        bandwidth_download_status: 'healthy',
+        bandwidth_concurrent_upload_bps: 980 * 1024,
+        bandwidth_concurrent_upload_p95_ms: 12800,
+        bandwidth_concurrent_upload_status: 'poor',
+        bandwidth_concurrent_upload_success: 5,
+        bandwidth_concurrent_upload_total: 6,
+        bandwidth_summary: '单流上行 3.0 MB/s / 下行 28.0 MB/s | 并发上行(6x) 980.0 KB/s（并发瓶颈） (P95 12800ms, 5/6)',
+        bandwidth_checked_at: 1700000300
+      })
+    )
+
+    const tested = view.get('[data-test="bandwidth-test-result"]')
+    expect(tested.attributes('title')).toContain('P95 12800ms')
+    expect(tested.attributes('title')).toContain('5/6')
+
+    const concurrent = view.get('[data-test="bandwidth-concurrent-result"]')
+    expect(concurrent.text()).toContain('6×↑')
+    expect(concurrent.text()).toContain('980 KB/s')
+    expect(concurrent.text()).toContain('P95 12800ms')
+    expect(concurrent.text()).toContain('(5/6)')
+    expect(concurrent.classes()).toContain('text-red-600')
+  })
+
+  it('displays concurrent upload metrics, bottleneck alert, and error summary in report dialog', async () => {
+    testProxyBandwidth.mockResolvedValue({
+      proxy_id: 1,
+      success: true,
+      status: 'critical',
+      summary: '单流上行 3.2 MB/s / 下行 32.0 MB/s | 并发上行(6x) 950.0 KB/s（并发瓶颈） (P95 11200ms, 5/6)',
+      target: 'speed.cloudflare.com',
+      upload_success: true,
+      upload_bytes: 4 * 1024 * 1024,
+      upload_duration_ms: 1250,
+      upload_bytes_per_sec: 3.2 * 1024 * 1024,
+      upload_status: 'healthy',
+      download_success: true,
+      download_bytes: 8 * 1024 * 1024,
+      download_duration_ms: 250,
+      download_bytes_per_sec: 32 * 1024 * 1024,
+      download_status: 'healthy',
+      concurrent_upload: {
+        concurrency: 6,
+        stream_bytes: 2 * 1024 * 1024,
+        total_bytes: 10 * 1024 * 1024,
+        success_streams: 5,
+        failed_streams: 1,
+        success_rate: 0.8333,
+        wall_duration_ms: 11200,
+        aggregate_bytes_per_sec: 950 * 1024,
+        avg_stream_bytes_per_sec: 190 * 1024,
+        p50_duration_ms: 8200,
+        p95_duration_ms: 11200,
+        max_duration_ms: 11200,
+        status: 'poor',
+        errors: ['上传测速失败: context deadline exceeded']
+      },
+      total_duration_ms: 12900,
+      checked_at: 1700000400
+    })
+
+    const view = await mountWith(proxyRow())
+    await view.get('[data-test="bandwidth-test-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(testProxyBandwidth).toHaveBeenCalledWith(1)
+    expect(showWarning).toHaveBeenCalledTimes(1)
+
+    const dialog = view.get('[data-test="dialog"]')
+    const alert = dialog.get('[data-test="bandwidth-upload-alert"]')
+    expect(alert.text()).toContain('admin.proxies.bandwidthConcurrentAlert')
+
+    const concurrentCard = dialog.get('[data-test="bandwidth-concurrent-card"]')
+    expect(concurrentCard.text()).toContain('950 KB/s')
+    expect(concurrentCard.text()).toContain('190 KB/s')
+    expect(concurrentCard.text()).toContain('11200ms')
+    expect(concurrentCard.text()).toContain('5/6')
+    expect(concurrentCard.text()).toContain('(83%)')
+    expect(concurrentCard.text()).toContain('admin.proxies.bandwidthConcurrentStatusPoor')
+
+    const errBox = dialog.get('[data-test="bandwidth-concurrent-errors"]')
+    expect(errBox.text()).toContain('context deadline exceeded')
+
+    const concurrentRow = view.get('[data-test="bandwidth-concurrent-result"]')
+    expect(concurrentRow.text()).toContain('6×↑')
+    expect(concurrentRow.text()).toContain('950 KB/s')
+    expect(concurrentRow.text()).toContain('P95 11200ms')
+    expect(concurrentRow.text()).toContain('(5/6)')
+  })
 })

@@ -966,11 +966,14 @@ type ProxyProbeConfig struct {
 
 // ProxyBandwidthProbeConfig 描述代理上下行带宽测速配置。
 type ProxyBandwidthProbeConfig struct {
-	UploadURL     string `mapstructure:"upload_url"`     // 默认 https://speed.cloudflare.com/__up
-	DownloadURL   string `mapstructure:"download_url"`   // 默认 https://speed.cloudflare.com/__down?bytes={bytes}
-	UploadBytes   int64  `mapstructure:"upload_bytes"`   // 默认 1048576 (1 MiB)
-	DownloadBytes int64  `mapstructure:"download_bytes"` // 默认 2097152 (2 MiB)
-	TimeoutSec    int    `mapstructure:"timeout_sec"`    // 单阶段超时（秒），默认 12
+	UploadURL             string `mapstructure:"upload_url"`              // 默认 https://speed.cloudflare.com/__up
+	DownloadURL           string `mapstructure:"download_url"`            // 默认 https://speed.cloudflare.com/__down?bytes={bytes}
+	UploadBytes           int64  `mapstructure:"upload_bytes"`            // 默认 4194304 (4 MiB)
+	DownloadBytes         int64  `mapstructure:"download_bytes"`          // 默认 8388608 (8 MiB)
+	TimeoutSec            int    `mapstructure:"timeout_sec"`             // 单阶段超时（秒），默认 15
+	Concurrency           int    `mapstructure:"concurrency"`             // 并发上行压测路数，默认 6
+	ConcurrentUploadBytes int64  `mapstructure:"concurrent_upload_bytes"` // 并发上行单路载荷，默认 2097152 (2 MiB)
+	TotalTimeoutSec       int    `mapstructure:"total_timeout_sec"`       // 整体测速超时（秒），默认 55
 }
 
 // ProbeURLConfig 描述一个探测端点及其响应解析方式。
@@ -1017,20 +1020,29 @@ func normalizeProxyProbeURLs(targets []ProbeURLConfig) ([]ProbeURLConfig, error)
 }
 
 const (
-	minProxyBandwidthPayloadBytes   = int64(64 * 1024)        // 64 KiB
-	maxProxyBandwidthUploadBytes    = int64(10 * 1024 * 1024) // 10 MiB
-	maxProxyBandwidthDownloadBytes  = int64(20 * 1024 * 1024) // 20 MiB
-	minProxyBandwidthTimeoutSeconds = 3
-	maxProxyBandwidthTimeoutSeconds = 60
+	minProxyBandwidthPayloadBytes          = int64(64 * 1024)        // 64 KiB
+	maxProxyBandwidthUploadBytes           = int64(10 * 1024 * 1024) // 10 MiB
+	maxProxyBandwidthDownloadBytes         = int64(20 * 1024 * 1024) // 20 MiB
+	maxProxyBandwidthConcurrentUploadBytes = int64(4 * 1024 * 1024)  // 4 MiB
+	maxProxyBandwidthConcurrentTotalBytes  = int64(32 * 1024 * 1024) // 32 MiB
+	minProxyBandwidthConcurrency           = 1
+	maxProxyBandwidthConcurrency           = 16
+	minProxyBandwidthTimeoutSeconds        = 3
+	maxProxyBandwidthTimeoutSeconds        = 60
+	minProxyBandwidthTotalTimeoutSeconds   = 10
+	maxProxyBandwidthTotalTimeoutSeconds   = 60
 )
 
 func normalizeProxyBandwidthProbeConfig(cfg ProxyBandwidthProbeConfig) (ProxyBandwidthProbeConfig, error) {
 	normalized := ProxyBandwidthProbeConfig{
-		UploadURL:     strings.TrimSpace(cfg.UploadURL),
-		DownloadURL:   strings.TrimSpace(cfg.DownloadURL),
-		UploadBytes:   cfg.UploadBytes,
-		DownloadBytes: cfg.DownloadBytes,
-		TimeoutSec:    cfg.TimeoutSec,
+		UploadURL:             strings.TrimSpace(cfg.UploadURL),
+		DownloadURL:           strings.TrimSpace(cfg.DownloadURL),
+		UploadBytes:           cfg.UploadBytes,
+		DownloadBytes:         cfg.DownloadBytes,
+		TimeoutSec:            cfg.TimeoutSec,
+		Concurrency:           cfg.Concurrency,
+		ConcurrentUploadBytes: cfg.ConcurrentUploadBytes,
+		TotalTimeoutSec:       cfg.TotalTimeoutSec,
 	}
 
 	if normalized.UploadURL != "" {
@@ -1062,6 +1074,19 @@ func normalizeProxyBandwidthProbeConfig(cfg ProxyBandwidthProbeConfig) (ProxyBan
 	}
 	if normalized.TimeoutSec != 0 && (normalized.TimeoutSec < minProxyBandwidthTimeoutSeconds || normalized.TimeoutSec > maxProxyBandwidthTimeoutSeconds) {
 		return ProxyBandwidthProbeConfig{}, fmt.Errorf("timeout_sec must be between %d and %d", minProxyBandwidthTimeoutSeconds, maxProxyBandwidthTimeoutSeconds)
+	}
+	if normalized.Concurrency != 0 && (normalized.Concurrency < minProxyBandwidthConcurrency || normalized.Concurrency > maxProxyBandwidthConcurrency) {
+		return ProxyBandwidthProbeConfig{}, fmt.Errorf("concurrency must be between %d and %d", minProxyBandwidthConcurrency, maxProxyBandwidthConcurrency)
+	}
+	if normalized.ConcurrentUploadBytes != 0 && (normalized.ConcurrentUploadBytes < minProxyBandwidthPayloadBytes || normalized.ConcurrentUploadBytes > maxProxyBandwidthConcurrentUploadBytes) {
+		return ProxyBandwidthProbeConfig{}, fmt.Errorf("concurrent_upload_bytes must be between %d and %d", minProxyBandwidthPayloadBytes, maxProxyBandwidthConcurrentUploadBytes)
+	}
+	if normalized.Concurrency > 0 && normalized.ConcurrentUploadBytes > 0 &&
+		int64(normalized.Concurrency)*normalized.ConcurrentUploadBytes > maxProxyBandwidthConcurrentTotalBytes {
+		return ProxyBandwidthProbeConfig{}, fmt.Errorf("concurrency * concurrent_upload_bytes must not exceed %d", maxProxyBandwidthConcurrentTotalBytes)
+	}
+	if normalized.TotalTimeoutSec != 0 && (normalized.TotalTimeoutSec < minProxyBandwidthTotalTimeoutSeconds || normalized.TotalTimeoutSec > maxProxyBandwidthTotalTimeoutSeconds) {
+		return ProxyBandwidthProbeConfig{}, fmt.Errorf("total_timeout_sec must be between %d and %d", minProxyBandwidthTotalTimeoutSeconds, maxProxyBandwidthTotalTimeoutSeconds)
 	}
 
 	return normalized, nil

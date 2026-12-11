@@ -295,6 +295,32 @@
                     ↓ {{ typeof row.bandwidth_download_bps === 'number' ? formatBps(row.bandwidth_download_bps) : t('admin.proxies.bandwidthFailedShort') }}
                   </span>
                 </div>
+                <div
+                  v-if="typeof row.bandwidth_concurrent_upload_total === 'number' && row.bandwidth_concurrent_upload_total > 0"
+                  data-test="bandwidth-concurrent-result"
+                  class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono"
+                  :class="bandwidthConcurrentTextClass(row.bandwidth_concurrent_upload_status)"
+                >
+                  <span>
+                    {{ row.bandwidth_concurrent_upload_total }}×↑
+                    {{
+                      typeof row.bandwidth_concurrent_upload_bps === 'number' && (row.bandwidth_concurrent_upload_success ?? 0) > 0
+                        ? formatBps(row.bandwidth_concurrent_upload_bps)
+                        : t('admin.proxies.bandwidthFailedShort')
+                    }}
+                  </span>
+                  <span v-if="typeof row.bandwidth_concurrent_upload_p95_ms === 'number' && (row.bandwidth_concurrent_upload_success ?? 0) > 0">
+                    · P95 {{ row.bandwidth_concurrent_upload_p95_ms }}ms
+                  </span>
+                  <span
+                    v-if="
+                      typeof row.bandwidth_concurrent_upload_success === 'number' &&
+                      row.bandwidth_concurrent_upload_success < row.bandwidth_concurrent_upload_total
+                    "
+                  >
+                    ({{ row.bandwidth_concurrent_upload_success }}/{{ row.bandwidth_concurrent_upload_total }})
+                  </span>
+                </div>
               </div>
             </div>
           </template>
@@ -1009,7 +1035,7 @@
     <BaseDialog
       :show="showBandwidthReportDialog"
       :title="t('admin.proxies.bandwidthReportTitle')"
-      width="normal"
+      width="wide"
       @close="closeBandwidthReportDialog"
     >
       <div v-if="bandwidthReport" class="space-y-4">
@@ -1038,16 +1064,27 @@
         </div>
 
         <div
-          v-if="bandwidthReport.upload_status !== 'healthy'"
+          v-if="
+            bandwidthReport.upload_status !== 'healthy' ||
+            (bandwidthReport.concurrent_upload && bandwidthReport.concurrent_upload.status !== 'healthy')
+          "
           data-test="bandwidth-upload-alert"
           class="rounded-lg border p-3 text-xs"
           :class="
-            bandwidthReport.upload_status === 'degraded'
-              ? 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800/50 dark:bg-amber-900/20 dark:text-amber-300'
-              : 'border-red-200 bg-red-50 text-red-800 dark:border-red-800/50 dark:bg-red-900/20 dark:text-red-300'
+            bandwidthReport.upload_status === 'critical' ||
+            bandwidthReport.upload_status === 'failed' ||
+            bandwidthReport.concurrent_upload?.status === 'poor'
+              ? 'border-red-200 bg-red-50 text-red-800 dark:border-red-800/50 dark:bg-red-900/20 dark:text-red-300'
+              : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800/50 dark:bg-amber-900/20 dark:text-amber-300'
           "
         >
-          {{ t('admin.proxies.bandwidthUploadSlowAlert') }}
+          {{
+            bandwidthReport.upload_status === 'healthy' &&
+            bandwidthReport.concurrent_upload &&
+            bandwidthReport.concurrent_upload.status !== 'healthy'
+              ? t('admin.proxies.bandwidthConcurrentAlert')
+              : t('admin.proxies.bandwidthUploadSlowAlert')
+          }}
         </div>
 
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1120,6 +1157,131 @@
             <p v-if="bandwidthReport.download_error" class="mt-2 break-all text-xs text-red-600 dark:text-red-400">
               {{ bandwidthReport.download_error }}
             </p>
+          </div>
+        </div>
+
+        <!-- Concurrent Upload Stress Card -->
+        <div
+          v-if="bandwidthReport.concurrent_upload"
+          data-test="bandwidth-concurrent-card"
+          class="rounded-lg border border-gray-200 bg-white p-4 dark:border-dark-600 dark:bg-dark-800"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="flex items-center gap-1.5 text-sm font-medium text-gray-700 dark:text-gray-200">
+                <Icon name="upload" size="sm" />
+                {{ t('admin.proxies.bandwidthConcurrentTitle') }}
+              </span>
+              <span class="text-xs text-gray-500 dark:text-gray-400">
+                ({{
+                  t('admin.proxies.bandwidthConcurrentConfig', {
+                    concurrency: bandwidthReport.concurrent_upload.concurrency,
+                    size: formatBytes(bandwidthReport.concurrent_upload.stream_bytes)
+                  })
+                }})
+              </span>
+            </div>
+            <span class="badge" :class="bandwidthConcurrentBadgeClass(bandwidthReport.concurrent_upload.status)">
+              {{ bandwidthConcurrentStatusLabel(bandwidthReport.concurrent_upload.status) }}
+            </span>
+          </div>
+
+          <div class="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div>
+              <div class="text-xs text-gray-500 dark:text-gray-400">
+                {{ t('admin.proxies.bandwidthConcurrentAggregate') }}
+              </div>
+              <div
+                class="mt-1 font-mono text-lg font-semibold"
+                :class="bandwidthConcurrentTextClass(bandwidthReport.concurrent_upload.status)"
+              >
+                {{
+                  bandwidthReport.concurrent_upload.success_streams > 0
+                    ? formatBps(bandwidthReport.concurrent_upload.aggregate_bytes_per_sec)
+                    : t('admin.proxies.bandwidthFailedShort')
+                }}
+              </div>
+            </div>
+            <div>
+              <div class="text-xs text-gray-500 dark:text-gray-400">
+                {{ t('admin.proxies.bandwidthConcurrentAvgStream') }}
+              </div>
+              <div class="mt-1 font-mono text-lg font-semibold text-gray-900 dark:text-white">
+                {{
+                  bandwidthReport.concurrent_upload.success_streams > 0
+                    ? formatBps(bandwidthReport.concurrent_upload.avg_stream_bytes_per_sec)
+                    : '-'
+                }}
+              </div>
+            </div>
+            <div>
+              <div class="text-xs text-gray-500 dark:text-gray-400">
+                {{ t('admin.proxies.bandwidthConcurrentP95') }}
+              </div>
+              <div
+                class="mt-1 font-mono text-lg font-semibold"
+                :class="bandwidthConcurrentLatencyClass(bandwidthReport.concurrent_upload.p95_duration_ms)"
+              >
+                {{
+                  bandwidthReport.concurrent_upload.success_streams > 0
+                    ? `${bandwidthReport.concurrent_upload.p95_duration_ms}ms`
+                    : '-'
+                }}
+              </div>
+              <div
+                v-if="bandwidthReport.concurrent_upload.success_streams > 0"
+                class="mt-0.5 font-mono text-[11px] text-gray-500 dark:text-gray-400"
+              >
+                {{
+                  t('admin.proxies.bandwidthConcurrentLatencyRange', {
+                    p50: bandwidthReport.concurrent_upload.p50_duration_ms,
+                    max: bandwidthReport.concurrent_upload.max_duration_ms
+                  })
+                }}
+              </div>
+            </div>
+            <div>
+              <div class="text-xs text-gray-500 dark:text-gray-400">
+                {{ t('admin.proxies.bandwidthConcurrentSuccessRate') }}
+              </div>
+              <div
+                class="mt-1 font-mono text-lg font-semibold"
+                :class="bandwidthConcurrentSuccessRateClass(bandwidthReport.concurrent_upload.success_rate)"
+              >
+                {{ bandwidthReport.concurrent_upload.success_streams }}/{{ bandwidthReport.concurrent_upload.concurrency }}
+                ({{ Math.round(bandwidthReport.concurrent_upload.success_rate * 100) }}%)
+              </div>
+            </div>
+          </div>
+
+          <div class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
+            <span v-if="bandwidthReport.concurrent_upload.total_bytes > 0">
+              {{
+                t('admin.proxies.bandwidthConcurrentTotalPayload', {
+                  size: formatBytes(bandwidthReport.concurrent_upload.total_bytes)
+                })
+              }}
+            </span>
+            <span v-if="bandwidthReport.concurrent_upload.wall_duration_ms > 0">
+              {{
+                t('admin.proxies.bandwidthConcurrentWallDuration', {
+                  ms: bandwidthReport.concurrent_upload.wall_duration_ms
+                })
+              }}
+            </span>
+          </div>
+
+          <div
+            v-if="bandwidthReport.concurrent_upload.errors && bandwidthReport.concurrent_upload.errors.length > 0"
+            data-test="bandwidth-concurrent-errors"
+            class="mt-3 rounded border border-red-200 bg-red-50/70 p-2.5 text-xs text-red-700 dark:border-red-800/40 dark:bg-red-900/20 dark:text-red-300"
+          >
+            <div class="font-medium">{{ t('admin.proxies.bandwidthConcurrentErrors') }}</div>
+            <ul class="mt-1 list-disc space-y-0.5 pl-4">
+              <li v-for="(errMsg, idx) in bandwidthReport.concurrent_upload.errors" :key="idx" class="break-all">
+                {{ errMsg }}
+              </li>
+            </ul>
           </div>
         </div>
 
@@ -1206,7 +1368,8 @@ import type {
   ProxyProtocol,
   ProxyQualityCheckResult,
   ProxyBandwidthTestResult,
-  ProxyBandwidthStatus
+  ProxyBandwidthStatus,
+  ProxyBandwidthConcurrentStatus
 } from '@/types'
 import type { Column } from '@/components/common/types'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -1809,6 +1972,25 @@ const applyBandwidthResult = (proxyId: number, result: ProxyBandwidthTestResult)
   target.bandwidth_download_ms = result.download_success ? result.download_duration_ms : undefined
   target.bandwidth_upload_status = result.upload_status
   target.bandwidth_download_status = result.download_status
+  if (result.concurrent_upload) {
+    target.bandwidth_concurrent_upload_status = result.concurrent_upload.status
+    target.bandwidth_concurrent_upload_success = result.concurrent_upload.success_streams
+    target.bandwidth_concurrent_upload_total = result.concurrent_upload.concurrency
+    target.bandwidth_concurrent_upload_bps =
+      result.concurrent_upload.success_streams > 0
+        ? result.concurrent_upload.aggregate_bytes_per_sec
+        : undefined
+    target.bandwidth_concurrent_upload_p95_ms =
+      result.concurrent_upload.success_streams > 0
+        ? result.concurrent_upload.p95_duration_ms
+        : undefined
+  } else {
+    target.bandwidth_concurrent_upload_status = undefined
+    target.bandwidth_concurrent_upload_success = undefined
+    target.bandwidth_concurrent_upload_total = undefined
+    target.bandwidth_concurrent_upload_bps = undefined
+    target.bandwidth_concurrent_upload_p95_ms = undefined
+  }
   target.bandwidth_summary = result.summary
   target.bandwidth_checked_at = result.checked_at
 }
@@ -1979,15 +2161,37 @@ const handleBandwidthTest = async (proxy: Proxy) => {
         ? formatBps(result.download_bytes_per_sec)
         : t('admin.proxies.bandwidthFailedShort')
 
+    const cu = result.concurrent_upload
+    const concurrentText =
+      cu && cu.success_streams > 0
+        ? formatBps(cu.aggregate_bytes_per_sec)
+        : t('admin.proxies.bandwidthFailedShort')
+
     if (result.status === 'failed') {
       appStore.showError(result.summary || t('admin.proxies.bandwidthTestFailed'))
     } else if (result.status === 'critical' || result.status === 'degraded') {
       appStore.showWarning(
-        t('admin.proxies.bandwidthTestWarning', { upload: uploadText, download: downloadText })
+        cu
+          ? t('admin.proxies.bandwidthTestWarningWithConcurrent', {
+              upload: uploadText,
+              download: downloadText,
+              concurrency: cu.concurrency,
+              concurrent: concurrentText,
+              p95: cu.p95_duration_ms
+            })
+          : t('admin.proxies.bandwidthTestWarning', { upload: uploadText, download: downloadText })
       )
     } else {
       appStore.showSuccess(
-        t('admin.proxies.bandwidthTestDone', { upload: uploadText, download: downloadText })
+        cu
+          ? t('admin.proxies.bandwidthTestDoneWithConcurrent', {
+              upload: uploadText,
+              download: downloadText,
+              concurrency: cu.concurrency,
+              concurrent: concurrentText,
+              p95: cu.p95_duration_ms
+            })
+          : t('admin.proxies.bandwidthTestDone', { upload: uploadText, download: downloadText })
       )
     }
   } catch (error: any) {
@@ -2024,6 +2228,38 @@ const bandwidthDirectionTextClass = (status?: ProxyBandwidthStatus) => {
   return 'text-red-600 dark:text-red-400'
 }
 
+const bandwidthConcurrentBadgeClass = (status?: ProxyBandwidthConcurrentStatus) => {
+  if (status === 'healthy') return 'badge-success'
+  if (status === 'degraded') return 'badge-warning'
+  return 'badge-danger'
+}
+
+const bandwidthConcurrentStatusLabel = (status?: ProxyBandwidthConcurrentStatus) => {
+  if (status === 'healthy') return t('admin.proxies.bandwidthConcurrentStatusHealthy')
+  if (status === 'degraded') return t('admin.proxies.bandwidthConcurrentStatusDegraded')
+  return t('admin.proxies.bandwidthConcurrentStatusPoor')
+}
+
+const bandwidthConcurrentTextClass = (status?: ProxyBandwidthConcurrentStatus) => {
+  if (status === 'healthy') return 'text-emerald-600 dark:text-emerald-400'
+  if (status === 'degraded') return 'text-amber-600 dark:text-amber-400'
+  return 'text-red-600 dark:text-red-400'
+}
+
+const bandwidthConcurrentLatencyClass = (p95Ms?: number) => {
+  if (typeof p95Ms !== 'number' || p95Ms <= 0) return 'text-gray-900 dark:text-white'
+  if (p95Ms >= 8000) return 'text-red-600 dark:text-red-400'
+  if (p95Ms >= 4000) return 'text-amber-600 dark:text-amber-400'
+  return 'text-emerald-600 dark:text-emerald-400'
+}
+
+const bandwidthConcurrentSuccessRateClass = (rate?: number) => {
+  if (typeof rate !== 'number') return 'text-gray-900 dark:text-white'
+  if (rate < 0.75) return 'text-red-600 dark:text-red-400'
+  if (rate < 1) return 'text-amber-600 dark:text-amber-400'
+  return 'text-emerald-600 dark:text-emerald-400'
+}
+
 const bandwidthTestTooltip = (row: Proxy): string => {
   const lines: string[] = []
   if (row.bandwidth_summary) {
@@ -2037,6 +2273,23 @@ const bandwidthTestTooltip = (row: Proxy): string => {
   if (typeof row.bandwidth_download_ms === 'number') {
     lines.push(
       `${t('admin.proxies.bandwidthDownloadShort')}: ${t('admin.proxies.bandwidthDuration', { ms: row.bandwidth_download_ms })}`
+    )
+  }
+  if (typeof row.bandwidth_concurrent_upload_total === 'number' && row.bandwidth_concurrent_upload_total > 0) {
+    const concRate =
+      typeof row.bandwidth_concurrent_upload_bps === 'number' && (row.bandwidth_concurrent_upload_success ?? 0) > 0
+        ? formatBps(row.bandwidth_concurrent_upload_bps)
+        : t('admin.proxies.bandwidthFailedShort')
+    const p95Part =
+      typeof row.bandwidth_concurrent_upload_p95_ms === 'number' && (row.bandwidth_concurrent_upload_success ?? 0) > 0
+        ? `, P95 ${row.bandwidth_concurrent_upload_p95_ms}ms`
+        : ''
+    const successPart =
+      typeof row.bandwidth_concurrent_upload_success === 'number'
+        ? `, ${row.bandwidth_concurrent_upload_success}/${row.bandwidth_concurrent_upload_total}`
+        : ''
+    lines.push(
+      `${t('admin.proxies.bandwidthConcurrentShort')} (${row.bandwidth_concurrent_upload_total}×): ${concRate}${p95Part}${successPart}`
     )
   }
   if (typeof row.bandwidth_checked_at === 'number') {

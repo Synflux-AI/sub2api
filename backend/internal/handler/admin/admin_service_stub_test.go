@@ -765,25 +765,58 @@ func (s *stubAdminService) CheckProxyQuality(ctx context.Context, id int64) (*se
 	}, nil
 }
 
-func (s *stubAdminService) TestProxyBandwidth(ctx context.Context, id int64) (*service.ProxyBandwidthTestResult, error) {
+func (s *stubAdminService) TestProxyBandwidth(ctx context.Context, id int64, input *service.ProxyBandwidthTestInput) (*service.ProxyBandwidthTestResult, error) {
+	concurrency := 6
+	streamBytes := int64(2 * 1024 * 1024)
+	uploadBytes := int64(4 * 1024 * 1024)
+	downloadBytes := int64(8 * 1024 * 1024)
+	if input != nil {
+		if input.UploadBytes != nil {
+			uploadBytes = *input.UploadBytes
+		}
+		if input.DownloadBytes != nil {
+			downloadBytes = *input.DownloadBytes
+		}
+		if input.Concurrency != nil {
+			concurrency = *input.Concurrency
+		}
+		if input.ConcurrentUploadBytes != nil {
+			streamBytes = *input.ConcurrentUploadBytes
+		}
+	}
 	return &service.ProxyBandwidthTestResult{
 		ProxyID:             id,
 		Success:             true,
 		Status:              "healthy",
-		Summary:             "上行 25.0 MB/s / 下行 42.0 MB/s",
+		Summary:             "单流上行 25.0 MB/s / 下行 42.0 MB/s | 并发上行(6x) 36.0 MB/s (P95 340ms, 6/6)",
 		Target:              "speed.cloudflare.com",
 		UploadSuccess:       true,
-		UploadBytes:         1024 * 1024,
-		UploadDurationMs:    40,
+		UploadBytes:         uploadBytes,
+		UploadDurationMs:    160,
 		UploadBytesPerSec:   25 * 1024 * 1024,
 		UploadStatus:        "healthy",
 		DownloadSuccess:     true,
-		DownloadBytes:       2 * 1024 * 1024,
-		DownloadDurationMs:  48,
+		DownloadBytes:       downloadBytes,
+		DownloadDurationMs:  190,
 		DownloadBytesPerSec: 42 * 1024 * 1024,
 		DownloadStatus:      "healthy",
-		TotalDurationMs:     120,
-		CheckedAt:           time.Now().Unix(),
+		ConcurrentUpload: &service.ProxyBandwidthConcurrentUploadResult{
+			Concurrency:          concurrency,
+			StreamBytes:          streamBytes,
+			TotalBytes:           int64(concurrency) * streamBytes,
+			SuccessStreams:       concurrency,
+			FailedStreams:        0,
+			SuccessRate:          1,
+			WallDurationMs:       340,
+			AggregateBytesPerSec: 36 * 1024 * 1024,
+			AvgStreamBytesPerSec: 6 * 1024 * 1024,
+			P50DurationMs:        280,
+			P95DurationMs:        340,
+			MaxDurationMs:        340,
+			Status:               "healthy",
+		},
+		TotalDurationMs: 700,
+		CheckedAt:       time.Now().Unix(),
 	}, nil
 }
 

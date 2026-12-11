@@ -2,6 +2,8 @@ package admin
 
 import (
 	"context"
+	"errors"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -302,7 +304,16 @@ func (h *ProxyHandler) CheckQuality(c *gin.Context) {
 	response.Success(c, result)
 }
 
-// TestBandwidth handles testing proxy upload and download bandwidth.
+// TestProxyBandwidthRequest represents optional parameter overrides for bandwidth test.
+type TestProxyBandwidthRequest struct {
+	UploadBytes           *int64 `json:"upload_bytes,omitempty"`
+	DownloadBytes         *int64 `json:"download_bytes,omitempty"`
+	Concurrency           *int   `json:"concurrency,omitempty"`
+	ConcurrentUploadBytes *int64 `json:"concurrent_upload_bytes,omitempty"`
+	TimeoutSec            *int   `json:"timeout_sec,omitempty"`
+}
+
+// TestBandwidth handles testing proxy upload, download, and concurrent upload bandwidth.
 // POST /api/v1/admin/proxies/:id/bandwidth-test
 func (h *ProxyHandler) TestBandwidth(c *gin.Context) {
 	proxyID, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -311,7 +322,30 @@ func (h *ProxyHandler) TestBandwidth(c *gin.Context) {
 		return
 	}
 
-	result, err := h.adminService.TestProxyBandwidth(c.Request.Context(), proxyID)
+	var req TestProxyBandwidthRequest
+	var input *service.ProxyBandwidthTestInput
+	if c.Request.Body != nil && c.Request.ContentLength != 0 {
+		if err := c.ShouldBindJSON(&req); err != nil {
+			if !errors.Is(err, io.EOF) {
+				response.BadRequest(c, "Invalid request: "+err.Error())
+				return
+			}
+		} else {
+			input = &service.ProxyBandwidthTestInput{
+				UploadBytes:           req.UploadBytes,
+				DownloadBytes:         req.DownloadBytes,
+				Concurrency:           req.Concurrency,
+				ConcurrentUploadBytes: req.ConcurrentUploadBytes,
+				TimeoutSec:            req.TimeoutSec,
+			}
+			if err := service.ValidateProxyBandwidthTestInput(input); err != nil {
+				response.BadRequest(c, err.Error())
+				return
+			}
+		}
+	}
+
+	result, err := h.adminService.TestProxyBandwidth(c.Request.Context(), proxyID, input)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

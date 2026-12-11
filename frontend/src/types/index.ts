@@ -969,6 +969,7 @@ export interface ClaudeModel {
 }
 
 export type ProxyBandwidthStatus = 'healthy' | 'degraded' | 'critical' | 'failed'
+export type ProxyBandwidthConcurrentStatus = 'healthy' | 'degraded' | 'poor'
 
 export interface Proxy {
   id: number
@@ -1000,6 +1001,11 @@ export interface Proxy {
   bandwidth_download_ms?: number
   bandwidth_upload_status?: ProxyBandwidthStatus
   bandwidth_download_status?: ProxyBandwidthStatus
+  bandwidth_concurrent_upload_bps?: number
+  bandwidth_concurrent_upload_p95_ms?: number
+  bandwidth_concurrent_upload_status?: ProxyBandwidthConcurrentStatus
+  bandwidth_concurrent_upload_success?: number
+  bandwidth_concurrent_upload_total?: number
   bandwidth_summary?: string
   bandwidth_checked_at?: number
   latency_checked_at?: string
@@ -1060,6 +1066,31 @@ export interface ProxyQualityCheckResult {
   items: ProxyQualityCheckItem[]
 }
 
+export interface ProxyBandwidthTestRequest {
+  upload_bytes?: number
+  download_bytes?: number
+  concurrency?: number
+  concurrent_upload_bytes?: number
+  timeout_sec?: number
+}
+
+export interface ProxyBandwidthConcurrentUploadResult {
+  concurrency: number
+  stream_bytes: number
+  total_bytes: number
+  success_streams: number
+  failed_streams: number
+  success_rate: number
+  wall_duration_ms: number
+  aggregate_bytes_per_sec: number
+  avg_stream_bytes_per_sec: number
+  p50_duration_ms: number
+  p95_duration_ms: number
+  max_duration_ms: number
+  status: ProxyBandwidthConcurrentStatus
+  errors?: string[]
+}
+
 export interface ProxyBandwidthTestResult {
   proxy_id: number
   success: boolean
@@ -1079,6 +1110,7 @@ export interface ProxyBandwidthTestResult {
   download_status: ProxyBandwidthStatus
   download_partial?: boolean
   download_error?: string
+  concurrent_upload?: ProxyBandwidthConcurrentUploadResult
   total_duration_ms: number
   checked_at: number
 }

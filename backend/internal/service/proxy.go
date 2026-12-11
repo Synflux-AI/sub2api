@@ -73,15 +73,20 @@ type ProxyWithAccountCount struct {
 	QualityGrade            string
 	QualitySummary          string
 	QualityChecked          *int64
-	BandwidthStatus         string
-	BandwidthUploadBps      *int64
-	BandwidthDownloadBps    *int64
-	BandwidthUploadMs       *int64
-	BandwidthDownloadMs     *int64
-	BandwidthUploadStatus   string
-	BandwidthDownloadStatus string
-	BandwidthSummary        string
-	BandwidthCheckedAt      *int64
+	BandwidthStatus                  string
+	BandwidthUploadBps               *int64
+	BandwidthDownloadBps             *int64
+	BandwidthUploadMs                *int64
+	BandwidthDownloadMs              *int64
+	BandwidthUploadStatus            string
+	BandwidthDownloadStatus          string
+	BandwidthConcurrentUploadBps     *int64
+	BandwidthConcurrentUploadP95Ms   *int64
+	BandwidthConcurrentUploadStatus  string
+	BandwidthConcurrentUploadSuccess *int
+	BandwidthConcurrentUploadTotal   *int
+	BandwidthSummary                 string
+	BandwidthCheckedAt               *int64
 	LatencyChecked          *time.Time
 
 	// 运行时指标（纯内存，重启清零），字段含义见 proxymetrics.ProxyMetricsSnapshot。
