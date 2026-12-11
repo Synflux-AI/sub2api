@@ -987,7 +987,24 @@ func resolveOpenAIErrorSchedulingModel(billingModel, upstreamModel string) strin
 
 func (s *OpenAIGatewayService) selectAccountForModelWithExclusions(ctx context.Context, groupID *int64, platform string, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}, requireCompact bool, stickyAccountID int64, requiredCapability OpenAIEndpointCapability, preferLowUpstreamRate bool) (*Account, error) {
 	account, _, err := s.selectAccountForModelWithExclusionsStickyHit(ctx, groupID, platform, sessionHash, requestedModel, excludedIDs, requireCompact, stickyAccountID, requiredCapability, preferLowUpstreamRate)
-	return account, err
+	if err == nil {
+		return account, nil
+	}
+	blocked := s.openAIModelTransientCooldownFailOpenActiveCount(ctx, err)
+	if blocked == 0 {
+		return nil, err
+	}
+	retryAccount, _, retryErr := s.selectAccountForModelWithExclusionsStickyHit(withOpenAIModelTransientCooldownBypass(ctx), groupID, platform, sessionHash, requestedModel, excludedIDs, requireCompact, stickyAccountID, requiredCapability, preferLowUpstreamRate)
+	if retryErr != nil {
+		if isOpenAINoAvailableAccountErr(retryErr) {
+			return nil, err
+		}
+		return retryAccount, retryErr
+	}
+	if retryAccount != nil {
+		s.logOpenAIModelTransientCooldownFailOpen(ctx, retryAccount.ID, requestedModel, blocked)
+	}
+	return retryAccount, nil
 }
 
 // selectAccountForModelWithExclusionsStickyHit 与 selectAccountForModelWithExclusions 相同，
@@ -1245,7 +1262,25 @@ func (s *OpenAIGatewayService) selectUnguardedAccountWithLoadAwareness(ctx conte
 	// selectAccountWithScheduler 的调用方也无法绕过利润准入。
 	ctx = withProfitControlRequestedModel(ctx, requestedModel)
 	ctx = s.withOpenAIProfitControlGate(ctx, groupID)
-	return s.selectAccountWithLoadAwareness(ctx, groupID, PlatformOpenAI, sessionHash, requestedModel, excludedIDs, false, "", true)
+	selection, err := s.selectAccountWithLoadAwareness(ctx, groupID, PlatformOpenAI, sessionHash, requestedModel, excludedIDs, false, "", true)
+	if err == nil {
+		return selection, nil
+	}
+	blocked := s.openAIModelTransientCooldownFailOpenActiveCount(ctx, err)
+	if blocked == 0 {
+		return nil, err
+	}
+	retrySelection, retryErr := s.selectAccountWithLoadAwareness(withOpenAIModelTransientCooldownBypass(ctx), groupID, PlatformOpenAI, sessionHash, requestedModel, excludedIDs, false, "", true)
+	if retryErr != nil {
+		if isOpenAINoAvailableAccountErr(retryErr) {
+			return nil, err
+		}
+		return retrySelection, retryErr
+	}
+	if retrySelection != nil && retrySelection.Account != nil {
+		s.logOpenAIModelTransientCooldownFailOpen(ctx, retrySelection.Account.ID, requestedModel, blocked)
+	}
+	return retrySelection, nil
 }
 
 func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Context, groupID *int64, platform string, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}, requireCompact bool, requiredCapability OpenAIEndpointCapability, useUpstreamTokenCost bool) (*AccountSelectionResult, error) {

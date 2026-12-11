@@ -523,6 +523,53 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     )
   })
 
+  it('omits openai_model_transient_cooldown_enabled by default and submits false when toggled off', async () => {
+    await submitApiKeyAccount('openai')
+
+    expect(createAccountMock).toHaveBeenCalledTimes(1)
+    expect(createAccountMock.mock.calls[0]?.[0]?.extra).not.toHaveProperty(
+      'openai_model_transient_cooldown_enabled'
+    )
+
+    createAccountMock.mockClear()
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await selectButtonByText(wrapper, 'API Key')
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('openai pool fallback')
+    await wrapper.get('form#create-account-form input[type="password"]').setValue('test-api-key')
+    const toggle = wrapper.get('[data-testid="openai-model-transient-cooldown-toggle"]')
+    expect(toggle.attributes('aria-checked')).toBe('true')
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-checked')).toBe('false')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(createAccountMock).toHaveBeenCalledTimes(1)
+    expect(createAccountMock.mock.calls[0]?.[0]?.extra?.openai_model_transient_cooldown_enabled).toBe(
+      false
+    )
+  })
+
+  it('shows the model-transient-cooldown toggle only for OpenAI API Key', async () => {
+    const openaiWrapper = mountModal()
+    await selectButtonByText(openaiWrapper, 'OpenAI')
+    await selectButtonByText(openaiWrapper, 'API Key')
+    expect(
+      openaiWrapper.find('[data-testid="openai-model-transient-cooldown-toggle"]').exists()
+    ).toBe(true)
+
+    await selectButtonByText(openaiWrapper, 'OAuth')
+    expect(
+      openaiWrapper.find('[data-testid="openai-model-transient-cooldown-toggle"]').exists()
+    ).toBe(false)
+
+    const anthropicWrapper = mountModal()
+    await selectButtonByText(anthropicWrapper, 'admin.accounts.claudeConsole')
+    expect(
+      anthropicWrapper.find('[data-testid="openai-model-transient-cooldown-toggle"]').exists()
+    ).toBe(false)
+  })
+
   it('shows the strip-none-reasoning-effort toggle only for OpenAI', async () => {
     const openaiWrapper = mountModal()
     await selectButtonByText(openaiWrapper, 'OpenAI')

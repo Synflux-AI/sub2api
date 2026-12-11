@@ -10,6 +10,7 @@ import (
 
 type bulkOpenAISettings struct {
 	longContextBilling      bool
+	modelTransientCooldown  bool
 	endpointCapabilities    bool
 	responsesMode           bool
 	capabilitiesIncludeChat bool
@@ -17,7 +18,7 @@ type bulkOpenAISettings struct {
 }
 
 func (s bulkOpenAISettings) any() bool {
-	return s.longContextBilling || s.endpointCapabilities || s.responsesMode
+	return s.longContextBilling || s.modelTransientCooldown || s.endpointCapabilities || s.responsesMode
 }
 
 func normalizeBulkOpenAISettings(input *BulkUpdateAccountsInput) (bulkOpenAISettings, error) {
@@ -29,6 +30,13 @@ func normalizeBulkOpenAISettings(input *BulkUpdateAccountsInput) (bulkOpenAISett
 	if _, exists := input.Extra[openAILongContextBillingEnabledKey]; exists {
 		settings.longContextBilling = true
 		if err := ValidateOpenAILongContextBillingExtra(PlatformOpenAI, input.Extra); err != nil {
+			return settings, err
+		}
+	}
+
+	if _, exists := input.Extra[AccountExtraOpenAIModelTransientCooldownEnabledKey]; exists {
+		settings.modelTransientCooldown = true
+		if err := ValidateOpenAIModelTransientCooldownExtra(PlatformOpenAI, AccountTypeAPIKey, input.Extra); err != nil {
 			return settings, err
 		}
 	}
@@ -175,6 +183,12 @@ func validateBulkOpenAISettingsTargets(
 		if settings.endpointCapabilities || settings.responsesMode {
 			if account.Platform != PlatformOpenAI || account.Type != AccountTypeAPIKey {
 				return 0, invalidBulkOpenAITarget(accountID, "endpoint capabilities and Responses routing require an OpenAI API-key account")
+			}
+		}
+
+		if settings.modelTransientCooldown {
+			if account.Platform != PlatformOpenAI || account.Type != AccountTypeAPIKey {
+				return 0, invalidBulkOpenAITarget(accountID, "model transient cooldown requires an OpenAI API-key account")
 			}
 		}
 

@@ -2474,6 +2474,26 @@ func (a *Account) IsOveragesEnabled() bool {
 	return false
 }
 
+// AccountExtraOpenAIModelTransientCooldownEnabledKey 控制 OpenAI API Key 账号是否启用
+// 内存态「账号+模型」瞬态冷却（openai_model_transient_state）。未配置时默认启用（true）。
+const AccountExtraOpenAIModelTransientCooldownEnabledKey = "openai_model_transient_cooldown_enabled"
+
+// IsOpenAIModelTransientCooldownEnabled 返回账号是否启用模型级瞬态冷却。
+// 仅 OpenAI API Key 账号可通过 accounts.extra.openai_model_transient_cooldown_enabled=false 关闭；
+// 字段缺失或非布尔值时默认返回 true，保持向前兼容。
+func (a *Account) IsOpenAIModelTransientCooldownEnabled() bool {
+	if a == nil {
+		return false
+	}
+	if a.Platform != PlatformOpenAI || a.Type != AccountTypeAPIKey || a.Extra == nil {
+		return true
+	}
+	if enabled, ok := a.Extra[AccountExtraOpenAIModelTransientCooldownEnabledKey].(bool); ok {
+		return enabled
+	}
+	return true
+}
+
 // IsOpenAIPassthroughEnabled 返回 OpenAI 账号是否启用"自动透传（仅替换认证）"。
 //
 // 新字段：accounts.extra.openai_passthrough。

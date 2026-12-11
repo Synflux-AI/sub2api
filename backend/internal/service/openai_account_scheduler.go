@@ -2279,10 +2279,7 @@ func (s *OpenAIGatewayService) selectAccountWithScheduler(
 			}
 		}
 	}
-	if openAIModelTransientCooldownBypassed(ctx) || !s.isOpenAIModelCooldownFailOpenEnabled(ctx) {
-		return selection, decision, err
-	}
-	blocked := s.getOpenAIAccountModelTransientState().activeBlockCount(time.Now())
+	blocked := s.openAIModelTransientCooldownFailOpenActiveCount(ctx, err)
 	if blocked == 0 {
 		return selection, decision, err
 	}
@@ -2295,13 +2292,28 @@ func (s *OpenAIGatewayService) selectAccountWithScheduler(
 		return retrySelection, retryDecision, retryErr
 	}
 	if retrySelection != nil && retrySelection.Account != nil {
-		openaiGatewayLog(ctx).Warn("openai.model_transient_cooldown_fail_open",
-			zap.Int64("account_id", retrySelection.Account.ID),
-			zap.String("model", requestedModel),
-			zap.Int("active_cooldowns", blocked),
-		)
+		s.logOpenAIModelTransientCooldownFailOpen(ctx, retrySelection.Account.ID, requestedModel, blocked)
 	}
 	return retrySelection, retryDecision, nil
+}
+
+func isOpenAINoAvailableAccountErr(err error) bool {
+	return errors.Is(err, ErrNoAvailableAccounts) || errors.Is(err, ErrNoAvailableCompactAccounts)
+}
+
+func (s *OpenAIGatewayService) openAIModelTransientCooldownFailOpenActiveCount(ctx context.Context, err error) int {
+	if s == nil || !isOpenAINoAvailableAccountErr(err) || openAIModelTransientCooldownBypassed(ctx) || !s.isOpenAIModelCooldownFailOpenEnabled(ctx) {
+		return 0
+	}
+	return s.getOpenAIAccountModelTransientState().activeBlockCount(time.Now())
+}
+
+func (s *OpenAIGatewayService) logOpenAIModelTransientCooldownFailOpen(ctx context.Context, accountID int64, requestedModel string, activeCooldowns int) {
+	openaiGatewayLog(ctx).Warn("openai.model_transient_cooldown_fail_open",
+		zap.Int64("account_id", accountID),
+		zap.String("model", requestedModel),
+		zap.Int("active_cooldowns", activeCooldowns),
+	)
 }
 
 // selectAccountWithSchedulerBySize runs selectAccountWithSchedulerOnce once per

@@ -1367,6 +1367,57 @@
         </div>
       </div>
 
+      <!-- OpenAI API Key model-level transient cooldown -->
+      <div v-if="allOpenAIAPIKey" class="border-t border-gray-200 pt-4 dark:border-dark-600">
+        <div class="mb-3 flex items-center justify-between gap-4">
+          <div class="flex-1">
+            <label
+              id="bulk-edit-openai-model-transient-cooldown-label"
+              class="input-label mb-0"
+              for="bulk-edit-openai-model-transient-cooldown-enabled"
+            >
+              {{ t('admin.accounts.openai.modelTransientCooldown') }}
+            </label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.openai.modelTransientCooldownDesc') }}
+            </p>
+          </div>
+          <input
+            v-model="enableOpenAIModelTransientCooldown"
+            id="bulk-edit-openai-model-transient-cooldown-enabled"
+            type="checkbox"
+            aria-controls="bulk-edit-openai-model-transient-cooldown-body"
+            class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+          />
+        </div>
+        <div
+          id="bulk-edit-openai-model-transient-cooldown-body"
+          :class="!enableOpenAIModelTransientCooldown && 'pointer-events-none opacity-50'"
+          role="group"
+          aria-labelledby="bulk-edit-openai-model-transient-cooldown-label"
+        >
+          <button
+            id="bulk-edit-openai-model-transient-cooldown-toggle"
+            data-testid="bulk-edit-openai-model-transient-cooldown-toggle"
+            type="button"
+            role="switch"
+            :aria-checked="openaiModelTransientCooldownEnabled"
+            :class="[
+              'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
+              openaiModelTransientCooldownEnabled ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600'
+            ]"
+            @click="openaiModelTransientCooldownEnabled = !openaiModelTransientCooldownEnabled"
+          >
+            <span
+              :class="[
+                'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                openaiModelTransientCooldownEnabled ? 'translate-x-5' : 'translate-x-0'
+              ]"
+            />
+          </button>
+        </div>
+      </div>
+
       <!-- OpenAI Compact mode -->
       <div v-if="allOpenAIPassthroughCapable" class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <div class="mb-3 flex items-center justify-between">
@@ -1899,6 +1950,7 @@ const enableOpenAIEndpointCapabilities = ref(false)
 const enableOpenAIResponsesMode = ref(false)
 const enableOpenAIWSMode = ref(false)
 const enableOpenAIAPIKeyWSMode = ref(false)
+const enableOpenAIModelTransientCooldown = ref(false)
 const enableUpstreamBillingAutoProbe = ref(false)
 const enableCodexCLIOnly = ref(false)
 const enableCodexCLIOnlyAppServer = ref(false)
@@ -1933,6 +1985,7 @@ const openaiPassthroughModelFilterEnabled = ref(false)
 const openaiFlattenNamespacesEnabled = ref(false)
 const openAILongContextBillingEnabled = ref(false)
 const openaiStripNoneReasoningEffortEnabled = ref(false)
+const openaiModelTransientCooldownEnabled = ref(true)
 const openAIImageCapabilities = ref<OpenAIImageCapabilityMatrix>(createFullOpenAIImageCapabilityMatrix())
 const openAIEndpointCapabilities = ref<OpenAIEndpointCapability[]>([
   'chat_completions',
@@ -2261,6 +2314,10 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     const extra = ensureExtra()
     extra.openai_strip_none_reasoning_effort = openaiStripNoneReasoningEffortEnabled.value
   }
+  if (enableOpenAIModelTransientCooldown.value && allOpenAIAPIKey.value) {
+    const extra = ensureExtra()
+    extra.openai_model_transient_cooldown_enabled = openaiModelTransientCooldownEnabled.value
+  }
 
   if (enableOpenAIImageCapabilities.value && allOpenAIPassthroughCapable.value) {
     // extra 按 JSONB 合并写入；新键优先于旧键 openai_image_size_tiers，全选（不限）发送空对象。
@@ -2487,6 +2544,7 @@ const handleSubmit = async () => {
     (enableOpenAIImageCapabilities.value && allOpenAIPassthroughCapable.value) ||
     (enableOpenAIEndpointCapabilities.value && allOpenAIAPIKey.value) ||
     (enableOpenAIResponsesMode.value && allOpenAIAPIKey.value) ||
+    (enableOpenAIModelTransientCooldown.value && allOpenAIAPIKey.value) ||
     enableModelRestriction.value ||
     enableCustomErrorCodes.value ||
     enableInterceptWarmup.value ||
@@ -2660,6 +2718,7 @@ watch(
       enableOpenAIResponsesMode.value = false
       enableOpenAIWSMode.value = false
       enableOpenAIAPIKeyWSMode.value = false
+      enableOpenAIModelTransientCooldown.value = false
       enableUpstreamBillingAutoProbe.value = false
       enableCodexCLIOnly.value = false
       enableCodexCLIOnlyAppServer.value = false
@@ -2676,6 +2735,7 @@ watch(
       openaiFlattenNamespacesEnabled.value = false
       openAILongContextBillingEnabled.value = false
       openaiStripNoneReasoningEffortEnabled.value = false
+      openaiModelTransientCooldownEnabled.value = true
       openAIImageCapabilities.value = createFullOpenAIImageCapabilityMatrix()
       openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']
       openAIResponsesMode.value = 'auto'

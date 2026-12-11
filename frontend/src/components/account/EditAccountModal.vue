@@ -2723,6 +2723,39 @@
         </div>
       </div>
 
+      <!-- 模型级瞬态冷却（仅 OpenAI API Key 账号，默认开启） -->
+      <div
+        v-if="supportsOpenAIModelTransientCooldown"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+      >
+        <div class="flex items-center justify-between gap-4">
+          <div>
+            <label class="input-label mb-0">{{ t('admin.accounts.openai.modelTransientCooldown') }}</label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.openai.modelTransientCooldownDesc') }}
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid="openai-model-transient-cooldown-toggle"
+            role="switch"
+            :aria-checked="openaiModelTransientCooldownEnabled"
+            @click="openaiModelTransientCooldownEnabled = !openaiModelTransientCooldownEnabled"
+            :class="[
+              'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
+              openaiModelTransientCooldownEnabled ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600'
+            ]"
+          >
+            <span
+              :class="[
+                'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                openaiModelTransientCooldownEnabled ? 'translate-x-5' : 'translate-x-0'
+              ]"
+            />
+          </button>
+        </div>
+      </div>
+
       <div
         v-if="account?.platform === 'openai' && (account?.type === 'oauth' || account?.type === 'setup-token')"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
@@ -4458,6 +4491,11 @@ const openAILongContextBillingEnabled = ref(false)
 // 摘除 none 推理档（默认关闭即原样透传 reasoning.effort）
 const openaiStripNoneReasoningEffortEnabled = ref(false)
 const supportsStripNoneReasoningEffort = computed(() => props.account?.platform === 'openai')
+// 模型级瞬态冷却（仅 OpenAI API Key 账号，默认开启；仅关闭时写 false）
+const openaiModelTransientCooldownEnabled = ref(true)
+const supportsOpenAIModelTransientCooldown = computed(
+  () => props.account?.platform === 'openai' && props.account?.type === 'apikey'
+)
 // OpenAI 订阅档位（Plus / Pro 20x / Pro 5x / Business Standard / Business Premium / Free）手动覆盖值,
 // 存于 credentials.plan_type;'' 表示清空/自动识别
 const editPlanType = ref<string>('')
@@ -5007,6 +5045,8 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   // OpenAI 账号按 extra 直接回填（无 type 分支）
   openaiStripNoneReasoningEffortEnabled.value =
     newAccount.platform === 'openai' && extra?.openai_strip_none_reasoning_effort === true
+  openaiModelTransientCooldownEnabled.value =
+    !(newAccount.platform === 'openai' && newAccount.type === 'apikey' && extra?.openai_model_transient_cooldown_enabled === false)
   editPlanType.value = ''
   openAICompactMode.value = 'auto'
   openAIResponsesMode.value = 'auto'
@@ -6905,6 +6945,21 @@ const handleSubmit = async () => {
       } else if ('openai_strip_none_reasoning_effort' in currentExtra) {
         const newExtra: Record<string, unknown> = { ...currentExtra }
         delete newExtra.openai_strip_none_reasoning_effort
+        updatePayload.extra = newExtra
+      }
+    }
+
+    // 模型级瞬态冷却（仅 OpenAI API Key）：默认开启时删除 key，仅关闭时写 false。
+    if (supportsOpenAIModelTransientCooldown.value) {
+      const currentExtra = (updatePayload.extra as Record<string, unknown>) ||
+        (props.account.extra as Record<string, unknown>) || {}
+      if (!openaiModelTransientCooldownEnabled.value) {
+        const newExtra: Record<string, unknown> = { ...currentExtra }
+        newExtra.openai_model_transient_cooldown_enabled = false
+        updatePayload.extra = newExtra
+      } else if ('openai_model_transient_cooldown_enabled' in currentExtra) {
+        const newExtra: Record<string, unknown> = { ...currentExtra }
+        delete newExtra.openai_model_transient_cooldown_enabled
         updatePayload.extra = newExtra
       }
     }

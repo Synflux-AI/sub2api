@@ -1370,3 +1370,26 @@ func TestSchedulerMetadataAccount_PreservesDrainingFlag(t *testing.T) {
 	require.Equal(t, drainUntil, *restored.GetDrainUntil())
 	require.True(t, restored.IsSchedulable())
 }
+
+func TestSchedulerMetadataAccount_PreservesOpenAIModelTransientCooldownFlag(t *testing.T) {
+	account := service.Account{
+		ID:          1202,
+		Name:        "pool-fallback-account",
+		Platform:    service.PlatformOpenAI,
+		Type:        service.AccountTypeAPIKey,
+		Status:      service.StatusActive,
+		Schedulable: true,
+		Extra: map[string]any{
+			service.AccountExtraOpenAIModelTransientCooldownEnabledKey: false,
+		},
+	}
+
+	projected := buildSchedulerMetadataAccount(account)
+	require.False(t, projected.IsOpenAIModelTransientCooldownEnabled(), "scheduler projection must preserve disabled model transient cooldown flag")
+
+	raw, err := json.Marshal(projected)
+	require.NoError(t, err)
+	var restored service.Account
+	require.NoError(t, json.Unmarshal(raw, &restored))
+	require.False(t, restored.IsOpenAIModelTransientCooldownEnabled())
+}

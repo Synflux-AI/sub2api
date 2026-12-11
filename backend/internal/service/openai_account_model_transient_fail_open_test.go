@@ -231,3 +231,138 @@ func TestOpenAIModelTransient_ActiveBlockCount(t *testing.T) {
 	var nilState *openAIAccountModelTransientState
 	require.Zero(t, nilState.activeBlockCount(now))
 }
+
+func TestSelectAccountWithScheduler_ModelCooldownFailOpenMixedBlockingReasons(t *testing.T) {
+	for _, mode := range transientFailOpenModes {
+		t.Run(mode.name, func(t *testing.T) {
+			ctx := context.Background()
+			groupID := int64(10910)
+			future := time.Now().Add(time.Minute)
+
+			rateLimited := newTransientFailOpenAccount(39101)
+			rateLimited.Priority = 0
+			rateLimited.RateLimitResetAt = &future
+
+			overloaded := newTransientFailOpenAccount(39102)
+			overloaded.Priority = 1
+			overloaded.OverloadUntil = &future
+
+			unschedulable := newTransientFailOpenAccount(39103)
+			unschedulable.Priority = 2
+			unschedulable.Schedulable = false
+
+			draining := newTransientFailOpenAccount(39104)
+			draining.Priority = 3
+			draining.Extra = map[string]any{AccountExtraDrainingKey: true}
+
+			accountRuntimeBlocked := newTransientFailOpenAccount(39105)
+			accountRuntimeBlocked.Priority = 4
+			accountRuntimeBlocked.TempUnschedulableUntil = &future
+
+			modelCooled := newTransientFailOpenAccount(39106)
+			modelCooled.Priority = 10
+
+			svc := newTransientFailOpenService(mode, []Account{
+				rateLimited,
+				overloaded,
+				unschedulable,
+				draining,
+				accountRuntimeBlocked,
+				modelCooled,
+			})
+			svc.BlockAccountScheduling(&accountRuntimeBlocked, future, "temp_unsched")
+			coolDownAccountModel(t, svc, &modelCooled, transientFailOpenModel)
+
+			selection, _, err := svc.SelectAccountWithScheduler(ctx, &groupID, "", "", transientFailOpenModel, nil, OpenAIUpstreamTransportAny, false)
+			require.NoError(t, err)
+			require.NotNil(t, selection)
+			require.NotNil(t, selection.Account)
+			require.Equal(t, modelCooled.ID, selection.Account.ID)
+		})
+	}
+}
+
+func TestSelectAccountForModelWithExclusionsAndTokenCount_ModelCooldownFailOpen(t *testing.T) {
+	t.Run("enabled fail-opens only model-cooled account across exclusions and token count", func(t *testing.T) {
+		ctx := context.Background()
+		groupID := int64(10911)
+		future := time.Now().Add(time.Minute)
+
+		rateLimited := newTransientFailOpenAccount(39201)
+		rateLimited.Priority = 0
+		rateLimited.RateLimitResetAt = &future
+
+		draining := newTransientFailOpenAccount(39202)
+		draining.Priority = 1
+		draining.Extra = map[string]any{AccountExtraDrainingKey: true}
+
+		modelCooled := newTransientFailOpenAccount(39203)
+		modelCooled.Priority = 5
+
+		svc := newTransientFailOpenServiceWithSwitch(transientFailOpenMode{name: "legacy"}, []Account{rateLimited, draining, modelCooled}, true)
+		coolDownAccountModel(t, svc, &modelCooled, transientFailOpenModel)
+
+		got, err := svc.SelectAccountForModelWithExclusions(ctx, &groupID, "", transientFailOpenModel, nil)
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		require.Equal(t, modelCooled.ID, got.ID)
+
+		tokenAcc, err := svc.SelectAccountForTokenCount(ctx, &groupID, "", transientFailOpenModel, OpenAIEndpointCapabilityChatCompletions, PlatformOpenAI)
+		require.NoError(t, err)
+		require.NotNil(t, tokenAcc)
+		require.Equal(t, modelCooled.ID, tokenAcc.ID)
+
+		// Excluded model-cooled account must not be returned even on fail-open.
+		blockedAcc, err := svc.SelectAccountForModelWithExclusions(ctx, &groupID, "", transientFailOpenModel, map[int64]struct{}{modelCooled.ID: {}})
+		require.ErrorIs(t, err, ErrNoAvailableAccounts)
+		require.Nil(t, blockedAcc)
+	})
+
+	t.Run("disabled global switch keeps ErrNoAvailableAccounts", func(t *testing.T) {
+		ctx := context.Background()
+		groupID := int64(10912)
+		only := newTransientFailOpenAccount(39204)
+		svc := newTransientFailOpenServiceWithSwitch(transientFailOpenMode{name: "legacy"}, []Account{only}, false)
+		coolDownAccountModel(t, svc, &only, transientFailOpenModel)
+
+		got, err := svc.SelectAccountForModelWithExclusions(ctx, &groupID, "", transientFailOpenModel, nil)
+		require.ErrorIs(t, err, ErrNoAvailableAccounts)
+		require.Nil(t, got)
+	})
+}
+
+func TestSelectAccountWithLoadAwareness_ModelCooldownFailOpen(t *testing.T) {
+	for _, loadBatch := range []bool{false, true} {
+		name := "legacy"
+		if loadBatch {
+			name = "load_batch"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			groupID := int64(10913)
+			future := time.Now().Add(time.Minute)
+
+			rateLimited := newTransientFailOpenAccount(39301)
+			rateLimited.Priority = 0
+			rateLimited.RateLimitResetAt = &future
+
+			modelCooled := newTransientFailOpenAccount(39302)
+			modelCooled.Priority = 5
+
+			svcEnabled := newTransientFailOpenServiceWithSwitch(transientFailOpenMode{name: name, loadBatch: loadBatch}, []Account{rateLimited, modelCooled}, true)
+			coolDownAccountModel(t, svcEnabled, &modelCooled, transientFailOpenModel)
+
+			sel, err := svcEnabled.SelectAccountWithLoadAwareness(ctx, &groupID, "", transientFailOpenModel, nil)
+			require.NoError(t, err)
+			require.NotNil(t, sel)
+			require.NotNil(t, sel.Account)
+			require.Equal(t, modelCooled.ID, sel.Account.ID)
+
+			svcDisabled := newTransientFailOpenServiceWithSwitch(transientFailOpenMode{name: name, loadBatch: loadBatch}, []Account{modelCooled}, false)
+			coolDownAccountModel(t, svcDisabled, &modelCooled, transientFailOpenModel)
+			selDisabled, err := svcDisabled.SelectAccountWithLoadAwareness(ctx, &groupID, "", transientFailOpenModel, nil)
+			require.ErrorIs(t, err, ErrNoAvailableAccounts)
+			require.Nil(t, selDisabled)
+		})
+	}
+}
