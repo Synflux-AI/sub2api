@@ -45,6 +45,25 @@ func TestBatchImagePublicService_SelectAccountPriority(t *testing.T) {
 	}
 }
 
+func TestBatchImagePublicService_SelectAccountSkipsGeminiAccountsWithout1K(t *testing.T) {
+	// 批量生图固定 1K：未勾选 1K 的 Gemini 账号即使优先级更高也不选。
+	svc, _, _, _, _ := newTestBatchImagePublicService(true)
+	no1K := testBatchImageAccount(101, AccountTypeAPIKey)
+	no1K.Priority = 1
+	no1K.Extra = map[string]any{AccountExtraGeminiImageSizeTiers: []any{"2K", "8K"}}
+	with1K := testBatchImageAccount(202, AccountTypeAPIKey)
+	with1K.Priority = 9
+	svc.AccountRepo = &publicBatchImageAccountRepo{accounts: []Account{no1K, with1K}}
+
+	_, account, err := svc.selectProviderAndAccount(context.Background(), testBatchImageOwner(), BatchImageProviderGeminiAPI, "gemini-2.5-flash-image")
+	require.NoError(t, err)
+	require.Equal(t, int64(202), account.ID)
+
+	svc.AccountRepo = &publicBatchImageAccountRepo{accounts: []Account{no1K}}
+	_, _, err = svc.selectProviderAndAccount(context.Background(), testBatchImageOwner(), BatchImageProviderGeminiAPI, "gemini-2.5-flash-image")
+	require.ErrorIs(t, err, ErrBatchImageNoAccountAvailable)
+}
+
 func TestBatchImagePublicService_Submit(t *testing.T) {
 	ctx := context.Background()
 

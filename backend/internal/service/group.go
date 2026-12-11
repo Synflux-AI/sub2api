@@ -192,6 +192,22 @@ func (g *Group) GetImagePrice(imageSize string, quality string) *float64 {
 	return g.ImageQualityPrices.Lookup(NormalizeImageBillingTierOrDefault(imageSize), ImageBillingQualityOrDefault(quality))
 }
 
+// ImagePriceQualities 返回分组实际参与计价的质量列，见 ImagePriceQualitiesForPlatform。
+func (g *Group) ImagePriceQualities() []string {
+	if g == nil {
+		return imageAutoQualityOnly
+	}
+	return ImagePriceQualitiesForPlatform(g.Platform)
+}
+
+// ImagePriceTiers 返回分组价格表的尺寸行，见 ImagePriceTiersForPlatform。
+func (g *Group) ImagePriceTiers() []string {
+	if g == nil {
+		return ImageSizeTierOrder
+	}
+	return ImagePriceTiersForPlatform(g.Platform)
+}
+
 // HasImagePrices 报告分组是否配置了任何图片单价。
 func (g *Group) HasImagePrices() bool {
 	return g != nil && !g.ImageQualityPrices.IsEmpty()

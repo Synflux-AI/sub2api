@@ -3990,6 +3990,14 @@
         <OpenAIImageCapabilityMatrixField v-model="openAIImageCapabilities" />
       </div>
 
+      <!-- Gemini images: allowed image size tiers -->
+      <div
+        v-if="form.platform === 'gemini'"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+      >
+        <GeminiImageSizeTiersField v-model="geminiImageSizeTiers" />
+      </div>
+
       <div>
         <div class="flex items-center justify-between">
           <div>
@@ -4486,6 +4494,12 @@ import {
 } from '@/utils/clientHeaderPassthrough'
 import UpstreamGroupSyncButton from '@/components/account/UpstreamGroupSyncButton.vue'
 import OpenAIImageCapabilityMatrixField from '@/components/account/OpenAIImageCapabilityMatrixField.vue'
+import GeminiImageSizeTiersField from '@/components/account/GeminiImageSizeTiersField.vue'
+import {
+  GEMINI_IMAGE_SIZE_TIERS,
+  applyGeminiImageSizeTiersToExtra,
+  type GeminiImageSizeTier
+} from '@/components/account/geminiImageSizeTiers'
 import {
   applyOpenAIImageCapabilitiesToExtra,
   createFullOpenAIImageCapabilityMatrix,
@@ -5148,6 +5162,7 @@ const openAIResponsesMode = ref<OpenAIResponsesMode>('auto')
 const openAIImagesUrlToB64JsonEnabled = ref(false)
 const museVideoFieldMapping = ref(emptyMuseVideoFieldMapping())
 const openAIImageCapabilities = ref<OpenAIImageCapabilityMatrix>(createFullOpenAIImageCapabilityMatrix())
+const geminiImageSizeTiers = ref<GeminiImageSizeTier[]>([...GEMINI_IMAGE_SIZE_TIERS])
 const openAIEndpointCapabilities = ref<OpenAIEndpointCapability[]>(['chat_completions', 'embeddings'])
 const openaiOAuthResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
 const openaiAPIKeyResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
@@ -5684,6 +5699,7 @@ watch(
     openAIImagesUrlToB64JsonEnabled.value = false
   museVideoFieldMapping.value = emptyMuseVideoFieldMapping()
     openAIImageCapabilities.value = createFullOpenAIImageCapabilityMatrix()
+    geminiImageSizeTiers.value = [...GEMINI_IMAGE_SIZE_TIERS]
     grokOAuthCustomBaseUrlEnabled.value = false
     grokOAuthBaseUrl.value = ''
     // Reset OAuth states
@@ -6035,9 +6051,20 @@ const withEndUserHeaderExtra = (payload: CreateAccountRequest): CreateAccountReq
 }
 
 // 提交前的通用 extra 出口：跨平台开关统一在此补写。
+// Gemini 生图尺寸档位：Gemini 账号有 OAuth / Service Account / API Key 多条创建路径，统一在提交出口写入。
+// 四档全选（不限）时不写 key。
+const withGeminiImageSizeTiersExtra = (payload: CreateAccountRequest): CreateAccountRequest => {
+  if (payload.platform !== 'gemini') return payload
+  const extra = { ...((payload.extra as Record<string, unknown>) || {}) }
+  applyGeminiImageSizeTiersToExtra(extra, geminiImageSizeTiers.value)
+  return { ...payload, extra: Object.keys(extra).length > 0 ? extra : undefined }
+}
+
 const withSharedExtraFlags = (payload: CreateAccountRequest): CreateAccountRequest =>
-  withOpenAIModelTransientCooldownExtra(
-    withStripNoneReasoningEffortExtra(withEndUserHeaderExtra(withTraceIdExtra(payload)))
+  withGeminiImageSizeTiersExtra(
+    withOpenAIModelTransientCooldownExtra(
+      withStripNoneReasoningEffortExtra(withEndUserHeaderExtra(withTraceIdExtra(payload)))
+    )
   )
 
 const ensureAntigravityMixedChannelConfirmed = async (onConfirm: () => Promise<void>): Promise<boolean> => {
@@ -6187,6 +6214,7 @@ const resetForm = () => {
   headerOverrideRows.value = []
   openAIImagesUrlToB64JsonEnabled.value = false
   openAIImageCapabilities.value = createFullOpenAIImageCapabilityMatrix()
+  geminiImageSizeTiers.value = [...GEMINI_IMAGE_SIZE_TIERS]
   grokOAuthCustomBaseUrlEnabled.value = false
   grokOAuthBaseUrl.value = ''
   interceptWarmupRequests.value = false

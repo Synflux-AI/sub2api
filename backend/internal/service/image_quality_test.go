@@ -48,7 +48,7 @@ func TestNormalizeImageQualityPrices(t *testing.T) {
 	require.Nil(t, prices)
 
 	for _, invalid := range []map[string]map[string]float64{
-		{"8K": {"low": 0.1}},
+		{"16K": {"low": 0.1}},
 		{"1K": {"standard": 0.1}},
 		{"1K": {"": 0.1}},
 		{"1K": {"low": -1}},

@@ -1775,6 +1775,10 @@ export default {
       },
       // Gemini specific (platform-wide)
       gemini: {
+        imageSizeTiers: '支持的生图尺寸',
+        imageSizeTiersDesc:
+          '按请求 generationConfig.imageConfig.imageSize 只调度勾选了该尺寸的账号；请求未指定尺寸时不受限制。全部勾选表示不限。分组内没有账号支持请求的尺寸时，转发前返回 400。',
+        imageSizeTiersAtLeastOne: '至少保留一个尺寸',
         helpButton: '使用帮助',
         helpDialog: {
           title: 'Gemini 使用指南',

@@ -42,3 +42,59 @@ describe('GroupImageQualityPriceMatrix final price preview', () => {
     expect(placeholder).toMatch(/^admin\.groups\.imagePricing\.defaultPlaceholder:\$/)
   })
 })
+
+describe('GroupImageQualityPriceMatrix platform columns', () => {
+  const mountFor = (platform: string) => {
+    const form = createImageQualityPriceForm()
+    form['1K'].auto = '0.02'
+    form['1K'].high = '0.08'
+    return mount(GroupImageQualityPriceMatrix, {
+      props: { platform, capabilities: null, modelValue: form }
+    })
+  }
+
+  it.each(['openai', 'composite'])('shows the full size × quality matrix for %s groups', platform => {
+    const wrapper = mountFor(platform)
+    expect(wrapper.findAll('thead th')).toHaveLength(7)
+    expect(wrapper.find('[data-testid="group-image-price-1K-high"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('admin.groups.imagePricing.matrixHint')
+  })
+
+  it.each(['gemini', 'antigravity', 'grok'])('shows only one price per size for %s groups', platform => {
+    const wrapper = mountFor(platform)
+    expect(wrapper.findAll('thead th')).toHaveLength(2)
+    expect(wrapper.find('thead').text()).toContain('admin.groups.imagePricing.unitPriceColumn')
+    expect(wrapper.find('[data-testid="group-image-price-1K-auto"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="group-image-price-1K-high"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('admin.groups.imagePricing.matrixHint')
+  })
+
+  it('keeps hidden quality prices when editing a size-only platform', async () => {
+    const wrapper = mountFor('gemini')
+    await wrapper.find('[data-testid="group-image-price-1K-auto"]').setValue('0.03')
+    const emitted = wrapper.emitted('update:modelValue')
+    expect(emitted).toBeTruthy()
+    const next = emitted![emitted!.length - 1][0] as ReturnType<typeof createImageQualityPriceForm>
+    expect(next['1K'].auto).toBe('0.03')
+    expect(next['1K'].high).toBe('0.08')
+  })
+})
+
+describe('GroupImageQualityPriceMatrix size rows', () => {
+  const mountFor = (platform: string) =>
+    mount(GroupImageQualityPriceMatrix, {
+      props: { platform, capabilities: null, modelValue: createImageQualityPriceForm() }
+    })
+
+  it('adds an 8K row for gemini groups', () => {
+    const wrapper = mountFor('gemini')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(4)
+    expect(wrapper.find('[data-testid="group-image-price-8K-auto"]').exists()).toBe(true)
+  })
+
+  it.each(['openai', 'composite', 'antigravity', 'grok'])('keeps 1K/2K/4K rows for %s groups', platform => {
+    const wrapper = mountFor(platform)
+    expect(wrapper.findAll('tbody tr')).toHaveLength(3)
+    expect(wrapper.find('[data-testid^="group-image-price-8K"]').exists()).toBe(false)
+  })
+})

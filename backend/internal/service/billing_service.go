@@ -2752,12 +2752,14 @@ func (s *BillingService) getDefaultImagePrice(model string, imageSize string) fl
 		basePrice = defaultImageGenerationPrice
 	}
 
-	// 2K 尺寸 1.5 倍，4K 尺寸翻倍
-	if imageSize == "2K" {
+	// 2K 尺寸 1.5 倍，4K 尺寸翻倍，8K 尺寸 4 倍
+	switch imageSize {
+	case ImageBillingSize2K:
 		return basePrice * 1.5
-	}
-	if imageSize == "4K" {
+	case ImageBillingSize4K:
 		return basePrice * 2
+	case ImageBillingSize8K:
+		return basePrice * 4
 	}
 
 	return basePrice

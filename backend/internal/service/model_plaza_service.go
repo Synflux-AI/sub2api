@@ -304,7 +304,7 @@ func plazaIntervalsFromTiers(tiers []ContextPricingTier) []PricingInterval {
 }
 
 // plazaImageDisplayPricing 为图片计费模型合成展示定价，使档位价与实收口径一致：
-// 每档（1K/2K/4K）按质量展示分组图片价，未配置的格子回落到渠道同档位价 > 渠道默认按次价；
+// 每档（1K/2K/4K，Gemini 分组另有 8K）按分组平台参与计价的质量列（OpenAI/composite 为完整矩阵，其他平台仅 auto 列）展示分组图片价，未配置的格子回落到渠道同档位价 > 渠道默认按次价；
 // 一档内各质量价格相同时合并为一行（标签为尺寸档位），否则按「尺寸 · 质量」逐格展示，无价的格子不展示。
 // 分组未配任何图片价、或定价非图片模式时原样返回。返回克隆，不修改入参
 // （渠道定价指针指向缓存共享数据）。
@@ -324,15 +324,17 @@ func plazaImageDisplayPricing(p *ChannelModelPricing, g *Group) *ChannelModelPri
 		return p.PerRequestPrice
 	}
 	clone := *p
-	clone.Intervals = make([]PricingInterval, 0, len(ImageSizeTierOrder))
-	for _, tier := range ImageSizeTierOrder {
+	tiers := g.ImagePriceTiers()
+	clone.Intervals = make([]PricingInterval, 0, len(tiers))
+	qualities := g.ImagePriceQualities()
+	for _, tier := range tiers {
 		type cell struct {
 			quality string
 			price   float64
 		}
-		cells := make([]cell, 0, len(ImageQualityOrder))
+		cells := make([]cell, 0, len(qualities))
 		uniform := true
-		for _, quality := range ImageQualityOrder {
+		for _, quality := range qualities {
 			price := g.ImageQualityPrices.Lookup(tier, quality)
 			if price == nil {
 				price = channelTierPrice(tier)
@@ -349,7 +351,7 @@ func plazaImageDisplayPricing(p *ChannelModelPricing, g *Group) *ChannelModelPri
 		if len(cells) == 0 {
 			continue
 		}
-		if uniform && len(cells) == len(ImageQualityOrder) {
+		if uniform && len(cells) == len(qualities) {
 			v := cells[0].price
 			clone.Intervals = append(clone.Intervals, PricingInterval{
 				TierLabel:       tier,

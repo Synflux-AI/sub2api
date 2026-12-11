@@ -2253,6 +2253,48 @@ describe('EditAccountModal', () => {
     expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.client_header_passthrough_blocklist).toEqual(['x-session-id'])
   })
 
+  it('hydrates gemini image size tiers and saves the selection', async () => {
+    const account = {
+      ...buildAccount(),
+      platform: 'gemini',
+      credentials: { api_key: 'ak-test' },
+      extra: { gemini_image_size_tiers: ['1K', '2K'] }
+    }
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset()
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    updateAccountMock.mockResolvedValue(account)
+
+    const wrapper = mountModal(account)
+    expect((wrapper.get('[data-testid="gemini-image-size-tier-2K"]').element as HTMLInputElement).checked).toBe(true)
+    expect((wrapper.get('[data-testid="gemini-image-size-tier-8K"]').element as HTMLInputElement).checked).toBe(false)
+    await wrapper.get('[data-testid="gemini-image-size-tier-8K"]').setValue(true)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.gemini_image_size_tiers).toEqual(['1K', '2K', '8K'])
+  })
+
+  it('removes gemini image size tiers when all sizes are selected', async () => {
+    const account = {
+      ...buildAccount(),
+      platform: 'gemini',
+      credentials: { api_key: 'ak-test' },
+      extra: { gemini_image_size_tiers: ['1K', '2K', '4K'] }
+    }
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset()
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    updateAccountMock.mockResolvedValue(account)
+
+    const wrapper = mountModal(account)
+    await wrapper.get('[data-testid="gemini-image-size-tier-8K"]').setValue(true)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra).not.toHaveProperty('gemini_image_size_tiers')
+  })
+
   it('hydrates the blocklist from extra and deletes the key when cleared', async () => {
     const account = {
       ...buildAccount(),

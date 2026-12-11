@@ -22,8 +22,35 @@ const imageQualityRecordMaxLen = 16
 // ImageQualityOrder 是账号能力矩阵与分组价格矩阵的列顺序。
 var ImageQualityOrder = []string{ImageQualityAuto, ImageQualityLow, ImageQualityMedium, ImageQualityHigh, ImageQualityXHigh, ImageQualityMax}
 
-// ImageSizeTierOrder 是账号能力矩阵与分组价格矩阵的行顺序。
+// imageAutoQualityOnly 是只按 auto/不传 列计价的平台使用的质量列。
+var imageAutoQualityOnly = []string{ImageQualityAuto}
+
+// ImagePriceQualitiesForPlatform 返回分组平台实际参与计价的质量列。只有 OpenAI 请求会携带
+// quality 并按质量取价，因此 OpenAI 与可能包含 OpenAI 账号的 composite 分组使用完整矩阵；
+// 其他平台（Gemini、Antigravity、Grok 等）只按 auto/不传 列计价。返回值为只读共享切片。
+func ImagePriceQualitiesForPlatform(platform string) []string {
+	switch platform {
+	case PlatformOpenAI, PlatformComposite:
+		return ImageQualityOrder
+	default:
+		return imageAutoQualityOnly
+	}
+}
+
+// ImageSizeTierOrder 是 OpenAI 账号能力矩阵与分组价格矩阵的行顺序。
 var ImageSizeTierOrder = []string{ImageBillingSize1K, ImageBillingSize2K, ImageBillingSize4K}
+
+// GeminiImageSizeTierOrder 是 Gemini 账号尺寸档位与 Gemini 分组价格表的行顺序，比 OpenAI 多出 8K。
+var GeminiImageSizeTierOrder = []string{ImageBillingSize1K, ImageBillingSize2K, ImageBillingSize4K, ImageBillingSize8K}
+
+// ImagePriceTiersForPlatform 返回分组价格表的尺寸行：Gemini 分组为 1K/2K/4K/8K，其他平台为 1K/2K/4K。
+// 返回值为只读共享切片。
+func ImagePriceTiersForPlatform(platform string) []string {
+	if platform == PlatformGemini {
+		return GeminiImageSizeTierOrder
+	}
+	return ImageSizeTierOrder
+}
 
 // NormalizeImageQuality 把请求的 quality 归入矩阵的列：缺省与 auto 归为 auto，
 // low/medium/high/xhigh/max 归为对应列；其他取值（standard、hd 等）返回 false，表示不受质量约束。
@@ -61,9 +88,11 @@ func ImageBillingQualityOrDefault(raw string) string {
 	return ImageQualityAuto
 }
 
+// normalizeImageSizeTierKey 规范化价格矩阵的尺寸键。8K 对所有平台都可存储，
+// 只有 Gemini 分组会展示并按它计价；其他平台的请求不会归入 8K 档。
 func normalizeImageSizeTierKey(raw string) (string, bool) {
 	trimmed := strings.TrimSpace(raw)
-	for _, tier := range ImageSizeTierOrder {
+	for _, tier := range GeminiImageSizeTierOrder {
 		if strings.EqualFold(trimmed, tier) {
 			return tier, true
 		}

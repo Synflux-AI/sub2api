@@ -309,6 +309,40 @@ func TestListPlazaGroups_GroupImagePriceOverridesChannelPricing(t *testing.T) {
 	require.Len(t, channels[0].ModelPricing[0].Intervals, 1)
 }
 
+func TestPlazaImageDisplayPricing_OnlyPricedQualitiesForPlatform(t *testing.T) {
+	// 只有 OpenAI/composite 分组按质量计价；其他平台只按 auto 列计价，广场不应展示质量拆分。
+	perReq := 0.2
+	pricing := &ChannelModelPricing{BillingMode: BillingModeImage, PerRequestPrice: &perReq}
+	prices := ImageQualityPrices{ImageBillingSize1K: {ImageQualityAuto: 0.02, ImageQualityHigh: 0.08}}
+	labels := func(platform string) map[string]float64 {
+		out := plazaImageDisplayPricing(pricing, &Group{Platform: platform, ImageQualityPrices: prices})
+		require.NotNil(t, out)
+		got := map[string]float64{}
+		for _, iv := range out.Intervals {
+			require.NotNil(t, iv.PerRequestPrice)
+			got[iv.TierLabel] = *iv.PerRequestPrice
+		}
+		return got
+	}
+
+	gemini := labels(PlatformGemini)
+	require.Len(t, gemini, 4, "每个尺寸一行（含 8K），不按质量拆分")
+	require.InDelta(t, 0.02, gemini["1K"], 1e-9, "1K 取 auto 列")
+	require.InDelta(t, 0.2, gemini["2K"], 1e-9, "未配置回落渠道按次价")
+	require.InDelta(t, 0.2, gemini["4K"], 1e-9)
+	require.InDelta(t, 0.2, gemini["8K"], 1e-9)
+
+	for _, platform := range []string{PlatformOpenAI, PlatformComposite} {
+		full := labels(platform)
+		require.InDelta(t, 0.02, full["1K · auto"], 1e-9, platform)
+		require.InDelta(t, 0.08, full["1K · high"], 1e-9, platform)
+		require.InDelta(t, 0.2, full["1K · low"], 1e-9, platform)
+		require.InDelta(t, 0.2, full["2K"], 1e-9, platform)
+		_, has8K := full["8K"]
+		require.False(t, has8K, "OpenAI/composite 分组没有 8K 行")
+	}
+}
+
 func TestListPlazaGroups_GroupModelImagePricingWinsOverGroupImageTiers(t *testing.T) {
 	groupImage1K, groupImage2K, groupImage4K := 0.05, 0.055, 0.06
 	model1K, model2K, model4K := 0.05, 0.075, 0.1

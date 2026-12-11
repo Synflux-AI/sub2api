@@ -767,7 +767,7 @@ func TestAdminService_UpdateGroup_ImageQualityPricesSemantics(t *testing.T) {
 	})
 
 	for name, prices := range map[string]map[string]map[string]float64{
-		"unknown tier":    {"8K": {"low": 0.1}},
+		"unknown tier":    {"16K": {"low": 0.1}},
 		"unknown quality": {"1K": {"hd": 0.1}},
 		"negative price":  {"1K": {"low": -0.1}},
 	} {

@@ -2383,6 +2383,14 @@
         <OpenAIImageCapabilityMatrixField v-model="openAIImageCapabilities" />
       </div>
 
+      <!-- Gemini images: allowed image size tiers -->
+      <div
+        v-if="account?.platform === 'gemini'"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+      >
+        <GeminiImageSizeTiersField v-model="geminiImageSizeTiers" />
+      </div>
+
       <div
         v-if="account?.type === 'apikey'"
         class="flex items-center justify-between gap-4 border-t border-gray-200 pt-4 dark:border-dark-600"
@@ -3697,6 +3705,13 @@ import {
 } from '@/utils/clientHeaderPassthrough'
 import UpstreamGroupSyncButton from '@/components/account/UpstreamGroupSyncButton.vue'
 import OpenAIImageCapabilityMatrixField from '@/components/account/OpenAIImageCapabilityMatrixField.vue'
+import GeminiImageSizeTiersField from '@/components/account/GeminiImageSizeTiersField.vue'
+import {
+  GEMINI_IMAGE_SIZE_TIERS,
+  applyGeminiImageSizeTiersToExtra,
+  readGeminiImageSizeTiers,
+  type GeminiImageSizeTier
+} from '@/components/account/geminiImageSizeTiers'
 import {
   applyOpenAIImageCapabilitiesToExtra,
   createFullOpenAIImageCapabilityMatrix,
@@ -4512,6 +4527,7 @@ const openAIResponsesMode = ref<OpenAIResponsesMode>('auto')
 const openAIImagesUrlToB64JsonEnabled = ref(false)
 const museVideoFieldMapping = ref(emptyMuseVideoFieldMapping())
 const openAIImageCapabilities = ref<OpenAIImageCapabilityMatrix>(createFullOpenAIImageCapabilityMatrix())
+const geminiImageSizeTiers = ref<GeminiImageSizeTier[]>([...GEMINI_IMAGE_SIZE_TIERS])
 const openAIEndpointCapabilities = ref<OpenAIEndpointCapability[]>(['chat_completions', 'embeddings'])
 const openaiOAuthResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
 const openaiAPIKeyResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
@@ -5029,6 +5045,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
 	openAIImagesUrlToB64JsonEnabled.value = extra?.images_url_to_b64_json === true
 	museVideoFieldMapping.value = readMuseVideoFieldMapping(extra)
 	openAIImageCapabilities.value = readOpenAIImageCapabilities(extra)
+	geminiImageSizeTiers.value = readGeminiImageSizeTiers(extra)
 	autoPause5hThreshold.value = typeof extra?.auto_pause_5h_threshold === 'number' ? extra.auto_pause_5h_threshold * 100 : null
 	autoPause7dThreshold.value = typeof extra?.auto_pause_7d_threshold === 'number' ? extra.auto_pause_7d_threshold * 100 : null
 	autoPause5hDisabled.value = extra?.auto_pause_5h_disabled === true
@@ -7002,6 +7019,13 @@ const handleSubmit = async () => {
       } else {
         delete newExtra.client_header_passthrough_blocklist
       }
+      updatePayload.extra = newExtra
+    }
+    // Gemini 生图尺寸档位：所有 Gemini 账号类型都可配置，四档全选（不限）时删除 key。
+    if (props.account.platform === 'gemini') {
+      const currentExtra = (updatePayload.extra as Record<string, unknown>) || (props.account.extra as Record<string, unknown>) || {}
+      const newExtra: Record<string, unknown> = { ...currentExtra }
+      applyGeminiImageSizeTiersToExtra(newExtra, geminiImageSizeTiers.value)
       updatePayload.extra = newExtra
     }
     if (updatePayload.extra && typeof updatePayload.extra === 'object') {

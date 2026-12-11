@@ -1672,6 +1672,10 @@ export default {
                   }
                 },      // Gemini specific (platform-wide)
       gemini: {
+        imageSizeTiers: 'Supported image sizes',
+        imageSizeTiersDesc:
+          'Requests are routed only to accounts that allow the size in generationConfig.imageConfig.imageSize; requests without a size are not restricted. Selecting all sizes means unrestricted. If no account in the group supports the requested size, the request is rejected with 400 before forwarding.',
+        imageSizeTiersAtLeastOne: 'Keep at least one size',
         helpButton: 'Help',
         helpDialog: {
           title: 'Gemini Usage Guide',

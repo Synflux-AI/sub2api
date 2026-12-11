@@ -1182,6 +1182,8 @@ export default {
         finalPricePreview: '最终单张价格预览',
         notConfigured: '未配置',
         sizeQuality: '尺寸 / 质量',
+        sizeColumn: '尺寸',
+        unitPriceColumn: '单价',
         autoColumn: 'auto/不传',
         finalPreviewHint: '灰色为乘以当前倍率（×{multiplier}）后的实际收费',
         defaultPlaceholder: '默认 {price}',

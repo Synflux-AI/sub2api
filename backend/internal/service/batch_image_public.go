@@ -964,6 +964,10 @@ func (s *BatchImagePublicService) selectProviderAndAccount(ctx context.Context, 
 			if !account.CanAcceptNewSessions() || !account.IsModelSupported(model) {
 				continue
 			}
+			// 批量生图固定为 1K，跳过未勾选 1K 的 Gemini 账号。
+			if !account.SupportsGeminiImageSizeTier(defaultBatchImageImageSize) {
+				continue
+			}
 			if provider.SupportsAccount(&account) {
 				return provider, &account, nil
 			}
