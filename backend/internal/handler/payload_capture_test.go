@@ -1065,3 +1065,61 @@ func TestPayloadCaptureLargeStateNotPooled(t *testing.T) {
 	}
 	require.Equal(t, int64(0), budget.Used())
 }
+
+func postPayloadCaptureJSON(r *gin.Engine, body string) {
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(httptest.NewRecorder(), req)
+}
+
+func TestPayloadCapturePreserveInlineBase64UnderLimit(t *testing.T) {
+	env := newPayloadCaptureEnv(t, func(p *service.PayloadCaptureSettings) { p.PreserveInlineBase64 = true })
+	r := newPayloadCaptureRouter(env, payloadCapturePreread())
+	r.POST("/v1/messages", func(c *gin.Context) { c.String(http.StatusOK, "ok") })
+	b64 := strings.Repeat("QUJD", 600)
+	reqBody := `{"messages":[{"content":[{"type":"image","source":{"type":"base64","data":"` + b64 +
+		`"}},{"type":"image_url","image_url":{"url":"data:image/png;base64,` + b64 + `"}}]}]}`
+	postPayloadCaptureJSON(r, reqBody)
+	rows := env.rows(t)
+	require.Len(t, rows, 1)
+	require.Equal(t, reqBody, rowString(t, rows[0], "request_body"), "未超限必须原样完整保存")
+	require.False(t, rowBool(t, rows[0], "request_truncated"))
+	require.Equal(t, len(reqBody), rowInt(t, rows[0], "request_body_bytes"))
+}
+
+func TestPayloadCapturePreserveInlineBase64OverLimitRedactsBeforeTruncating(t *testing.T) {
+	const limit = 64 << 10
+	env := newPayloadCaptureEnv(t, func(p *service.PayloadCaptureSettings) {
+		p.PreserveInlineBase64 = true
+		p.MaxRequestBodyBytes = limit
+	})
+	r := newPayloadCaptureRouter(env, payloadCapturePreread())
+	r.POST("/v1/messages", func(c *gin.Context) { c.String(http.StatusOK, "ok") })
+	b64 := strings.Repeat("QUJD", 64<<10) // 256KiB 图片在前
+	text := strings.Repeat("hello, world ", 2000)
+	reqBody := `{"image":"data:image/png;base64,` + b64 + `","text":"` + text + `"}`
+	postPayloadCaptureJSON(r, reqBody)
+	rows := env.rows(t)
+	require.Len(t, rows, 1)
+	body := rowString(t, rows[0], "request_body")
+	require.True(t, rowBool(t, rows[0], "request_truncated"))
+	require.Contains(t, body, "…<omitted base64 ")
+	require.NotContains(t, body, b64[:2048])
+	require.Contains(t, body, text, "省略图片后放得下，文本必须完整")
+	require.NotContains(t, body, "…<truncated ")
+	require.LessOrEqual(t, payloadspool.EscapedLen([]byte(body)), limit)
+	require.Equal(t, len(reqBody), rowInt(t, rows[0], "request_body_bytes"))
+}
+
+func TestPayloadCaptureDefaultStillRedactsUnderLimit(t *testing.T) {
+	env := newPayloadCaptureEnv(t, nil)
+	require.False(t, env.svc.Snapshot(context.Background()).PreserveInlineBase64, "默认关闭")
+	r := newPayloadCaptureRouter(env, payloadCapturePreread())
+	r.POST("/v1/messages", func(c *gin.Context) { c.String(http.StatusOK, "ok") })
+	b64 := strings.Repeat("QUJD", 600)
+	postPayloadCaptureJSON(r, `{"image":"`+b64+`"}`)
+	rows := env.rows(t)
+	require.Len(t, rows, 1)
+	require.NotContains(t, rowString(t, rows[0], "request_body"), b64)
+	require.False(t, rowBool(t, rows[0], "request_truncated"))
+}

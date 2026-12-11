@@ -74,7 +74,7 @@ func (h *SettingHandler) UpdatePayloadCaptureSettings(c *gin.Context) {
 
 // diffPayloadCaptureSettings 按配置表顺序返回发生变化的完整 settings key。
 func diffPayloadCaptureSettings(before, after service.PayloadCaptureSettings) []string {
-	changed := make([]string, 0, 11)
+	changed := make([]string, 0, 12)
 	add := func(differs bool, key string) {
 		if differs {
 			changed = append(changed, key)
@@ -91,5 +91,6 @@ func diffPayloadCaptureSettings(before, after service.PayloadCaptureSettings) []
 	add(before.RetentionDays != after.RetentionDays, service.SettingKeyPayloadCaptureRetentionDays)
 	add(before.HeadersEnabled != after.HeadersEnabled, service.SettingKeyPayloadCaptureHeadersEnabled)
 	add(before.RedactHeaders != after.RedactHeaders, service.SettingKeyPayloadCaptureRedactHeaders)
+	add(before.PreserveInlineBase64 != after.PreserveInlineBase64, service.SettingKeyPayloadCapturePreserveInlineBase64)
 	return changed
 }
