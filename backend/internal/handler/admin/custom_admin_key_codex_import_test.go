@@ -124,7 +124,7 @@ func TestScopedCodexImportRevalidatesIdentityAndMergesFreshCredentials(t *testin
 }
 
 func TestScopedCodexRequestRejectsUnopenedFields(t *testing.T) {
-	for _, body := range []string{`{"content":"x"}`, `{"group_ids":[1],"confirm_mixed_channel_risk":true}`, `{"group_ids":[1],"extra":{"quota_used":0}}`, `{"group_ids":[1],"credential_extras":{"refresh_token":"x"}}`, `{"group_ids":[1],"extra":{"openai_oauth_responses_websockets_v2_enabled":"true"}}`} {
+	for _, body := range []string{`{"content":"x"}`, `{"group_ids":[1],"confirm_mixed_channel_risk":true}`, `{"group_ids":[1],"extra":{"quota_used":0}}`, `{"group_ids":[1],"credential_extras":{"refresh_token":"x"}}`, `{"group_ids":[1],"extra":{"openai_oauth_responses_websockets_v2_enabled":"true"}}`, `{"group_ids":[1],"item_overrides":[{"index":1,"proxy_id":0}]}`} {
 		var req scopedCodexSessionImportRequest
 		require.NoError(t, json.Unmarshal([]byte(body), &req))
 		require.Error(t, validateScopedCodexRequest(req), body)

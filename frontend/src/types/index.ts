@@ -1907,6 +1907,13 @@ export interface AdminDataImportResult {
   errors?: AdminDataImportError[]
 }
 
+export interface CodexSessionImportItemOverride {
+  index: number
+  name?: string
+  proxy_id?: number | null
+  priority?: number
+}
+
 export interface CodexSessionImportRequest {
   content?: string
   contents?: string[]
@@ -1926,6 +1933,7 @@ export interface CodexSessionImportRequest {
   skip_default_group_bind?: boolean
   confirm_mixed_channel_risk?: boolean
   sync_upstream_models?: boolean
+  item_overrides?: CodexSessionImportItemOverride[]
 }
 
 export interface OpenAICodexPATCreateRequest {
