@@ -1195,3 +1195,40 @@ func TestValidateScopedCodexRequestRejectsSyncUpstreamModels(t *testing.T) {
 		t.Fatal("scoped import should reject sync_upstream_models=true")
 	}
 }
+
+func TestImportCodexSessionsSyncUpstreamModelsTimeoutKeepsAccountAndContinues(t *testing.T) {
+	prev := codexImportModelSyncTimeout
+	codexImportModelSyncTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { codexImportModelSyncTimeout = prev })
+
+	svc := newCodexImportMemoryAdminService(nil)
+	handler := NewAccountHandler(svc, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	calls := 0
+	handler.codexImportModelSync = func(ctx context.Context, _ *service.Account) (*service.UpstreamModelCatalog, error) {
+		calls++
+		if calls == 1 {
+			<-ctx.Done() // 模拟卡死的代理
+			return nil, &service.UpstreamModelSyncError{Kind: service.UpstreamModelSyncErrorUpstream, Message: "request failed", Err: ctx.Err()}
+		}
+		return &service.UpstreamModelCatalog{Models: []string{"gpt-5.5"}}, nil
+	}
+	req := CodexSessionImportRequest{SkipDefaultGroupBind: boolPtr(true), SyncUpstreamModels: boolPtr(true)}
+	entries := []codexImportEntry{
+		{Index: 1, Value: buildCodexRefreshImportValue(t, "workspace-1", "user-1", "refresh-1")},
+		{Index: 2, Value: buildCodexRefreshImportValue(t, "workspace-2", "user-2", "refresh-2")},
+	}
+
+	result, err := handler.importCodexSessions(context.Background(), req, entries)
+	if err != nil {
+		t.Fatalf("importCodexSessions error = %v", err)
+	}
+	if result.Created != 2 || result.Failed != 0 {
+		t.Fatalf("result = %+v, want both accounts created", result)
+	}
+	if !strings.Contains(result.Items[0].ModelSyncError, "超时") || result.Items[0].SyncedModelsCount != nil {
+		t.Fatalf("first item = %+v, want timeout model_sync_error", result.Items[0])
+	}
+	if result.Items[1].SyncedModelsCount == nil || *result.Items[1].SyncedModelsCount != 1 {
+		t.Fatalf("second item = %+v, want sync to continue after timeout", result.Items[1])
+	}
+}

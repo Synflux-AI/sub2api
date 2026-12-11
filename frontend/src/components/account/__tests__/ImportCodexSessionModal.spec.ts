@@ -65,4 +65,34 @@ describe('ImportCodexSessionModal', () => {
     expect(wrapper.emitted('edit')).toEqual([[42]])
     expect(wrapper.emitted('imported')).toHaveLength(1)
   })
+
+  it('lists non model-sync warnings and lets the same file be picked again', async () => {
+    importCodexSessionMock.mockResolvedValue({
+      total: 1, created: 0, updated: 1, skipped: 0, failed: 0,
+      items: [{ index: 1, name: 'a@x.com', action: 'updated', account_id: 7, model_sync_error: '同步上游模型失败：上游请求超时（15s）' }],
+      warnings: [
+        { index: 1, name: 'a@x.com', message: '同步上游模型失败：上游请求超时（15s），账号已导入，可在编辑账号中重试' },
+        { index: 1, name: 'a@x.com', message: '已有账号包含 refresh_token，本次 accessToken-only 导入已保留自动续期凭据' }
+      ]
+    })
+    const wrapper = mountModal()
+    await wrapper.setProps({ show: true })
+
+    const input = wrapper.find('input[type="file"]')
+    const json = JSON.stringify({ accessToken: 't', email: 'a@x.com' })
+    const file = Object.assign(new File([json], 'auth.json', { type: 'application/json' }), { text: async () => json })
+    Object.defineProperty(input.element, 'files', { value: [file] })
+    Object.defineProperty(input.element, 'value', { value: 'C:\\fakepath\\auth.json', writable: true })
+    await input.trigger('change')
+    await flushPromises()
+    expect((input.element as HTMLInputElement).value).toBe('')
+    expect(wrapper.find('[data-testid="codex-import-count"]').exists()).toBe(true)
+
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    const warnings = wrapper.find('[data-testid="codex-import-warnings"]')
+    expect(warnings.text()).toContain('refresh_token')
+    expect(warnings.text()).not.toContain('同步上游模型失败')
+  })
 })
+

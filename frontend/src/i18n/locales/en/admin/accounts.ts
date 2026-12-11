@@ -13,6 +13,7 @@ export default {
         namePrefix: 'Name prefix',
         namePrefixPlaceholder: 'Leave empty to name each by email',
         syncModels: 'Clear default models and sync latest upstream models',
+        syncModelsHint: 'Overwrites the model whitelist of existing accounts with the latest upstream models',
         submit: 'Import',
         importing: 'Importing…',
         failed: 'Import failed',

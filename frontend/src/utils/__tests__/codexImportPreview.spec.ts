@@ -27,4 +27,13 @@ describe('previewCodexImport', () => {
     expect(previewCodexImport('{bad').error).not.toBe('')
     expect(previewCodexImport('   ').count).toBe(0)
   })
+
+  it('splits concatenated JSON documents like the backend stream decoder', () => {
+    const a = JSON.stringify({ accessToken: 'a', email: 'a@x.com' })
+    const b = JSON.stringify({ accessToken: 'b', email: 'b@x.com' })
+    expect(previewCodexImport(`${a}${b}`)).toEqual({ count: 2, names: ['a@x.com', 'b@x.com'], error: '' })
+    expect(previewCodexImport(`${JSON.stringify({ accessToken: 'x', name: 'a}{"b' })}\n${b}`).names).toEqual(['a}{"b', 'b@x.com'])
+    expect(previewCodexImport(`[${a}] ${b}`).count).toBe(2)
+    expect(previewCodexImport(`${a} junk`).error).not.toBe('')
+  })
 })

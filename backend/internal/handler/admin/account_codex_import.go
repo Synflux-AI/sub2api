@@ -21,6 +21,9 @@ import (
 
 const codexImportClockSkewSeconds int64 = 120
 
+// codexImportModelSyncTimeout 限制单个账号的上游模型同步，避免慢代理拖垮整批导入。
+var codexImportModelSyncTimeout = 15 * time.Second
+
 type CodexSessionImportRequest struct {
 	Content                 string         `json:"content"`
 	Contents                []string       `json:"contents"`
@@ -426,8 +429,13 @@ func (h *AccountHandler) syncCodexImportModels(ctx context.Context, accountID in
 	if err != nil || account == nil {
 		return 0, errors.New("读取已导入账号失败")
 	}
-	catalog, err := syncFn(ctx, account)
+	syncCtx, cancel := context.WithTimeout(ctx, codexImportModelSyncTimeout)
+	catalog, err := syncFn(syncCtx, account)
+	cancel()
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return 0, fmt.Errorf("上游请求超时（%s）", codexImportModelSyncTimeout)
+		}
 		var syncErr *service.UpstreamModelSyncError
 		if errors.As(err, &syncErr) {
 			return 0, errors.New(syncErr.SafeMessage())

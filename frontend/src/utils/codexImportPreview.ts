@@ -39,12 +39,38 @@ const decodeJWT = (token: string): JsonObject | null => {
   }
 }
 
+// 对齐后端 json.Decoder：按顶层括号切出连续的多段 JSON（如 cat a.json b.json 或单行 {...}{...}）。
+const parseJSONStream = (text: string): unknown[] => {
+  const values: unknown[] = []
+  let depth = 0
+  let start = -1
+  let inString = false
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (inString) {
+      if (ch === '\\') i++
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') inString = true
+    else if (ch === '{' || ch === '[') {
+      if (depth++ === 0) start = i
+    } else if (ch === '}' || ch === ']') {
+      if (--depth === 0) values.push(JSON.parse(text.slice(start, i + 1)))
+    } else if (depth === 0 && ch.trim()) {
+      throw new SyntaxError(`Unexpected token ${ch} in JSON at position ${i}`)
+    }
+  }
+  if (depth !== 0 || inString) throw new SyntaxError('Unexpected end of JSON input')
+  return values.flatMap(flatten)
+}
+
 const parseValues = (content: string): unknown[] => {
   const trimmed = content.trim()
   if (!trimmed) return []
   if (looksLikeJSON(trimmed)) {
     try {
-      return flatten(JSON.parse(trimmed))
+      return parseJSONStream(trimmed)
     } catch (error) {
       if (!trimmed.includes('\n')) throw error
     }
@@ -53,7 +79,7 @@ const parseValues = (content: string): unknown[] => {
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean)
-    .flatMap((line) => (looksLikeJSON(line) ? flatten(JSON.parse(line)) : [line]))
+    .flatMap((line) => (looksLikeJSON(line) ? parseJSONStream(line) : [line]))
 }
 
 export const extractCodexImportName = (value: unknown): string => {

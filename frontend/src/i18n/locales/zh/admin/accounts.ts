@@ -13,6 +13,7 @@ export default {
         namePrefix: '名称前缀',
         namePrefixPlaceholder: '留空则按邮箱各自命名',
         syncModels: '清空默认模型并自动同步上游最新模型',
+        syncModelsHint: '开启后会用上游最新模型覆盖已有账号的模型白名单',
         submit: '导入',
         importing: '导入中…',
         failed: '导入失败',

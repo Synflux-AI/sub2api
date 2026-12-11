@@ -29,6 +29,9 @@
           </button>
         </li>
       </ul>
+      <ul v-if="otherWarnings.length" class="space-y-1 text-xs text-amber-600 dark:text-amber-400" data-testid="codex-import-warnings">
+        <li v-for="(warning, idx) in otherWarnings" :key="idx">#{{ warning.index }} {{ warning.name }}：{{ warning.message }}</li>
+      </ul>
     </div>
 
     <form v-else id="codex-json-import-form" class="space-y-4" @submit.prevent="handleImport">
@@ -97,7 +100,10 @@
 
       <div>
         <div class="flex items-center justify-between gap-3">
-          <span class="text-sm text-gray-700 dark:text-dark-200">{{ t('admin.accounts.codexJsonImport.syncModels') }}</span>
+          <div class="text-sm text-gray-700 dark:text-dark-200">
+            {{ t('admin.accounts.codexJsonImport.syncModels') }}
+            <p class="text-xs text-gray-500 dark:text-dark-400">{{ t('admin.accounts.codexJsonImport.syncModelsHint') }}</p>
+          </div>
           <Toggle v-model="prefs.sync_upstream_models" />
         </div>
         <ModelWhitelistSelector
@@ -190,6 +196,10 @@ const importing = ref(false)
 const result = ref<CodexSessionImportResult | null>(null)
 const prefs = reactive<ImportPrefs>({ ...DEFAULT_PREFS })
 
+// 模型同步失败已显示在对应条目里，这里只补充其余提示（过期自动暂停、保留 refresh_token 等）。
+const otherWarnings = computed(() =>
+  (result.value?.warnings || []).filter((warning) => !warning.message.startsWith('同步上游模型失败'))
+)
 const preview = computed(() => previewCodexImport(content.value))
 const fingerprintOptions = computed(() =>
   (['device', 'off', 'session', 'full'] as const).map((value) => ({
@@ -248,7 +258,14 @@ const readFile = async (file?: File) => {
   fileName.value = file.name
   content.value = await file.text()
 }
-const handleFileChange = (event: Event) => readFile((event.target as HTMLInputElement).files?.[0])
+const handleFileChange = async (event: Event) => {
+  const input = event.target as HTMLInputElement
+  try {
+    await readFile(input.files?.[0])
+  } finally {
+    input.value = '' // 允许改过粘贴框后再次选择同一文件
+  }
+}
 const handleDrop = (event: DragEvent) => {
   dragActive.value = false
   void readFile(event.dataTransfer?.files?.[0])
