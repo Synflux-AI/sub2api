@@ -373,18 +373,20 @@ func finalizeProxyBandwidthResult(result *ProxyBandwidthTestResult) {
 	upPart := "上行失败"
 	if result.UploadSuccess {
 		upPart = fmt.Sprintf("上行 %s", formatBandwidthRate(result.UploadBytesPerSec))
-		if result.UploadStatus == "critical" {
+		switch result.UploadStatus {
+		case "critical":
 			upPart += "（严重限速）"
-		} else if result.UploadStatus == "degraded" {
+		case "degraded":
 			upPart += "（偏慢）"
 		}
 	}
 	downPart := "下行失败"
 	if result.DownloadSuccess {
 		downPart = fmt.Sprintf("下行 %s", formatBandwidthRate(result.DownloadBytesPerSec))
-		if result.DownloadStatus == "critical" {
+		switch result.DownloadStatus {
+		case "critical":
 			downPart += "（严重限速）"
-		} else if result.DownloadStatus == "degraded" {
+		case "degraded":
 			downPart += "（偏慢）"
 		}
 	}
