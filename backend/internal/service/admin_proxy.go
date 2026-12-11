@@ -612,6 +612,15 @@ func (s *adminServiceImpl) attachProxyLatency(ctx context.Context, proxies []Pro
 		proxies[i].QualityGrade = info.QualityGrade
 		proxies[i].QualitySummary = info.QualitySummary
 		proxies[i].QualityChecked = info.QualityCheckedAt
+		proxies[i].BandwidthStatus = info.BandwidthStatus
+		proxies[i].BandwidthUploadBps = info.BandwidthUploadBps
+		proxies[i].BandwidthDownloadBps = info.BandwidthDownloadBps
+		proxies[i].BandwidthUploadMs = info.BandwidthUploadMs
+		proxies[i].BandwidthDownloadMs = info.BandwidthDownloadMs
+		proxies[i].BandwidthUploadStatus = info.BandwidthUploadStatus
+		proxies[i].BandwidthDownloadStatus = info.BandwidthDownloadStatus
+		proxies[i].BandwidthSummary = info.BandwidthSummary
+		proxies[i].BandwidthCheckedAt = info.BandwidthCheckedAt
 		if !info.UpdatedAt.IsZero() {
 			checkedAt := info.UpdatedAt
 			proxies[i].LatencyChecked = &checkedAt
@@ -639,6 +648,21 @@ func (s *adminServiceImpl) saveProxyLatency(ctx context.Context, proxyID int64, 
 				merged.QualitySummary = existing.QualitySummary
 				merged.QualityCheckedAt = existing.QualityCheckedAt
 				merged.QualityCFRay = existing.QualityCFRay
+			}
+			if merged.BandwidthCheckedAt == nil &&
+				merged.BandwidthStatus == "" &&
+				merged.BandwidthUploadBps == nil &&
+				merged.BandwidthDownloadBps == nil &&
+				merged.BandwidthSummary == "" {
+				merged.BandwidthStatus = existing.BandwidthStatus
+				merged.BandwidthUploadBps = existing.BandwidthUploadBps
+				merged.BandwidthDownloadBps = existing.BandwidthDownloadBps
+				merged.BandwidthUploadMs = existing.BandwidthUploadMs
+				merged.BandwidthDownloadMs = existing.BandwidthDownloadMs
+				merged.BandwidthUploadStatus = existing.BandwidthUploadStatus
+				merged.BandwidthDownloadStatus = existing.BandwidthDownloadStatus
+				merged.BandwidthSummary = existing.BandwidthSummary
+				merged.BandwidthCheckedAt = existing.BandwidthCheckedAt
 			}
 		}
 	}

@@ -2,16 +2,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import ProxiesView from '../ProxiesView.vue'
 
-const { listProxies, getAllWithCount } = vi.hoisted(() => ({
+const { listProxies, getAllWithCount, testProxyBandwidth, showSuccess, showWarning, showError } = vi.hoisted(() => ({
   listProxies: vi.fn(),
-  getAllWithCount: vi.fn()
+  getAllWithCount: vi.fn(),
+  testProxyBandwidth: vi.fn(),
+  showSuccess: vi.fn(),
+  showWarning: vi.fn(),
+  showError: vi.fn()
 }))
 
 vi.mock('@/api/admin', () => ({
-  adminAPI: { proxies: { list: listProxies, getAllWithCount } }
+  adminAPI: { proxies: { list: listProxies, getAllWithCount, testProxyBandwidth } }
 }))
 vi.mock('@/stores/app', () => ({
-  useAppStore: () => ({ showError: vi.fn(), showSuccess: vi.fn(), showWarning: vi.fn() })
+  useAppStore: () => ({ showError, showSuccess, showWarning })
 }))
 vi.mock('vue-i18n', async () => ({
   ...(await vi.importActual<typeof import('vue-i18n')>('vue-i18n')),
@@ -67,8 +71,13 @@ const mountView = () =>
               <div v-for="row in data" :key="row.id">
                 <div data-test="bandwidth"><slot name="cell-bandwidth" :row="row" /></div>
                 <div data-test="latency"><slot name="cell-latency" :row="row" :value="row.latency_ms" /></div>
+                <div data-test="actions"><slot name="cell-actions" :row="row" /></div>
               </div>
             </div>`
+        },
+        BaseDialog: {
+          props: ['show', 'title'],
+          template: '<div v-if="show" data-test="dialog"><h3>{{ title }}</h3><slot /><slot name="footer" /></div>'
         },
         Pagination: { template: '<div />' },
         Select: {
@@ -152,5 +161,67 @@ describe('proxy bandwidth and upload latency columns', () => {
     view = await mountWith(proxyRow({ upload_p95_ms: 1500 }))
     upload = view.get('[data-test="latency"]').findAll('div').find((el) => el.attributes('title')?.includes('uploadLatencyP50'))
     expect(upload?.classes()).toContain('text-red-600')
+  })
+
+  it('renders cached bandwidth test summary with red alert for upload throttling', async () => {
+    const view = await mountWith(
+      proxyRow({
+        bandwidth_status: 'critical',
+        bandwidth_upload_bps: 180 * 1024,
+        bandwidth_download_bps: 30 * 1024 * 1024,
+        bandwidth_upload_ms: 5800,
+        bandwidth_download_ms: 68,
+        bandwidth_upload_status: 'critical',
+        bandwidth_download_status: 'healthy',
+        bandwidth_summary: '上行 180.0 KB/s（严重限速） / 下行 30.0 MB/s',
+        bandwidth_checked_at: 1700000100
+      })
+    )
+    const tested = view.get('[data-test="bandwidth-test-result"]')
+    expect(tested.text()).toContain('180 KB/s')
+    expect(tested.text()).toContain('30 MB/s')
+    expect(tested.text()).toContain('admin.proxies.bandwidthStatusCritical')
+    const spans = tested.findAll('.font-mono span')
+    expect(spans[0].classes()).toContain('text-red-600')
+    expect(spans[1].classes()).toContain('text-emerald-600')
+  })
+
+  it('triggers on-demand bandwidth test and displays upload throttling report dialog', async () => {
+    testProxyBandwidth.mockResolvedValue({
+      proxy_id: 1,
+      success: true,
+      status: 'critical',
+      summary: '上行 200.0 KB/s（严重限速） / 下行 28.0 MB/s',
+      target: 'speed.cloudflare.com',
+      upload_success: true,
+      upload_bytes: 1024 * 1024,
+      upload_duration_ms: 5240,
+      upload_bytes_per_sec: 200 * 1024,
+      upload_status: 'critical',
+      download_success: true,
+      download_bytes: 2 * 1024 * 1024,
+      download_duration_ms: 75,
+      download_bytes_per_sec: 28 * 1024 * 1024,
+      download_status: 'healthy',
+      total_duration_ms: 5380,
+      checked_at: 1700000200
+    })
+
+    const view = await mountWith(proxyRow())
+    await view.get('[data-test="bandwidth-test-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(testProxyBandwidth).toHaveBeenCalledWith(1)
+    expect(showWarning).toHaveBeenCalledTimes(1)
+
+    const dialog = view.get('[data-test="dialog"]')
+    expect(dialog.text()).toContain('admin.proxies.bandwidthReportTitle')
+    expect(dialog.text()).toContain('200 KB/s')
+    expect(dialog.text()).toContain('28 MB/s')
+    expect(dialog.find('[data-test="bandwidth-upload-alert"]').exists()).toBe(true)
+
+    const tested = view.get('[data-test="bandwidth-test-result"]')
+    expect(tested.text()).toContain('200 KB/s')
+    expect(tested.text()).toContain('28 MB/s')
   })
 })

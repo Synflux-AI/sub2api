@@ -765,6 +765,28 @@ func (s *stubAdminService) CheckProxyQuality(ctx context.Context, id int64) (*se
 	}, nil
 }
 
+func (s *stubAdminService) TestProxyBandwidth(ctx context.Context, id int64) (*service.ProxyBandwidthTestResult, error) {
+	return &service.ProxyBandwidthTestResult{
+		ProxyID:             id,
+		Success:             true,
+		Status:              "healthy",
+		Summary:             "上行 25.0 MB/s / 下行 42.0 MB/s",
+		Target:              "speed.cloudflare.com",
+		UploadSuccess:       true,
+		UploadBytes:         1024 * 1024,
+		UploadDurationMs:    40,
+		UploadBytesPerSec:   25 * 1024 * 1024,
+		UploadStatus:        "healthy",
+		DownloadSuccess:     true,
+		DownloadBytes:       2 * 1024 * 1024,
+		DownloadDurationMs:  48,
+		DownloadBytesPerSec: 42 * 1024 * 1024,
+		DownloadStatus:      "healthy",
+		TotalDurationMs:     120,
+		CheckedAt:           time.Now().Unix(),
+	}, nil
+}
+
 func (s *stubAdminService) ListRedeemCodes(ctx context.Context, page, pageSize int, codeType, status, search string, sortBy, sortOrder string) ([]service.RedeemCode, int64, error) {
 	s.lastListRedeemCodes.codeType = codeType
 	s.lastListRedeemCodes.status = status

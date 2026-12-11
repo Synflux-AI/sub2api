@@ -968,6 +968,8 @@ export interface ClaudeModel {
   created_at: string
 }
 
+export type ProxyBandwidthStatus = 'healthy' | 'degraded' | 'critical' | 'failed'
+
 export interface Proxy {
   id: number
   name: string
@@ -991,6 +993,15 @@ export interface Proxy {
   quality_grade?: string
   quality_summary?: string
   quality_checked?: number
+  bandwidth_status?: ProxyBandwidthStatus
+  bandwidth_upload_bps?: number
+  bandwidth_download_bps?: number
+  bandwidth_upload_ms?: number
+  bandwidth_download_ms?: number
+  bandwidth_upload_status?: ProxyBandwidthStatus
+  bandwidth_download_status?: ProxyBandwidthStatus
+  bandwidth_summary?: string
+  bandwidth_checked_at?: number
   latency_checked_at?: string
   // 运行时带宽与上传耗时（纯内存统计，重启清零）
   active_conns?: number
@@ -1047,6 +1058,29 @@ export interface ProxyQualityCheckResult {
   challenge_count: number
   checked_at: number
   items: ProxyQualityCheckItem[]
+}
+
+export interface ProxyBandwidthTestResult {
+  proxy_id: number
+  success: boolean
+  status: ProxyBandwidthStatus
+  summary: string
+  target?: string
+  upload_success: boolean
+  upload_bytes?: number
+  upload_duration_ms?: number
+  upload_bytes_per_sec?: number
+  upload_status: ProxyBandwidthStatus
+  upload_error?: string
+  download_success: boolean
+  download_bytes?: number
+  download_duration_ms?: number
+  download_bytes_per_sec?: number
+  download_status: ProxyBandwidthStatus
+  download_partial?: boolean
+  download_error?: string
+  total_duration_ms: number
+  checked_at: number
 }
 
 // Gemini credentials structure for OAuth and API Key authentication

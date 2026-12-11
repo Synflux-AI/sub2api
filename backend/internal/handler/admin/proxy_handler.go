@@ -302,6 +302,24 @@ func (h *ProxyHandler) CheckQuality(c *gin.Context) {
 	response.Success(c, result)
 }
 
+// TestBandwidth handles testing proxy upload and download bandwidth.
+// POST /api/v1/admin/proxies/:id/bandwidth-test
+func (h *ProxyHandler) TestBandwidth(c *gin.Context) {
+	proxyID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		response.BadRequest(c, "Invalid proxy ID")
+		return
+	}
+
+	result, err := h.adminService.TestProxyBandwidth(c.Request.Context(), proxyID)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+
+	response.Success(c, result)
+}
+
 // GetStats handles getting proxy statistics
 // GET /api/v1/admin/proxies/:id/stats
 func (h *ProxyHandler) GetStats(c *gin.Context) {
