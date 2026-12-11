@@ -598,10 +598,10 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 			cost = maxPerRequestPrice(resolved) * float64(units) * imageRate
 		}
 		if d.billing != nil {
-			// 预占时尚不知道最终尺寸与质量，按矩阵内最贵的格子估算。
-			for _, quality := range ImageQualityOrder {
+			// 预占时尚不知道最终尺寸与质量，按分组参与计价的格子中最贵的估算。
+			for _, quality := range imagePriceQualitiesForAPIKey(apiKey) {
 				cfgImg := imagePriceConfigFromAPIKey(apiKey, quality)
-				for _, tier := range ImageSizeTierOrder {
+				for _, tier := range imagePriceTiersForAPIKey(apiKey) {
 					if b := d.billing.CalculateImageCost(model, tier, units, cfgImg, imageRate); b != nil && b.ActualCost > cost {
 						cost = b.ActualCost
 					}

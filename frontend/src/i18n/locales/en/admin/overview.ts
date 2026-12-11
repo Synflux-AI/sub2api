@@ -1185,6 +1185,8 @@ export default {
         finalPricePreview: 'Final per-image price preview',
         notConfigured: 'Not configured',
         sizeQuality: 'Size / Quality',
+        sizeColumn: 'Size',
+        unitPriceColumn: 'Price',
         autoColumn: 'auto/omitted',
         finalPreviewHint: 'Grey text is the actual charge after the current multiplier (×{multiplier})',
         defaultPlaceholder: 'Default {price}',

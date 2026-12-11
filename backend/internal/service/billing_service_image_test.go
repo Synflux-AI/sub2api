@@ -161,3 +161,16 @@ func TestGetDefaultImagePrice_FallbackHardcoded(t *testing.T) {
 	cost = svc.CalculateImageCost("gemini-3-pro-image", "2K", 1, nil, 1.0)
 	require.InDelta(t, 0.201, cost.TotalCost, 0.0001)
 }
+
+func TestCalculateImageCost_8KTier(t *testing.T) {
+	svc := &BillingService{}
+
+	// 分组未配 8K：默认价按基础价 4 倍
+	cost := svc.CalculateImageCost("gemini-3-pro-image", "8K", 1, nil, 1.0)
+	require.InDelta(t, defaultImageGenerationPrice*4, cost.TotalCost, 0.0001)
+
+	// 分组配了 8K：取分组价
+	groupConfig := &ImagePriceConfig{Prices: ImageQualityPrices{ImageBillingSize8K: {ImageQualityAuto: 0.8}}}
+	cost = svc.CalculateImageCost("gemini-3-pro-image", "8k", 2, groupConfig, 1.0)
+	require.InDelta(t, 1.6, cost.TotalCost, 0.0001)
+}

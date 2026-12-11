@@ -23,6 +23,22 @@ func imagePriceConfigFromAPIKey(apiKey *APIKey, quality string) *ImagePriceConfi
 	}
 }
 
+// imagePriceQualitiesForAPIKey 返回 API Key 所属分组参与计价的质量列；无分组时只有 auto 列。
+func imagePriceQualitiesForAPIKey(apiKey *APIKey) []string {
+	if apiKey == nil {
+		return imageAutoQualityOnly
+	}
+	return apiKey.Group.ImagePriceQualities()
+}
+
+// imagePriceTiersForAPIKey 返回 API Key 所属分组价格表的尺寸行；无分组时为 1K/2K/4K。
+func imagePriceTiersForAPIKey(apiKey *APIKey) []string {
+	if apiKey == nil {
+		return ImageSizeTierOrder
+	}
+	return apiKey.Group.ImagePriceTiers()
+}
+
 func apiKeyHasConfiguredImagePrice(apiKey *APIKey, imageSize string, quality string) bool {
 	return apiKey != nil && apiKey.Group != nil && apiKey.Group.GetImagePrice(imageSize, quality) != nil
 }

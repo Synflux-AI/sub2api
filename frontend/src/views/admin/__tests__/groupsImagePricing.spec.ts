@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   createImageQualityPriceForm,
+  imagePriceQualitiesForPlatform,
+  imagePriceTiersForPlatform,
   defaultAllowImageGenerationForPlatform,
   isImagePriceCellEditable,
   serializeImageQualityPriceForm,
@@ -110,3 +112,24 @@ describe("group image size × quality price matrix helpers", () => {
     expect(isImagePriceCellEditable(restricted, "2K", "auto")).toBe(false);
   });
 });
+
+describe('imagePriceQualitiesForPlatform', () => {
+  it('uses the full quality matrix only for OpenAI and composite groups', () => {
+    expect(imagePriceQualitiesForPlatform('openai')).toEqual(['auto', 'low', 'medium', 'high', 'xhigh', 'max'])
+    expect(imagePriceQualitiesForPlatform('composite')).toHaveLength(6)
+    for (const platform of ['gemini', 'antigravity', 'grok']) {
+      expect(imagePriceQualitiesForPlatform(platform)).toEqual(['auto'])
+    }
+  })
+})
+
+describe('imagePriceTiersForPlatform', () => {
+  it('adds 8K only for gemini groups and round-trips 8K prices', () => {
+    expect(imagePriceTiersForPlatform('gemini')).toEqual(['1K', '2K', '4K', '8K'])
+    for (const platform of ['openai', 'composite', 'antigravity', 'grok']) {
+      expect(imagePriceTiersForPlatform(platform)).toEqual(['1K', '2K', '4K'])
+    }
+    const form = createImageQualityPriceForm({ '8K': { auto: 0.5 } })
+    expect(serializeImageQualityPriceForm(form).prices).toEqual({ '8K': { auto: 0.5 } })
+  })
+})

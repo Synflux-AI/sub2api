@@ -328,6 +328,43 @@
         </div>
       </div>
 
+      <!-- Gemini images: allowed image size tiers (all-Gemini selections only) -->
+      <div
+        v-if="allTargetsGemini"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+      >
+        <div class="mb-3 flex items-center justify-between gap-4">
+          <label
+            id="bulk-edit-gemini-image-size-tiers-label"
+            class="input-label mb-0"
+            for="bulk-edit-gemini-image-size-tiers-enabled"
+          >
+            {{ t('admin.accounts.gemini.imageSizeTiers') }}
+          </label>
+          <input
+            v-model="enableGeminiImageSizeTiers"
+            id="bulk-edit-gemini-image-size-tiers-enabled"
+            data-testid="bulk-edit-gemini-image-size-tiers-enabled"
+            type="checkbox"
+            aria-controls="bulk-edit-gemini-image-size-tiers-body"
+            class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+          />
+        </div>
+        <div
+          id="bulk-edit-gemini-image-size-tiers-body"
+          :class="!enableGeminiImageSizeTiers && 'pointer-events-none opacity-50'"
+          role="group"
+          aria-labelledby="bulk-edit-gemini-image-size-tiers-label"
+        >
+          <GeminiImageSizeTiersField
+            v-model="geminiImageSizeTiers"
+            :disabled="!enableGeminiImageSizeTiers"
+            hide-label
+            test-id-prefix="bulk-edit-gemini-image-size-tier"
+          />
+        </div>
+      </div>
+
       <!-- Base URL (API Key only) -->
       <div class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <div class="mb-3 flex items-center justify-between">
@@ -1764,6 +1801,13 @@ import {
 } from '@/components/account/credentialsBuilder'
 import GrokBaseUrlPresets from '@/components/account/GrokBaseUrlPresets.vue'
 import OpenAIImageCapabilityMatrixField from '@/components/account/OpenAIImageCapabilityMatrixField.vue'
+import GeminiImageSizeTiersField from '@/components/account/GeminiImageSizeTiersField.vue'
+import {
+  GEMINI_IMAGE_SIZE_TIERS,
+  GEMINI_IMAGE_SIZE_TIERS_EXTRA_KEY,
+  geminiImageSizeTiersPayload,
+  type GeminiImageSizeTier
+} from '@/components/account/geminiImageSizeTiers'
 import {
   OPENAI_IMAGE_CAPABILITIES_EXTRA_KEY,
   createFullOpenAIImageCapabilityMatrix,
@@ -1816,6 +1860,12 @@ const allTargetsGrok = computed(
     targetSelectedPlatforms.value.every((p) => p === 'grok')
 )
 const isMixedPlatform = computed(() => targetSelectedPlatforms.value.length > 1)
+// Gemini 生图尺寸档位仅在所选账号全部为 gemini 平台时展示
+const allTargetsGemini = computed(
+  () =>
+    targetSelectedPlatforms.value.length > 0 &&
+    targetSelectedPlatforms.value.every((p) => p === 'gemini')
+)
 
 const allOpenAIPassthroughCapable = computed(() => {
   return (
@@ -1947,6 +1997,7 @@ const enableOpenAIFlattenNamespaces = ref(false)
 const enableOpenAIStripNoneReasoningEffort = ref(false)
 const enableOpenAILongContextBilling = ref(false)
 const enableOpenAIImageCapabilities = ref(false)
+const enableGeminiImageSizeTiers = ref(false)
 const enableOpenAIEndpointCapabilities = ref(false)
 const enableOpenAIResponsesMode = ref(false)
 const enableOpenAIWSMode = ref(false)
@@ -1988,6 +2039,7 @@ const openAILongContextBillingEnabled = ref(false)
 const openaiStripNoneReasoningEffortEnabled = ref(false)
 const openaiModelTransientCooldownEnabled = ref(true)
 const openAIImageCapabilities = ref<OpenAIImageCapabilityMatrix>(createFullOpenAIImageCapabilityMatrix())
+const geminiImageSizeTiers = ref<GeminiImageSizeTier[]>([...GEMINI_IMAGE_SIZE_TIERS])
 const openAIEndpointCapabilities = ref<OpenAIEndpointCapability[]>([
   'chat_completions',
   'embeddings'
@@ -2325,6 +2377,11 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     ensureExtra()[OPENAI_IMAGE_CAPABILITIES_EXTRA_KEY] = openAIImageCapabilitiesBulkPayload(openAIImageCapabilities.value)
   }
 
+  if (enableGeminiImageSizeTiers.value && allTargetsGemini.value) {
+    // extra 按 JSONB 合并写入，无法删除 key：四档全选（不限）发送空列表，后端视为不限。
+    ensureExtra()[GEMINI_IMAGE_SIZE_TIERS_EXTRA_KEY] = geminiImageSizeTiersPayload(geminiImageSizeTiers.value) ?? []
+  }
+
   if (applyOpenAIEndpointCapabilities) {
     credentials.openai_capabilities =
       openAIEndpointCapabilities.value.length === 2 &&
@@ -2543,6 +2600,7 @@ const handleSubmit = async () => {
     (enableOpenAILongContextBilling.value && allOpenAIPassthroughCapable.value) ||
     (enableOpenAIStripNoneReasoningEffort.value && allOpenAIStripNoneCapable.value) ||
     (enableOpenAIImageCapabilities.value && allOpenAIPassthroughCapable.value) ||
+    (enableGeminiImageSizeTiers.value && allTargetsGemini.value) ||
     (enableOpenAIEndpointCapabilities.value && allOpenAIAPIKey.value) ||
     (enableOpenAIResponsesMode.value && allOpenAIAPIKey.value) ||
     (enableOpenAIModelTransientCooldown.value && allOpenAIAPIKey.value) ||
@@ -2724,6 +2782,7 @@ watch(
       enableOpenAIStripNoneReasoningEffort.value = false
       enableOpenAILongContextBilling.value = false
       enableOpenAIImageCapabilities.value = false
+      enableGeminiImageSizeTiers.value = false
       enableOpenAIEndpointCapabilities.value = false
       enableOpenAIResponsesMode.value = false
       enableOpenAIWSMode.value = false
@@ -2747,6 +2806,7 @@ watch(
       openaiStripNoneReasoningEffortEnabled.value = false
       openaiModelTransientCooldownEnabled.value = true
       openAIImageCapabilities.value = createFullOpenAIImageCapabilityMatrix()
+      geminiImageSizeTiers.value = [...GEMINI_IMAGE_SIZE_TIERS]
       openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']
       openAIResponsesMode.value = 'auto'
       modelRestrictionMode.value = 'whitelist'

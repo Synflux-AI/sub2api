@@ -419,6 +419,13 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 		return
 	}
 
+	// Gemini 生图按请求的 imageSize 只调度允许该尺寸档位的 Gemini 账号。
+	geminiImageSizeTier := ""
+	if action != "countTokens" {
+		geminiImageSizeTier = service.ExtractGeminiImageSizeTier(body)
+		c.Request = c.Request.WithContext(service.WithGeminiImageSizeRouting(c.Request.Context(), geminiImageSizeTier))
+	}
+
 	if channelMapping.Mapped {
 		modelName = channelMapping.MappedModel
 	}
@@ -624,6 +631,11 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 				return
 			}
 			if len(fs.FailedAccountIDs) == 0 {
+				if message, unsupported := h.gatewayService.GeminiImageSizeUnsupported(c.Request.Context(), apiKey.GroupID, modelName, geminiImageSizeTier); unsupported {
+					service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalModelConfiguration)
+					googleError(c, http.StatusBadRequest, message)
+					return
+				}
 				diagPlatform := service.PlatformGemini
 				if p := effectiveAPIKeyPlatform(c, apiKey); p == service.PlatformAntigravity {
 					diagPlatform = service.PlatformAntigravity

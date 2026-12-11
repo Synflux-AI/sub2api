@@ -45,7 +45,7 @@ export const videoPricingI18nKey = (key: string, platform = "grok"): string =>
     ? `admin.groups.videoPricing.openai.${key}`
     : `admin.groups.videoPricing.${key}`;
 
-export type ImagePricingTierKey = "image_price_1k" | "image_price_2k" | "image_price_4k";
+export type ImagePricingTierKey = "image_price_1k" | "image_price_2k" | "image_price_4k" | "image_price_8k";
 type VideoPricingTierKey =
   | "video_price_480p"
   | "video_price_720p"
@@ -59,11 +59,13 @@ const defaultImagePricePlaceholders: Record<
     image_price_1k: "0.134",
     image_price_2k: "0.201",
     image_price_4k: "0.268",
+    image_price_8k: "0.536",
   },
   grok: {
     image_price_1k: "0.02",
     image_price_2k: "0.02",
     image_price_4k: "0.02",
+    image_price_8k: "0.02",
   },
 };
 
@@ -122,8 +124,27 @@ export const getDefaultVideoPreviewPrice = (
 
 // ==================== 尺寸 × 质量图片单价矩阵（Issue #382） ====================
 
-export const IMAGE_PRICE_SIZE_TIERS = OPENAI_IMAGE_SIZE_TIERS;
+// 表单与提交覆盖全部尺寸；价格表按平台只展示其中的行（imagePriceTiersForPlatform）。
+export const IMAGE_PRICE_SIZE_TIERS: readonly ImageSizeTier[] = ["1K", "2K", "4K", "8K"];
+
+// Gemini 分组多出 8K 一行，与 Gemini 账号的尺寸选项一致；其他平台为 1K/2K/4K（与后端 ImagePriceTiersForPlatform 一致）。
+const GEMINI_IMAGE_PRICE_SIZE_TIERS: readonly ImageSizeTier[] = IMAGE_PRICE_SIZE_TIERS;
+const DEFAULT_IMAGE_PRICE_SIZE_TIERS: readonly ImageSizeTier[] = OPENAI_IMAGE_SIZE_TIERS;
+
+export const imagePriceTiersForPlatform = (platform: string): readonly ImageSizeTier[] =>
+  platform === "gemini" ? GEMINI_IMAGE_PRICE_SIZE_TIERS : DEFAULT_IMAGE_PRICE_SIZE_TIERS;
 export const IMAGE_PRICE_QUALITIES = OPENAI_IMAGE_QUALITIES;
+
+// 只有 OpenAI 账号支持「尺寸 × 质量」能力配置、OpenAI 请求按质量取价；composite 分组可能包含 OpenAI 账号。
+// 其他平台（Gemini、Antigravity、Grok）只按 auto/不传 列计价，价格表只展示这一列（与后端 ImagePriceQualitiesForPlatform 一致）。
+const qualityMatrixPricingPlatforms = new Set(["openai", "composite"]);
+const AUTO_ONLY_IMAGE_PRICE_QUALITIES: readonly ImageQuality[] = ["auto"];
+
+export const supportsImageQualityMatrixPlatform = (platform: string): boolean =>
+  qualityMatrixPricingPlatforms.has(platform);
+
+export const imagePriceQualitiesForPlatform = (platform: string): readonly ImageQuality[] =>
+  supportsImageQualityMatrixPlatform(platform) ? IMAGE_PRICE_QUALITIES : AUTO_ONLY_IMAGE_PRICE_QUALITIES;
 
 export type ImageQualityPriceCellValue = number | string | null;
 export type ImageQualityPriceForm = Record<
@@ -135,6 +156,7 @@ const imagePriceTierKeys: Record<ImageSizeTier, ImagePricingTierKey> = {
   "1K": "image_price_1k",
   "2K": "image_price_2k",
   "4K": "image_price_4k",
+  "8K": "image_price_8k",
 };
 
 export const imagePriceTierKey = (tier: ImageSizeTier): ImagePricingTierKey =>

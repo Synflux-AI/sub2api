@@ -3,10 +3,11 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { GroupImageCapabilities, ImageQuality, ImageSizeTier } from '@/types'
 import {
-  IMAGE_PRICE_QUALITIES,
   IMAGE_PRICE_SIZE_TIERS,
   createImageQualityPriceForm,
   getDefaultImagePreviewPrice,
+  imagePriceQualitiesForPlatform,
+  imagePriceTiersForPlatform,
   imagePriceTierKey,
   isEmptyImagePriceCell,
   isImagePriceCellEditable,
@@ -27,12 +28,18 @@ const props = withDefaults(
 const model = defineModel<ImageQualityPriceForm>({ required: true })
 const { t } = useI18n()
 
+// OpenAI/composite 分组展示完整质量列；其他平台只按 auto/不传 计价，只展示每个尺寸一个单价。
+const qualities = computed(() => imagePriceQualitiesForPlatform(props.platform))
+// Gemini 分组多出 8K 一行，其他平台为 1K/2K/4K。
+const tiers = computed(() => imagePriceTiersForPlatform(props.platform))
+const qualityMatrix = computed(() => qualities.value.length > 1)
+
 const editable = (tier: ImageSizeTier, quality: ImageQuality) =>
   isImagePriceCellEditable(props.capabilities, tier, quality)
 
 const cellValue = (tier: ImageSizeTier, quality: ImageQuality) => model.value?.[tier]?.[quality] ?? null
 
-// 不可编辑格子的值不会被改动，整个矩阵（含已保存但当前显示为 - 的价格）原样回传。
+// 不可编辑或未展示格子的值不会被改动，整个矩阵（含已保存但当前显示为 - 的价格）原样回传。
 const updateCell = (tier: ImageSizeTier, quality: ImageQuality, event: Event) => {
   const raw = (event.target as HTMLInputElement).value
   const next = createImageQualityPriceForm()
@@ -72,11 +79,13 @@ const cellPlaceholder = (tier: ImageSizeTier): string => {
 }
 
 const hasUnsupportedCells = computed(() =>
-  IMAGE_PRICE_SIZE_TIERS.some(tier => IMAGE_PRICE_QUALITIES.some(quality => !editable(tier, quality)))
+  tiers.value.some(tier => qualities.value.some(quality => !editable(tier, quality)))
 )
 
-const qualityLabel = (quality: ImageQuality) =>
-  quality === 'auto' ? t('admin.groups.imagePricing.autoColumn') : quality
+const qualityLabel = (quality: ImageQuality) => {
+  if (!qualityMatrix.value) return t('admin.groups.imagePricing.unitPriceColumn')
+  return quality === 'auto' ? t('admin.groups.imagePricing.autoColumn') : quality
+}
 </script>
 
 <template>
@@ -93,10 +102,10 @@ const qualityLabel = (quality: ImageQuality) =>
         <thead class="bg-gray-50 dark:bg-dark-700">
           <tr>
             <th class="w-24 whitespace-nowrap px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400">
-              {{ t('admin.groups.imagePricing.sizeQuality') }}
+              {{ t(qualityMatrix ? 'admin.groups.imagePricing.sizeQuality' : 'admin.groups.imagePricing.sizeColumn') }}
             </th>
             <th
-              v-for="quality in IMAGE_PRICE_QUALITIES"
+              v-for="quality in qualities"
               :key="quality"
               class="whitespace-nowrap px-2 py-2 text-center text-xs font-medium text-gray-600 dark:text-gray-300"
             >
@@ -105,9 +114,9 @@ const qualityLabel = (quality: ImageQuality) =>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="tier in IMAGE_PRICE_SIZE_TIERS" :key="tier" class="border-t border-gray-100 dark:border-dark-600">
+          <tr v-for="tier in tiers" :key="tier" class="border-t border-gray-100 dark:border-dark-600">
             <th class="whitespace-nowrap px-3 py-2 text-left text-xs font-medium text-gray-700 dark:text-gray-200">{{ tier }} ($)</th>
-            <td v-for="quality in IMAGE_PRICE_QUALITIES" :key="quality" class="px-1.5 py-1.5 text-center align-top">
+            <td v-for="quality in qualities" :key="quality" class="px-1.5 py-1.5 text-center align-top">
               <template v-if="editable(tier, quality)">
                 <input
                   type="number"
@@ -138,7 +147,7 @@ const qualityLabel = (quality: ImageQuality) =>
         </tbody>
       </table>
     </div>
-    <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+    <p v-if="qualityMatrix" class="mt-2 text-xs text-gray-500 dark:text-gray-400">
       {{ t('admin.groups.imagePricing.matrixHint') }}
     </p>
     <p v-if="hasUnsupportedCells" class="mt-1 text-xs text-gray-500 dark:text-gray-400">

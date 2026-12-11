@@ -2866,7 +2866,8 @@ export type {
 
 // ==================== Image size × quality ====================
 
-export type ImageSizeTier = '1K' | '2K' | '4K'
+// 8K 只用于 Gemini 分组价格表
+export type ImageSizeTier = '1K' | '2K' | '4K' | '8K'
 export type ImageQuality = 'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
 // 分组尺寸 × 质量图片单价，例如 {"1K":{"auto":0.04,"low":0.01}}

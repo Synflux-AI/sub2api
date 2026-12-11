@@ -175,6 +175,26 @@ func TestInflightEstimate_MediaKinds(t *testing.T) {
 	require.Greater(t, est, 0.0)
 }
 
+func TestInflightEstimate_ImageUsesPlatformPricedQualities(t *testing.T) {
+	// 非 OpenAI 分组只按 auto 列计价，预占不应被未参与计价的质量格子抬高。
+	prices := ImageQualityPrices{ImageBillingSize4K: {ImageQualityAuto: 0.3, ImageQualityHigh: 9}}
+	svc := newInflightEstimateGateway(t, nil)
+	estimate := func(platform string) float64 {
+		groupID := int64(31)
+		group := &Group{ID: groupID, Platform: platform, RateMultiplier: 1, ImageQualityPrices: prices}
+		apiKey := &APIKey{User: &User{ID: 1}, GroupID: &groupID, Group: group}
+		est, priced := svc.EstimateInflightReservation(context.Background(), apiKey, InflightEstimateRequest{Model: "gpt-image-1", Kind: InflightEstimateImage, Units: 1})
+		require.True(t, priced)
+		return est
+	}
+
+	require.GreaterOrEqual(t, estimate(PlatformOpenAI), 9.0, "OpenAI 分组按完整矩阵最贵格子估算")
+	require.GreaterOrEqual(t, estimate(PlatformComposite), 9.0, "composite 分组可能含 OpenAI 账号，按完整矩阵估算")
+	gemini := estimate(PlatformGemini)
+	require.GreaterOrEqual(t, gemini, 0.3)
+	require.Less(t, gemini, 9.0, "Gemini 分组只按 auto 列估算")
+}
+
 // ---------------------------------------------------------------------------
 // reservation handle: hand-off to billing task, renewal
 // ---------------------------------------------------------------------------
