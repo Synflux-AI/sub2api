@@ -39,6 +39,8 @@ type CodexSessionImportRequest struct {
 	UpdateExisting          *bool          `json:"update_existing"`
 	SkipDefaultGroupBind    *bool          `json:"skip_default_group_bind"`
 	ConfirmMixedChannelRisk *bool          `json:"confirm_mixed_channel_risk"`
+	// SyncUpstreamModels 为 true 时忽略传入的 model_mapping，入库后经账号代理拉取上游模型写回 model_mapping。
+	SyncUpstreamModels *bool `json:"sync_upstream_models"`
 }
 
 type CodexSessionImportResult struct {
@@ -58,6 +60,9 @@ type CodexSessionImportItem struct {
 	Action    string `json:"action"`
 	AccountID int64  `json:"account_id,omitempty"`
 	Message   string `json:"message,omitempty"`
+	// 仅 sync_upstream_models=true 时返回：成功写入的上游模型数，或同步失败原因（账号已导入，不回滚）。
+	SyncedModelsCount *int   `json:"synced_models_count,omitempty"`
+	ModelSyncError    string `json:"model_sync_error,omitempty"`
 }
 
 type CodexSessionImportMessage struct {
@@ -182,6 +187,10 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 		priority = *req.Priority
 	}
 	credentialExtras := sanitizeCodexImportCredentialExtras(req.CredentialExtras)
+	syncModels := req.SyncUpstreamModels != nil && *req.SyncUpstreamModels
+	if syncModels {
+		delete(credentialExtras, "model_mapping")
+	}
 	skipDefaultGroupBind := false
 	if req.SkipDefaultGroupBind != nil {
 		skipDefaultGroupBind = *req.SkipDefaultGroupBind
@@ -319,12 +328,16 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 				accountID = updated.ID
 				index.Add(*updated)
 			}
-			result.Items = append(result.Items, CodexSessionImportItem{
+			importItem := CodexSessionImportItem{
 				Index:     entry.Index,
 				Name:      accountName,
 				Action:    "updated",
 				AccountID: accountID,
-			})
+			}
+			if syncModels {
+				h.applyCodexImportModelSync(ctx, &result, &importItem)
+			}
+			result.Items = append(result.Items, importItem)
 			continue
 		}
 
@@ -369,15 +382,75 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 		if account != nil {
 			accountID = account.ID
 		}
-		result.Items = append(result.Items, CodexSessionImportItem{
+		importItem := CodexSessionImportItem{
 			Index:     entry.Index,
 			Name:      accountName,
 			Action:    "created",
 			AccountID: accountID,
-		})
+		}
+		if syncModels && accountID > 0 {
+			h.applyCodexImportModelSync(ctx, &result, &importItem)
+		}
+		result.Items = append(result.Items, importItem)
 	}
 
 	return result, nil
+}
+
+// applyCodexImportModelSync 在账号入库后同步上游模型；失败只记录到 item 和 warnings，不回滚已导入账号。
+func (h *AccountHandler) applyCodexImportModelSync(ctx context.Context, result *CodexSessionImportResult, item *CodexSessionImportItem) {
+	count, err := h.syncCodexImportModels(ctx, item.AccountID)
+	if err != nil {
+		item.ModelSyncError = "同步上游模型失败：" + err.Error()
+		result.Warnings = append(result.Warnings, CodexSessionImportMessage{
+			Index:   item.Index,
+			Name:    item.Name,
+			Message: item.ModelSyncError + "，账号已导入，可在编辑账号中重试",
+		})
+		return
+	}
+	item.SyncedModelsCount = &count
+}
+
+// syncCodexImportModels 复用 sync-upstream 逻辑（走账号已绑定的代理），把上游模型写成 {m: m} 的 model_mapping。
+func (h *AccountHandler) syncCodexImportModels(ctx context.Context, accountID int64) (int, error) {
+	syncFn := h.codexImportModelSync
+	if syncFn == nil {
+		if h.accountTestService == nil {
+			return 0, errors.New("模型同步服务未配置")
+		}
+		syncFn = h.accountTestService.SyncUpstreamModelCatalog
+	}
+	// 重新读取以带出 Proxy，否则同步请求不会走刚绑定的代理。
+	account, err := h.adminService.GetAccount(ctx, accountID)
+	if err != nil || account == nil {
+		return 0, errors.New("读取已导入账号失败")
+	}
+	catalog, err := syncFn(ctx, account)
+	if err != nil {
+		var syncErr *service.UpstreamModelSyncError
+		if errors.As(err, &syncErr) {
+			return 0, errors.New(syncErr.SafeMessage())
+		}
+		return 0, errors.New("上游请求失败")
+	}
+	if catalog == nil || len(catalog.Models) == 0 {
+		return 0, errors.New("上游未返回任何模型")
+	}
+	mapping := make(map[string]any, len(catalog.Models))
+	for _, model := range catalog.Models {
+		mapping[model] = model
+	}
+	// 同步过程可能刷新 token，写回前再读一次最新凭据。
+	latest, err := h.adminService.GetAccount(ctx, accountID)
+	if err != nil || latest == nil {
+		return 0, errors.New("读取已导入账号失败")
+	}
+	credentials := mergeCodexImportMap(latest.Credentials, map[string]any{"model_mapping": mapping})
+	if _, err := h.adminService.UpdateAccount(ctx, accountID, &service.UpdateAccountInput{Credentials: credentials}); err != nil {
+		return 0, fmt.Errorf("写入模型列表失败：%w", err)
+	}
+	return len(mapping), nil
 }
 
 func parseCodexSessionImportEntries(req CodexSessionImportRequest) ([]codexImportEntry, error) {

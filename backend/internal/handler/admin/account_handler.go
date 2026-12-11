@@ -71,6 +71,8 @@ type AccountHandler struct {
 	ollamaCloudUsage        *service.OllamaCloudUsageService
 	cfg                     *config.Config
 	opencodeGoUsage         *service.OpenCodeGoUsageService
+	// codexImportModelSync 仅供测试替换；为空时走 accountTestService.SyncUpstreamModelCatalog。
+	codexImportModelSync func(context.Context, *service.Account) (*service.UpstreamModelCatalog, error)
 }
 
 // SetUpstreamBillingProbeService attaches the optional remote billing probe service.

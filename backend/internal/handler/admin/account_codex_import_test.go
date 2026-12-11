@@ -983,6 +983,7 @@ func (s *codexImportMemoryAdminService) CreateAccount(ctx context.Context, input
 		Name:        input.Name,
 		Platform:    input.Platform,
 		Type:        input.Type,
+		ProxyID:     input.ProxyID,
 		Status:      service.StatusActive,
 		Credentials: cloneCodexImportTestMap(input.Credentials),
 		Extra:       cloneCodexImportTestMap(input.Extra),
@@ -1092,4 +1093,105 @@ func buildCodexImportTestJWT(t *testing.T, exp time.Time, extraClaims map[string
 		t.Fatalf("marshal claims: %v", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(headerBytes) + "." + base64.RawURLEncoding.EncodeToString(claimBytes) + "."
+}
+
+func TestImportCodexSessionsSyncUpstreamModelsWritesModelMapping(t *testing.T) {
+	svc := newCodexImportMemoryAdminService(nil)
+	handler := NewAccountHandler(svc, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	proxyID := int64(7)
+	var syncedProxyID *int64
+	handler.codexImportModelSync = func(_ context.Context, account *service.Account) (*service.UpstreamModelCatalog, error) {
+		syncedProxyID = account.ProxyID
+		return &service.UpstreamModelCatalog{Models: []string{"gpt-5.5", "gpt-5.4-mini"}}, nil
+	}
+	req := CodexSessionImportRequest{
+		SkipDefaultGroupBind: boolPtr(true),
+		SyncUpstreamModels:   boolPtr(true),
+		ProxyID:              &proxyID,
+		CredentialExtras:     map[string]any{"model_mapping": map[string]any{"gpt-4o": "gpt-4o"}},
+	}
+	entries := []codexImportEntry{{Index: 1, Value: buildCodexRefreshImportValue(t, "workspace-1", "user-1", "refresh-1")}}
+
+	result, err := handler.importCodexSessions(context.Background(), req, entries)
+	if err != nil {
+		t.Fatalf("importCodexSessions error = %v", err)
+	}
+	if result.Created != 1 || len(result.Warnings) != 0 {
+		t.Fatalf("result = %+v, want one created without warnings", result)
+	}
+	if _, ok := svc.createdAccounts[0].Credentials["model_mapping"]; ok {
+		t.Fatalf("static model_mapping should be dropped on create, got %v", svc.createdAccounts[0].Credentials["model_mapping"])
+	}
+	if syncedProxyID == nil || *syncedProxyID != proxyID {
+		t.Fatalf("sync proxy = %v, want %d", syncedProxyID, proxyID)
+	}
+	item := result.Items[0]
+	if item.SyncedModelsCount == nil || *item.SyncedModelsCount != 2 || item.ModelSyncError != "" {
+		t.Fatalf("item = %+v, want synced_models_count=2", item)
+	}
+	mapping, _ := svc.updatedAccounts[0].input.Credentials["model_mapping"].(map[string]any)
+	if len(mapping) != 2 || mapping["gpt-5.5"] != "gpt-5.5" {
+		t.Fatalf("model_mapping = %v, want identity mapping of synced models", mapping)
+	}
+	if svc.updatedAccounts[0].input.Credentials["refresh_token"] != "refresh-1" {
+		t.Fatalf("credentials lost on model_mapping write: %v", svc.updatedAccounts[0].input.Credentials)
+	}
+}
+
+func TestImportCodexSessionsSyncUpstreamModelsFailureKeepsAccount(t *testing.T) {
+	svc := newCodexImportMemoryAdminService(nil)
+	handler := NewAccountHandler(svc, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	handler.codexImportModelSync = func(context.Context, *service.Account) (*service.UpstreamModelCatalog, error) {
+		return nil, &service.UpstreamModelSyncError{Kind: service.UpstreamModelSyncErrorUpstream, Message: "upstream 502"}
+	}
+	req := CodexSessionImportRequest{SkipDefaultGroupBind: boolPtr(true), SyncUpstreamModels: boolPtr(true)}
+	entries := []codexImportEntry{{Index: 1, Value: buildCodexRefreshImportValue(t, "workspace-1", "user-1", "refresh-1")}}
+
+	result, err := handler.importCodexSessions(context.Background(), req, entries)
+	if err != nil {
+		t.Fatalf("importCodexSessions error = %v", err)
+	}
+	if result.Created != 1 || result.Failed != 0 || len(svc.accounts) != 1 || len(svc.updatedAccounts) != 0 {
+		t.Fatalf("result = %+v, want account kept without rollback", result)
+	}
+	item := result.Items[0]
+	if item.SyncedModelsCount != nil || !strings.Contains(item.ModelSyncError, "upstream 502") {
+		t.Fatalf("item = %+v, want model_sync_error", item)
+	}
+	if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0].Message, "upstream 502") {
+		t.Fatalf("warnings = %+v, want sync failure warning", result.Warnings)
+	}
+}
+
+func TestImportCodexSessionsWithoutSyncKeepsStaticModelMapping(t *testing.T) {
+	svc := newCodexImportMemoryAdminService(nil)
+	handler := NewAccountHandler(svc, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	handler.codexImportModelSync = func(context.Context, *service.Account) (*service.UpstreamModelCatalog, error) {
+		t.Fatal("sync should not run when sync_upstream_models is false")
+		return nil, nil
+	}
+	req := CodexSessionImportRequest{
+		SkipDefaultGroupBind: boolPtr(true),
+		SyncUpstreamModels:   boolPtr(false),
+		CredentialExtras:     map[string]any{"model_mapping": map[string]any{"gpt-4o": "gpt-4o"}},
+	}
+	entries := []codexImportEntry{{Index: 1, Value: buildCodexRefreshImportValue(t, "workspace-1", "user-1", "refresh-1")}}
+
+	result, err := handler.importCodexSessions(context.Background(), req, entries)
+	if err != nil {
+		t.Fatalf("importCodexSessions error = %v", err)
+	}
+	if result.Created != 1 || result.Items[0].SyncedModelsCount != nil || result.Items[0].ModelSyncError != "" {
+		t.Fatalf("result = %+v, want plain create", result)
+	}
+	if _, ok := svc.createdAccounts[0].Credentials["model_mapping"]; !ok {
+		t.Fatal("static model_mapping should be kept when sync is off")
+	}
+}
+
+func TestValidateScopedCodexRequestRejectsSyncUpstreamModels(t *testing.T) {
+	req := scopedCodexSessionImportRequest{CodexSessionImportRequest: CodexSessionImportRequest{GroupIDs: []int64{}, SyncUpstreamModels: boolPtr(true)}}
+	if err := validateScopedCodexRequest(req); err == nil {
+		t.Fatal("scoped import should reject sync_upstream_models=true")
+	}
 }
