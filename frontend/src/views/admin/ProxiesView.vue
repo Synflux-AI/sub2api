@@ -275,6 +275,27 @@
               <span class="text-gray-400 dark:text-gray-500">
                 {{ t('admin.proxies.bandwidthPeak5m') }} {{ formatBps(row.peak_5m_tx_bps) }} / {{ formatBps(row.peak_5m_rx_bps) }}
               </span>
+              <div
+                v-if="typeof row.bandwidth_checked_at === 'number'"
+                data-test="bandwidth-test-result"
+                class="mt-1 flex flex-col gap-0.5 border-t border-gray-100 pt-1 dark:border-dark-700"
+                :title="bandwidthTestTooltip(row)"
+              >
+                <div class="flex items-center gap-1">
+                  <span class="text-gray-500 dark:text-gray-400">{{ t('admin.proxies.bandwidthTestedLabel') }}</span>
+                  <span class="badge" :class="bandwidthTestBadgeClass(row.bandwidth_status)">
+                    {{ bandwidthTestStatusLabel(row.bandwidth_status) }}
+                  </span>
+                </div>
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono">
+                  <span :class="bandwidthDirectionTextClass(row.bandwidth_upload_status)">
+                    ↑ {{ typeof row.bandwidth_upload_bps === 'number' ? formatBps(row.bandwidth_upload_bps) : t('admin.proxies.bandwidthFailedShort') }}
+                  </span>
+                  <span :class="bandwidthDirectionTextClass(row.bandwidth_download_status)">
+                    ↓ {{ typeof row.bandwidth_download_bps === 'number' ? formatBps(row.bandwidth_download_bps) : t('admin.proxies.bandwidthFailedShort') }}
+                  </span>
+                </div>
+              </div>
             </div>
           </template>
 
@@ -363,6 +384,35 @@
                 </svg>
                 <Icon v-else name="shield" size="sm" />
                 <span class="text-xs">{{ t('admin.proxies.qualityCheck') }}</span>
+              </button>
+              <button
+                data-test="bandwidth-test-btn"
+                @click="handleBandwidthTest(row)"
+                :disabled="bandwidthTestingProxyIds.has(row.id)"
+                class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-amber-50 hover:text-amber-600 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-amber-900/20 dark:hover:text-amber-400"
+              >
+                <svg
+                  v-if="bandwidthTestingProxyIds.has(row.id)"
+                  class="h-4 w-4 animate-spin"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                >
+                  <circle
+                    class="opacity-25"
+                    cx="12"
+                    cy="12"
+                    r="10"
+                    stroke="currentColor"
+                    stroke-width="4"
+                  ></circle>
+                  <path
+                    class="opacity-75"
+                    fill="currentColor"
+                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                  ></path>
+                </svg>
+                <Icon v-else name="bolt" size="sm" />
+                <span class="text-xs">{{ t('admin.proxies.bandwidthTest') }}</span>
               </button>
               <button
                 @click="handleEdit(row)"
@@ -955,6 +1005,149 @@
       </template>
     </BaseDialog>
 
+    <!-- Proxy Bandwidth Test Report Dialog -->
+    <BaseDialog
+      :show="showBandwidthReportDialog"
+      :title="t('admin.proxies.bandwidthReportTitle')"
+      width="normal"
+      @close="closeBandwidthReportDialog"
+    >
+      <div v-if="bandwidthReport" class="space-y-4">
+        <div class="rounded-lg border border-gray-200 bg-gray-50 p-4 dark:border-dark-600 dark:bg-dark-700">
+          <div class="flex items-center justify-between gap-4">
+            <div>
+              <div class="text-sm font-medium text-gray-900 dark:text-white">
+                {{ bandwidthReportProxy?.name || '-' }}
+              </div>
+              <div class="mt-1 text-xs text-gray-600 dark:text-gray-300">
+                {{ bandwidthReport.summary }}
+              </div>
+            </div>
+            <span class="badge whitespace-nowrap" :class="bandwidthTestBadgeClass(bandwidthReport.status)">
+              {{ bandwidthTestStatusLabel(bandwidthReport.status) }}
+            </span>
+          </div>
+          <div class="mt-3 grid grid-cols-2 gap-2 text-xs text-gray-600 dark:text-gray-300">
+            <div>{{ t('admin.proxies.bandwidthTarget') }}: {{ bandwidthReport.target || '-' }}</div>
+            <div>{{ t('admin.proxies.bandwidthTotalDuration') }}: {{ bandwidthReport.total_duration_ms }}ms</div>
+            <div class="col-span-2">
+              {{ t('admin.proxies.bandwidthCheckedAt') }}:
+              {{ new Date(bandwidthReport.checked_at * 1000).toLocaleString() }}
+            </div>
+          </div>
+        </div>
+
+        <div
+          v-if="bandwidthReport.upload_status !== 'healthy'"
+          data-test="bandwidth-upload-alert"
+          class="rounded-lg border p-3 text-xs"
+          :class="
+            bandwidthReport.upload_status === 'degraded'
+              ? 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800/50 dark:bg-amber-900/20 dark:text-amber-300'
+              : 'border-red-200 bg-red-50 text-red-800 dark:border-red-800/50 dark:bg-red-900/20 dark:text-red-300'
+          "
+        >
+          {{ t('admin.proxies.bandwidthUploadSlowAlert') }}
+        </div>
+
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <!-- Upload Card -->
+          <div class="rounded-lg border border-gray-200 bg-white p-4 dark:border-dark-600 dark:bg-dark-800">
+            <div class="flex items-center justify-between">
+              <span class="flex items-center gap-1.5 text-sm font-medium text-gray-700 dark:text-gray-200">
+                <Icon name="arrowUp" size="sm" />
+                {{ t('admin.proxies.bandwidthUpload') }}
+              </span>
+              <span class="badge" :class="bandwidthTestBadgeClass(bandwidthReport.upload_status)">
+                {{ bandwidthTestStatusLabel(bandwidthReport.upload_status) }}
+              </span>
+            </div>
+            <div
+              class="mt-3 font-mono text-2xl font-semibold"
+              :class="bandwidthDirectionTextClass(bandwidthReport.upload_status)"
+            >
+              {{
+                bandwidthReport.upload_success && typeof bandwidthReport.upload_bytes_per_sec === 'number'
+                  ? formatBps(bandwidthReport.upload_bytes_per_sec)
+                  : t('admin.proxies.bandwidthFailedShort')
+              }}
+            </div>
+            <div class="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
+              <span v-if="bandwidthReport.upload_bytes">
+                {{ t('admin.proxies.bandwidthPayload', { size: formatBytes(bandwidthReport.upload_bytes) }) }}
+              </span>
+              <span v-if="typeof bandwidthReport.upload_duration_ms === 'number'">
+                {{ t('admin.proxies.bandwidthDuration', { ms: bandwidthReport.upload_duration_ms }) }}
+              </span>
+            </div>
+            <p v-if="bandwidthReport.upload_error" class="mt-2 break-all text-xs text-red-600 dark:text-red-400">
+              {{ bandwidthReport.upload_error }}
+            </p>
+          </div>
+
+          <!-- Download Card -->
+          <div class="rounded-lg border border-gray-200 bg-white p-4 dark:border-dark-600 dark:bg-dark-800">
+            <div class="flex items-center justify-between">
+              <span class="flex items-center gap-1.5 text-sm font-medium text-gray-700 dark:text-gray-200">
+                <Icon name="arrowDown" size="sm" />
+                {{ t('admin.proxies.bandwidthDownload') }}
+              </span>
+              <span class="badge" :class="bandwidthTestBadgeClass(bandwidthReport.download_status)">
+                {{ bandwidthTestStatusLabel(bandwidthReport.download_status) }}
+              </span>
+            </div>
+            <div
+              class="mt-3 font-mono text-2xl font-semibold"
+              :class="bandwidthDirectionTextClass(bandwidthReport.download_status)"
+            >
+              {{
+                bandwidthReport.download_success && typeof bandwidthReport.download_bytes_per_sec === 'number'
+                  ? formatBps(bandwidthReport.download_bytes_per_sec)
+                  : t('admin.proxies.bandwidthFailedShort')
+              }}
+            </div>
+            <div class="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
+              <span v-if="bandwidthReport.download_bytes">
+                {{ t('admin.proxies.bandwidthPayload', { size: formatBytes(bandwidthReport.download_bytes) }) }}
+              </span>
+              <span v-if="typeof bandwidthReport.download_duration_ms === 'number'">
+                {{ t('admin.proxies.bandwidthDuration', { ms: bandwidthReport.download_duration_ms }) }}
+              </span>
+            </div>
+            <p v-if="bandwidthReport.download_partial" class="mt-2 text-xs text-amber-600 dark:text-amber-400">
+              {{ t('admin.proxies.bandwidthPartialNote') }}
+            </p>
+            <p v-if="bandwidthReport.download_error" class="mt-2 break-all text-xs text-red-600 dark:text-red-400">
+              {{ bandwidthReport.download_error }}
+            </p>
+          </div>
+        </div>
+
+        <p class="text-xs text-gray-500 dark:text-gray-400">
+          {{ t('admin.proxies.bandwidthThresholdHint') }}
+        </p>
+      </div>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <button
+            v-if="bandwidthReportProxy"
+            @click="handleBandwidthTest(bandwidthReportProxy)"
+            :disabled="bandwidthTestingProxyIds.has(bandwidthReportProxy.id)"
+            class="btn btn-primary"
+          >
+            {{
+              bandwidthTestingProxyIds.has(bandwidthReportProxy.id)
+                ? t('admin.proxies.bandwidthTesting')
+                : t('admin.proxies.bandwidthRetest')
+            }}
+          </button>
+          <button @click="closeBandwidthReportDialog" class="btn btn-secondary">
+            {{ t('common.close') }}
+          </button>
+        </div>
+      </template>
+    </BaseDialog>
+
     <!-- Proxy Accounts Dialog -->
     <BaseDialog
       :show="showAccountsModal"
@@ -1007,7 +1200,14 @@ import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
-import type { Proxy, ProxyAccountSummary, ProxyProtocol, ProxyQualityCheckResult } from '@/types'
+import type {
+  Proxy,
+  ProxyAccountSummary,
+  ProxyProtocol,
+  ProxyQualityCheckResult,
+  ProxyBandwidthTestResult,
+  ProxyBandwidthStatus
+} from '@/types'
 import type { Column } from '@/components/common/types'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
@@ -1111,6 +1311,7 @@ const submitting = ref(false)
 const exportingData = ref(false)
 const testingProxyIds = ref<Set<number>>(new Set())
 const qualityCheckingProxyIds = ref<Set<number>>(new Set())
+const bandwidthTestingProxyIds = ref<Set<number>>(new Set())
 const batchTesting = ref(false)
 const batchQualityChecking = ref(false)
 const proxyTableRef = ref<HTMLElement | null>(null)
@@ -1143,6 +1344,9 @@ const deletingProxy = ref<Proxy | null>(null)
 const showQualityReportDialog = ref(false)
 const qualityReportProxy = ref<Proxy | null>(null)
 const qualityReport = ref<ProxyQualityCheckResult | null>(null)
+const showBandwidthReportDialog = ref(false)
+const bandwidthReportProxy = ref<Proxy | null>(null)
+const bandwidthReport = ref<ProxyBandwidthTestResult | null>(null)
 
 // Batch import state
 const createMode = ref<'standard' | 'batch'>('standard')
@@ -1595,6 +1799,20 @@ const applyQualityResult = (proxyId: number, result: ProxyQualityCheckResult) =>
   target.quality_checked = result.checked_at
 }
 
+const applyBandwidthResult = (proxyId: number, result: ProxyBandwidthTestResult) => {
+  const target = proxies.value.find((proxy) => proxy.id === proxyId)
+  if (!target) return
+  target.bandwidth_status = result.status
+  target.bandwidth_upload_bps = result.upload_success ? result.upload_bytes_per_sec : undefined
+  target.bandwidth_download_bps = result.download_success ? result.download_bytes_per_sec : undefined
+  target.bandwidth_upload_ms = result.upload_success ? result.upload_duration_ms : undefined
+  target.bandwidth_download_ms = result.download_success ? result.download_duration_ms : undefined
+  target.bandwidth_upload_status = result.upload_status
+  target.bandwidth_download_status = result.download_status
+  target.bandwidth_summary = result.summary
+  target.bandwidth_checked_at = result.checked_at
+}
+
 const formatLocation = (proxy: Proxy) => {
   const parts = [proxy.country, proxy.city].filter(Boolean) as string[]
   return parts.join(' · ')
@@ -1621,6 +1839,16 @@ const stopQualityCheckingProxy = (proxyId: number) => {
   const next = new Set(qualityCheckingProxyIds.value)
   next.delete(proxyId)
   qualityCheckingProxyIds.value = next
+}
+
+const startBandwidthTestingProxy = (proxyId: number) => {
+  bandwidthTestingProxyIds.value = new Set([...bandwidthTestingProxyIds.value, proxyId])
+}
+
+const stopBandwidthTestingProxy = (proxyId: number) => {
+  const next = new Set(bandwidthTestingProxyIds.value)
+  next.delete(proxyId)
+  bandwidthTestingProxyIds.value = next
 }
 
 const runProxyTest = async (proxyId: number, notify: boolean) => {
@@ -1730,6 +1958,93 @@ const closeQualityReportDialog = () => {
   showQualityReportDialog.value = false
   qualityReportProxy.value = null
   qualityReport.value = null
+}
+
+const handleBandwidthTest = async (proxy: Proxy) => {
+  startBandwidthTestingProxy(proxy.id)
+  try {
+    const result = await adminAPI.proxies.testProxyBandwidth(proxy.id)
+    bandwidthReportProxy.value = proxy
+    bandwidthReport.value = result
+    showBandwidthReportDialog.value = true
+
+    applyBandwidthResult(proxy.id, result)
+
+    const uploadText =
+      result.upload_success && typeof result.upload_bytes_per_sec === 'number'
+        ? formatBps(result.upload_bytes_per_sec)
+        : t('admin.proxies.bandwidthFailedShort')
+    const downloadText =
+      result.download_success && typeof result.download_bytes_per_sec === 'number'
+        ? formatBps(result.download_bytes_per_sec)
+        : t('admin.proxies.bandwidthFailedShort')
+
+    if (result.status === 'failed') {
+      appStore.showError(result.summary || t('admin.proxies.bandwidthTestFailed'))
+    } else if (result.status === 'critical' || result.status === 'degraded') {
+      appStore.showWarning(
+        t('admin.proxies.bandwidthTestWarning', { upload: uploadText, download: downloadText })
+      )
+    } else {
+      appStore.showSuccess(
+        t('admin.proxies.bandwidthTestDone', { upload: uploadText, download: downloadText })
+      )
+    }
+  } catch (error: any) {
+    const message = error.response?.data?.detail || t('admin.proxies.bandwidthTestFailed')
+    appStore.showError(message)
+    console.error('Error testing proxy bandwidth:', error)
+  } finally {
+    stopBandwidthTestingProxy(proxy.id)
+  }
+}
+
+const closeBandwidthReportDialog = () => {
+  showBandwidthReportDialog.value = false
+  bandwidthReportProxy.value = null
+  bandwidthReport.value = null
+}
+
+const bandwidthTestBadgeClass = (status?: ProxyBandwidthStatus) => {
+  if (status === 'healthy') return 'badge-success'
+  if (status === 'degraded') return 'badge-warning'
+  return 'badge-danger'
+}
+
+const bandwidthTestStatusLabel = (status?: ProxyBandwidthStatus) => {
+  if (status === 'healthy') return t('admin.proxies.bandwidthStatusHealthy')
+  if (status === 'degraded') return t('admin.proxies.bandwidthStatusDegraded')
+  if (status === 'critical') return t('admin.proxies.bandwidthStatusCritical')
+  return t('admin.proxies.bandwidthStatusFailed')
+}
+
+const bandwidthDirectionTextClass = (status?: ProxyBandwidthStatus) => {
+  if (status === 'healthy') return 'text-emerald-600 dark:text-emerald-400'
+  if (status === 'degraded') return 'text-amber-600 dark:text-amber-400'
+  return 'text-red-600 dark:text-red-400'
+}
+
+const bandwidthTestTooltip = (row: Proxy): string => {
+  const lines: string[] = []
+  if (row.bandwidth_summary) {
+    lines.push(row.bandwidth_summary)
+  }
+  if (typeof row.bandwidth_upload_ms === 'number') {
+    lines.push(
+      `${t('admin.proxies.bandwidthUploadShort')}: ${t('admin.proxies.bandwidthDuration', { ms: row.bandwidth_upload_ms })}`
+    )
+  }
+  if (typeof row.bandwidth_download_ms === 'number') {
+    lines.push(
+      `${t('admin.proxies.bandwidthDownloadShort')}: ${t('admin.proxies.bandwidthDuration', { ms: row.bandwidth_download_ms })}`
+    )
+  }
+  if (typeof row.bandwidth_checked_at === 'number') {
+    lines.push(
+      `${t('admin.proxies.bandwidthCheckedAt')}: ${new Date(row.bandwidth_checked_at * 1000).toLocaleString()}`
+    )
+  }
+  return lines.join('\n')
 }
 
 const qualityStatusClass = (status: string) => {

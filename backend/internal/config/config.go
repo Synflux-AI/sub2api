@@ -960,6 +960,17 @@ type ProxyProbeConfig struct {
 	// 留空时使用内置默认列表（ip-api → ipify）。
 	// 某些 AI API 专用代理只允许访问特定域名，配置多个备选可提高探测成功率。
 	URLs []ProbeURLConfig `mapstructure:"urls"`
+	// Bandwidth 可选的代理上下行带宽测速端点与参数配置；留空使用内置 Cloudflare 测速默认值。
+	Bandwidth ProxyBandwidthProbeConfig `mapstructure:"bandwidth"`
+}
+
+// ProxyBandwidthProbeConfig 描述代理上下行带宽测速配置。
+type ProxyBandwidthProbeConfig struct {
+	UploadURL     string `mapstructure:"upload_url"`     // 默认 https://speed.cloudflare.com/__up
+	DownloadURL   string `mapstructure:"download_url"`   // 默认 https://speed.cloudflare.com/__down?bytes={bytes}
+	UploadBytes   int64  `mapstructure:"upload_bytes"`   // 默认 1048576 (1 MiB)
+	DownloadBytes int64  `mapstructure:"download_bytes"` // 默认 2097152 (2 MiB)
+	TimeoutSec    int    `mapstructure:"timeout_sec"`    // 单阶段超时（秒），默认 12
 }
 
 // ProbeURLConfig 描述一个探测端点及其响应解析方式。
@@ -1002,6 +1013,57 @@ func normalizeProxyProbeURLs(targets []ProbeURLConfig) ([]ProbeURLConfig, error)
 			Parser: parser,
 		})
 	}
+	return normalized, nil
+}
+
+const (
+	minProxyBandwidthPayloadBytes   = int64(64 * 1024)        // 64 KiB
+	maxProxyBandwidthUploadBytes    = int64(10 * 1024 * 1024) // 10 MiB
+	maxProxyBandwidthDownloadBytes  = int64(20 * 1024 * 1024) // 20 MiB
+	minProxyBandwidthTimeoutSeconds = 3
+	maxProxyBandwidthTimeoutSeconds = 60
+)
+
+func normalizeProxyBandwidthProbeConfig(cfg ProxyBandwidthProbeConfig) (ProxyBandwidthProbeConfig, error) {
+	normalized := ProxyBandwidthProbeConfig{
+		UploadURL:     strings.TrimSpace(cfg.UploadURL),
+		DownloadURL:   strings.TrimSpace(cfg.DownloadURL),
+		UploadBytes:   cfg.UploadBytes,
+		DownloadBytes: cfg.DownloadBytes,
+		TimeoutSec:    cfg.TimeoutSec,
+	}
+
+	if normalized.UploadURL != "" {
+		parsed, err := url.Parse(normalized.UploadURL)
+		if err != nil || parsed.Host == "" {
+			return ProxyBandwidthProbeConfig{}, fmt.Errorf("invalid upload_url %q", cfg.UploadURL)
+		}
+		if parsed.Scheme != "http" && parsed.Scheme != "https" {
+			return ProxyBandwidthProbeConfig{}, fmt.Errorf("upload_url scheme must be http or https")
+		}
+	}
+
+	if normalized.DownloadURL != "" {
+		sampleURL := strings.ReplaceAll(normalized.DownloadURL, "{bytes}", "1048576")
+		parsed, err := url.Parse(sampleURL)
+		if err != nil || parsed.Host == "" {
+			return ProxyBandwidthProbeConfig{}, fmt.Errorf("invalid download_url %q", cfg.DownloadURL)
+		}
+		if parsed.Scheme != "http" && parsed.Scheme != "https" {
+			return ProxyBandwidthProbeConfig{}, fmt.Errorf("download_url scheme must be http or https")
+		}
+	}
+
+	if normalized.UploadBytes != 0 && (normalized.UploadBytes < minProxyBandwidthPayloadBytes || normalized.UploadBytes > maxProxyBandwidthUploadBytes) {
+		return ProxyBandwidthProbeConfig{}, fmt.Errorf("upload_bytes must be between %d and %d", minProxyBandwidthPayloadBytes, maxProxyBandwidthUploadBytes)
+	}
+	if normalized.DownloadBytes != 0 && (normalized.DownloadBytes < minProxyBandwidthPayloadBytes || normalized.DownloadBytes > maxProxyBandwidthDownloadBytes) {
+		return ProxyBandwidthProbeConfig{}, fmt.Errorf("download_bytes must be between %d and %d", minProxyBandwidthPayloadBytes, maxProxyBandwidthDownloadBytes)
+	}
+	if normalized.TimeoutSec != 0 && (normalized.TimeoutSec < minProxyBandwidthTimeoutSeconds || normalized.TimeoutSec > maxProxyBandwidthTimeoutSeconds) {
+		return ProxyBandwidthProbeConfig{}, fmt.Errorf("timeout_sec must be between %d and %d", minProxyBandwidthTimeoutSeconds, maxProxyBandwidthTimeoutSeconds)
+	}
+
 	return normalized, nil
 }
 
@@ -2379,6 +2441,11 @@ func setDefaults() {
 	viper.SetDefault("security.csp.enabled", true)
 	viper.SetDefault("security.csp.policy", DefaultCSPPolicy)
 	viper.SetDefault("security.proxy_probe.insecure_skip_verify", false)
+	viper.SetDefault("security.proxy_probe.bandwidth.upload_url", "")
+	viper.SetDefault("security.proxy_probe.bandwidth.download_url", "")
+	viper.SetDefault("security.proxy_probe.bandwidth.upload_bytes", int64(0))
+	viper.SetDefault("security.proxy_probe.bandwidth.download_bytes", int64(0))
+	viper.SetDefault("security.proxy_probe.bandwidth.timeout_sec", 0)
 	viper.SetDefault("security.trust_forwarded_ip_for_api_key_acl", true)
 
 	// Security - disable direct fallback on proxy error
@@ -3039,6 +3106,11 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("security.proxy_probe.urls: %w", err)
 	}
 	c.Security.ProxyProbe.URLs = proxyProbeURLs
+	proxyBandwidthCfg, err := normalizeProxyBandwidthProbeConfig(c.Security.ProxyProbe.Bandwidth)
+	if err != nil {
+		return fmt.Errorf("security.proxy_probe.bandwidth: %w", err)
+	}
+	c.Security.ProxyProbe.Bandwidth = proxyBandwidthCfg
 	if c.Plugins.MaxUploadBytes <= 0 || c.Plugins.MaxUploadBytes > 1024*1024*1024 {
 		return fmt.Errorf("plugins.max_upload_bytes must be between 1 and 1073741824")
 	}

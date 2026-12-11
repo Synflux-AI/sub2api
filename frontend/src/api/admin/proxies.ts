@@ -8,6 +8,7 @@ import type {
   Proxy,
   ProxyAccountSummary,
   ProxyQualityCheckResult,
+  ProxyBandwidthTestResult,
   CreateProxyRequest,
   UpdateProxyRequest,
   PaginatedResponse,
@@ -166,6 +167,20 @@ export async function checkProxyQuality(id: number): Promise<ProxyQualityCheckRe
 }
 
 /**
+ * Test proxy upload and download bandwidth
+ * @param id - Proxy ID
+ * @returns Bandwidth test result
+ */
+export async function testProxyBandwidth(id: number): Promise<ProxyBandwidthTestResult> {
+  const { data } = await apiClient.post<ProxyBandwidthTestResult>(
+    `/admin/proxies/${id}/bandwidth-test`,
+    undefined,
+    { timeout: 60000 }
+  )
+  return data
+}
+
+/**
  * Get proxy usage statistics
  * @param id - Proxy ID
  * @returns Proxy usage statistics
@@ -275,6 +290,7 @@ export const proxiesAPI = {
   toggleStatus,
   testProxy,
   checkProxyQuality,
+  testProxyBandwidth,
   getStats,
   getProxyAccounts,
   batchCreate,

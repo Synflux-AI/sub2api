@@ -137,6 +137,7 @@ type AdminService interface {
 	CheckProxyExists(ctx context.Context, host string, port int, username, password string) (bool, error)
 	TestProxy(ctx context.Context, id int64) (*ProxyTestResult, error)
 	CheckProxyQuality(ctx context.Context, id int64) (*ProxyQualityCheckResult, error)
+	TestProxyBandwidth(ctx context.Context, id int64) (*ProxyBandwidthTestResult, error)
 
 	// Redeem code management
 	ListRedeemCodes(ctx context.Context, page, pageSize int, codeType, status, search string, sortBy, sortOrder string) ([]RedeemCode, int64, error)
@@ -651,6 +652,29 @@ type ProxyQualityCheckItem struct {
 	LatencyMs  int64  `json:"latency_ms,omitempty"`
 	Message    string `json:"message,omitempty"`
 	CFRay      string `json:"cf_ray,omitempty"`
+}
+
+type ProxyBandwidthTestResult struct {
+	ProxyID             int64  `json:"proxy_id"`
+	Success             bool   `json:"success"`
+	Status              string `json:"status"` // healthy/degraded/critical/failed
+	Summary             string `json:"summary"`
+	Target              string `json:"target,omitempty"`
+	UploadSuccess       bool   `json:"upload_success"`
+	UploadBytes         int64  `json:"upload_bytes,omitempty"`
+	UploadDurationMs    int64  `json:"upload_duration_ms,omitempty"`
+	UploadBytesPerSec   int64  `json:"upload_bytes_per_sec,omitempty"`
+	UploadStatus        string `json:"upload_status"` // healthy/degraded/critical/failed
+	UploadError         string `json:"upload_error,omitempty"`
+	DownloadSuccess     bool   `json:"download_success"`
+	DownloadBytes       int64  `json:"download_bytes,omitempty"`
+	DownloadDurationMs  int64  `json:"download_duration_ms,omitempty"`
+	DownloadBytesPerSec int64  `json:"download_bytes_per_sec,omitempty"`
+	DownloadStatus      string `json:"download_status"` // healthy/degraded/critical/failed
+	DownloadPartial     bool   `json:"download_partial,omitempty"`
+	DownloadError       string `json:"download_error,omitempty"`
+	TotalDurationMs     int64  `json:"total_duration_ms"`
+	CheckedAt           int64  `json:"checked_at"`
 }
 
 // ProxyExitInfo represents proxy exit information from ip-api.com
