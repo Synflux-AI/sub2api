@@ -1072,6 +1072,63 @@ describe('EditAccountModal', () => {
     expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.openai_strip_none_reasoning_effort).toBe(true)
   })
 
+  it('loads default enabled and submits false when disabling model-transient-cooldown', async () => {
+    const account = buildAccount()
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset()
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    updateAccountMock.mockResolvedValue(account)
+
+    const wrapper = mountModal(account)
+    const toggle = wrapper.get('[data-testid="openai-model-transient-cooldown-toggle"]')
+    expect(toggle.attributes('aria-checked')).toBe('true')
+
+    await toggle.trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    expect(
+      updateAccountMock.mock.calls[0]?.[1]?.extra?.openai_model_transient_cooldown_enabled
+    ).toBe(false)
+  })
+
+  it('loads disabled model-transient-cooldown and clears key when re-enabled', async () => {
+    const account = buildAccount()
+    account.extra = {
+      openai_model_transient_cooldown_enabled: false
+    }
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset()
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    updateAccountMock.mockResolvedValue(account)
+
+    const wrapper = mountModal(account)
+    const toggle = wrapper.get('[data-testid="openai-model-transient-cooldown-toggle"]')
+    expect(toggle.attributes('aria-checked')).toBe('false')
+
+    await toggle.trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra).not.toHaveProperty(
+      'openai_model_transient_cooldown_enabled'
+    )
+  })
+
+  it('hides model-transient-cooldown toggle for OpenAI OAuth and non-OpenAI accounts', async () => {
+    const oauthAccount = buildAccount()
+    oauthAccount.type = 'oauth'
+    const oauthWrapper = mountModal(oauthAccount)
+    expect(
+      oauthWrapper.find('[data-testid="openai-model-transient-cooldown-toggle"]').exists()
+    ).toBe(false)
+
+    const grokWrapper = mountModal(buildGrokAPIKeyAccount())
+    expect(
+      grokWrapper.find('[data-testid="openai-model-transient-cooldown-toggle"]').exists()
+    ).toBe(false)
+  })
+
   it('hides the strip-none-reasoning-effort toggle for non-OpenAI accounts', async () => {
     const wrapper = mountModal(buildVertexAccount())
     expect(

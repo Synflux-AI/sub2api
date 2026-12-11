@@ -1725,6 +1725,9 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		"openai_oauth_passthrough",
 		// 透传账号显式开启按模型筛选后，候选过滤同样依赖本投影里的开关判定白名单。
 		"openai_passthrough_model_filter",
+		// OpenAI API Key 账号模型级瞬态冷却开关必须进投影：候选过滤阶段
+		// isOpenAIAccountModelRuntimeBlocked 读本投影，裁掉后显式关闭的账号会回退为默认开启。
+		service.AccountExtraOpenAIModelTransientCooldownEnabledKey,
 		// 生图「尺寸档位 × 质量」在候选过滤阶段按本投影判定，裁掉后受限账号会接到不允许的组合。
 		service.AccountExtraOpenAIImageSizeTiers,
 		service.AccountExtraOpenAIImageCapabilities,

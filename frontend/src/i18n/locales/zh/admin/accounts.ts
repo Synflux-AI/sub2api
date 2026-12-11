@@ -856,6 +856,9 @@ export default {
         stripNoneReasoningEffort: '摘除 none 推理档（兼容）',
         stripNoneReasoningEffortDesc:
           '默认关闭：客户端下发的 reasoning.effort 原样透传上游，包括 none（关闭推理）与 minimal。仅当该账号的上游不认 none、会返回 400（unknown_value / invalid_value）时才开启——开启后 none 被当作"未指定"摘除，minimal 改写为 none，客户端的显式意图会被静默丢弃。',
+        modelTransientCooldown: '模型级瞬态冷却',
+        modelTransientCooldownDesc:
+          '默认开启，仅对 OpenAI API Key 账号生效：该模型连续遭遇 5xx/瞬断时触发 10s/45s 模型级短期冷却，避免拖累健康号。单号或兜底池子账号如不希望因瞬断被冷却而返回本地 503，可关闭此开关。',
         responsesWebsocketsV2: 'Responses WebSocket v2',
         responsesWebsocketsV2Desc:
           '默认关闭。开启后可启用 responses_websockets_v2 协议能力（受网关全局开关与账号类型开关约束）。',

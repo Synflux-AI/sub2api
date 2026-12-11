@@ -727,6 +727,9 @@ export default {
         stripNoneReasoningEffort: 'Strip "none" reasoning effort (compatibility)',
         stripNoneReasoningEffortDesc:
           'Disabled by default: the client\'s reasoning.effort is forwarded as-is, including "none" (reasoning off) and "minimal". Enable only when this account\'s upstream rejects "none" with a 400 (unknown_value / invalid_value) — once enabled, "none" is dropped as if unspecified and "minimal" is rewritten to "none", silently discarding the client\'s explicit choice.',
+        modelTransientCooldown: 'Model-level transient cooldown',
+        modelTransientCooldownDesc:
+          'Enabled by default. Applies only to OpenAI API Key accounts: consecutive 5xx/transient upstream errors trigger a 10s/45s per-model cooldown so traffic shifts to healthy accounts. Disable on single-account or fallback pool accounts to avoid local 503s during brief upstream blips.',
         responsesWebsocketsV2: 'Responses WebSocket v2',
         responsesWebsocketsV2Desc:
           'Disabled by default. Enable to allow responses_websockets_v2 capability (still gated by global and account-type switches).',

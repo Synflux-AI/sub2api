@@ -328,6 +328,48 @@ describe('BulkEditAccountModal', () => {
     })
   })
 
+  it('OpenAI API Key 账号批量编辑可关闭或开启模型级瞬态冷却', async () => {
+    const wrapper = mountModal({
+      selectedPlatforms: ['openai'],
+      selectedTypes: ['apikey']
+    })
+
+    await wrapper.get('#bulk-edit-openai-model-transient-cooldown-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-openai-model-transient-cooldown-toggle').trigger('click')
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: {
+        openai_model_transient_cooldown_enabled: false
+      }
+    })
+
+    vi.mocked(adminAPI.accounts.bulkUpdate).mockClear()
+    const wrapperEnable = mountModal({
+      selectedPlatforms: ['openai'],
+      selectedTypes: ['apikey']
+    })
+    await wrapperEnable.get('#bulk-edit-openai-model-transient-cooldown-enabled').setValue(true)
+    await wrapperEnable.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: {
+        openai_model_transient_cooldown_enabled: true
+      }
+    })
+  })
+
+  it('OpenAI OAuth 账号不展示模型级瞬态冷却开关', async () => {
+    const wrapper = mountModal({
+      selectedPlatforms: ['openai'],
+      selectedTypes: ['oauth']
+    })
+
+    expect(wrapper.find('#bulk-edit-openai-model-transient-cooldown-enabled').exists()).toBe(false)
+  })
+
   it('grok 账号不展示摘除 none 推理档开关', async () => {
     const wrapper = mountModal({
       selectedPlatforms: ['grok'],

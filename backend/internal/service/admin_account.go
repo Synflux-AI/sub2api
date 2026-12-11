@@ -324,6 +324,9 @@ func (s *adminServiceImpl) DuplicateAccount(ctx context.Context, id int64, actor
 	if err != nil {
 		return nil, fmt.Errorf("normalize duplicate account extra: %w", err)
 	}
+	if err := ValidateOpenAIModelTransientCooldownExtra(input.Platform, input.Type, accountExtra); err != nil {
+		return nil, err
+	}
 	if err := NormalizeHeaderOverrideCredentials(input.Credentials); err != nil {
 		return nil, err
 	}
@@ -372,6 +375,30 @@ func normalizeAccountConcurrency(platform, accountType string, concurrency int) 
 		}
 	}
 	return concurrency
+}
+
+// ValidateOpenAIModelTransientCooldownExtra validates accounts.extra.openai_model_transient_cooldown_enabled when present.
+func ValidateOpenAIModelTransientCooldownExtra(platform, accountType string, extra map[string]any) error {
+	if extra == nil {
+		return nil
+	}
+	raw, exists := extra[AccountExtraOpenAIModelTransientCooldownEnabledKey]
+	if !exists {
+		return nil
+	}
+	if platform != PlatformOpenAI || accountType != AccountTypeAPIKey {
+		return infraerrors.BadRequest(
+			"OPENAI_MODEL_TRANSIENT_COOLDOWN_INVALID",
+			"openai_model_transient_cooldown_enabled is only supported for OpenAI API-key accounts",
+		)
+	}
+	if _, ok := raw.(bool); !ok {
+		return infraerrors.BadRequest(
+			"OPENAI_MODEL_TRANSIENT_COOLDOWN_INVALID",
+			"openai_model_transient_cooldown_enabled must be a boolean",
+		)
+	}
+	return nil
 }
 
 // ValidateOpenAILongContextBillingExtra validates the OpenAI account billing flag when present.
@@ -523,6 +550,9 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	}
 	accountExtra, err = normalizeOpenAIAutoResetCreditExtra(input.Platform, input.Type, false, accountExtra)
 	if err != nil {
+		return nil, err
+	}
+	if err := ValidateOpenAIModelTransientCooldownExtra(input.Platform, input.Type, accountExtra); err != nil {
 		return nil, err
 	}
 	if err := ValidateMuseVideoFieldMappingExtra(accountExtra); err != nil {
@@ -677,6 +707,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		}
 		normalizedExtra, err = normalizeOpenAIAutoResetCreditExtra(account.Platform, effectiveType, account.IsShadow(), normalizedExtra)
 		if err != nil {
+			return nil, err
+		}
+		if err := ValidateOpenAIModelTransientCooldownExtra(account.Platform, effectiveType, normalizedExtra); err != nil {
 			return nil, err
 		}
 		if err := ValidateMuseVideoFieldMappingExtra(normalizedExtra); err != nil {
@@ -1131,6 +1164,18 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 			return err
 		}
 		if err := ValidateOpenAILongContextBillingExtra(account.Platform, updates); err != nil {
+			return err
+		}
+	}
+	if _, exists := updates[AccountExtraOpenAIModelTransientCooldownEnabledKey]; exists {
+		account, err := s.accountRepo.GetByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if account == nil {
+			return ErrAccountNotFound
+		}
+		if err := ValidateOpenAIModelTransientCooldownExtra(account.Platform, account.Type, updates); err != nil {
 			return err
 		}
 	}
