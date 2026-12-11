@@ -3396,8 +3396,14 @@
       <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <div>
           <label class="input-label">{{ t('admin.accounts.concurrency') }}</label>
-          <input v-model.number="form.concurrency" type="number" min="1" class="input"
-            @input="form.concurrency = Math.max(1, form.concurrency || 1)" />
+          <input
+            v-model.number="form.concurrency"
+            type="number"
+            min="1"
+            step="1"
+            class="input"
+            data-testid="create-account-concurrency"
+          />
         </div>
         <div>
           <label class="input-label">{{ t('admin.accounts.loadFactor') }}</label>
@@ -4436,6 +4442,7 @@ import {
 } from '@/composables/useModelWhitelist'
 import { adminAPI } from '@/api/admin'
 import { SCHEDULING_THRESHOLD_PLATFORMS } from '@/api/admin/settings'
+import { parsePositiveConcurrency } from '@/utils/concurrency'
 import { useQuotaNotifyState } from '@/composables/useQuotaNotifyState'
 import {
   useAccountOAuth,
@@ -6480,6 +6487,13 @@ const handleVertexServiceAccountDrop = async (event: DragEvent) => {
 }
 
 const handleSubmit = async () => {
+  const validConcurrency = parsePositiveConcurrency(form.concurrency)
+  if (validConcurrency === null) {
+    appStore.showError(t('admin.accounts.concurrencyInvalid'))
+    return
+  }
+  form.concurrency = validConcurrency
+
   const museVideoMappingError = openAIEndpointCapabilities.value.includes('muse_video')
     ? validateMuseVideoFieldMapping(museVideoFieldMapping.value)
     : null

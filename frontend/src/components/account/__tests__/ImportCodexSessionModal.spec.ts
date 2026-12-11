@@ -2,9 +2,12 @@ import { defineComponent } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { importCodexSessionMock } = vi.hoisted(() => ({ importCodexSessionMock: vi.fn() }))
+const { importCodexSessionMock, showErrorMock } = vi.hoisted(() => ({
+  importCodexSessionMock: vi.fn(),
+  showErrorMock: vi.fn()
+}))
 
-vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showError: vi.fn() }) }))
+vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showError: showErrorMock }) }))
 vi.mock('@/api/admin', () => ({ adminAPI: { accounts: { importCodexSession: importCodexSessionMock } } }))
 vi.mock('vue-i18n', async () => {
   const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
@@ -42,6 +45,7 @@ describe('ImportCodexSessionModal', () => {
   beforeEach(() => {
     localStorage.clear()
     importCodexSessionMock.mockReset()
+    showErrorMock.mockReset()
   })
 
   it('restores saved prefs without stale ids, syncs upstream models and shows an edit entry per account', async () => {
@@ -190,6 +194,92 @@ describe('ImportCodexSessionModal', () => {
     await wrapper.setProps({ show: true })
     await flushPromises()
     expect(wrapper.find('[data-testid="manual-models"]').text()).toBe('')
+  })
+
+  it('defaults concurrency to 60, falls back to 60 on invalid cache, and allows clearing concurrency to type 50', async () => {
+    importCodexSessionMock.mockResolvedValue({
+      total: 1, created: 1, updated: 0, skipped: 0, failed: 0,
+      items: [{ index: 1, name: 'a@x.com', action: 'created', account_id: 10 }]
+    })
+    const wrapper = mountModal()
+    await wrapper.setProps({ show: true })
+
+    const concurrencyInput = wrapper.get('[data-testid="codex-import-concurrency"]')
+    expect((concurrencyInput.element as HTMLInputElement).value).toBe('60')
+
+    await wrapper.find('button.btn-secondary.btn-sm').trigger('click')
+    await wrapper.find('textarea').setValue(JSON.stringify({ refresh_token: 'rt-1', email: 'a@x.com' }))
+
+    // 清空输入框不应强行回填 1，且提交空值时应拦截并提示错误
+    await concurrencyInput.setValue('')
+    expect((concurrencyInput.element as HTMLInputElement).value).toBe('')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(importCodexSessionMock).not.toHaveBeenCalled()
+    expect(showErrorMock).toHaveBeenCalledWith('admin.accounts.concurrencyInvalid')
+
+    // 重新输入 50 不应变成 150
+    await concurrencyInput.setValue('50')
+    expect((concurrencyInput.element as HTMLInputElement).value).toBe('50')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(importCodexSessionMock).toHaveBeenCalledWith(
+      expect.objectContaining({ concurrency: 50 }),
+      { itemCount: 1 }
+    )
+
+    // 缓存中的非法并发数回退到默认 60
+    localStorage.setItem('codex-json-import-prefs', JSON.stringify({ concurrency: 0 }))
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    expect((wrapper.get('[data-testid="codex-import-concurrency"]').element as HTMLInputElement).value).toBe('60')
+  })
+
+  it('prominently displays parsed name and email for single and batch JSON imports', async () => {
+    const jwt = (claims: Record<string, unknown>) =>
+      `h.${btoa(JSON.stringify(claims)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}.s`
+
+    const wrapper = mountModal()
+    await wrapper.setProps({ show: true })
+    await wrapper.find('button.btn-secondary.btn-sm').trigger('click')
+
+    // 单条：从 auth.json 的 id_token 中提取名称和邮箱，并支持点击快捷选用邮箱作账号名
+    const authJson = {
+      tokens: {
+        id_token: jwt({ name: 'Alice Codex', email: 'alice@example.com' }),
+        refresh_token: 'rt-alice'
+      }
+    }
+    await wrapper.find('textarea').setValue(JSON.stringify(authJson))
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="codex-import-preview-name"]').text()).toBe('Alice Codex')
+    expect(wrapper.get('[data-testid="codex-import-preview-email"]').text()).toBe('alice@example.com')
+    expect((wrapper.find('input[type="text"]').element as HTMLInputElement).value).toBe('Alice Codex')
+
+    await wrapper.get('[data-testid="codex-import-use-email"]').trigger('click')
+    expect((wrapper.find('input[type="text"]').element as HTMLInputElement).value).toBe('alice@example.com')
+
+    // 批量：sub2api 导出格式展开后，预览列表展示每条的名称与邮箱
+    const batchExport = {
+      type: 'sub2api-data',
+      version: 1,
+      proxies: [],
+      accounts: [
+        { name: 'Acc One', platform: 'openai', type: 'oauth', credentials: { email: 'one@example.com', refresh_token: 'rt-1' } },
+        { name: 'Acc Two', platform: 'openai', type: 'oauth', credentials: { id_token: jwt({ email: 'two@example.com' }), refresh_token: 'rt-2' } }
+      ]
+    }
+    await wrapper.find('textarea').setValue(JSON.stringify(batchExport))
+    await flushPromises()
+
+    const items = wrapper.findAll('[data-testid="codex-import-preview-item"]')
+    expect(items).toHaveLength(2)
+    expect(items[0].text()).toContain('Acc One')
+    expect(items[0].text()).toContain('one@example.com')
+    expect(items[1].text()).toContain('Acc Two')
+    expect(items[1].text()).toContain('two@example.com')
   })
 })
 

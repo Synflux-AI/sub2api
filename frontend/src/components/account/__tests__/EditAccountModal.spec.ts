@@ -7,16 +7,17 @@ import {
   setPlatformCatalog
 } from '@/constants/platformCatalog'
 
-const { updateAccountMock, checkMixedChannelRiskMock, previewUpstreamGroup, authIsSimpleMode } = vi.hoisted(() => ({
+const { updateAccountMock, checkMixedChannelRiskMock, previewUpstreamGroup, showErrorMock, authIsSimpleMode } = vi.hoisted(() => ({
   updateAccountMock: vi.fn(),
   previewUpstreamGroup: vi.fn(),
   checkMixedChannelRiskMock: vi.fn(),
+  showErrorMock: vi.fn(),
   authIsSimpleMode: { value: true }
 }))
 
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
-    showError: vi.fn(),
+    showError: showErrorMock,
     showSuccess: vi.fn(),
     showInfo: vi.fn()
   })
@@ -2610,6 +2611,39 @@ describe('EditAccountModal ollama_cloud regressions', () => {
       monthly_credit_usd: 60,
       account_scheduling_threshold: null
     })
+    wrapper.unmount()
+  })
+
+  it('allows clearing concurrency input completely before typing 50 and validates positive integer on submit', async () => {
+    showErrorMock.mockReset()
+    const account = {
+      ...buildAccount(),
+      concurrency: 10
+    } as any
+    updateAccountMock.mockResolvedValue(account)
+    const wrapper = mountModal(account)
+
+    const concurrencyInput = wrapper.get('[data-testid="edit-account-concurrency"]')
+    expect((concurrencyInput.element as HTMLInputElement).value).toBe('10')
+
+    // 删空时不应被强制回填 1
+    await concurrencyInput.setValue('')
+    expect((concurrencyInput.element as HTMLInputElement).value).toBe('')
+
+    // 空值提交应阻止提交并提示错误
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock).not.toHaveBeenCalled()
+    expect(showErrorMock).toHaveBeenCalledWith('admin.accounts.concurrencyInvalid')
+
+    // 自由输入 50 不应变成 150，且正常提交 concurrency: 50
+    await concurrencyInput.setValue('50')
+    expect((concurrencyInput.element as HTMLInputElement).value).toBe('50')
+
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    expect(updateAccountMock.mock.calls[0]?.[1]).toMatchObject({ concurrency: 50 })
     wrapper.unmount()
   })
 })

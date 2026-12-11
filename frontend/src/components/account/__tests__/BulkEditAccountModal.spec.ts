@@ -1277,4 +1277,25 @@ describe('BulkEditAccountModal', () => {
       }
     })
   })
+
+  it('批量编辑并发数允许清空再输入 50，空值提交时报错拦截', async () => {
+    const wrapper = mountModal()
+    await wrapper.get('#bulk-edit-concurrency-enabled').setValue(true)
+
+    const input = wrapper.get('#bulk-edit-concurrency')
+    await input.setValue('')
+    expect((input.element as HTMLInputElement).value).toBe('')
+
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).not.toHaveBeenCalled()
+    expect(showError).toHaveBeenCalledWith('admin.accounts.concurrencyInvalid')
+
+    await input.setValue('50')
+    expect((input.element as HTMLInputElement).value).toBe('50')
+
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], { concurrency: 50 })
+  })
 })

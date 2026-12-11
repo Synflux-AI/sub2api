@@ -108,7 +108,7 @@ func (h *AccountHandler) importScopedCodexSessions(ctx context.Context, api serv
 	}
 	for _, entry := range entries {
 		item, err := normalizeCodexImportEntry(entry)
-		if err != nil {
+		if err != nil || (!item.IsAgentIdentity && item.AccessToken == "") {
 			fail(entry.Index, infraerrors.BadRequest("SCOPED_CODEX_PARSE", "认证内容无效"))
 			continue
 		}
