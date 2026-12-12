@@ -277,6 +277,8 @@ export default {
         redactHeaders: 'Additional headers to redact',
         redactHeadersPlaceholder: 'e.g. x-vendor-signature, x-internal-auth',
         redactHeadersHint: 'Built-in rules already cover auth and cookie headers and any name containing key, token, secret, auth, session, etc. Add channel-specific header names here, comma separated.',
+        preserveInlineBase64: 'Keep inline images when under the limit',
+        preserveInlineBase64Hint: 'When on, a request body within the request body limit is stored as-is, including base64 images embedded in the JSON; above the limit, images are omitted first and the head and tail are truncated only if it is still too large. When off, base64 images are always omitted. Turning this on greatly increases the stored size of image requests and keeps the original images uploaded by users.',
         retentionHint: 'Retention days only apply to data written afterwards; shortening it does not delete data already written.',
         memoryHint: 'The memory cap plus gateway.request_body_memory_budget_bytes is the upper bound of added memory once enabled.',
         spoolDirMissing: 'Spool directory {dir} does not exist; please mount a volume',

@@ -28,6 +28,9 @@ type PayloadCaptureSettings struct {
 	HeadersEnabled bool `json:"headers_enabled"`
 	// RedactHeaders 是在内置规则之外补充脱敏的头名，逗号分隔（如渠道自定义的认证头）。
 	RedactHeaders string `json:"redact_headers"`
+	// PreserveInlineBase64 为 true 时（#405），请求体未超过 MaxRequestBodyBytes 则原样完整保存
+	// （含内嵌 base64 图片）；超限时先省略 base64 再截断。为 false 时不论大小都省略 base64。
+	PreserveInlineBase64 bool `json:"preserve_inline_base64"`
 }
 
 // MaxPayloadCaptureRedactHeadersLen 是补充脱敏头名列表的字符上限。
@@ -134,8 +137,9 @@ func payloadCaptureIntFields() []payloadCaptureIntField {
 
 func payloadCaptureSettingKeys() []string {
 	fields := payloadCaptureIntFields()
-	keys := make([]string, 0, len(fields)+3)
-	keys = append(keys, SettingKeyPayloadCaptureEnabled, SettingKeyPayloadCaptureHeadersEnabled, SettingKeyPayloadCaptureRedactHeaders)
+	keys := make([]string, 0, len(fields)+4)
+	keys = append(keys, SettingKeyPayloadCaptureEnabled, SettingKeyPayloadCaptureHeadersEnabled,
+		SettingKeyPayloadCaptureRedactHeaders, SettingKeyPayloadCapturePreserveInlineBase64)
 	for _, f := range fields {
 		keys = append(keys, f.key)
 	}
@@ -191,8 +195,9 @@ func (s *SettingService) GetPayloadCaptureSettings(ctx context.Context) (Payload
 	}
 	out := DefaultPayloadCaptureSettings()
 	for key, dst := range map[string]*bool{
-		SettingKeyPayloadCaptureEnabled:        &out.Enabled,
-		SettingKeyPayloadCaptureHeadersEnabled: &out.HeadersEnabled,
+		SettingKeyPayloadCaptureEnabled:              &out.Enabled,
+		SettingKeyPayloadCaptureHeadersEnabled:       &out.HeadersEnabled,
+		SettingKeyPayloadCapturePreserveInlineBase64: &out.PreserveInlineBase64,
 	} {
 		raw, ok := values[key]
 		if !ok {
@@ -237,9 +242,10 @@ func (s *SettingService) SetPayloadCaptureSettings(ctx context.Context, p Payloa
 	}
 	p.RedactHeaders = p.NormalizedRedactHeaders()
 	values := map[string]string{
-		SettingKeyPayloadCaptureEnabled:        strconv.FormatBool(p.Enabled),
-		SettingKeyPayloadCaptureHeadersEnabled: strconv.FormatBool(p.HeadersEnabled),
-		SettingKeyPayloadCaptureRedactHeaders:  p.RedactHeaders,
+		SettingKeyPayloadCaptureEnabled:              strconv.FormatBool(p.Enabled),
+		SettingKeyPayloadCaptureHeadersEnabled:       strconv.FormatBool(p.HeadersEnabled),
+		SettingKeyPayloadCaptureRedactHeaders:        p.RedactHeaders,
+		SettingKeyPayloadCapturePreserveInlineBase64: strconv.FormatBool(p.PreserveInlineBase64),
 	}
 	for _, f := range payloadCaptureIntFields() {
 		values[f.key] = strconv.FormatInt(f.get(&p), 10)

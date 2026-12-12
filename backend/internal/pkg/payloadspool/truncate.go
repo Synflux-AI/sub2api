@@ -107,10 +107,13 @@ func isBase64Content(s []byte) bool {
 	return true
 }
 
-// RedactBase64 把 JSON 中的大段 base64 字符串字面量替换为占位符；无命中时返回原切片。
-func RedactBase64(b []byte) []byte {
-	var out []byte
-	last := 0
+// base64Span 是一个被判定为 base64 的 JSON 字符串字面量：b[start:next] 含两侧引号
+// （未闭合时到结尾），contentLen 为引号内内容的字节数。
+type base64Span struct{ start, next, contentLen int }
+
+// scanBase64Strings 按出现顺序对 b 中每个 base64 字符串字面量调用 fn。
+// 扫描规则：引号外遇 '"' 开串，串内 '\\' 跳过下一字节；未闭合的串延伸到结尾。
+func scanBase64Strings(b []byte, fn func(base64Span)) {
 	for i := 0; i < len(b); {
 		if b[i] != '"' {
 			i++
@@ -132,19 +135,32 @@ func RedactBase64(b []byte) []byte {
 		if j < len(b) {
 			next = j + 1
 		}
-		content := b[start+1 : end]
-		if isBase64Content(content) {
-			if out == nil {
-				out = make([]byte, 0, len(b))
-			}
-			out = append(out, b[last:start]...)
-			out = append(out, `"…<omitted base64 `...)
-			out = strconv.AppendInt(out, int64(len(content)), 10)
-			out = append(out, ` bytes>…"`...)
-			last = next
+		if isBase64Content(b[start+1 : end]) {
+			fn(base64Span{start: start, next: next, contentLen: end - start - 1})
 		}
 		i = next
 	}
+}
+
+// appendBase64Placeholder 追加带两侧引号的 base64 占位符。
+func appendBase64Placeholder(out []byte, contentLen int) []byte {
+	out = append(out, `"…<omitted base64 `...)
+	out = strconv.AppendInt(out, int64(contentLen), 10)
+	return append(out, ` bytes>…"`...)
+}
+
+// RedactBase64 把 JSON 中的大段 base64 字符串字面量替换为占位符；无命中时返回原切片。
+func RedactBase64(b []byte) []byte {
+	var out []byte
+	last := 0
+	scanBase64Strings(b, func(s base64Span) {
+		if out == nil {
+			out = make([]byte, 0, len(b))
+		}
+		out = append(out, b[last:s.start]...)
+		out = appendBase64Placeholder(out, s.contentLen)
+		last = s.next
+	})
 	if out == nil {
 		return b
 	}

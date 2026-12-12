@@ -50,6 +50,18 @@
           <Toggle v-model="form.headers_enabled" data-testid="pc-headers-enabled" />
         </div>
 
+        <div class="flex items-center justify-between border-t border-gray-100 pt-4 dark:border-dark-700">
+          <div>
+            <label class="font-medium text-gray-900 dark:text-white">{{
+              t('admin.settings.payloadCapture.preserveInlineBase64')
+            }}</label>
+            <p class="text-sm text-gray-500 dark:text-gray-400">
+              {{ t('admin.settings.payloadCapture.preserveInlineBase64Hint') }}
+            </p>
+          </div>
+          <Toggle v-model="form.preserve_inline_base64" data-testid="pc-preserve-inline-base64" />
+        </div>
+
         <div v-if="form.headers_enabled">
           <label class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
             {{ t('admin.settings.payloadCapture.redactHeaders') }}
@@ -172,11 +184,17 @@ const saving = ref(false)
 const response = ref<PayloadCaptureResponse | null>(null)
 // 表单值为展示单位（KiB / MiB / 原值），提交时再换算为字节。
 const form = reactive<
-  Record<NumericKey, number> & { enabled: boolean; headers_enabled: boolean; redact_headers: string }
+  Record<NumericKey, number> & {
+    enabled: boolean
+    headers_enabled: boolean
+    redact_headers: string
+    preserve_inline_base64: boolean
+  }
 >({
   enabled: false,
   headers_enabled: true,
   redact_headers: '',
+  preserve_inline_base64: false,
   sample_percent: 100,
   max_request_body_bytes: 0,
   max_response_body_bytes: 0,
@@ -202,6 +220,7 @@ function applyResponse(r: PayloadCaptureResponse) {
   form.enabled = r.settings.enabled
   form.headers_enabled = r.settings.headers_enabled ?? true
   form.redact_headers = r.settings.redact_headers ?? ''
+  form.preserve_inline_base64 = r.settings.preserve_inline_base64 ?? false
   for (const f of fields) {
     form[f.key] = r.settings[f.key] / f.factor
   }
@@ -251,6 +270,7 @@ async function save() {
       enabled: form.enabled,
       headers_enabled: form.headers_enabled,
       redact_headers: form.redact_headers,
+      preserve_inline_base64: form.preserve_inline_base64,
       ...numbers
     } as unknown as Settings
     applyResponse(await updatePayloadCaptureSettings(payload))

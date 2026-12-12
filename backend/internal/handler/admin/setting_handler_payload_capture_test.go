@@ -162,10 +162,12 @@ func TestPayloadCaptureSettingsPutKeepsOmittedHeaderFields(t *testing.T) {
 	body := service.DefaultPayloadCaptureSettings()
 	body.HeadersEnabled = false
 	body.RedactHeaders = "X-Vendor-Sig"
+	body.PreserveInlineBase64 = true
 	rec := doPayloadCaptureRequest(t, h, http.MethodPut, body)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Equal(t, "false", repo.values[service.SettingKeyPayloadCaptureHeadersEnabled])
 	require.Equal(t, "x-vendor-sig", repo.values[service.SettingKeyPayloadCaptureRedactHeaders])
+	require.Equal(t, "true", repo.values[service.SettingKeyPayloadCapturePreserveInlineBase64])
 
 	// 老版本前端只提交 #352 的 9 个字段：头采集配置保持原值，不被清成零值。
 	legacy := map[string]any{
@@ -180,6 +182,7 @@ func TestPayloadCaptureSettingsPutKeepsOmittedHeaderFields(t *testing.T) {
 	require.Equal(t, "false", repo.values[service.SettingKeyPayloadCaptureHeadersEnabled])
 	require.Equal(t, "x-vendor-sig", repo.values[service.SettingKeyPayloadCaptureRedactHeaders])
 	require.Equal(t, "50", repo.values[service.SettingKeyPayloadCaptureSamplePercent])
+	require.Equal(t, "true", repo.values[service.SettingKeyPayloadCapturePreserveInlineBase64], "老前端不带 #405 字段时保持原值")
 }
 
 func TestPayloadCaptureSettingsPutInvalidRedactHeader400(t *testing.T) {

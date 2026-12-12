@@ -277,6 +277,8 @@ export default {
         redactHeaders: '补充脱敏的请求头',
         redactHeadersPlaceholder: '例如 x-vendor-signature, x-internal-auth',
         redactHeadersHint: '内置规则已覆盖认证、Cookie，以及名字里含 key、token、secret、auth、session 等词的头；这里补充渠道自定义的头名，逗号分隔。',
+        preserveInlineBase64: '未超上限时完整保留内嵌图片',
+        preserveInlineBase64Hint: '开启后，请求体未超过「请求体上限」时原样保存，包括 JSON 里内嵌的 base64 图片；超过上限时先省略图片，仍超限再截断首尾。关闭时不论大小都省略 base64 图片。开启会显著增大图片类请求的留存体积，并会留存用户上传的原始图片。',
         retentionHint: '留存天数只影响之后写入的数据，缩短不会删除已写入数据',
         memoryHint: '内存上限与 gateway.request_body_memory_budget_bytes 相加为开启后的内存上界增量',
         spoolDirMissing: 'spool 目录 {dir} 不存在，请挂载 volume',

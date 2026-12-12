@@ -370,6 +370,22 @@ ALTER TABLE <db>.request_payloads ADD COLUMN IF NOT EXISTS upstream_response_hea
 下游若配置了 `skip_unknown_fields: false`，没加列就发会整批被拒），最后升级应用。旧版 Vector 只输出
 白名单列，遇到新字段会直接忽略，所以应用先升级不会出错，但最长的行会超过旧的 `max_line_bytes` 被丢弃。
 
+### 请求体里的 base64 图片（Issue #405）
+
+`request_body` 存的是客户端原始请求体（已解压），上限为 `payload_capture_max_request_body_bytes`
+（默认 10 MiB，按 JSON 转义后长度计）。`multipart/*`、`image/*` 等二进制请求体始终只写
+`…<omitted binary N bytes: <type>>…` 占位。JSON 请求体里内嵌的 base64 字符串（≥1 KiB 的 data URL 或
+纯 base64）按 `payload_capture_preserve_inline_base64` 处理：
+
+| 开关 | 请求体 ≤ 上限 | 请求体 > 上限 |
+|---|---|---|
+| `false`（默认） | 省略 base64，`request_truncated=false` | 先截断首尾（头 3/4、尾 1/4），再省略两段里的 base64 |
+| `true` | **原样完整保存**，`request_truncated=false` | 先省略 base64，仍超限再截断首尾；一律 `request_truncated=true` |
+
+base64 被替换为 `"…<omitted base64 N bytes>…"`；`request_body_bytes` 始终是原始字节数。开启后图片类请求
+每行会变为 MB 级，单行仍不超过 `MaxLineBytes`，现有 `max_line_bytes` 足够；需要关注的是
+`memory_budget` 丢弃计数、spool 总量与 ClickHouse 存储增量，且表里会留存用户上传的原始图片。
+
 ### 校验
 
 ```bash

@@ -40,6 +40,7 @@ function makeResponse(
       retention_days: 7,
       headers_enabled: true,
       redact_headers: 'x-vendor-sig',
+      preserve_inline_base64: false,
       ...settingsOverride
     },
     bounds: {
@@ -171,6 +172,27 @@ describe('PayloadCaptureSettings', () => {
     wrapper = mountCard()
     await flushPromises()
     expect(wrapper.find('[data-testid="pc-redact-headers"]').exists()).toBe(true)
+  })
+
+  it('submits the stored preserve_inline_base64 value', async () => {
+    mocks.get.mockResolvedValue(makeResponse({}, { preserve_inline_base64: true }))
+    wrapper = mountCard()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="pc-preserve-inline-base64"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="pc-save"]').trigger('click')
+    await flushPromises()
+    expect(mocks.update.mock.calls[0][0].preserve_inline_base64).toBe(true)
+  })
+
+  it('defaults preserve_inline_base64 off when an older backend omits it', async () => {
+    const legacy = makeResponse()
+    const { preserve_inline_base64: _p, ...settings } = legacy.settings
+    mocks.get.mockResolvedValue({ ...legacy, settings })
+    wrapper = mountCard()
+    await flushPromises()
+    await wrapper.get('[data-testid="pc-save"]').trigger('click')
+    await flushPromises()
+    expect(mocks.update.mock.calls[0][0].preserve_inline_base64).toBe(false)
   })
 
   it('shows error toast when save fails', async () => {

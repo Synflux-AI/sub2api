@@ -109,7 +109,7 @@ func finishPayloadCapture(
 		return
 	}
 
-	reqOut, reqBytes, reqTruncated := payloadCaptureRequestBody(recCtx, c.Request, int(snap.MaxRequestBodyBytes))
+	reqOut, reqBytes, reqTruncated := payloadCaptureRequestBody(recCtx, c.Request, int(snap.MaxRequestBodyBytes), snap.PreserveInlineBase64)
 	resp := st.result(orig.Header().Get("Content-Type"))
 
 	var reqHeaders, respHeaders, upstreamHeaders []byte
@@ -182,7 +182,10 @@ func (st *payloadCaptureState) transfer(need int64) bool {
 
 // payloadCaptureRequestBody 取客户端视角的请求体（首次回填，已解压），返回截断/省略后的内容、
 // 原始字节数与是否截断。返回切片可能引用原请求体，调用方须拷贝。
-func payloadCaptureRequestBody(recCtx context.Context, req *http.Request, limit int) ([]byte, int, bool) {
+//
+// preserveInline（#405）为 true 时以整个请求体是否超限为准：未超限原样保存（含内嵌 base64 图片），
+// 超限时先省略 base64 再截断，且一律标记截断（图片已不完整）。为 false 时先截断再省略 base64。
+func payloadCaptureRequestBody(recCtx context.Context, req *http.Request, limit int, preserveInline bool) ([]byte, int, bool) {
 	body, ok := httputil.FirstRecordedBody(recCtx)
 	if !ok {
 		if pb, isPreread := req.Body.(*httputil.PrereadBody); isPreread {
@@ -196,6 +199,13 @@ func payloadCaptureRequestBody(recCtx context.Context, req *http.Request, limit 
 	ct := req.Header.Get("Content-Type")
 	if payloadspool.IsBinary(ct, body) {
 		return []byte(payloadspool.OmitBinary(n, ct)), n, true
+	}
+	if preserveInline {
+		if payloadspool.EscapedLen(body) <= limit {
+			return body, n, false
+		}
+		out, _ := payloadspool.RedactThenTruncate(body, limit, 3, 4)
+		return out, n, true
 	}
 	// 先截断再省略 base64：分配量受上限约束，与原始 body 大小无关。
 	out, truncated := payloadspool.TruncateHeadTailRedacted(body, limit, 3, 4)

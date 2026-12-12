@@ -1541,6 +1541,8 @@ export interface PayloadCaptureSettings {
   headers_enabled: boolean;
   /** 在内置规则之外补充脱敏的头名，逗号分隔 */
   redact_headers: string;
+  /** 请求体未超上限时完整保留内嵌 base64 图片；超限时先省略图片再截断，#405 */
+  preserve_inline_base64: boolean;
 }
 
 export interface PayloadCaptureBound {
@@ -1549,7 +1551,7 @@ export interface PayloadCaptureBound {
 }
 
 export type PayloadCaptureBounds = Record<
-  Exclude<keyof PayloadCaptureSettings, "enabled" | "headers_enabled" | "redact_headers">,
+  Exclude<keyof PayloadCaptureSettings, "enabled" | "headers_enabled" | "redact_headers" | "preserve_inline_base64">,
   PayloadCaptureBound
 >;
 

@@ -361,3 +361,21 @@ func TestPayloadCaptureServicePrimesSettingsCache(t *testing.T) {
 	require.True(t, ok, "constructor must prime the settings cache")
 	require.True(t, cached.settings.Enabled)
 }
+
+func TestPayloadCaptureSettingsPreserveInlineBase64RoundTrip(t *testing.T) {
+	require.False(t, DefaultPayloadCaptureSettings().PreserveInlineBase64, "默认关闭，行为与 #405 之前一致")
+	repo := newSharedSettingRepo()
+	svc := NewSettingService(repo, &config.Config{})
+	p := DefaultPayloadCaptureSettings()
+	p.PreserveInlineBase64 = true
+	require.NoError(t, svc.SetPayloadCaptureSettings(context.Background(), p))
+
+	values, err := repo.GetMultiple(context.Background(), []string{SettingKeyPayloadCapturePreserveInlineBase64})
+	require.NoError(t, err)
+	require.Equal(t, "true", values[SettingKeyPayloadCapturePreserveInlineBase64])
+
+	got, err := svc.GetPayloadCaptureSettings(context.Background())
+	require.NoError(t, err)
+	require.True(t, got.PreserveInlineBase64)
+	require.True(t, svc.GetPayloadCaptureSettingsCached(context.Background()).PreserveInlineBase64)
+}
