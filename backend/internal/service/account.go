@@ -2209,6 +2209,12 @@ func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapa
 	if a == nil {
 		return false
 	}
+	// volcengine 账号只服务 Seedream 生图入口：文本入口（能力为空或 chat/responses 等）
+	// 一律不选中；Seedream 生图当前也只由 volcengine API Key 账号承接。
+	if a.Platform == PlatformVolcengine || capability == OpenAIEndpointCapabilitySeedreamImages {
+		return capability == OpenAIEndpointCapabilitySeedreamImages && a.Platform == PlatformVolcengine &&
+			a.Type == AccountTypeAPIKey && strings.TrimSpace(a.GetCredential("base_url")) != ""
+	}
 	// Seedance 与 Muse 视频接入都必须显式启用（未配置能力集不等于放行），
 	// 且只适用于带自定义 base_url 的 OpenAI API Key 账号，避免误调度。
 	if capability == OpenAIEndpointCapabilitySeedance || capability == OpenAIEndpointCapabilityMuseVideo {

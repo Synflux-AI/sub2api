@@ -794,13 +794,31 @@ func validatePricingBillingMode(pricing []ChannelModelPricing) error {
 		if err := checkIntervalsHavePrices(p); err != nil {
 			return err
 		}
+		if err := checkImagePricing(p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkImagePricing 校验图片按张扩展配置：只允许出现在「图片」模式条目上。
+func checkImagePricing(p ChannelModelPricing) error {
+	if p.ImagePricing == nil {
+		return nil
+	}
+	if p.BillingMode != BillingModeImage {
+		return infraerrors.BadRequest("IMAGE_PRICING_MODE_MISMATCH", "image_pricing is only allowed for image billing mode")
+	}
+	if err := ValidateChannelImagePricing(p.ImagePricing); err != nil {
+		return infraerrors.BadRequest("INVALID_IMAGE_PRICING", err.Error())
 	}
 	return nil
 }
 
 func checkBillingModeRequirements(p ChannelModelPricing) error {
 	if p.BillingMode == BillingModePerRequest || p.BillingMode == BillingModeImage || p.BillingMode == BillingModeVideo {
-		if p.PerRequestPrice == nil && len(p.Intervals) == 0 {
+		if p.PerRequestPrice == nil && len(p.Intervals) == 0 &&
+			!(p.BillingMode == BillingModeImage && p.ImagePricing.Configured()) {
 			return infraerrors.BadRequest(
 				"BILLING_MODE_MISSING_PRICE",
 				"per-request price or intervals required for per_request/image billing mode",
