@@ -301,7 +301,9 @@ type OpenAIForwardResult struct {
 	ImageResponseFormat string
 	// ImageQuality 是生图请求的 quality 原值（未传为空），计费按 ImageBillingQualityOrDefault 归列，
 	// 使用记录按 ImageQualityForRecord 记录。
-	ImageQuality    string
+	ImageQuality string
+	// Seedream 非 nil 表示方舟原生生图请求：按参考图与每张输出像素档计费。
+	Seedream        *SeedreamUsage
 	VideoCount      int
 	VideoResolution string
 	// VideoDurationSeconds 是计费时长（秒）。Grok 为提交时请求的时长，归一化到 1-15 秒；
