@@ -683,3 +683,27 @@ func TestGetModelDefaultPricing_OmitsUnsupportedCache1hPrice(t *testing.T) {
 	require.True(t, body.Data.Found)
 	require.Nil(t, body.Data.CacheWrite1hPrice)
 }
+
+func TestPricingRequestAndResponse_ImagePricing(t *testing.T) {
+	var req channelModelPricingRequest
+	require.NoError(t, json.Unmarshal([]byte(`{"models":["seedream-x"],"billing_mode":"image","image_pricing":{"pixel_tiers":[{"max_pixels":2621440,"price":0.012,"label":"S"}],"layer_pixel_tiers":[{"max_pixels":1048576,"price":0.006}],"reference_price":0.002,"reference_free_count":1}}`), &req))
+	pricing := pricingRequestToService([]channelModelPricingRequest{req}, true)
+	require.NotNil(t, pricing[0].ImagePricing)
+	require.Equal(t, int64(2621440), pricing[0].ImagePricing.PixelTiers[0].MaxPixels)
+	require.Equal(t, 1, pricing[0].ImagePricing.ReferenceFreeCount)
+
+	data, err := json.Marshal(pricingToResponse(&pricing[0]))
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"image_pricing":{"pixel_tiers":[{"max_pixels":2621440,"price":0.012,"label":"S"}],"layer_pixel_tiers":[{"max_pixels":1048576,"price":0.006}],"reference_price":0.002,"reference_free_count":1}`)
+}
+
+func TestPricingRequestToService_ImagePricingEmptyIsNil(t *testing.T) {
+	for _, raw := range []string{`{"models":["m"]}`, `{"models":["m"],"image_pricing":null}`, `{"models":["m"],"image_pricing":{"pixel_tiers":[]}}`} {
+		var req channelModelPricingRequest
+		require.NoError(t, json.Unmarshal([]byte(raw), &req))
+		require.Nil(t, pricingRequestToService([]channelModelPricingRequest{req}, true)[0].ImagePricing, raw)
+	}
+	data, err := json.Marshal(pricingToResponse(&service.ChannelModelPricing{}))
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"image_pricing":null`)
+}

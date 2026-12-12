@@ -365,6 +365,8 @@ const (
 	InflightEstimateVideo
 	// InflightEstimateAudio 语音（tts/stt/realtime）：按 AudioMode/AudioUnits 计。
 	InflightEstimateAudio
+	// InflightEstimateSeedreamImage 方舟原生生图：参考图费 + 1 张请求尺寸档输出费（拆层也只估 1 张）。
+	InflightEstimateSeedreamImage
 )
 
 // InflightEstimateRequest 单请求估算输入。
@@ -385,6 +387,9 @@ type InflightEstimateRequest struct {
 	// 音频：模式（tts/stt/realtime）与计量单位（百万字符/小时/分钟）。
 	AudioMode  string
 	AudioUnits float64
+	// Seedream：参考图张数与请求尺寸的像素数（<=0 时按 SeedreamDefaultPixels）。
+	SeedreamReferenceCount int
+	SeedreamPixels         int64
 }
 
 // inflightEstimateDeps 两种网关 service 共用的估算依赖。
@@ -590,6 +595,17 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 	zeroRated := false
 	perRequestMode := resolved != nil && (resolved.Mode == BillingModePerRequest || resolved.Mode == BillingModeImage || resolved.Mode == BillingModeVideo)
 	switch req.Kind {
+	case InflightEstimateSeedreamImage:
+		if pricing := seedreamImagePricing(resolved); pricing != nil {
+			pixels := req.SeedreamPixels
+			if pixels <= 0 {
+				pixels = SeedreamDefaultPixels
+			}
+			if imageRate <= 0 {
+				zeroRated = true
+			}
+			cost = CalculateSeedreamCost(pricing, req.SeedreamReferenceCount, []SeedreamOutputImage{{Pixels: pixels}}).Total * imageRate
+		}
 	case InflightEstimateImage:
 		if perRequestMode {
 			if imageRate <= 0 {

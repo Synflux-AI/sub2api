@@ -290,6 +290,20 @@
             <PlatformIcon platform="ollama_cloud" size="sm" />
             Ollama
           </button>
+          <button
+            type="button"
+            data-testid="platform-button-volcengine"
+            @click="selectVolcenginePlatform()"
+            :class="[
+              'flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium transition-all',
+              form.platform === 'volcengine'
+                ? 'bg-white text-red-600 shadow-sm dark:bg-dark-600 dark:text-red-400'
+                : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
+            ]"
+          >
+            <PlatformIcon platform="volcengine" size="sm" />
+            Volcengine
+          </button>
         </div>
       </div>
 
@@ -4626,6 +4640,7 @@ const withAccountHeaderExtras = <T extends Record<string, unknown> | undefined>(
 }
 
 const baseUrlHint = computed(() => {
+  if (form.platform === 'volcengine') return t('admin.accounts.volcengine.baseUrlHint')
   if (form.platform === 'openai') return t('admin.accounts.openai.baseUrlHint')
   if (form.platform === 'gemini') return t('admin.accounts.gemini.baseUrlHint')
   if (form.platform === 'grok') return ''
@@ -4636,7 +4651,7 @@ const apiKeyHint = computed(() => {
   if (form.platform === 'openai') return t('admin.accounts.openai.apiKeyHint')
   if (form.platform === 'gemini') return t('admin.accounts.gemini.apiKeyHint')
   // Grok 与多协议供应商没有对应的说明文案；通用文案指 Claude Console Key。
-  if (form.platform === 'grok' || isMultiProtocolPlatform.value) return ''
+  if (form.platform === 'grok' || form.platform === 'volcengine' || isMultiProtocolPlatform.value) return ''
   return t('admin.accounts.apiKeyHint')
 })
 
@@ -4654,6 +4669,8 @@ const apiKeyBaseUrlPlaceholder = computed(() => {
       return 'https://api.x.ai/v1'
     case 'typesafe':
       return 'https://api.typesafe.ai'
+    case 'volcengine':
+      return 'https://upstream.example.com/api/v3'
     default:
       return 'https://api.anthropic.com'
   }
@@ -4956,6 +4973,13 @@ function selectOllamaCloudPlatform() {
   resetAdaptiveBaseUrls('ollama_cloud', ollamaAccountMode.value)
   modelRestrictionMode.value = 'whitelist'
   allowedModels.value = [...getModelsByPlatform('ollama_cloud')]
+}
+// 火山方舟：只有 API Key 类型，base_url 必填（无官方默认值，兼容源站 / 代理前缀 / 完整 /api/v3）。
+function selectVolcenginePlatform() {
+  form.platform = 'volcengine'
+  form.type = 'apikey'
+  accountCategory.value = 'apikey'
+  apiKeyBaseUrl.value = ''
 }
 function selectGenericMultiProtocolPlatform(platform: string) {
   form.platform = platform
@@ -5609,6 +5633,8 @@ watch(
               ? 'https://api.x.ai/v1'
               : newPlatform === 'typesafe'
                 ? 'https://api.typesafe.ai'
+              : newPlatform === 'volcengine'
+                ? ''
               : 'https://api.anthropic.com'
     }
     // Clear model-related settings
@@ -5620,6 +5646,9 @@ watch(
       // Grok 等平台会把模式切到映射；TypeSafe 只用白名单写入 jev-latest。
       modelRestrictionMode.value = 'whitelist'
       allowedModels.value = ['jev-latest']
+    }
+    if (newPlatform === 'volcengine') {
+      accountCategory.value = 'apikey'
     }
     if (newPlatform === 'ollama_cloud') {
       // Ollama Cloud 后端保存期门禁拒绝空映射且无白名单的账号（防静默零计费），
@@ -6704,6 +6733,10 @@ const handleSubmit = async () => {
   // For apikey type, create directly
   if (!apiKeyValue.value.trim()) {
     appStore.showError(t('admin.accounts.pleaseEnterApiKey'))
+    return
+  }
+  if (form.platform === 'volcengine' && !apiKeyBaseUrl.value.trim()) {
+    appStore.showError(t('admin.accounts.volcengine.baseUrlRequired'))
     return
   }
 

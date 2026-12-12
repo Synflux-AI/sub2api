@@ -47104,6 +47104,9 @@ type UsageLogMutation struct {
 	image_size_breakdown         *map[string]int
 	image_response_format        *string
 	image_quality                *string
+	image_reference_count        *int
+	addimage_reference_count     *int
+	image_mode                   *string
 	video_count                  *int
 	addvideo_count               *int
 	video_resolution             *string
@@ -49920,6 +49923,125 @@ func (m *UsageLogMutation) ResetImageQuality() {
 	delete(m.clearedFields, usagelog.FieldImageQuality)
 }
 
+// SetImageReferenceCount sets the "image_reference_count" field.
+func (m *UsageLogMutation) SetImageReferenceCount(i int) {
+	m.image_reference_count = &i
+	m.addimage_reference_count = nil
+}
+
+// ImageReferenceCount returns the value of the "image_reference_count" field in the mutation.
+func (m *UsageLogMutation) ImageReferenceCount() (r int, exists bool) {
+	v := m.image_reference_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldImageReferenceCount returns the old "image_reference_count" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldImageReferenceCount(ctx context.Context) (v *int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldImageReferenceCount is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldImageReferenceCount requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldImageReferenceCount: %w", err)
+	}
+	return oldValue.ImageReferenceCount, nil
+}
+
+// AddImageReferenceCount adds i to the "image_reference_count" field.
+func (m *UsageLogMutation) AddImageReferenceCount(i int) {
+	if m.addimage_reference_count != nil {
+		*m.addimage_reference_count += i
+	} else {
+		m.addimage_reference_count = &i
+	}
+}
+
+// AddedImageReferenceCount returns the value that was added to the "image_reference_count" field in this mutation.
+func (m *UsageLogMutation) AddedImageReferenceCount() (r int, exists bool) {
+	v := m.addimage_reference_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearImageReferenceCount clears the value of the "image_reference_count" field.
+func (m *UsageLogMutation) ClearImageReferenceCount() {
+	m.image_reference_count = nil
+	m.addimage_reference_count = nil
+	m.clearedFields[usagelog.FieldImageReferenceCount] = struct{}{}
+}
+
+// ImageReferenceCountCleared returns if the "image_reference_count" field was cleared in this mutation.
+func (m *UsageLogMutation) ImageReferenceCountCleared() bool {
+	_, ok := m.clearedFields[usagelog.FieldImageReferenceCount]
+	return ok
+}
+
+// ResetImageReferenceCount resets all changes to the "image_reference_count" field.
+func (m *UsageLogMutation) ResetImageReferenceCount() {
+	m.image_reference_count = nil
+	m.addimage_reference_count = nil
+	delete(m.clearedFields, usagelog.FieldImageReferenceCount)
+}
+
+// SetImageMode sets the "image_mode" field.
+func (m *UsageLogMutation) SetImageMode(s string) {
+	m.image_mode = &s
+}
+
+// ImageMode returns the value of the "image_mode" field in the mutation.
+func (m *UsageLogMutation) ImageMode() (r string, exists bool) {
+	v := m.image_mode
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldImageMode returns the old "image_mode" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldImageMode(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldImageMode is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldImageMode requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldImageMode: %w", err)
+	}
+	return oldValue.ImageMode, nil
+}
+
+// ClearImageMode clears the value of the "image_mode" field.
+func (m *UsageLogMutation) ClearImageMode() {
+	m.image_mode = nil
+	m.clearedFields[usagelog.FieldImageMode] = struct{}{}
+}
+
+// ImageModeCleared returns if the "image_mode" field was cleared in this mutation.
+func (m *UsageLogMutation) ImageModeCleared() bool {
+	_, ok := m.clearedFields[usagelog.FieldImageMode]
+	return ok
+}
+
+// ResetImageMode resets all changes to the "image_mode" field.
+func (m *UsageLogMutation) ResetImageMode() {
+	m.image_mode = nil
+	delete(m.clearedFields, usagelog.FieldImageMode)
+}
+
 // SetVideoCount sets the "video_count" field.
 func (m *UsageLogMutation) SetVideoCount(i int) {
 	m.video_count = &i
@@ -50336,7 +50458,7 @@ func (m *UsageLogMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *UsageLogMutation) Fields() []string {
-	fields := make([]string, 0, 56)
+	fields := make([]string, 0, 58)
 	if m.user != nil {
 		fields = append(fields, usagelog.FieldUserID)
 	}
@@ -50490,6 +50612,12 @@ func (m *UsageLogMutation) Fields() []string {
 	if m.image_quality != nil {
 		fields = append(fields, usagelog.FieldImageQuality)
 	}
+	if m.image_reference_count != nil {
+		fields = append(fields, usagelog.FieldImageReferenceCount)
+	}
+	if m.image_mode != nil {
+		fields = append(fields, usagelog.FieldImageMode)
+	}
 	if m.video_count != nil {
 		fields = append(fields, usagelog.FieldVideoCount)
 	}
@@ -50615,6 +50743,10 @@ func (m *UsageLogMutation) Field(name string) (ent.Value, bool) {
 		return m.ImageResponseFormat()
 	case usagelog.FieldImageQuality:
 		return m.ImageQuality()
+	case usagelog.FieldImageReferenceCount:
+		return m.ImageReferenceCount()
+	case usagelog.FieldImageMode:
+		return m.ImageMode()
 	case usagelog.FieldVideoCount:
 		return m.VideoCount()
 	case usagelog.FieldVideoResolution:
@@ -50736,6 +50868,10 @@ func (m *UsageLogMutation) OldField(ctx context.Context, name string) (ent.Value
 		return m.OldImageResponseFormat(ctx)
 	case usagelog.FieldImageQuality:
 		return m.OldImageQuality(ctx)
+	case usagelog.FieldImageReferenceCount:
+		return m.OldImageReferenceCount(ctx)
+	case usagelog.FieldImageMode:
+		return m.OldImageMode(ctx)
 	case usagelog.FieldVideoCount:
 		return m.OldVideoCount(ctx)
 	case usagelog.FieldVideoResolution:
@@ -51112,6 +51248,20 @@ func (m *UsageLogMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetImageQuality(v)
 		return nil
+	case usagelog.FieldImageReferenceCount:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetImageReferenceCount(v)
+		return nil
+	case usagelog.FieldImageMode:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetImageMode(v)
+		return nil
 	case usagelog.FieldVideoCount:
 		v, ok := value.(int)
 		if !ok {
@@ -51230,6 +51380,9 @@ func (m *UsageLogMutation) AddedFields() []string {
 	if m.addimage_count != nil {
 		fields = append(fields, usagelog.FieldImageCount)
 	}
+	if m.addimage_reference_count != nil {
+		fields = append(fields, usagelog.FieldImageReferenceCount)
+	}
 	if m.addvideo_count != nil {
 		fields = append(fields, usagelog.FieldVideoCount)
 	}
@@ -51294,6 +51447,8 @@ func (m *UsageLogMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedResponseLatencyMs()
 	case usagelog.FieldImageCount:
 		return m.AddedImageCount()
+	case usagelog.FieldImageReferenceCount:
+		return m.AddedImageReferenceCount()
 	case usagelog.FieldVideoCount:
 		return m.AddedVideoCount()
 	case usagelog.FieldVideoDurationSeconds:
@@ -51482,6 +51637,13 @@ func (m *UsageLogMutation) AddField(name string, value ent.Value) error {
 		}
 		m.AddImageCount(v)
 		return nil
+	case usagelog.FieldImageReferenceCount:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddImageReferenceCount(v)
+		return nil
 	case usagelog.FieldVideoCount:
 		v, ok := value.(int)
 		if !ok {
@@ -51585,6 +51747,12 @@ func (m *UsageLogMutation) ClearedFields() []string {
 	if m.FieldCleared(usagelog.FieldImageQuality) {
 		fields = append(fields, usagelog.FieldImageQuality)
 	}
+	if m.FieldCleared(usagelog.FieldImageReferenceCount) {
+		fields = append(fields, usagelog.FieldImageReferenceCount)
+	}
+	if m.FieldCleared(usagelog.FieldImageMode) {
+		fields = append(fields, usagelog.FieldImageMode)
+	}
 	if m.FieldCleared(usagelog.FieldVideoResolution) {
 		fields = append(fields, usagelog.FieldVideoResolution)
 	}
@@ -51685,6 +51853,12 @@ func (m *UsageLogMutation) ClearField(name string) error {
 		return nil
 	case usagelog.FieldImageQuality:
 		m.ClearImageQuality()
+		return nil
+	case usagelog.FieldImageReferenceCount:
+		m.ClearImageReferenceCount()
+		return nil
+	case usagelog.FieldImageMode:
+		m.ClearImageMode()
 		return nil
 	case usagelog.FieldVideoResolution:
 		m.ClearVideoResolution()
@@ -51852,6 +52026,12 @@ func (m *UsageLogMutation) ResetField(name string) error {
 		return nil
 	case usagelog.FieldImageQuality:
 		m.ResetImageQuality()
+		return nil
+	case usagelog.FieldImageReferenceCount:
+		m.ResetImageReferenceCount()
+		return nil
+	case usagelog.FieldImageMode:
+		m.ResetImageMode()
 		return nil
 	case usagelog.FieldVideoCount:
 		m.ResetVideoCount()

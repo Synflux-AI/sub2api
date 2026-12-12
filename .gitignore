@@ -161,6 +161,7 @@ docs/screenshots/*
 !docs/screenshots/codex-referral-success.png
 !docs/END_USER_ID_HEADER.md
 !docs/MUSE_VIDEO.md
+!docs/seedream-api.md
 .serena/
 .codex/
 frontend/coverage/

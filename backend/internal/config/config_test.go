@@ -2946,3 +2946,18 @@ func TestLoadBillingRetryQueueMaxAttempts(t *testing.T) {
 	_, err = Load()
 	require.ErrorContains(t, err, "billing.retry_queue.max_attempts")
 }
+
+func TestValidateSeedreamResponseHeaderTimeout(t *testing.T) {
+	resetViperWithJWTSecret(t)
+	cfg, err := Load()
+	require.NoError(t, err)
+	require.Equal(t, DefaultSeedreamResponseHeaderTimeoutSeconds, cfg.Gateway.SeedreamResponseHeaderTimeout)
+	for _, ok := range []int{0, 360, 1800, 3600} {
+		cfg.Gateway.SeedreamResponseHeaderTimeout = ok
+		require.NoError(t, cfg.Validate(), ok)
+	}
+	for _, bad := range []int{-1, 120, 359, 3601} {
+		cfg.Gateway.SeedreamResponseHeaderTimeout = bad
+		require.Error(t, cfg.Validate(), bad)
+	}
+}

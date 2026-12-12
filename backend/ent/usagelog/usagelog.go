@@ -116,6 +116,10 @@ const (
 	FieldImageResponseFormat = "image_response_format"
 	// FieldImageQuality holds the string denoting the image_quality field in the database.
 	FieldImageQuality = "image_quality"
+	// FieldImageReferenceCount holds the string denoting the image_reference_count field in the database.
+	FieldImageReferenceCount = "image_reference_count"
+	// FieldImageMode holds the string denoting the image_mode field in the database.
+	FieldImageMode = "image_mode"
 	// FieldVideoCount holds the string denoting the video_count field in the database.
 	FieldVideoCount = "video_count"
 	// FieldVideoResolution holds the string denoting the video_resolution field in the database.
@@ -229,6 +233,8 @@ var Columns = []string{
 	FieldImageSizeBreakdown,
 	FieldImageResponseFormat,
 	FieldImageQuality,
+	FieldImageReferenceCount,
+	FieldImageMode,
 	FieldVideoCount,
 	FieldVideoResolution,
 	FieldVideoDurationSeconds,
@@ -319,6 +325,8 @@ var (
 	ImageResponseFormatValidator func(string) error
 	// ImageQualityValidator is a validator for the "image_quality" field. It is called by the builders before save.
 	ImageQualityValidator func(string) error
+	// ImageModeValidator is a validator for the "image_mode" field. It is called by the builders before save.
+	ImageModeValidator func(string) error
 	// DefaultVideoCount holds the default value on creation for the "video_count" field.
 	DefaultVideoCount int
 	// VideoResolutionValidator is a validator for the "video_resolution" field. It is called by the builders before save.
@@ -585,6 +593,16 @@ func ByImageResponseFormat(opts ...sql.OrderTermOption) OrderOption {
 // ByImageQuality orders the results by the image_quality field.
 func ByImageQuality(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldImageQuality, opts...).ToFunc()
+}
+
+// ByImageReferenceCount orders the results by the image_reference_count field.
+func ByImageReferenceCount(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldImageReferenceCount, opts...).ToFunc()
+}
+
+// ByImageMode orders the results by the image_mode field.
+func ByImageMode(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldImageMode, opts...).ToFunc()
 }
 
 // ByVideoCount orders the results by the video_count field.

@@ -62,6 +62,8 @@ func scopedAdminUsageLogResponse(record *service.UsageLog) gin.H {
 		"image_size_source":            usage.ImageSizeSource,
 		"image_size_breakdown":         usage.ImageSizeBreakdown,
 		"image_quality":                usage.ImageQuality,
+		"image_reference_count":        usage.ImageReferenceCount,
+		"image_mode":                   usage.ImageMode,
 		"media_type":                   usage.MediaType,
 		"user_agent":                   usage.UserAgent,
 		"ip_address":                   usage.IPAddress,

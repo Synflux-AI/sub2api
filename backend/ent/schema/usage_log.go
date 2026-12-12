@@ -198,6 +198,15 @@ func (UsageLog) Fields() []ent.Field {
 			Optional().
 			Nillable().
 			Comment("生图请求的质量档位：auto（含未传）/low/medium/high/xhigh/max，其他取值按原值记录"),
+		field.Int("image_reference_count").
+			Optional().
+			Nillable().
+			Comment("生图请求的参考图（输入图）张数；非按参考图计价的请求为空"),
+		field.String("image_mode").
+			MaxLen(16).
+			Optional().
+			Nillable().
+			Comment("生图模式标记：layer 表示拆层请求，其余为空"),
 
 		// 视频生成字段（Grok 视频按秒计费；billing_mode 走 token/其他模式时这些列仍标记视频用量）
 		field.Int("video_count").

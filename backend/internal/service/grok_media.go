@@ -54,7 +54,7 @@ func (e GrokMediaEndpoint) IsVideoLookupRequest() bool {
 }
 
 func (e GrokMediaEndpoint) IsGenerationRequest() bool {
-	if e == SeedanceEndpointCreate || e == MuseVideoEndpointCreate {
+	if e == SeedanceEndpointCreate || e == MuseVideoEndpointCreate || e == SeedreamEndpointImagesGenerations {
 		return true
 	}
 	switch e {

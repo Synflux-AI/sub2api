@@ -1075,6 +1075,53 @@ func (_u *UsageLogUpdate) ClearImageQuality() *UsageLogUpdate {
 	return _u
 }
 
+// SetImageReferenceCount sets the "image_reference_count" field.
+func (_u *UsageLogUpdate) SetImageReferenceCount(v int) *UsageLogUpdate {
+	_u.mutation.ResetImageReferenceCount()
+	_u.mutation.SetImageReferenceCount(v)
+	return _u
+}
+
+// SetNillableImageReferenceCount sets the "image_reference_count" field if the given value is not nil.
+func (_u *UsageLogUpdate) SetNillableImageReferenceCount(v *int) *UsageLogUpdate {
+	if v != nil {
+		_u.SetImageReferenceCount(*v)
+	}
+	return _u
+}
+
+// AddImageReferenceCount adds value to the "image_reference_count" field.
+func (_u *UsageLogUpdate) AddImageReferenceCount(v int) *UsageLogUpdate {
+	_u.mutation.AddImageReferenceCount(v)
+	return _u
+}
+
+// ClearImageReferenceCount clears the value of the "image_reference_count" field.
+func (_u *UsageLogUpdate) ClearImageReferenceCount() *UsageLogUpdate {
+	_u.mutation.ClearImageReferenceCount()
+	return _u
+}
+
+// SetImageMode sets the "image_mode" field.
+func (_u *UsageLogUpdate) SetImageMode(v string) *UsageLogUpdate {
+	_u.mutation.SetImageMode(v)
+	return _u
+}
+
+// SetNillableImageMode sets the "image_mode" field if the given value is not nil.
+func (_u *UsageLogUpdate) SetNillableImageMode(v *string) *UsageLogUpdate {
+	if v != nil {
+		_u.SetImageMode(*v)
+	}
+	return _u
+}
+
+// ClearImageMode clears the value of the "image_mode" field.
+func (_u *UsageLogUpdate) ClearImageMode() *UsageLogUpdate {
+	_u.mutation.ClearImageMode()
+	return _u
+}
+
 // SetVideoCount sets the "video_count" field.
 func (_u *UsageLogUpdate) SetVideoCount(v int) *UsageLogUpdate {
 	_u.mutation.ResetVideoCount()
@@ -1329,6 +1376,11 @@ func (_u *UsageLogUpdate) check() error {
 	if v, ok := _u.mutation.ImageQuality(); ok {
 		if err := usagelog.ImageQualityValidator(v); err != nil {
 			return &ValidationError{Name: "image_quality", err: fmt.Errorf(`ent: validator failed for field "UsageLog.image_quality": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.ImageMode(); ok {
+		if err := usagelog.ImageModeValidator(v); err != nil {
+			return &ValidationError{Name: "image_mode", err: fmt.Errorf(`ent: validator failed for field "UsageLog.image_mode": %w`, err)}
 		}
 	}
 	if v, ok := _u.mutation.VideoResolution(); ok {
@@ -1647,6 +1699,21 @@ func (_u *UsageLogUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.ImageQualityCleared() {
 		_spec.ClearField(usagelog.FieldImageQuality, field.TypeString)
+	}
+	if value, ok := _u.mutation.ImageReferenceCount(); ok {
+		_spec.SetField(usagelog.FieldImageReferenceCount, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedImageReferenceCount(); ok {
+		_spec.AddField(usagelog.FieldImageReferenceCount, field.TypeInt, value)
+	}
+	if _u.mutation.ImageReferenceCountCleared() {
+		_spec.ClearField(usagelog.FieldImageReferenceCount, field.TypeInt)
+	}
+	if value, ok := _u.mutation.ImageMode(); ok {
+		_spec.SetField(usagelog.FieldImageMode, field.TypeString, value)
+	}
+	if _u.mutation.ImageModeCleared() {
+		_spec.ClearField(usagelog.FieldImageMode, field.TypeString)
 	}
 	if value, ok := _u.mutation.VideoCount(); ok {
 		_spec.SetField(usagelog.FieldVideoCount, field.TypeInt, value)
@@ -2880,6 +2947,53 @@ func (_u *UsageLogUpdateOne) ClearImageQuality() *UsageLogUpdateOne {
 	return _u
 }
 
+// SetImageReferenceCount sets the "image_reference_count" field.
+func (_u *UsageLogUpdateOne) SetImageReferenceCount(v int) *UsageLogUpdateOne {
+	_u.mutation.ResetImageReferenceCount()
+	_u.mutation.SetImageReferenceCount(v)
+	return _u
+}
+
+// SetNillableImageReferenceCount sets the "image_reference_count" field if the given value is not nil.
+func (_u *UsageLogUpdateOne) SetNillableImageReferenceCount(v *int) *UsageLogUpdateOne {
+	if v != nil {
+		_u.SetImageReferenceCount(*v)
+	}
+	return _u
+}
+
+// AddImageReferenceCount adds value to the "image_reference_count" field.
+func (_u *UsageLogUpdateOne) AddImageReferenceCount(v int) *UsageLogUpdateOne {
+	_u.mutation.AddImageReferenceCount(v)
+	return _u
+}
+
+// ClearImageReferenceCount clears the value of the "image_reference_count" field.
+func (_u *UsageLogUpdateOne) ClearImageReferenceCount() *UsageLogUpdateOne {
+	_u.mutation.ClearImageReferenceCount()
+	return _u
+}
+
+// SetImageMode sets the "image_mode" field.
+func (_u *UsageLogUpdateOne) SetImageMode(v string) *UsageLogUpdateOne {
+	_u.mutation.SetImageMode(v)
+	return _u
+}
+
+// SetNillableImageMode sets the "image_mode" field if the given value is not nil.
+func (_u *UsageLogUpdateOne) SetNillableImageMode(v *string) *UsageLogUpdateOne {
+	if v != nil {
+		_u.SetImageMode(*v)
+	}
+	return _u
+}
+
+// ClearImageMode clears the value of the "image_mode" field.
+func (_u *UsageLogUpdateOne) ClearImageMode() *UsageLogUpdateOne {
+	_u.mutation.ClearImageMode()
+	return _u
+}
+
 // SetVideoCount sets the "video_count" field.
 func (_u *UsageLogUpdateOne) SetVideoCount(v int) *UsageLogUpdateOne {
 	_u.mutation.ResetVideoCount()
@@ -3147,6 +3261,11 @@ func (_u *UsageLogUpdateOne) check() error {
 	if v, ok := _u.mutation.ImageQuality(); ok {
 		if err := usagelog.ImageQualityValidator(v); err != nil {
 			return &ValidationError{Name: "image_quality", err: fmt.Errorf(`ent: validator failed for field "UsageLog.image_quality": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.ImageMode(); ok {
+		if err := usagelog.ImageModeValidator(v); err != nil {
+			return &ValidationError{Name: "image_mode", err: fmt.Errorf(`ent: validator failed for field "UsageLog.image_mode": %w`, err)}
 		}
 	}
 	if v, ok := _u.mutation.VideoResolution(); ok {
@@ -3482,6 +3601,21 @@ func (_u *UsageLogUpdateOne) sqlSave(ctx context.Context) (_node *UsageLog, err 
 	}
 	if _u.mutation.ImageQualityCleared() {
 		_spec.ClearField(usagelog.FieldImageQuality, field.TypeString)
+	}
+	if value, ok := _u.mutation.ImageReferenceCount(); ok {
+		_spec.SetField(usagelog.FieldImageReferenceCount, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedImageReferenceCount(); ok {
+		_spec.AddField(usagelog.FieldImageReferenceCount, field.TypeInt, value)
+	}
+	if _u.mutation.ImageReferenceCountCleared() {
+		_spec.ClearField(usagelog.FieldImageReferenceCount, field.TypeInt)
+	}
+	if value, ok := _u.mutation.ImageMode(); ok {
+		_spec.SetField(usagelog.FieldImageMode, field.TypeString, value)
+	}
+	if _u.mutation.ImageModeCleared() {
+		_spec.ClearField(usagelog.FieldImageMode, field.TypeString)
 	}
 	if value, ok := _u.mutation.VideoCount(); ok {
 		_spec.SetField(usagelog.FieldVideoCount, field.TypeInt, value)

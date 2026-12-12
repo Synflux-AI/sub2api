@@ -2,6 +2,7 @@ package repository
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -1044,4 +1045,16 @@ func TestHTTPUpstreamPublicHostsOnlyValidatesEveryRedirectHop(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, client.CheckRedirect(publicHop, via))
 	require.Error(t, client.CheckRedirect(publicHop, make([]*http.Request, 10)), "redirect chain stays capped")
+}
+
+func TestApplyProfilePoolSettings_SeedreamResponseHeaderTimeout(t *testing.T) {
+	svc := &httpUpstreamService{cfg: &config.Config{}}
+	settings := svc.applyProfilePoolSettings(poolSettings{responseHeaderTimeout: 10 * time.Second}, service.HTTPUpstreamProfileSeedream)
+	require.Equal(t, time.Duration(config.DefaultSeedreamResponseHeaderTimeoutSeconds)*time.Second, settings.responseHeaderTimeout)
+
+	svc.cfg.Gateway.SeedreamResponseHeaderTimeout = 900
+	settings = svc.applyProfilePoolSettings(poolSettings{}, service.HTTPUpstreamProfileSeedream)
+	require.Equal(t, 900*time.Second, settings.responseHeaderTimeout)
+	require.Equal(t, service.HTTPUpstreamProfileSeedream,
+		service.HTTPUpstreamProfileFromContext(service.WithHTTPUpstreamProfile(context.Background(), service.HTTPUpstreamProfileSeedream)))
 }

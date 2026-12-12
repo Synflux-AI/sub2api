@@ -62,6 +62,10 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		platform = service.PlatformOpenAI
 		noAccountCode, noAccountMessage = "video_no_eligible_account", "No eligible video accounts"
 	}
+	if endpoint.IsSeedream() {
+		platform = service.PlatformVolcengine
+		noAccountCode, noAccountMessage = "seedream_no_eligible_account", "No eligible Seedream accounts"
+	}
 	streamStarted := false
 	defer h.recoverResponsesPanic(c, &streamStarted)
 
@@ -130,7 +134,22 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 			return
 		}
 	}
-	if endpoint == service.GrokMediaEndpointImagesGenerations || endpoint == service.GrokMediaEndpointImagesEdits {
+	var seedreamInfo service.SeedreamRequestInfo
+	if endpoint.IsSeedream() {
+		seedreamInfo, err = service.ParseSeedreamRequest(body)
+		if err != nil {
+			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+			return
+		}
+		requestInfo = seedreamInfo.GrokMediaInfo()
+		// 未配置像素档位价时拒绝请求，避免按 0 元或按尺寸档旧口径计费。
+		if !h.gatewayService.HasSeedreamImagePricing(c.Request.Context(), apiKey, requestInfo.Model) {
+			markLocalGatewayError(c)
+			h.errorResponse(c, http.StatusForbidden, "permission_error", "Seedream image pricing is not configured for this model in the current group")
+			return
+		}
+	}
+	if endpoint == service.GrokMediaEndpointImagesGenerations || endpoint == service.GrokMediaEndpointImagesEdits || endpoint.IsSeedream() {
 		service.SetOpsImageRequest(c, requestInfo.SizeTier, requestInfo.Size, requestInfo.N)
 	}
 	requestModel := requestInfo.Model
@@ -206,7 +225,7 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 	}
 
 	// 余额模式在途预留（与计费同口径估算；计费任务扣减余额缓存后才释放）。
-	inflightDone, inflightErr := reserveInflightBalance(c, h.billingCacheService, h.gatewayService, apiKey, subscription, grokMediaInflightEstimate(endpoint, routingModel, requestInfo, body))
+	inflightDone, inflightErr := reserveInflightBalance(c, h.billingCacheService, h.gatewayService, apiKey, subscription, grokMediaInflightEstimate(endpoint, routingModel, requestInfo, body, seedreamInfo))
 	if inflightErr != nil {
 		status, code, message, retryAfter := billingErrorDetails(inflightErr)
 		markLocalGatewayError(c)
@@ -372,7 +391,7 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		)
 
 		account := selection.Account
-		if endpoint.IsGenerationRequest() && !endpoint.IsSeedance() && !endpoint.IsMuseVideo() {
+		if endpoint.IsGenerationRequest() && !endpoint.IsSeedance() && !endpoint.IsMuseVideo() && !endpoint.IsSeedream() {
 			eligible, eligibilityReason, eligibilityErr := h.ensureGrokMediaAccountEligibility(requestCtx, account)
 			if !eligible {
 				releaseAccount()
@@ -428,6 +447,9 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 			defer releaseAccount()
 			if endpoint.IsSeedance() {
 				return h.gatewayService.ForwardSeedance(requestCtx, c, account, endpoint, requestID, body)
+			}
+			if endpoint.IsSeedream() {
+				return h.gatewayService.ForwardSeedream(requestCtx, c, account, body, clientRequestedModel(c, requestModel))
 			}
 			if endpoint.IsMuseVideo() {
 				owner := service.VideoTaskOwner{
@@ -616,6 +638,9 @@ func (h *OpenAIGatewayHandler) ensureGrokMediaAccountEligibility(ctx context.Con
 func grokMediaRequiredCapability(endpoint service.GrokMediaEndpoint) service.OpenAIEndpointCapability {
 	if endpoint.IsSeedance() {
 		return service.OpenAIEndpointCapabilitySeedance
+	}
+	if endpoint.IsSeedream() {
+		return service.OpenAIEndpointCapabilitySeedreamImages
 	}
 	if endpoint == service.MuseVideoEndpointCreate {
 		return service.OpenAIEndpointCapabilityMuseVideo

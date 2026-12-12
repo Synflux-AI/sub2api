@@ -950,7 +950,7 @@ export interface UpdateGroupRequest {
 // ==================== Account & Proxy Types ====================
 
 /** 前端内置专属界面（图标、配色、表单等）的平台。 */
-export type KnownAccountPlatform = 'anthropic' | 'openai' | 'gemini' | 'antigravity' | 'grok' | 'kimi' | 'zhipu' | 'deepseek' | 'minimax' | 'opencode_go' | 'typesafe' | 'command_code' | 'cline' | 'ollama_cloud'
+export type KnownAccountPlatform = 'anthropic' | 'openai' | 'gemini' | 'antigravity' | 'grok' | 'kimi' | 'zhipu' | 'deepseek' | 'minimax' | 'opencode_go' | 'typesafe' | 'command_code' | 'cline' | 'ollama_cloud' | 'volcengine'
 /**
  * 账号平台：内置平台，或后端平台清单中新登记的平台（任意字符串）。
  * `string & {}` 保留内置平台的字面量补全。
@@ -2039,6 +2039,10 @@ export interface UsageLog {
   image_size: string | null
   // 请求的图片质量档位（auto/low/medium/high/xhigh/max）；非图片请求与历史数据为 null
   image_quality?: string | null
+  /** 按参考图计价的生图请求的参考图张数；其他请求为空。 */
+  image_reference_count?: number | null
+  /** layer 表示拆层生图请求。 */
+  image_mode?: string | null
   image_input_size: string | null
   image_output_size: string | null
   image_size_source: ImageSizeSource | null
