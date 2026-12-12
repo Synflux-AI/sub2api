@@ -47,6 +47,59 @@ type CodexSessionImportRequest struct {
 	ConfirmMixedChannelRisk *bool          `json:"confirm_mixed_channel_risk"`
 	// SyncUpstreamModels 为 true 时忽略传入的 model_mapping，入库后经账号代理拉取上游模型写回 model_mapping。
 	SyncUpstreamModels *bool `json:"sync_upstream_models"`
+	// ItemOverrides 按 1-based 条目索引覆盖单条账号的名称、代理或优先级（未覆盖字段继承顶层设置）。
+	ItemOverrides []CodexSessionImportItemOverride `json:"item_overrides,omitempty"`
+}
+
+// CodexOptionalProxyID 区分单条覆盖中 proxy_id 的三种状态：
+// 未提供（Set=false，继承顶层 proxy_id）、显式直连/无代理（Set=true, Value=nil，接受 0 或 null）、
+// 指定代理（Set=true, Value=&id，id > 0）。
+type CodexOptionalProxyID struct {
+	Set   bool
+	Value *int64
+}
+
+func (p *CodexOptionalProxyID) UnmarshalJSON(data []byte) error {
+	p.Set = true
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "null" {
+		p.Value = nil
+		return nil
+	}
+	var id int64
+	if err := json.Unmarshal(data, &id); err != nil {
+		return err
+	}
+	if id < 0 {
+		return errors.New("proxy_id must be >= 0")
+	}
+	if id == 0 {
+		p.Value = nil
+		return nil
+	}
+	p.Value = &id
+	return nil
+}
+
+func (p CodexOptionalProxyID) MarshalJSON() ([]byte, error) {
+	if !p.Set {
+		return []byte("null"), nil
+	}
+	if p.Value == nil {
+		return []byte("0"), nil
+	}
+	return json.Marshal(*p.Value)
+}
+
+func (p CodexOptionalProxyID) IsZero() bool {
+	return !p.Set
+}
+
+type CodexSessionImportItemOverride struct {
+	Index    int                  `json:"index"`
+	Name     *string              `json:"name,omitempty"`
+	ProxyID  CodexOptionalProxyID `json:"proxy_id,omitzero"`
+	Priority *int                 `json:"priority,omitempty"`
 }
 
 type CodexSessionImportResult struct {
@@ -84,7 +137,7 @@ type codexImportEntry struct {
 
 type codexImportAccount struct {
 	Name               string
-	HasExplicitName    bool
+	ParsedName         string
 	AccessToken        string
 	RefreshToken       string
 	IDToken            string
@@ -146,6 +199,10 @@ func (h *AccountHandler) ImportCodexSession(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
+	if req.ProxyID != nil && *req.ProxyID < 0 {
+		response.BadRequest(c, "proxy_id must be >= 0")
+		return
+	}
 	if req.Concurrency != nil && *req.Concurrency < 0 {
 		response.BadRequest(c, "concurrency must be >= 0")
 		return
@@ -170,6 +227,10 @@ func (h *AccountHandler) ImportCodexSession(c *gin.Context) {
 	}
 	if len(entries) == 0 {
 		response.BadRequest(c, "请输入 accessToken 或 Codex session JSON")
+		return
+	}
+	if _, err := buildCodexItemOverrideMap(req.ItemOverrides, len(entries)); err != nil {
+		response.BadRequest(c, err.Error())
 		return
 	}
 
@@ -213,9 +274,29 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 	}
 	skipMixedChannelCheck := req.ConfirmMixedChannelRisk != nil && *req.ConfirmMixedChannelRisk
 
+	overrideMap, err := buildCodexItemOverrideMap(req.ItemOverrides, len(entries))
+	if err != nil {
+		return result, err
+	}
+
 	seenIdentity := map[string]codexSeenIdentity{}
-	proxyURL := h.resolveCodexImportProxyURL(ctx, req.ProxyID)
+	proxyURLByID := map[int64]string{}
+	resolveProxyURL := func(proxyID *int64) string {
+		if proxyID == nil || *proxyID <= 0 {
+			return ""
+		}
+		if cached, ok := proxyURLByID[*proxyID]; ok {
+			return cached
+		}
+		url := h.resolveCodexImportProxyURL(ctx, proxyID)
+		proxyURLByID[*proxyID] = url
+		return url
+	}
 	for _, entry := range entries {
+		override, hasOverride := overrideMap[entry.Index]
+		createProxyID, updateProxyID := resolveCodexItemProxy(req.ProxyID, override, hasOverride)
+		createPriority, updatePriority := resolveCodexItemPriority(priority, req.Priority, override, hasOverride)
+
 		item, err := normalizeCodexImportEntry(entry)
 		if err != nil {
 			result.Failed++
@@ -231,9 +312,9 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 			continue
 		}
 		if !item.IsAgentIdentity && item.RefreshToken != "" && (item.AccessToken == "" || item.AccessTokenExpired) {
-			h.refreshCodexImportItemIfPossible(ctx, proxyURL, item, entry.Index)
+			h.refreshCodexImportItemIfPossible(ctx, resolveProxyURL(createProxyID), item, entry.Index)
 		}
-		accountName := buildCodexCreateAccountName(req.Name, item, entry.Index, len(entries))
+		accountName, updateName := resolveCodexItemName(req.Name, item, entry.Index, len(entries), override, hasOverride)
 		effectiveExpiresAt, credentialExpiresAt, autoPauseOnExpired, expiryWarnings, expiryErr := resolveCodexImportExpiry(req, item)
 		if expiryErr != nil {
 			result.Failed++
@@ -306,17 +387,18 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 			mergedCredentials := mergeCodexImportCredentials(existing.Credentials, credentials, item)
 			mergedExtra := mergeCodexImportMap(existing.Extra, extra)
 			updateInput := &service.UpdateAccountInput{
+				Name:               updateName,
 				Credentials:        mergedCredentials,
 				Extra:              mergedExtra,
 				Concurrency:        req.Concurrency,
-				Priority:           req.Priority,
+				Priority:           updatePriority,
 				RateMultiplier:     req.RateMultiplier,
 				LoadFactor:         req.LoadFactor,
 				ExpiresAt:          effectiveExpiresAt,
 				AutoPauseOnExpired: autoPauseOnExpired,
 			}
-			if req.ProxyID != nil {
-				updateInput.ProxyID = req.ProxyID
+			if updateProxyID != nil {
+				updateInput.ProxyID = updateProxyID
 			}
 			if len(req.GroupIDs) > 0 {
 				groupIDs := append([]int64(nil), req.GroupIDs...)
@@ -368,9 +450,9 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 			Type:                  service.AccountTypeOAuth,
 			Credentials:           credentials,
 			Extra:                 extra,
-			ProxyID:               req.ProxyID,
+			ProxyID:               createProxyID,
 			Concurrency:           concurrency,
-			Priority:              priority,
+			Priority:              createPriority,
 			RateMultiplier:        req.RateMultiplier,
 			LoadFactor:            req.LoadFactor,
 			GroupIDs:              req.GroupIDs,
@@ -540,9 +622,6 @@ func (h *AccountHandler) refreshCodexImportItemIfPossible(ctx context.Context, p
 		item.ClientID = cid
 		item.Credentials["client_id"] = cid
 	}
-	if !item.HasExplicitName {
-		item.Name = ""
-	}
 	if idToken := strings.TrimSpace(tokenInfo.IDToken); idToken != "" {
 		item.IDToken = idToken
 		item.Credentials["id_token"] = idToken
@@ -576,9 +655,7 @@ func (h *AccountHandler) refreshCodexImportItemIfPossible(ctx context.Context, p
 	setCodexCredentialIfNotEmpty(item.Credentials, "plan_type", item.PlanType)
 	item.Extra["access_token_sha256"] = codexTokenFingerprint(item.AccessToken)
 	item.IdentityKeys = buildCodexImportIdentityKeys(item.AccountID, item.UserID, item.Email, item.AccessToken, item.RefreshToken)
-	if !item.HasExplicitName {
-		item.Name = buildCodexImportAccountName(item, index)
-	}
+	item.Name = buildCodexImportAccountName(item, index)
 }
 
 func parseCodexSessionImportEntries(req CodexSessionImportRequest) ([]codexImportEntry, error) {
@@ -639,7 +716,7 @@ func parseCodexSessionImportContent(content string) ([]any, error) {
 func parseCodexSessionImportLines(content string) ([]any, error) {
 	values := make([]any, 0)
 	for _, line := range strings.Split(content, "\n") {
-		line = strings.TrimSpace(line)
+		line = trimCodexImportContent(line)
 		if line == "" {
 			continue
 		}
@@ -799,8 +876,7 @@ func normalizeCodexImportEntry(entry codexImportEntry) (*codexImportAccount, err
 			item.Email = firstCodexString(agentIdentity, []string{"email"})
 			item.PlanType = firstCodexString(agentIdentity, []string{"plan_type"}, []string{"planType"})
 			item.AgentFedRAMP = firstCodexBool(agentIdentity, []string{"chatgpt_account_is_fedramp"}, []string{"chatgptAccountIsFedramp"})
-			item.Name = firstCodexString(raw, []string{"name"}, []string{"user", "name"}, []string{"account", "name"}, []string{"account_name"}, []string{"accountName"})
-			item.HasExplicitName = item.Name != ""
+			item.ParsedName = firstCodexString(raw, []string{"name"}, []string{"user", "name"}, []string{"account", "name"}, []string{"account_name"}, []string{"accountName"})
 			if item.AgentRuntimeID == "" || item.AgentPrivateKey == "" || item.AccountID == "" || item.UserID == "" {
 				return nil, errors.New("agent identity 缺少必要字段")
 			}
@@ -931,14 +1007,13 @@ func normalizeCodexImportEntry(entry codexImportEntry) (*codexImportAccount, err
 			[]string{"credentials", "organization_id"},
 			[]string{"credentials", "organizationId"},
 		)
-		item.Name = firstCodexString(raw,
+		item.ParsedName = firstCodexString(raw,
 			[]string{"name"},
 			[]string{"user", "name"},
 			[]string{"account", "name"},
 			[]string{"account_name"},
 			[]string{"accountName"},
 		)
-		item.HasExplicitName = item.Name != ""
 		authProvider := firstCodexString(raw, []string{"auth_provider"}, []string{"authProvider"})
 		if authProvider != "" {
 			item.Extra["auth_provider"] = authProvider
@@ -1008,9 +1083,6 @@ func normalizeCodexImportEntry(entry codexImportEntry) (*codexImportAccount, err
 			item.WarningTexts = append(item.WarningTexts, "无法从 accessToken 解析过期时间，导入后需自行确认令牌有效性")
 		}
 	}
-	if strings.TrimSpace(item.Name) != "" {
-		item.HasExplicitName = true
-	}
 	if item.RefreshToken == "" {
 		item.WarningTexts = append(item.WarningTexts, "未包含 refresh_token，accessToken 过期后无法自动续期")
 	}
@@ -1050,11 +1122,11 @@ func enrichCodexImportAccountFromJWT(item *codexImportAccount, token string, val
 		item.TokenExpiresAt = &expiresAt
 		item.Credentials["expires_at"] = expiresAt.Format(time.RFC3339)
 	}
-	if item.Name == "" {
+	if item.ParsedName == "" {
 		if name := strings.TrimSpace(claims.Name); name != "" {
-			item.Name = name
+			item.ParsedName = name
 		} else if claims.OpenAIProfile != nil && strings.TrimSpace(claims.OpenAIProfile.Name) != "" {
-			item.Name = strings.TrimSpace(claims.OpenAIProfile.Name)
+			item.ParsedName = strings.TrimSpace(claims.OpenAIProfile.Name)
 		}
 	}
 	if item.Email == "" {
@@ -1136,13 +1208,73 @@ func decodeCodexJWTSegment(segment string) ([]byte, error) {
 }
 
 func buildCodexImportAccountName(item *codexImportAccount, index int) string {
-	for _, candidate := range []string{item.Name, item.Email, item.AccountID, item.UserID} {
+	for _, candidate := range []string{item.Email, item.ParsedName, item.AccountID, item.UserID} {
 		candidate = strings.TrimSpace(candidate)
 		if candidate != "" {
 			return candidate
 		}
 	}
 	return fmt.Sprintf("Codex 导入账号 %d", index)
+}
+
+func buildCodexItemOverrideMap(overrides []CodexSessionImportItemOverride, total int) (map[int]CodexSessionImportItemOverride, error) {
+	if len(overrides) == 0 {
+		return nil, nil
+	}
+	result := make(map[int]CodexSessionImportItemOverride, len(overrides))
+	for _, item := range overrides {
+		if item.Index < 1 || item.Index > total {
+			return nil, fmt.Errorf("item_overrides index %d out of range [1, %d]", item.Index, total)
+		}
+		if _, exists := result[item.Index]; exists {
+			return nil, fmt.Errorf("duplicate item_overrides index: %d", item.Index)
+		}
+		if item.Priority != nil && *item.Priority < 0 {
+			return nil, fmt.Errorf("item_overrides[%d].priority must be >= 0", item.Index)
+		}
+		if item.ProxyID.Set && item.ProxyID.Value != nil && *item.ProxyID.Value < 0 {
+			return nil, fmt.Errorf("item_overrides[%d].proxy_id must be >= 0", item.Index)
+		}
+		result[item.Index] = item
+	}
+	return result, nil
+}
+
+func resolveCodexItemProxy(reqProxyID *int64, override CodexSessionImportItemOverride, hasOverride bool) (createProxyID *int64, updateProxyID *int64) {
+	if hasOverride && override.ProxyID.Set {
+		if override.ProxyID.Value == nil || *override.ProxyID.Value <= 0 {
+			zero := int64(0)
+			return nil, &zero
+		}
+		id := *override.ProxyID.Value
+		return &id, &id
+	}
+	if reqProxyID == nil {
+		return nil, nil
+	}
+	if *reqProxyID <= 0 {
+		zero := int64(0)
+		return nil, &zero
+	}
+	id := *reqProxyID
+	return &id, &id
+}
+
+func resolveCodexItemPriority(defaultCreate int, defaultUpdate *int, override CodexSessionImportItemOverride, hasOverride bool) (createPriority int, updatePriority *int) {
+	if hasOverride && override.Priority != nil {
+		p := *override.Priority
+		return p, &p
+	}
+	return defaultCreate, defaultUpdate
+}
+
+func resolveCodexItemName(base string, item *codexImportAccount, index, total int, override CodexSessionImportItemOverride, hasOverride bool) (accountName string, updateName string) {
+	if hasOverride && override.Name != nil {
+		if trimmed := strings.TrimSpace(*override.Name); trimmed != "" {
+			return trimmed, trimmed
+		}
+	}
+	return buildCodexCreateAccountName(base, item, index, total), ""
 }
 
 func buildCodexCreateAccountName(base string, item *codexImportAccount, index, total int) string {

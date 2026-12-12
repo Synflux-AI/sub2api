@@ -1,6 +1,6 @@
 // 本地预解析 Codex session / auth.json / sub2api 导出 JSON，规则对齐后端
 // parseCodexSessionImportContent、normalizeCodexImportEntry 与 buildCodexImportAccountName
-//（name -> email -> account_id -> user_id），用于计数、展示名称与邮箱、预填账号名。
+//（email -> name -> account_id -> user_id），用于计数、展示名称与邮箱、预填账号名。
 
 export interface CodexImportPreviewItem {
   index: number
@@ -113,8 +113,10 @@ const parseJSONStream = (text: string): unknown[] => {
   return values.flatMap(flatten)
 }
 
+const stripLeadingBOM = (text: string) => text.trim().replace(/^\uFEFF/, '').trim()
+
 const parseValues = (content: string): unknown[] => {
-  const trimmed = content.replace(/^\uFEFF/, '').trim()
+  const trimmed = stripLeadingBOM(content)
   if (!trimmed) return []
   if (looksLikeJSON(trimmed)) {
     try {
@@ -125,7 +127,7 @@ const parseValues = (content: string): unknown[] => {
   }
   return trimmed
     .split('\n')
-    .map((line) => line.trim())
+    .map(stripLeadingBOM)
     .filter(Boolean)
     .flatMap((line) => (looksLikeJSON(line) ? parseJSONStream(line) : [line]))
 }
@@ -153,7 +155,7 @@ const buildItemFromFields = (
     }
     userId ||= pathString(claims, ['sub'])
   }
-  const suggestedName = name || email || accountId || userId
+  const suggestedName = email || name || accountId || userId
   return { index, name, email, accountId, userId, suggestedName }
 }
 
@@ -283,6 +285,19 @@ export const extractCodexImportItem = (value: unknown, index = 1): CodexImportPr
 }
 
 export const extractCodexImportName = (value: unknown): string => extractCodexImportItem(value, 1).suggestedName
+
+export const parseNonNegativePriority = (value: unknown): number | null => {
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!/^\d+$/.test(trimmed)) return null
+    const parsed = Number(trimmed)
+    return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null
+  }
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value >= 0 ? value : null
+  }
+  return null
+}
 
 export const previewCodexImport = (content: string): CodexImportPreview => {
   try {

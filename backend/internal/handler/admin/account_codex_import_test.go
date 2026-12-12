@@ -1279,8 +1279,11 @@ func TestParseAndNormalizeCodexImportSupportsSub2apiExportDataFormat(t *testing.
 	if err != nil {
 		t.Fatalf("normalizeCodexImportEntry error = %v", err)
 	}
-	if item.Name != "My Exported Codex" {
-		t.Fatalf("Name = %q, want My Exported Codex", item.Name)
+	if item.Name != "alice-export@example.com" {
+		t.Fatalf("Name = %q, want alice-export@example.com", item.Name)
+	}
+	if item.ParsedName != "My Exported Codex" {
+		t.Fatalf("ParsedName = %q, want My Exported Codex", item.ParsedName)
 	}
 	if item.Email != "alice-export@example.com" {
 		t.Fatalf("Email = %q, want alice-export@example.com", item.Email)
@@ -1319,8 +1322,11 @@ func TestNormalizeCodexImportSupportsAuthJSONWithTokensAccountIDAndProfileEmail(
 	if item.Email != "profile-only@example.com" {
 		t.Fatalf("Email = %q, want profile-only@example.com", item.Email)
 	}
-	if item.Name != "Profile User" {
-		t.Fatalf("Name = %q, want Profile User", item.Name)
+	if item.Name != "profile-only@example.com" {
+		t.Fatalf("Name = %q, want profile-only@example.com", item.Name)
+	}
+	if item.ParsedName != "Profile User" {
+		t.Fatalf("ParsedName = %q, want Profile User", item.ParsedName)
 	}
 	if item.AccountID != "acct-cli-1" {
 		t.Fatalf("AccountID = %q, want acct-cli-1", item.AccountID)
@@ -1452,5 +1458,212 @@ func TestNormalizeCodexImportRejectsNonOpenAIOrAPIKeyExportEntries(t *testing.T)
 		Value: map[string]any{"platform": "openai", "type": "apikey", "credentials": map[string]any{"api_key": "sk-1"}},
 	}); err == nil || !strings.Contains(err.Error(), "apikey") {
 		t.Fatalf("err = %v, want non-oauth type error", err)
+	}
+}
+
+func TestCodexImportDefaultNamePrefersEmailOverNameAndFallbacks(t *testing.T) {
+	accessToken := buildCodexAccessToken(t, "acct-1", "user-1", time.Now().Add(time.Hour))
+	cases := []struct {
+		name  string
+		value map[string]any
+		want  string
+	}{
+		{
+			name:  "email wins over explicit name",
+			value: map[string]any{"name": "Display Name", "email": "first@example.com", "access_token": accessToken},
+			want:  "first@example.com",
+		},
+		{
+			name:  "falls back to name when email missing",
+			value: map[string]any{"name": "Display Only", "access_token": accessToken},
+			want:  "Display Only",
+		},
+		{
+			name:  "falls back to accountId when email and name missing",
+			value: map[string]any{"access_token": accessToken},
+			want:  "acct-1",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			item, err := normalizeCodexImportEntry(codexImportEntry{Index: 1, Value: tc.value})
+			if err != nil {
+				t.Fatalf("normalizeCodexImportEntry error = %v", err)
+			}
+			if item.Name != tc.want {
+				t.Fatalf("Name = %q, want %q", item.Name, tc.want)
+			}
+		})
+	}
+}
+
+func TestImportCodexSessionsPerItemOverridesCreateUpdateAndRefreshProxy(t *testing.T) {
+	existingToken := buildCodexAccessToken(t, "acct-existing", "user-existing", time.Now().Add(time.Hour))
+	existingProxy := int64(10)
+	svc := newCodexImportMemoryAdminService([]service.Account{
+		{
+			ID:          50,
+			Name:        "old-name",
+			Platform:    service.PlatformOpenAI,
+			Type:        service.AccountTypeOAuth,
+			ProxyID:     &existingProxy,
+			Credentials: map[string]any{"access_token": existingToken, "refresh_token": "rt-old"},
+		},
+	})
+	svc.proxies = []service.Proxy{
+		{ID: 10, Name: "Proxy-10", Protocol: "http", Host: "10.0.0.10", Port: 8080, Status: service.StatusActive},
+		{ID: 20, Name: "Proxy-20", Protocol: "http", Host: "10.0.0.20", Port: 8080, Status: service.StatusActive},
+	}
+	handler := NewAccountHandler(svc, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+
+	refreshedProxies := map[string]string{}
+	handler.codexImportTokenRefresh = func(_ context.Context, refreshToken, proxyURL, _ string) (*service.OpenAITokenInfo, error) {
+		refreshedProxies[refreshToken] = proxyURL
+		return &service.OpenAITokenInfo{
+			AccessToken:  buildCodexAccessToken(t, "acct-"+refreshToken, "user-"+refreshToken, time.Now().Add(time.Hour)),
+			RefreshToken: refreshToken + "-new",
+			ExpiresAt:    time.Now().Add(time.Hour).Unix(),
+			Email:        refreshToken + "@refreshed.example.com",
+		}, nil
+	}
+
+	// 混合结构：File 1 为 sub2api-data (accounts[2])，File 2 为 items[1]（带 BOM）
+	file1 := fmt.Sprintf(`{"type":"sub2api-data","accounts":[
+		{"name":"ShouldUseEmail","credentials":{"email":"one@example.com","refresh_token":"rt-1"}},
+		{"name":"UpdatedRaw","credentials":{"access_token":%q,"refresh_token":"rt-2","email":"two@example.com"}}
+	]}`, existingToken)
+	file2 := "\ufeff" + `{"items":[{"name":"Item3Raw","refresh_token":"rt-3"}]}`
+
+	rawReq := fmt.Sprintf(`{
+		"contents": [%q, %q],
+		"proxy_id": 10,
+		"priority": 50,
+		"skip_default_group_bind": true,
+		"item_overrides": [
+			{"index": 2, "name": "Custom-Two", "proxy_id": 0, "priority": 0},
+			{"index": 3, "name": "Custom-Three", "proxy_id": 20, "priority": 12}
+		]
+	}`, file1, file2)
+
+	var req CodexSessionImportRequest
+	if err := json.Unmarshal([]byte(rawReq), &req); err != nil {
+		t.Fatalf("unmarshal req: %v", err)
+	}
+	entries, err := parseCodexSessionImportEntries(req)
+	if err != nil {
+		t.Fatalf("parseCodexSessionImportEntries: %v", err)
+	}
+	if len(entries) != 3 {
+		t.Fatalf("len(entries) = %d, want 3", len(entries))
+	}
+
+	result, err := handler.importCodexSessions(context.Background(), req, entries)
+	if err != nil {
+		t.Fatalf("importCodexSessions: %v", err)
+	}
+	if result.Created != 2 || result.Updated != 1 || result.Failed != 0 {
+		t.Fatalf("result = %+v, want 2 created + 1 updated", result)
+	}
+
+	// 条目 1（继承默认）：email 命名、proxy 10、priority 50，且刷新走 proxy 10
+	if len(svc.createdAccounts) != 2 {
+		t.Fatalf("createdAccounts len = %d, want 2", len(svc.createdAccounts))
+	}
+	first := svc.createdAccounts[0]
+	if first.Name != "one@example.com" {
+		t.Fatalf("item 1 name = %q, want one@example.com", first.Name)
+	}
+	if first.ProxyID == nil || *first.ProxyID != 10 {
+		t.Fatalf("item 1 proxy_id = %v, want 10", first.ProxyID)
+	}
+	if first.Priority != 50 {
+		t.Fatalf("item 1 priority = %d, want 50", first.Priority)
+	}
+	if refreshedProxies["rt-1"] != "http://10.0.0.10:8080" {
+		t.Fatalf("rt-1 refresh proxy = %q, want http://10.0.0.10:8080", refreshedProxies["rt-1"])
+	}
+
+	// 条目 2（更新已有账号）：自定义名称、显式直连传 &0 清除代理、priority 0
+	if len(svc.updatedAccounts) != 1 {
+		t.Fatalf("updatedAccounts len = %d, want 1", len(svc.updatedAccounts))
+	}
+	second := svc.updatedAccounts[0].input
+	if second.Name != "Custom-Two" {
+		t.Fatalf("item 2 update name = %q, want Custom-Two", second.Name)
+	}
+	if second.ProxyID == nil || *second.ProxyID != 0 {
+		t.Fatalf("item 2 update proxy_id = %v, want &0 (clear proxy)", second.ProxyID)
+	}
+	if second.Priority == nil || *second.Priority != 0 {
+		t.Fatalf("item 2 update priority = %v, want &0", second.Priority)
+	}
+
+	// 条目 3（新建）：自定义名称、代理 20、priority 12，且刷新走 proxy 20
+	third := svc.createdAccounts[1]
+	if third.Name != "Custom-Three" {
+		t.Fatalf("item 3 name = %q, want Custom-Three", third.Name)
+	}
+	if third.ProxyID == nil || *third.ProxyID != 20 {
+		t.Fatalf("item 3 proxy_id = %v, want 20", third.ProxyID)
+	}
+	if third.Priority != 12 {
+		t.Fatalf("item 3 priority = %d, want 12", third.Priority)
+	}
+	if refreshedProxies["rt-3"] != "http://10.0.0.20:8080" {
+		t.Fatalf("rt-3 refresh proxy = %q, want http://10.0.0.20:8080", refreshedProxies["rt-3"])
+	}
+}
+
+func TestImportCodexSessionsExplicitNullProxyOverrideMeansDirectOnCreate(t *testing.T) {
+	svc := newCodexImportMemoryAdminService(nil)
+	handler := NewAccountHandler(svc, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	token := buildCodexAccessToken(t, "acct-direct", "user-direct", time.Now().Add(time.Hour))
+
+	rawReq := fmt.Sprintf(`{
+		"content": %q,
+		"proxy_id": 10,
+		"skip_default_group_bind": true,
+		"item_overrides": [{"index": 1, "proxy_id": null}]
+	}`, fmt.Sprintf(`{"access_token":%q,"refresh_token":"rt-d","email":"d@example.com"}`, token))
+
+	var req CodexSessionImportRequest
+	if err := json.Unmarshal([]byte(rawReq), &req); err != nil {
+		t.Fatalf("unmarshal req: %v", err)
+	}
+	entries, err := parseCodexSessionImportEntries(req)
+	if err != nil {
+		t.Fatalf("parseCodexSessionImportEntries: %v", err)
+	}
+	result, err := handler.importCodexSessions(context.Background(), req, entries)
+	if err != nil {
+		t.Fatalf("importCodexSessions: %v", err)
+	}
+	if result.Created != 1 || svc.createdAccounts[0].ProxyID != nil {
+		t.Fatalf("created = %d, proxy_id = %v, want 1 created with nil proxy_id", result.Created, svc.createdAccounts[0].ProxyID)
+	}
+}
+
+func TestBuildCodexItemOverrideMapValidation(t *testing.T) {
+	neg := -1
+	cases := []struct {
+		name      string
+		overrides []CodexSessionImportItemOverride
+		total     int
+	}{
+		{name: "index zero", overrides: []CodexSessionImportItemOverride{{Index: 0}}, total: 2},
+		{name: "index out of range", overrides: []CodexSessionImportItemOverride{{Index: 3}}, total: 2},
+		{name: "duplicate index", overrides: []CodexSessionImportItemOverride{{Index: 1}, {Index: 1}}, total: 2},
+		{name: "negative priority", overrides: []CodexSessionImportItemOverride{{Index: 1, Priority: &neg}}, total: 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := buildCodexItemOverrideMap(tc.overrides, tc.total); err == nil {
+				t.Fatalf("expected error for %s", tc.name)
+			}
+		})
+	}
+	var bad CodexSessionImportItemOverride
+	if err := json.Unmarshal([]byte(`{"index":1,"proxy_id":-5}`), &bad); err == nil {
+		t.Fatalf("expected error for negative proxy_id")
 	}
 }

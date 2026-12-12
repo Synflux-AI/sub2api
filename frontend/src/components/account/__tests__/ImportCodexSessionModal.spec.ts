@@ -27,13 +27,26 @@ const ModelWhitelistSelectorStub = defineComponent({
   template: '<div data-testid="manual-models">{{ modelValue.join(",") }}</div>'
 })
 
+const ProxySelectorStub = defineComponent({
+  props: { modelValue: { type: Number as () => number | null, default: null }, proxies: { type: Array, default: () => [] } },
+  emits: ['update:modelValue'],
+  template: '<div data-testid="top-proxy-selector">{{ modelValue ?? "direct" }}</div>'
+})
+
 const mountModal = () =>
   mount(ImportCodexSessionModal, {
-    props: { show: false, proxies: [{ id: 5 }] as never, groups: [{ id: 9 }] as never },
+    props: {
+      show: false,
+      proxies: [
+        { id: 5, name: 'US-Proxy', host: '1.1.1.1', port: 8080 },
+        { id: 8, name: 'JP-Proxy', host: '2.2.2.2', port: 8080 }
+      ] as never,
+      groups: [{ id: 9 }] as never
+    },
     global: {
       stubs: {
         BaseDialog: BaseDialogStub,
-        ProxySelector: true,
+        ProxySelector: ProxySelectorStub,
         GroupSelector: true,
         Select: true,
         ModelWhitelistSelector: ModelWhitelistSelectorStub
@@ -236,7 +249,7 @@ describe('ImportCodexSessionModal', () => {
     expect((wrapper.get('[data-testid="codex-import-concurrency"]').element as HTMLInputElement).value).toBe('60')
   })
 
-  it('prominently displays parsed name and email for single and batch JSON imports', async () => {
+  it('defaults single account name to email with one-click switch back to JSON name, and supports batch per-item config', async () => {
     const jwt = (claims: Record<string, unknown>) =>
       `h.${btoa(JSON.stringify(claims)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}.s`
 
@@ -244,7 +257,7 @@ describe('ImportCodexSessionModal', () => {
     await wrapper.setProps({ show: true })
     await wrapper.find('button.btn-secondary.btn-sm').trigger('click')
 
-    // 单条：从 auth.json 的 id_token 中提取名称和邮箱，并支持点击快捷选用邮箱作账号名
+    // 单条：从 auth.json 的 id_token 中提取名称和邮箱，默认预填 email，并支持一键切回 JSON 原 name
     const authJson = {
       tokens: {
         id_token: jwt({ name: 'Alice Codex', email: 'alice@example.com' }),
@@ -256,30 +269,101 @@ describe('ImportCodexSessionModal', () => {
 
     expect(wrapper.get('[data-testid="codex-import-preview-name"]').text()).toBe('Alice Codex')
     expect(wrapper.get('[data-testid="codex-import-preview-email"]').text()).toBe('alice@example.com')
-    expect((wrapper.find('input[type="text"]').element as HTMLInputElement).value).toBe('Alice Codex')
+    expect((wrapper.find('input[type="text"]').element as HTMLInputElement).value).toBe('alice@example.com')
 
+    await wrapper.get('[data-testid="codex-import-use-name"]').trigger('click')
+    expect((wrapper.find('input[type="text"]').element as HTMLInputElement).value).toBe('Alice Codex')
     await wrapper.get('[data-testid="codex-import-use-email"]').trigger('click')
     expect((wrapper.find('input[type="text"]').element as HTMLInputElement).value).toBe('alice@example.com')
 
-    // 批量：sub2api 导出格式展开后，预览列表展示每条的名称与邮箱
+    // 批量：sub2api 导出格式展开后展示逐条配置表格，默认预填 email（无 email 回退 name）
     const batchExport = {
       type: 'sub2api-data',
       version: 1,
       proxies: [],
       accounts: [
         { name: 'Acc One', platform: 'openai', type: 'oauth', credentials: { email: 'one@example.com', refresh_token: 'rt-1' } },
-        { name: 'Acc Two', platform: 'openai', type: 'oauth', credentials: { id_token: jwt({ email: 'two@example.com' }), refresh_token: 'rt-2' } }
+        { name: 'Acc Two Only Name', platform: 'openai', type: 'oauth', credentials: { refresh_token: 'rt-2' } },
+        { name: 'Acc Three', platform: 'openai', type: 'oauth', credentials: { id_token: jwt({ email: 'three@example.com' }), refresh_token: 'rt-3' } }
       ]
     }
     await wrapper.find('textarea').setValue(JSON.stringify(batchExport))
     await flushPromises()
 
-    const items = wrapper.findAll('[data-testid="codex-import-preview-item"]')
-    expect(items).toHaveLength(2)
-    expect(items[0].text()).toContain('Acc One')
-    expect(items[0].text()).toContain('one@example.com')
-    expect(items[1].text()).toContain('Acc Two')
-    expect(items[1].text()).toContain('two@example.com')
+    expect(wrapper.find('[data-testid="codex-import-batch-table"]').exists()).toBe(true)
+    expect((wrapper.get('[data-testid="codex-import-item-name-1"]').element as HTMLInputElement).value).toBe('one@example.com')
+    expect((wrapper.get('[data-testid="codex-import-item-name-2"]').element as HTMLInputElement).value).toBe('Acc Two Only Name')
+    expect((wrapper.get('[data-testid="codex-import-item-name-3"]').element as HTMLInputElement).value).toBe('three@example.com')
+
+    // 修改顶部默认代理与默认优先级，仅同步未手动覆盖的条目
+    wrapper.findComponent(ProxySelectorStub).vm.$emit('update:modelValue', 5)
+    await wrapper.get('[data-testid="codex-import-item-priority-2"]').setValue('15')
+    await wrapper.get('[data-testid="codex-import-priority"]').setValue('30')
+    await flushPromises()
+
+    expect((wrapper.get('[data-testid="codex-import-item-priority-1"]').element as HTMLInputElement).value).toBe('30')
+    expect((wrapper.get('[data-testid="codex-import-item-priority-2"]').element as HTMLInputElement).value).toBe('15')
+    expect((wrapper.get('[data-testid="codex-import-item-priority-3"]').element as HTMLInputElement).value).toBe('30')
+
+    // 条目 2 清空优先级不应强行回填，提交时校验报错
+    await wrapper.get('[data-testid="codex-import-item-priority-2"]').setValue('')
+    expect((wrapper.get('[data-testid="codex-import-item-priority-2"]').element as HTMLInputElement).value).toBe('')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(importCodexSessionMock).not.toHaveBeenCalled()
+    expect(showErrorMock).toHaveBeenCalledWith('admin.accounts.codexJsonImport.itemPriorityInvalid')
+
+    // 填入合法优先级，同时覆盖条目 2 名称/直连、条目 3 指定代理 8
+    await wrapper.get('[data-testid="codex-import-item-name-2"]').setValue('Custom Two')
+    await wrapper.get('[data-testid="codex-import-item-proxy-2"]').setValue('direct')
+    await wrapper.get('[data-testid="codex-import-item-priority-2"]').setValue('0')
+    await wrapper.get('[data-testid="codex-import-item-proxy-3"]').setValue('proxy:8')
+
+    importCodexSessionMock.mockResolvedValue({
+      total: 3, created: 3, updated: 0, skipped: 0, failed: 0, items: []
+    })
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(importCodexSessionMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: '',
+        proxy_id: 5,
+        priority: 30,
+        item_overrides: [
+          { index: 2, name: 'Custom Two', proxy_id: 0, priority: 0 },
+          { index: 3, proxy_id: 8 }
+        ]
+      }),
+      { itemCount: 3 }
+    )
+  })
+
+  it('supports multi-file upload with BOM and validates cleared top priority on submit', async () => {
+    const wrapper = mountModal()
+    await wrapper.setProps({ show: true })
+
+    const input = wrapper.find('input[type="file"]')
+    const json1 = JSON.stringify({ accessToken: 't1', email: 'f1@example.com' })
+    const json2 = `\uFEFF${JSON.stringify({ accessToken: 't2', name: 'File Two' })}`
+    const file1 = Object.assign(new File([json1], 'a.json', { type: 'application/json' }), { text: async () => json1 })
+    const file2 = Object.assign(new File([json2], 'b.json', { type: 'application/json' }), { text: async () => json2 })
+    Object.defineProperty(input.element, 'files', { value: [file1, file2] })
+    await input.trigger('change')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="codex-import-batch-table"]').exists()).toBe(true)
+    expect((wrapper.get('[data-testid="codex-import-item-name-1"]').element as HTMLInputElement).value).toBe('f1@example.com')
+    expect((wrapper.get('[data-testid="codex-import-item-name-2"]').element as HTMLInputElement).value).toBe('File Two')
+
+    // 清空顶部优先级不强行回填，提交时拦截
+    const topPriority = wrapper.get('[data-testid="codex-import-priority"]')
+    await topPriority.setValue('')
+    expect((topPriority.element as HTMLInputElement).value).toBe('')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(importCodexSessionMock).not.toHaveBeenCalled()
+    expect(showErrorMock).toHaveBeenCalledWith('admin.accounts.codexJsonImport.priorityInvalid')
   })
 })
 

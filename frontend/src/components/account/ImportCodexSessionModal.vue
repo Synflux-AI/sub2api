@@ -1,5 +1,10 @@
 <template>
-  <BaseDialog :show="show" :title="t('admin.accounts.codexJsonImport.title')" width="normal" @close="handleClose">
+  <BaseDialog
+    :show="show"
+    :title="t('admin.accounts.codexJsonImport.title')"
+    :width="isBatch ? 'wide' : 'normal'"
+    @close="handleClose"
+  >
     <div v-if="result" class="space-y-3" data-testid="codex-import-result">
       <p class="text-sm text-gray-700 dark:text-dark-200">
         {{ t('admin.accounts.codexJsonImport.resultSummary', result) }}
@@ -120,52 +125,39 @@
         </div>
       </div>
 
-      <div
-        v-else-if="!preview.error && preview.count > 1"
-        class="rounded-lg border border-primary-200 bg-primary-50/40 dark:border-primary-800/60 dark:bg-primary-900/15"
-        data-testid="codex-import-preview"
-      >
-        <div class="border-b border-primary-100 px-3.5 py-2 text-xs font-medium text-primary-700 dark:border-primary-800/50 dark:text-primary-300">
-          {{ t('admin.accounts.codexJsonImport.previewListTitle', { count: preview.count }) }}
-        </div>
-        <ul
-          class="max-h-40 divide-y divide-gray-100 overflow-y-auto px-3.5 py-1 text-xs dark:divide-dark-700"
-          data-testid="codex-import-preview-list"
-        >
-          <li
-            v-for="item in preview.items"
-            :key="item.index"
-            class="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 py-1.5"
-            data-testid="codex-import-preview-item"
-          >
-            <div class="flex min-w-0 items-center gap-2">
-              <span class="shrink-0 font-mono text-gray-400 dark:text-dark-400">#{{ item.index }}</span>
-              <span class="truncate font-medium text-gray-900 dark:text-white">
-                {{ item.name || item.suggestedName || t('admin.accounts.codexJsonImport.notProvided') }}
-              </span>
-            </div>
-            <span class="truncate text-gray-500 dark:text-dark-300">
-              {{ item.email || t('admin.accounts.codexJsonImport.notProvided') }}
-            </span>
-          </li>
-        </ul>
-      </div>
-
-      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div>
-          <label class="input-label">
-            {{ preview.count > 1 ? t('admin.accounts.codexJsonImport.namePrefix') : t('admin.accounts.accountName') }}
-          </label>
+      <div class="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+        <div v-if="!isBatch" class="sm:col-span-2">
+          <label class="input-label">{{ t('admin.accounts.accountName') }}</label>
           <input
             v-model="name"
             type="text"
             class="input"
-            :placeholder="preview.count > 1 ? t('admin.accounts.codexJsonImport.namePrefixPlaceholder') : (singlePreviewItem?.suggestedName || '')"
+            :placeholder="singlePreviewItem?.suggestedName || ''"
           />
         </div>
         <div>
-          <label class="input-label">{{ t('admin.accounts.proxy') }}</label>
+          <label class="input-label">
+            {{ isBatch ? t('admin.accounts.codexJsonImport.defaultProxy') : t('admin.accounts.proxy') }}
+          </label>
           <ProxySelector v-model="prefs.proxy_id" :proxies="proxies" />
+        </div>
+        <div>
+          <label class="input-label">{{ t('admin.accounts.openai.codexFingerprintMode') }}</label>
+          <Select v-model="prefs.codex_fingerprint_mode" :options="fingerprintOptions" />
+        </div>
+        <div>
+          <label class="input-label">
+            {{ isBatch ? t('admin.accounts.codexJsonImport.defaultPriority') : t('admin.accounts.priority') }}
+          </label>
+          <input
+            v-model="priorityInput"
+            type="number"
+            min="0"
+            step="1"
+            class="input"
+            :class="priorityError ? 'border-red-400 focus:border-red-500 focus:ring-red-500/20 dark:border-red-500' : ''"
+            data-testid="codex-import-priority"
+          />
         </div>
         <div>
           <label class="input-label">{{ t('admin.accounts.concurrency') }}</label>
@@ -178,9 +170,80 @@
             data-testid="codex-import-concurrency"
           />
         </div>
-        <div>
-          <label class="input-label">{{ t('admin.accounts.openai.codexFingerprintMode') }}</label>
-          <Select v-model="prefs.codex_fingerprint_mode" :options="fingerprintOptions" />
+      </div>
+
+      <div
+        v-if="isBatch"
+        class="overflow-hidden rounded-lg border border-gray-200 dark:border-dark-700"
+        data-testid="codex-import-batch-table"
+      >
+        <div class="border-b border-gray-200 bg-gray-50 px-3 py-2 text-xs font-medium text-gray-700 dark:border-dark-700 dark:bg-dark-800 dark:text-dark-200">
+          {{ t('admin.accounts.codexJsonImport.batchConfigTitle', { count: itemConfigs.length }) }}
+        </div>
+        <div class="max-h-64 overflow-y-auto">
+          <table class="w-full table-fixed border-collapse text-xs">
+            <thead class="sticky top-0 z-10 border-b border-gray-200 bg-gray-50/95 text-left text-gray-500 backdrop-blur-sm dark:border-dark-700 dark:bg-dark-800/95 dark:text-dark-400">
+              <tr>
+                <th class="w-10 px-2.5 py-2 font-medium">#</th>
+                <th class="px-2 py-2 font-medium">{{ t('admin.accounts.accountName') }}</th>
+                <th class="w-52 px-2 py-2 font-medium">{{ t('admin.accounts.proxy') }}</th>
+                <th class="w-24 px-2.5 py-2 font-medium">{{ t('admin.accounts.priority') }}</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100 bg-white dark:divide-dark-700 dark:bg-dark-900/40">
+              <tr
+                v-for="row in itemConfigs"
+                :key="row.index"
+                class="hover:bg-gray-50/70 dark:hover:bg-dark-800/40"
+                data-testid="codex-import-preview-item"
+              >
+                <td class="px-2.5 py-1.5 font-mono text-gray-400 dark:text-dark-400">
+                  #{{ row.index }}
+                </td>
+                <td class="px-2 py-1.5">
+                  <input
+                    :value="row.name"
+                    type="text"
+                    class="input h-8 w-full px-2.5 py-1 text-xs"
+                    :placeholder="row.suggestedName || t('admin.accounts.codexJsonImport.autoNamePlaceholder')"
+                    :title="row.email || row.rawName || ''"
+                    :data-testid="`codex-import-item-name-${row.index}`"
+                    @input="handleItemNameInput(row, ($event.target as HTMLInputElement).value)"
+                  />
+                </td>
+                <td class="px-2 py-1.5">
+                  <select
+                    :value="getItemProxySelectValue(row)"
+                    class="input h-8 w-full px-2 py-1 text-xs"
+                    :data-testid="`codex-import-item-proxy-${row.index}`"
+                    @change="handleItemProxyChange(row, ($event.target as HTMLSelectElement).value)"
+                  >
+                    <option value="default">
+                      {{ t('admin.accounts.codexJsonImport.followDefaultProxy', { proxy: defaultProxyLabel }) }}
+                    </option>
+                    <option value="direct">
+                      {{ t('admin.accounts.codexJsonImport.directProxy') }}
+                    </option>
+                    <option v-for="proxy in proxies" :key="proxy.id" :value="`proxy:${proxy.id}`">
+                      {{ proxy.name }} ({{ proxy.host }}:{{ proxy.port }})
+                    </option>
+                  </select>
+                </td>
+                <td class="px-2.5 py-1.5">
+                  <input
+                    :value="row.priorityInput"
+                    type="number"
+                    min="0"
+                    step="1"
+                    class="input h-8 w-full px-2 py-1 text-xs tabular-nums"
+                    :class="invalidPriorityIndexes.has(row.index) ? 'border-red-400 focus:border-red-500 focus:ring-red-500/20 dark:border-red-500' : ''"
+                    :data-testid="`codex-import-item-priority-${row.index}`"
+                    @input="handleItemPriorityInput(row, ($event.target as HTMLInputElement).value)"
+                  />
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
 
@@ -244,23 +307,40 @@ import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.
 import { adminAPI } from '@/api/admin'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
-import { previewCodexImport } from '@/utils/codexImportPreview'
+import { parseNonNegativePriority, previewCodexImport } from '@/utils/codexImportPreview'
 import { parsePositiveConcurrency } from '@/utils/concurrency'
-import type { AdminGroup, CodexSessionImportResult, Proxy } from '@/types'
+import type { AdminGroup, CodexSessionImportItemOverride, CodexSessionImportResult, Proxy } from '@/types'
 
 type FingerprintMode = 'off' | 'device' | 'session' | 'full'
+type ItemProxyMode = 'default' | 'direct' | 'proxy'
+
 interface ImportPrefs {
   proxy_id: number | null
   concurrency: number
+  priority: number
   codex_fingerprint_mode: FingerprintMode
   group_ids: number[]
   sync_upstream_models: boolean
+}
+
+interface BatchItemConfig {
+  index: number
+  rawName: string
+  email: string
+  suggestedName: string
+  name: string
+  nameTouched: boolean
+  proxyMode: ItemProxyMode
+  proxyId: number | null
+  priorityInput: string
+  priorityTouched: boolean
 }
 
 const PREFS_KEY = 'codex-json-import-prefs'
 const DEFAULT_PREFS: ImportPrefs = {
   proxy_id: null,
   concurrency: 60,
+  priority: 50,
   codex_fingerprint_mode: 'device',
   group_ids: [],
   sync_upstream_models: true
@@ -278,6 +358,10 @@ const fileName = ref('')
 const showPaste = ref(false)
 const dragActive = ref(false)
 const name = ref('')
+const priorityInput = ref(String(DEFAULT_PREFS.priority))
+const priorityError = ref(false)
+const itemConfigs = ref<BatchItemConfig[]>([])
+const invalidPriorityIndexes = reactive(new Set<number>())
 const manualModels = ref<string[]>([])
 const importing = ref(false)
 const result = ref<CodexSessionImportResult | null>(null)
@@ -288,7 +372,13 @@ const otherWarnings = computed(() =>
   (result.value?.warnings || []).filter((warning) => !warning.message.startsWith('同步上游模型失败'))
 )
 const preview = computed(() => previewCodexImport(content.value))
+const isBatch = computed(() => !preview.value.error && preview.value.count > 1)
 const singlePreviewItem = computed(() => (preview.value.count === 1 ? preview.value.items[0] || null : null))
+const defaultProxyLabel = computed(() => {
+  if (prefs.proxy_id === null) return t('admin.accounts.noProxy')
+  const found = props.proxies.find((proxy) => proxy.id === prefs.proxy_id)
+  return found ? found.name : `#${prefs.proxy_id}`
+})
 const fingerprintOptions = computed(() =>
   (['device', 'off', 'session', 'full'] as const).map((value) => ({
     value,
@@ -296,16 +386,80 @@ const fingerprintOptions = computed(() =>
   }))
 )
 
-// 名称只在用户没手改时跟随解析结果：单条预填，多条清空（作为可选前缀）。
+// 单条模式在用户没手改时跟随解析建议名（优先 email）；多条模式重建逐条配置行。
 let autoName = ''
 watch(preview, (next) => {
+  invalidPriorityIndexes.clear()
+  if (!next.error && next.count > 1) {
+    itemConfigs.value = next.items.map((item) => ({
+      index: item.index,
+      rawName: item.name,
+      email: item.email,
+      suggestedName: item.suggestedName,
+      name: item.suggestedName,
+      nameTouched: false,
+      proxyMode: 'default',
+      proxyId: null,
+      priorityInput: priorityInput.value,
+      priorityTouched: false
+    }))
+  } else {
+    itemConfigs.value = []
+  }
   if (name.value !== autoName) return
   autoName = next.count === 1 ? next.names[0] || '' : ''
   name.value = autoName
 })
 
+watch(priorityInput, (next) => {
+  priorityError.value = false
+  for (const row of itemConfigs.value) {
+    if (!row.priorityTouched) {
+      row.priorityInput = next
+      invalidPriorityIndexes.delete(row.index)
+    }
+  }
+})
+
 const applyAccountName = (value: string) => {
   name.value = value
+}
+
+const handleItemNameInput = (row: BatchItemConfig, value: string) => {
+  row.name = value
+  row.nameTouched = true
+}
+
+const getItemProxySelectValue = (row: BatchItemConfig): string => {
+  if (row.proxyMode === 'direct') return 'direct'
+  if (row.proxyMode === 'proxy' && row.proxyId !== null) return `proxy:${row.proxyId}`
+  return 'default'
+}
+
+const handleItemProxyChange = (row: BatchItemConfig, value: string) => {
+  if (value === 'default') {
+    row.proxyMode = 'default'
+    row.proxyId = null
+    return
+  }
+  if (value === 'direct') {
+    row.proxyMode = 'direct'
+    row.proxyId = null
+    return
+  }
+  if (value.startsWith('proxy:')) {
+    const id = Number(value.slice('proxy:'.length))
+    if (Number.isInteger(id) && id > 0) {
+      row.proxyMode = 'proxy'
+      row.proxyId = id
+    }
+  }
+}
+
+const handleItemPriorityInput = (row: BatchItemConfig, value: string) => {
+  row.priorityInput = value
+  row.priorityTouched = true
+  invalidPriorityIndexes.delete(row.index)
 }
 
 const loadPrefs = () => {
@@ -320,12 +474,25 @@ const loadPrefs = () => {
   }
   Object.assign(prefs, DEFAULT_PREFS, saved)
   prefs.concurrency = parsePositiveConcurrency(saved.concurrency) ?? DEFAULT_PREFS.concurrency
+  prefs.priority = parseNonNegativePriority(saved.priority) ?? DEFAULT_PREFS.priority
+  priorityInput.value = String(prefs.priority)
+  priorityError.value = false
   dropStaleIds()
 }
 
 // ponytail: 列表为空时视为尚未加载，不过滤；真的零代理时残留 ID 由后端校验拒绝。
 const dropStaleIds = () => {
-  if (props.proxies.length && prefs.proxy_id !== null && !props.proxies.some((proxy) => proxy.id === prefs.proxy_id)) prefs.proxy_id = null
+  if (props.proxies.length) {
+    if (prefs.proxy_id !== null && !props.proxies.some((proxy) => proxy.id === prefs.proxy_id)) {
+      prefs.proxy_id = null
+    }
+    for (const row of itemConfigs.value) {
+      if (row.proxyMode === 'proxy' && row.proxyId !== null && !props.proxies.some((proxy) => proxy.id === row.proxyId)) {
+        row.proxyMode = 'default'
+        row.proxyId = null
+      }
+    }
+  }
   if (props.groups.length) prefs.group_ids = (prefs.group_ids || []).filter((id) => props.groups.some((group) => group.id === id))
 }
 
@@ -334,6 +501,9 @@ const resetInput = () => {
   fileName.value = ''
   name.value = ''
   autoName = ''
+  itemConfigs.value = []
+  priorityError.value = false
+  invalidPriorityIndexes.clear()
   manualModels.value = []
   result.value = null
   if (fileInput.value) fileInput.value.value = ''
@@ -359,7 +529,7 @@ const readFiles = async (fileList?: FileList | File[] | null) => {
     files.length === 1 ? files[0].name : t('admin.accounts.selectedCount', { count: files.length })
   const texts = await Promise.all(files.map((file) => file.text()))
   content.value = texts
-    .map((text) => text.trim())
+    .map((text) => text.trim().replace(/^\uFEFF/, '').trim())
     .filter(Boolean)
     .join('\n')
 }
@@ -391,7 +561,55 @@ const handleImport = async () => {
     appStore.showError(t('admin.accounts.concurrencyInvalid'))
     return
   }
+  const validPriority = parseNonNegativePriority(priorityInput.value)
+  if (validPriority === null) {
+    priorityError.value = true
+    appStore.showError(t('admin.accounts.codexJsonImport.priorityInvalid'))
+    return
+  }
+  priorityError.value = false
+  invalidPriorityIndexes.clear()
+
+  const itemOverrides: CodexSessionImportItemOverride[] = []
+  if (isBatch.value) {
+    let firstInvalidIndex: number | null = null
+    for (const row of itemConfigs.value) {
+      const override: CodexSessionImportItemOverride = { index: row.index }
+      let hasOverride = false
+      if (row.nameTouched && row.name.trim()) {
+        override.name = row.name.trim()
+        hasOverride = true
+      }
+      if (row.proxyMode === 'direct') {
+        override.proxy_id = 0
+        hasOverride = true
+      } else if (row.proxyMode === 'proxy' && row.proxyId !== null) {
+        override.proxy_id = row.proxyId
+        hasOverride = true
+      }
+      if (row.priorityTouched) {
+        const rowPriority = parseNonNegativePriority(row.priorityInput)
+        if (rowPriority === null) {
+          invalidPriorityIndexes.add(row.index)
+          if (firstInvalidIndex === null) firstInvalidIndex = row.index
+          continue
+        }
+        override.priority = rowPriority
+        hasOverride = true
+      }
+      if (hasOverride) {
+        itemOverrides.push(override)
+      }
+    }
+    if (firstInvalidIndex !== null) {
+      appStore.showError(t('admin.accounts.codexJsonImport.itemPriorityInvalid', { index: firstInvalidIndex }))
+      return
+    }
+  }
+
   prefs.concurrency = validConcurrency
+  prefs.priority = validPriority
+  priorityInput.value = String(validPriority)
   localStorage.setItem(PREFS_KEY, JSON.stringify(prefs))
   const modelMapping = Object.fromEntries(manualModels.value.map((model) => [model, model]))
   importing.value = true
@@ -399,14 +617,16 @@ const handleImport = async () => {
     result.value = await adminAPI.accounts.importCodexSession(
       {
         content: content.value.trim(),
-        name: name.value.trim(),
+        name: isBatch.value ? '' : name.value.trim(),
         proxy_id: prefs.proxy_id,
+        priority: prefs.priority,
         concurrency: prefs.concurrency,
         group_ids: prefs.group_ids,
         extra: { codex_fingerprint_mode: prefs.codex_fingerprint_mode },
         credential_extras: !prefs.sync_upstream_models && manualModels.value.length > 0 ? { model_mapping: modelMapping } : undefined,
         sync_upstream_models: prefs.sync_upstream_models,
-        update_existing: true
+        update_existing: true,
+        item_overrides: itemOverrides.length > 0 ? itemOverrides : undefined
       },
       { itemCount: preview.value.count }
     )

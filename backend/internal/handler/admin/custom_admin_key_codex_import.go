@@ -30,6 +30,9 @@ func validateScopedCodexRequest(req scopedCodexSessionImportRequest) error {
 	if req.SyncUpstreamModels != nil && *req.SyncUpstreamModels {
 		return infraerrors.BadRequest("SCOPED_CODEX_FIELD", "受限导入不支持 sync_upstream_models，请导入后单独同步模型")
 	}
+	if len(req.ItemOverrides) > 0 {
+		return infraerrors.BadRequest("SCOPED_CODEX_FIELD", "受限导入不支持 item_overrides")
+	}
 	if (req.Concurrency != nil && *req.Concurrency < 0) || (req.Priority != nil && *req.Priority < 0) || (req.LoadFactor != nil && (*req.LoadFactor < 1 || *req.LoadFactor > 10000)) || (req.RateMultiplier != nil && *req.RateMultiplier < 0) {
 		return infraerrors.BadRequest("SCOPED_CODEX_INPUT", "导入参数无效")
 	}
