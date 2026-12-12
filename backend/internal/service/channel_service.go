@@ -817,8 +817,8 @@ func checkImagePricing(p ChannelModelPricing) error {
 
 func checkBillingModeRequirements(p ChannelModelPricing) error {
 	if p.BillingMode == BillingModePerRequest || p.BillingMode == BillingModeImage || p.BillingMode == BillingModeVideo {
-		if p.PerRequestPrice == nil && len(p.Intervals) == 0 &&
-			!(p.BillingMode == BillingModeImage && p.ImagePricing.Configured()) {
+		pixelPriced := p.BillingMode == BillingModeImage && p.ImagePricing.Configured()
+		if p.PerRequestPrice == nil && len(p.Intervals) == 0 && !pixelPriced {
 			return infraerrors.BadRequest(
 				"BILLING_MODE_MISSING_PRICE",
 				"per-request price or intervals required for per_request/image billing mode",
