@@ -850,6 +850,8 @@ func usageLogFromServiceUser(l *service.UsageLog) UsageLog {
 		ImageSizeBreakdown:        l.ImageSizeBreakdown,
 		ImageResponseFormat:       l.ImageResponseFormat,
 		ImageQuality:              l.ImageQuality,
+		ImageReferenceCount:       l.ImageReferenceCount,
+		ImageMode:                 l.ImageMode,
 		MediaType:                 l.MediaType,
 		UserAgent:                 l.UserAgent,
 		IPAddress:                 l.IPAddress,

@@ -758,6 +758,8 @@ type UsageLog struct {
 	ImageSizeBreakdown  map[string]int `json:"image_size_breakdown"`
 	ImageResponseFormat *string        `json:"image_response_format,omitempty"`
 	ImageQuality        *string        `json:"image_quality"`
+	ImageReferenceCount *int           `json:"image_reference_count"`
+	ImageMode           *string        `json:"image_mode"`
 	MediaType           *string        `json:"media_type"`
 
 	// User-Agent

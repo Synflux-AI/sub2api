@@ -220,7 +220,11 @@ type UsageLog struct {
 	ImageResponseFormat *string
 	// ImageQuality 是生图请求的质量档位（auto 含未传），非生图请求与历史数据为空。
 	ImageQuality *string
-	MediaType    *string
+	// ImageReferenceCount 是按参考图计价的生图请求的参考图张数；其他请求为空。
+	ImageReferenceCount *int
+	// ImageMode 为 "layer" 表示拆层生图请求；其他请求为空。
+	ImageMode *string
+	MediaType *string
 
 	// 视频生成字段（Grok 视频按秒计费；video_count>0 的行不要求 image_size）
 	VideoCount           int
