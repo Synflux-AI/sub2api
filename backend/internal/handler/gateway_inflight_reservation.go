@@ -160,11 +160,21 @@ func reserveInflightBalanceCtx(
 
 // grokMediaInflightEstimate 媒体生成请求的估算输入；状态/内容查询返回空模型（不预留：
 // 查询会为已生成的媒体计费，不能因余额预留而拦截用户取回已付费结果）。
-func grokMediaInflightEstimate(endpoint service.GrokMediaEndpoint, model string, info service.GrokMediaRequestInfo, body []byte) service.InflightEstimateRequest {
+func grokMediaInflightEstimate(endpoint service.GrokMediaEndpoint, model string, info service.GrokMediaRequestInfo, body []byte, seedream service.SeedreamRequestInfo) service.InflightEstimateRequest {
 	if !endpoint.IsGenerationRequest() {
 		return service.InflightEstimateRequest{}
 	}
 	switch endpoint {
+	case service.SeedreamEndpointImagesGenerations:
+		pixels, _ := service.SeedreamRequestedPixels(seedream.Size)
+		return service.InflightEstimateRequest{
+			Model:                  model,
+			BodyBytes:              len(body),
+			Kind:                   service.InflightEstimateSeedreamImage,
+			Units:                  1,
+			SeedreamReferenceCount: seedream.ReferenceCount,
+			SeedreamPixels:         pixels,
+		}
 	case service.GrokMediaEndpointImagesGenerations, service.GrokMediaEndpointImagesEdits:
 		return service.InflightEstimateRequest{Model: model, BodyBytes: len(body), Kind: service.InflightEstimateImage, Units: info.N}
 	default:
