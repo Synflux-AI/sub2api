@@ -36,6 +36,25 @@ func (s *adminServiceImpl) ListAccounts(ctx context.Context, page, pageSize int,
 	return accounts, result.Total, nil
 }
 
+func (s *adminServiceImpl) ListAccountIDs(ctx context.Context, platform, accountType, status, search string, groupID int64, privacyMode string, proxyID ...*int64) ([]int64, error) {
+	if groupID > 0 {
+		if err := s.ValidateAccountGroupBindings(ctx, []int64{groupID}); err != nil {
+			return nil, err
+		}
+	}
+	if s == nil || s.accountRepo == nil {
+		return nil, nil
+	}
+	return s.accountRepo.ListIDsWithFilters(ctx, platform, accountType, status, search, groupID, privacyMode, proxyID...)
+}
+
+func (s *adminServiceImpl) ListAccountsByIDs(ctx context.Context, ids []int64) ([]Account, error) {
+	if s == nil || s.accountRepo == nil || len(ids) == 0 {
+		return []Account{}, nil
+	}
+	return s.accountRepo.ListByIDs(ctx, ids)
+}
+
 func (s *adminServiceImpl) ListAccountsForSchedulerScoreFilter(ctx context.Context, platform, accountType, status, search string, groupID int64, privacyMode string, proxyID ...*int64) ([]Account, error) {
 	if s == nil || s.accountRepo == nil {
 		return nil, nil
