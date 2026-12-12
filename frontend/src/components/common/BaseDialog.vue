@@ -3,8 +3,8 @@
     <Transition name="modal">
       <div
         v-if="show"
-        class="modal-overlay"
-        :style="zIndexStyle"
+        :class="['modal-overlay', isCompactViewport && 'modal-overlay--compact']"
+        :style="overlayStyle"
         :aria-labelledby="dialogId"
         role="dialog"
         aria-modal="true"
@@ -85,10 +85,72 @@ const props = withDefaults(defineProps<Props>(), {
 
 const emit = defineEmits<Emits>()
 
-// Custom z-index style (overrides the default z-50 from CSS)
-const zIndexStyle = computed(() => {
-  return props.zIndex !== 50 ? { zIndex: props.zIndex } : undefined
+// Custom z-index & visualViewport style (keeps mobile dialogs above soft keyboards on iOS/Android)
+const viewportStyle = ref<Record<string, string>>({})
+const isCompactViewport = ref(false)
+
+const overlayStyle = computed(() => {
+  const style: Record<string, string | number> = { ...viewportStyle.value }
+  if (props.zIndex !== 50) {
+    style.zIndex = props.zIndex
+  }
+  return Object.keys(style).length > 0 ? style : undefined
 })
+
+const syncVisualViewport = () => {
+  if (typeof window === 'undefined') return
+  const vv = window.visualViewport
+  if (!vv) {
+    viewportStyle.value = {}
+    isCompactViewport.value = window.innerWidth < 640 && window.innerHeight <= 520
+    return
+  }
+
+  // Avoid overriding fixed layout while user is pinch-zoomed
+  if (vv.scale > 1.01) {
+    viewportStyle.value = {}
+    isCompactViewport.value = false
+    return
+  }
+
+  const heightDiff = window.innerHeight - vv.height
+  const offsetTop = Math.max(0, Math.round(vv.offsetTop))
+  const visibleHeight = Math.round(vv.height)
+  const isKeyboardShrunk = heightDiff > 80 || offsetTop > 0
+
+  if (isKeyboardShrunk) {
+    viewportStyle.value = {
+      top: `${offsetTop}px`,
+      bottom: 'auto',
+      height: `${visibleHeight}px`
+    }
+  } else {
+    viewportStyle.value = {}
+  }
+
+  isCompactViewport.value =
+    (vv.width < 640 && visibleHeight <= 520) || (vv.width < 1024 && heightDiff > 80)
+}
+
+let viewportListenersAttached = false
+const attachViewportListeners = () => {
+  if (viewportListenersAttached || typeof window === 'undefined') return
+  viewportListenersAttached = true
+  syncVisualViewport()
+  window.visualViewport?.addEventListener('resize', syncVisualViewport)
+  window.visualViewport?.addEventListener('scroll', syncVisualViewport)
+  window.addEventListener('resize', syncVisualViewport)
+}
+
+const detachViewportListeners = () => {
+  if (!viewportListenersAttached || typeof window === 'undefined') return
+  viewportListenersAttached = false
+  window.visualViewport?.removeEventListener('resize', syncVisualViewport)
+  window.visualViewport?.removeEventListener('scroll', syncVisualViewport)
+  window.removeEventListener('resize', syncVisualViewport)
+  viewportStyle.value = {}
+  isCompactViewport.value = false
+}
 
 const widthClasses = computed(() => {
   // Width guidance: narrow=confirm/short prompts, normal=standard forms,
@@ -131,6 +193,7 @@ watch(
       previousActiveElement = document.activeElement as HTMLElement
       // 使用CSS类而不是直接操作style,更易于管理多个对话框
       updateScrollLock(true)
+      attachViewportListeners()
 
       // 等待DOM更新后设置焦点到对话框
       await nextTick()
@@ -144,6 +207,7 @@ watch(
         firstFocusable?.focus()
       }
     } else {
+      detachViewportListeners()
       updateScrollLock(false)
       // 恢复之前的焦点
       if (previousActiveElement && typeof previousActiveElement.focus === 'function') {
@@ -161,6 +225,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   document.removeEventListener('keydown', handleEscape)
+  detachViewportListeners()
   // 确保组件卸载时移除滚动锁定
   updateScrollLock(false)
 })

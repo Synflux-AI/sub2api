@@ -125,6 +125,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
+import { isMobileDevice } from '@/utils/device'
 
 const { t } = useI18n()
 
@@ -192,8 +193,30 @@ const dropdownRef = ref<HTMLElement | null>(null)
 const optionsListRef = ref<HTMLElement | null>(null)
 const dropdownPosition = ref<'bottom' | 'top'>('bottom')
 const triggerRect = ref<DOMRect | null>(null)
+const viewportMetrics = ref({ top: 0, left: 0, width: 0, height: 0 })
 const dropdownViewportPadding = 8
 const dropdownMinimumWidth = 200
+
+const readViewportMetrics = () => {
+  if (typeof window === 'undefined') {
+    return { top: 0, left: 0, width: 0, height: 0 }
+  }
+  const vv = window.visualViewport
+  if (vv) {
+    return {
+      top: vv.offsetTop,
+      left: vv.offsetLeft,
+      width: vv.width,
+      height: vv.height
+    }
+  }
+  return {
+    top: 0,
+    left: 0,
+    width: window.innerWidth,
+    height: window.innerHeight
+  }
+}
 
 // i18n placeholders
 const placeholderText = computed(() => props.placeholder ?? t('common.selectOption'))
@@ -216,19 +239,29 @@ const dropdownStyle = computed(() => {
   if (!triggerRect.value) return {}
 
   const rect = triggerRect.value
-  const viewportRight = Math.max(dropdownViewportPadding, window.innerWidth - dropdownViewportPadding)
+  const vp = viewportMetrics.value.height > 0 ? viewportMetrics.value : readViewportMetrics()
+  const viewportLeft = vp.left + dropdownViewportPadding
+  const viewportRight = Math.max(viewportLeft, vp.left + vp.width - dropdownViewportPadding)
   const left = Math.min(
-    Math.max(dropdownViewportPadding, rect.left),
+    Math.max(viewportLeft, rect.left),
     viewportRight
   )
   const availableWidth = Math.max(0, viewportRight - left)
   const preferredMinWidth = Math.max(dropdownMinimumWidth, rect.width)
   const minWidth = Math.min(preferredMinWidth, availableWidth)
+  const viewportTop = vp.top + dropdownViewportPadding
+  const viewportBottom = vp.top + vp.height - dropdownViewportPadding
+  const spaceBelow = Math.max(0, viewportBottom - rect.bottom - 4)
+  const spaceAbove = Math.max(0, rect.top - viewportTop - 4)
+  const availableHeight = dropdownPosition.value === 'top' ? spaceAbove : spaceBelow
+  const maxHeight = Math.max(120, Math.floor(availableHeight))
+
   const style: Record<string, string> = {
     position: 'fixed',
     left: `${left}px`,
     minWidth: `${minWidth}px`,
     maxWidth: `${availableWidth}px`,
+    maxHeight: `${maxHeight}px`,
     zIndex: '100000020'
   }
 
@@ -346,9 +379,18 @@ const handleOptionMouseEnter = (option: any, index: number) => {
 }
 
 // Update trigger rect periodically while open to follow scroll/resize
-const updateTriggerRect = () => {
+const updateTriggerRect = (event?: Event) => {
+  if (
+    event &&
+    dropdownRef.value &&
+    event.target instanceof Node &&
+    dropdownRef.value.contains(event.target)
+  ) {
+    return
+  }
   if (containerRef.value) {
     triggerRect.value = containerRef.value.getBoundingClientRect()
+    viewportMetrics.value = readViewportMetrics()
   }
 }
 
@@ -358,11 +400,12 @@ const calculateDropdownPosition = () => {
 
   nextTick(() => {
     if (!dropdownRef.value || !triggerRect.value) return
+    const vp = viewportMetrics.value.height > 0 ? viewportMetrics.value : readViewportMetrics()
     const dropdownHeight = dropdownRef.value.offsetHeight || 240
-    const spaceBelow = window.innerHeight - triggerRect.value.bottom
-    const spaceAbove = triggerRect.value.top
+    const spaceBelow = vp.top + vp.height - dropdownViewportPadding - triggerRect.value.bottom - 4
+    const spaceAbove = triggerRect.value.top - (vp.top + dropdownViewportPadding) - 4
 
-    if (spaceBelow < dropdownHeight && spaceAbove > dropdownHeight) {
+    if (spaceBelow < dropdownHeight && spaceAbove > spaceBelow) {
       dropdownPosition.value = 'top'
     } else {
       dropdownPosition.value = 'bottom'
@@ -394,13 +437,17 @@ watch(isOpen, (open) => {
     }
 
     if (isSearchable.value) {
-      nextTick(() => searchInputRef.value?.focus())
+      if (!isMobileDevice()) {
+        nextTick(() => searchInputRef.value?.focus())
+      }
     } else {
       nextTick(() => dropdownRef.value?.focus())
     }
     // Add scroll listener to update position
     window.addEventListener('scroll', updateTriggerRect, { capture: true, passive: true })
     window.addEventListener('resize', calculateDropdownPosition)
+    window.visualViewport?.addEventListener('resize', calculateDropdownPosition)
+    window.visualViewport?.addEventListener('scroll', calculateDropdownPosition)
   } else {
     searchQuery.value = ''
     focusedIndex.value = -1
@@ -411,6 +458,8 @@ watch(isOpen, (open) => {
     }
     window.removeEventListener('scroll', updateTriggerRect, { capture: true })
     window.removeEventListener('resize', calculateDropdownPosition)
+    window.visualViewport?.removeEventListener('resize', calculateDropdownPosition)
+    window.visualViewport?.removeEventListener('scroll', calculateDropdownPosition)
   }
 })
 
@@ -510,6 +559,8 @@ onUnmounted(() => {
   document.removeEventListener('click', handleClickOutside)
   window.removeEventListener('scroll', updateTriggerRect, { capture: true })
   window.removeEventListener('resize', calculateDropdownPosition)
+  window.visualViewport?.removeEventListener('resize', calculateDropdownPosition)
+  window.visualViewport?.removeEventListener('scroll', calculateDropdownPosition)
   if (remoteSearchTimer) {
     clearTimeout(remoteSearchTimer)
     remoteSearchTimer = null
@@ -559,7 +610,7 @@ onUnmounted(() => {
 
 <style>
 .select-dropdown-portal {
-  @apply w-max min-w-[200px];
+  @apply flex w-max min-w-[200px] flex-col;
   @apply bg-white dark:bg-dark-800;
   @apply rounded-xl;
   @apply border border-gray-200 dark:border-dark-700;
@@ -569,7 +620,7 @@ onUnmounted(() => {
 }
 
 .select-dropdown-portal .select-search {
-  @apply flex items-center gap-2 px-3 py-2;
+  @apply flex flex-shrink-0 items-center gap-2 px-3 py-2;
   @apply border-b border-gray-100 dark:border-dark-700;
 }
 
@@ -581,7 +632,10 @@ onUnmounted(() => {
 }
 
 .select-dropdown-portal .select-options {
-  @apply max-h-80 overflow-y-auto py-1 outline-none;
+  @apply min-h-0 flex-1 max-h-80 overflow-y-auto py-1 outline-none;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
 }
 
 .select-dropdown-portal .select-option {

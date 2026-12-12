@@ -35,7 +35,7 @@ async function openSelector(locale: 'zh' | 'en', accountCounts: Array<number | u
   } as Proxy))
   const wrapper = mount(ProxySelector, {
     props: { modelValue: null, proxies },
-    global: { plugins: [i18n], stubs: { Icon: true } }
+    global: { plugins: [i18n], stubs: { Icon: true, Teleport: true } }
   })
   await wrapper.get('.select-trigger').trigger('click')
   return wrapper

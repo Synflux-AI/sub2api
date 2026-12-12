@@ -217,3 +217,74 @@ describe('Select remote search', () => {
     expect(labels).toEqual(['Alpha account'])
   })
 })
+
+describe('Select mobile visualViewport & touch behavior', () => {
+  const originalInnerHeight = window.innerHeight
+  const originalVisualViewport = window.visualViewport
+  const originalMaxTouchPoints = navigator.maxTouchPoints
+
+  afterEach(() => {
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalInnerHeight })
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: originalVisualViewport })
+    Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, value: originalMaxTouchPoints })
+  })
+
+  it('flips above and caps maxHeight to available visualViewport space', async () => {
+    setViewportWidth(390)
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 })
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      value: {
+        width: 390,
+        height: 420,
+        offsetTop: 0,
+        offsetLeft: 0,
+        scale: 1,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+    })
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      x: 16,
+      y: 300,
+      top: 300,
+      right: 374,
+      bottom: 344,
+      left: 16,
+      width: 358,
+      height: 44,
+      toJSON: () => ({}),
+    })
+
+    const dropdown = await openSelect()
+    await nextTick()
+
+    expect(dropdown).not.toBeNull()
+    expect(dropdown?.style.bottom).toBe(`${844 - 300 + 4}px`)
+    expect(dropdown?.style.maxHeight).toBe('288px')
+  })
+
+  it('does not auto-focus the search input on mobile touch devices', async () => {
+    Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, value: 5 })
+
+    const wrapper = mount(Select, {
+      attachTo: document.body,
+      props: {
+        modelValue: null,
+        searchable: true,
+        options: [
+          { value: 'a', label: 'Alpha' },
+          { value: 'b', label: 'Beta' },
+        ],
+      },
+    })
+    unmountWrapper = () => wrapper.unmount()
+
+    await wrapper.get('button').trigger('click')
+    await nextTick()
+
+    const searchInput = document.body.querySelector<HTMLInputElement>('.select-search-input')
+    expect(searchInput).not.toBeNull()
+    expect(document.activeElement).not.toBe(searchInput)
+  })
+})

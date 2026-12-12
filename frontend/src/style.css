@@ -391,24 +391,43 @@
   .modal-overlay {
     @apply fixed inset-0 z-50;
     @apply bg-black/50;
-    @apply flex items-center justify-center;
+    @apply flex items-start justify-center sm:items-center;
     box-sizing: border-box;
     height: 100vh;
     height: 100dvh;
-    padding: 3rem 0.5rem;
-    padding-top: max(3rem, env(safe-area-inset-top));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding: 0.5rem;
+    padding-top: max(0.5rem, env(safe-area-inset-top));
     padding-right: max(0.5rem, env(safe-area-inset-right));
-    padding-bottom: max(3rem, env(safe-area-inset-bottom));
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
     padding-left: max(0.5rem, env(safe-area-inset-left));
   }
 
   .modal-content {
     @apply w-full;
+    margin-top: auto;
+    margin-bottom: auto;
     max-height: 100%;
+    max-height: max(100%, 17.5rem);
     @apply bg-white dark:bg-dark-800;
     @apply rounded-2xl shadow-2xl;
     @apply border border-gray-200 dark:border-dark-700;
     @apply flex flex-col;
+  }
+
+  .modal-overlay.modal-overlay--compact {
+    padding-top: max(0.25rem, env(safe-area-inset-top));
+    padding-bottom: 0.25rem;
+  }
+
+  .modal-overlay.modal-overlay--compact .modal-header {
+    @apply py-2;
+  }
+
+  .modal-overlay.modal-overlay--compact .modal-footer {
+    @apply py-2;
   }
 
   @media (min-width: 640px) {
@@ -426,6 +445,18 @@
     }
   }
 
+  @media (max-width: 639px) and (max-height: 520px) {
+    .modal-overlay {
+      padding-top: max(0.25rem, env(safe-area-inset-top));
+      padding-bottom: 0.25rem;
+    }
+
+    .modal-header,
+    .modal-footer {
+      @apply py-2;
+    }
+  }
+
   .modal-header {
     @apply border-b border-gray-200 px-4 py-3 dark:border-dark-700;
     @apply sm:px-6 sm:py-4;
@@ -440,7 +471,9 @@
   .modal-body {
     @apply px-4 py-3;
     @apply sm:px-6 sm:py-4;
-    @apply flex-1 overflow-y-auto;
+    @apply min-h-0 flex-1 overflow-y-auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
   }
 
   .modal-footer {
