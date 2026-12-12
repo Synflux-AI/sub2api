@@ -284,7 +284,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	if err != nil {
 		return err
 	}
-	if !isVideoUsageResult(result) {
+	if !isVideoUsageResult(result) && result.Seedream == nil {
 		ApplyOpenAIImageBillingResolution(result)
 	}
 	logServiceTierBillingDowngrade("service.openai_gateway", account, result.RequestID, ApplyOpenAIServiceTierBillingResolution(billingAccount, result))
@@ -539,6 +539,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	}
 	if result.ImageCount > 0 {
 		usageLog.ImageQuality = optionalTrimmedStringPtr(result.ImageQuality)
+		usageLog.ImageReferenceCount, usageLog.ImageMode = seedreamUsageLogFields(result.Seedream)
 	}
 	isVideoUsage := isVideoUsageResult(result)
 	if isVideoUsage {
@@ -752,6 +753,25 @@ func (s *OpenAIGatewayService) calculateOpenAIRecordUsageCostResolved(
 		return s.billingService.CalculateAudioCost(result.AudioUsage.Mode, result.AudioUsage.DurationOrUnits, cfg, webSearchMultiplier), billingModel, nil
 	}
 
+	if result != nil && result.Seedream != nil && result.ImageCount > 0 {
+		// composite 分组的首候选可能是账号映射后的上游模型名；按候选顺序取第一个配了像素档的模型。
+		for _, candidate := range billingModels {
+			candidate = strings.TrimSpace(candidate)
+			if candidate == "" {
+				continue
+			}
+			_, candidateImageMultiplier, _, _ := resolveMultipliers(candidate)
+			if cost, ok := s.calculateSeedreamImageCost(ctx, candidate, apiKey, result, candidateImageMultiplier); ok {
+				return cost, candidate, nil
+			}
+		}
+		logger.L().Warn("seedream.image_pricing_missing_fallback_legacy",
+			zap.Strings("billing_models", billingModels),
+			zap.Int64("api_key_id", apiKey.ID),
+			zap.Any("group_id", apiKey.GroupID),
+		)
+		return s.calculateOpenAIImageCost(ctx, billingModel, apiKey, result, imageMultiplier), billingModel, nil
+	}
 	if result != nil && result.ImageCount > 0 {
 		// 分组显式开启按张计费且来自图片端点时强制走图片计费；否则渠道 token 定价优先。
 		// 混合的 Responses/Chat/WS 请求即使产出了图片，也不能因开关丢失文本 token 费用。
