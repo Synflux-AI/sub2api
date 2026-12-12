@@ -22,10 +22,18 @@
       </span>
     </button>
 
-    <Transition name="select-dropdown">
-      <div v-if="isOpen" class="select-dropdown">
-        <!-- Search and Batch Test Header -->
-        <div class="select-header">
+    <Teleport to="body">
+      <Transition name="select-dropdown">
+        <div
+          v-if="isOpen"
+          ref="dropdownRef"
+          class="select-dropdown"
+          :style="dropdownStyle"
+          @click.stop
+          @mousedown.stop
+        >
+          <!-- Search and Batch Test Header -->
+          <div class="select-header">
           <div class="select-search">
             <Icon name="search" size="sm" class="text-gray-400" />
             <input
@@ -165,8 +173,9 @@
             {{ t('common.noOptionsFound') }}
           </div>
         </div>
-      </div>
-    </Transition>
+        </div>
+      </Transition>
+    </Teleport>
   </div>
 </template>
 
@@ -175,6 +184,7 @@ import { ref, reactive, computed, onMounted, onUnmounted, nextTick, watch } from
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
 import Icon from '@/components/icons/Icon.vue'
+import { isMobileDevice } from '@/utils/device'
 import type { Proxy } from '@/types'
 
 const { t } = useI18n()
@@ -206,7 +216,119 @@ const emit = defineEmits<{
 const isOpen = ref(false)
 const searchQuery = ref('')
 const containerRef = ref<HTMLElement | null>(null)
+const dropdownRef = ref<HTMLElement | null>(null)
 const searchInputRef = ref<HTMLInputElement | null>(null)
+const dropdownPosition = ref<'bottom' | 'top'>('bottom')
+const triggerRect = ref<DOMRect | null>(null)
+const viewportMetrics = ref({ top: 0, left: 0, width: 0, height: 0 })
+const dropdownViewportPadding = 8
+const dropdownPreferredHeight = 300
+
+const readViewportMetrics = () => {
+  if (typeof window === 'undefined') {
+    return { top: 0, left: 0, width: 0, height: 0 }
+  }
+  const vv = window.visualViewport
+  if (vv) {
+    return {
+      top: vv.offsetTop,
+      left: vv.offsetLeft,
+      width: vv.width,
+      height: vv.height
+    }
+  }
+  return {
+    top: 0,
+    left: 0,
+    width: window.innerWidth,
+    height: window.innerHeight
+  }
+}
+
+const dropdownStyle = computed(() => {
+  if (!triggerRect.value) return {}
+
+  const rect = triggerRect.value
+  const vp = viewportMetrics.value.height > 0 ? viewportMetrics.value : readViewportMetrics()
+  const viewportLeft = vp.left + dropdownViewportPadding
+  const viewportRight = Math.max(viewportLeft, vp.left + vp.width - dropdownViewportPadding)
+  const left = Math.min(Math.max(viewportLeft, rect.left), viewportRight)
+  const availableWidth = Math.max(0, viewportRight - left)
+  const width = rect.width > 0 ? Math.min(rect.width, availableWidth) : availableWidth
+
+  const viewportTop = vp.top + dropdownViewportPadding
+  const viewportBottom = vp.top + vp.height - dropdownViewportPadding
+  const spaceBelow = Math.max(0, viewportBottom - rect.bottom - 4)
+  const spaceAbove = Math.max(0, rect.top - viewportTop - 4)
+  const availableHeight = dropdownPosition.value === 'top' ? spaceAbove : spaceBelow
+  const maxHeight = Math.max(120, Math.floor(availableHeight))
+
+  const style: Record<string, string> = {
+    position: 'fixed',
+    left: `${left}px`,
+    maxWidth: `${availableWidth}px`,
+    maxHeight: `${maxHeight}px`,
+    zIndex: '100000020'
+  }
+
+  if (width > 0) {
+    style.width = `${width}px`
+  }
+
+  if (dropdownPosition.value === 'top') {
+    style.bottom = `${window.innerHeight - rect.top + 4}px`
+  } else {
+    style.top = `${rect.bottom + 4}px`
+  }
+
+  return style
+})
+
+const updateDropdownPosition = () => {
+  if (!containerRef.value) return
+  const rect = containerRef.value.getBoundingClientRect()
+  const vp = readViewportMetrics()
+  triggerRect.value = rect
+  viewportMetrics.value = vp
+
+  const viewportTop = vp.top + dropdownViewportPadding
+  const viewportBottom = vp.top + vp.height - dropdownViewportPadding
+  const spaceBelow = viewportBottom - rect.bottom - 4
+  const spaceAbove = rect.top - viewportTop - 4
+  const desiredHeight = dropdownRef.value?.offsetHeight || dropdownPreferredHeight
+
+  if (spaceBelow < desiredHeight && spaceAbove > spaceBelow) {
+    dropdownPosition.value = 'top'
+  } else {
+    dropdownPosition.value = 'bottom'
+  }
+}
+
+const handleViewportScroll = (event: Event) => {
+  if (dropdownRef.value && event.target instanceof Node && dropdownRef.value.contains(event.target)) {
+    return
+  }
+  updateDropdownPosition()
+}
+
+let positionListenersAttached = false
+const attachPositionListeners = () => {
+  if (positionListenersAttached || typeof window === 'undefined') return
+  positionListenersAttached = true
+  window.addEventListener('scroll', handleViewportScroll, { capture: true, passive: true })
+  window.addEventListener('resize', updateDropdownPosition)
+  window.visualViewport?.addEventListener('resize', updateDropdownPosition)
+  window.visualViewport?.addEventListener('scroll', updateDropdownPosition)
+}
+
+const detachPositionListeners = () => {
+  if (!positionListenersAttached || typeof window === 'undefined') return
+  positionListenersAttached = false
+  window.removeEventListener('scroll', handleViewportScroll, { capture: true })
+  window.removeEventListener('resize', updateDropdownPosition)
+  window.visualViewport?.removeEventListener('resize', updateDropdownPosition)
+  window.visualViewport?.removeEventListener('scroll', updateDropdownPosition)
+}
 
 // Test state
 const testResults = reactive<Record<number, ProxyTestResult>>({})
@@ -241,12 +363,22 @@ const filteredProxies = computed(() => {
 const toggle = () => {
   if (props.disabled) return
   isOpen.value = !isOpen.value
-  if (isOpen.value) {
-    nextTick(() => {
-      searchInputRef.value?.focus()
-    })
-  }
 }
+
+watch(isOpen, (open) => {
+  if (open) {
+    updateDropdownPosition()
+    attachPositionListeners()
+    nextTick(() => {
+      updateDropdownPosition()
+      if (!isMobileDevice()) {
+        searchInputRef.value?.focus()
+      }
+    })
+  } else {
+    detachPositionListeners()
+  }
+})
 
 watch(() => props.disabled, (disabled) => {
   if (disabled) {
@@ -291,7 +423,10 @@ const handleBatchTest = async () => {
 }
 
 const handleClickOutside = (event: MouseEvent) => {
-  if (containerRef.value && !containerRef.value.contains(event.target as Node)) {
+  const target = event.target as Node
+  const isInTrigger = containerRef.value?.contains(target)
+  const isInDropdown = dropdownRef.value?.contains(target)
+  if (!isInTrigger && !isInDropdown) {
     isOpen.value = false
     searchQuery.value = ''
   }
@@ -312,6 +447,7 @@ onMounted(() => {
 onUnmounted(() => {
   document.removeEventListener('click', handleClickOutside)
   document.removeEventListener('keydown', handleEscape)
+  detachPositionListeners()
 })
 </script>
 
@@ -345,16 +481,17 @@ onUnmounted(() => {
 }
 
 .select-dropdown {
-  @apply absolute z-[100] mt-2 w-full;
+  @apply flex flex-col;
   @apply bg-white dark:bg-dark-800;
   @apply rounded-xl;
   @apply border border-gray-200 dark:border-dark-700;
   @apply shadow-lg shadow-black/10 dark:shadow-black/30;
   @apply overflow-hidden;
+  pointer-events: auto;
 }
 
 .select-header {
-  @apply flex items-center gap-2 px-3 py-2;
+  @apply flex flex-shrink-0 items-center gap-2 px-3 py-2;
   @apply border-b border-gray-100 dark:border-dark-700;
 }
 
@@ -377,7 +514,10 @@ onUnmounted(() => {
 }
 
 .select-options {
-  @apply max-h-60 overflow-y-auto py-1;
+  @apply min-h-0 flex-1 max-h-60 overflow-y-auto py-1;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
 }
 
 .select-option {
