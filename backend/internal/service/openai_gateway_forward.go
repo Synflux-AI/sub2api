@@ -494,20 +494,19 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	preserveCodexPrefix := instructionsEmpty && (!instructions.Exists() || instructions.Type == gjson.String) &&
 		isCodexCLI && account.IsOpenAIOAuth() && GetOpenAIClientTransport(c) == OpenAIClientTransportHTTP &&
 		!isCompactRequest && !compatMessagesBridge && !nativeCNResponses && hasCodexDeveloperPrefix(body)
-	if instructionsEmpty && !preserveCodexPrefix && account.UsesOpenAICodexProtocol() && !compatMessagesBridge && !nativeCNResponses {
-		// GPT-6.2 会把顶层 instructions 追加到 input 之后并按未缓存计费，
-		// 默认指令改放到 input 首条 developer 消息以参与前缀缓存。
-		if !isCompactRequest && openai.GPT62ModelID(upstreamModel) != "" {
+	ordinaryCodex := account.UsesOpenAICodexProtocol() && !compatMessagesBridge && !nativeCNResponses
+	cachePrefix := ordinaryCodex && !isCompactRequest && usesCodexCachePrefix(upstreamModel)
+	needsCodexDefault := instructionsEmpty && !preserveCodexPrefix && ordinaryCodex
+	if needsCodexDefault {
+		if cachePrefix {
 			decoded, decodeErr := ensureReqBody()
 			if decodeErr != nil {
 				return nil, decodeErr
 			}
-			// Resolve legacy prompt/input aliases before inserting a prefix, so
-			// the later OAuth pass cannot mistake our default for caller input.
 			if normalizeOpenAIOAuthResponsesCompatibilityFields(decoded) {
 				markDecodedModified()
 			}
-			if applyGPT62DefaultInstructions(decoded, upstreamModel) {
+			if applyCodexDefaultPrefix(decoded, upstreamModel) {
 				markDecodedModified()
 			}
 		} else {
@@ -775,6 +774,15 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	if wsDecision.Transport != OpenAIUpstreamTransportResponsesWebsocketV2 &&
 		!account.IsOpenAIApiKey() && requestView.HasPreviousResponseID {
 		markPatchDelete("previous_response_id")
+		if cachePrefix && needsCodexDefault {
+			decoded, decodeErr := ensureReqBody()
+			if decodeErr != nil {
+				return nil, decodeErr
+			}
+			if applyCodexDefaultPrefix(decoded, upstreamModel) {
+				markDecodedModified()
+			}
+		}
 	}
 	if openAIRequestBodyMayContainEmptyBase64InputImage(body) {
 		decoded, decodeErr := ensureReqBody()
@@ -854,7 +862,11 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				return nil, decodeErr
 			}
 			var marshalErr error
-			body, marshalErr = marshalOpenAIUpstreamJSON(decoded)
+			if cachePrefix {
+				body, marshalErr = marshalCodexCacheRequest(body, decoded)
+			} else {
+				body, marshalErr = marshalOpenAIUpstreamJSON(decoded)
+			}
 			if marshalErr != nil {
 				return nil, fmt.Errorf("serialize request body: %w", marshalErr)
 			}
@@ -954,6 +966,12 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		agentTaskRecoveryTried := false
 		wsPrevResponseRecoveryTried := false
 		wsInvalidEncryptedContentRecoveryTried := false
+		dropPreviousResponseID := func() {
+			delete(wsReqBody, "previous_response_id")
+			if cachePrefix && needsCodexDefault {
+				applyCodexDefaultPrefix(wsReqBody, upstreamModel)
+			}
+		}
 		recoverPrevResponseNotFound := func(attempt int) bool {
 			if wsPrevResponseRecoveryTried {
 				return false
@@ -975,7 +993,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				)
 				return false
 			}
-			delete(wsReqBody, "previous_response_id")
+			dropPreviousResponseID()
 			wsPrevResponseRecoveryTried = true
 			logOpenAIWSModeInfo(
 				"reconnect_prev_response_recovery account_id=%d attempt=%d action=drop_previous_response_id retry=1 previous_response_id=%s previous_response_id_kind=%s",
@@ -1012,7 +1030,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			previousResponseID := openAIWSPayloadString(wsReqBody, "previous_response_id")
 			hasFunctionCallOutput := HasFunctionCallOutput(wsReqBody)
 			if previousResponseID != "" && !hasFunctionCallOutput {
-				delete(wsReqBody, "previous_response_id")
+				dropPreviousResponseID()
 			}
 			wsInvalidEncryptedContentRecoveryTried = true
 			logOpenAIWSModeInfo(

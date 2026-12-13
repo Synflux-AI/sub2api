@@ -29,6 +29,8 @@ func TestOpenAIGatewayService_CodexOAuthPreservesDeveloperPrefix(t *testing.T) {
 		wantFallback bool
 	}{
 		{name: "6.2 plain Codex", input: developer + "," + user, model: "gpt-6.2-sol", codex: true},
+		{name: "6.3 dated Lite prefix", input: tools + "," + developer + "," + user, model: "gpt-6.3-astra-2026-12-11", codex: true, lite: true},
+		{name: "6.3 prefix after dropping previous response", input: tools + "," + developer + "," + user, model: "gpt-6.3-astra", codex: true, lite: true, instructions: `,"previous_response_id":"resp_prev"`},
 		{name: "6.1 plain Codex", input: developer + "," + user, model: "gpt-6.1-sol", codex: true},
 		{name: "Lite prefix and model mapping", input: tools + "," + developer + "," + user, model: "gpt-6.2-astra", mappedModel: "gpt-6.2-sol", codex: true, lite: true, instructions: `,"instructions":" "`},
 		{name: "caller explicit instructions", input: developer + "," + user, model: "gpt-6.2-sol", codex: true, instructions: `,"instructions":"Only this turn."`},
@@ -89,6 +91,7 @@ func TestOpenAIGatewayService_CodexOAuthPreservesDeveloperPrefix(t *testing.T) {
 				return
 			}
 			incoming := gjson.Get(body, "instructions")
+			require.False(t, gjson.GetBytes(upstream.lastBody, "previous_response_id").Exists())
 			require.Equal(t, incoming.Exists(), outgoing.Exists(), "must not synthesize instructions")
 			require.Equal(t, incoming.String(), outgoing.String(), "must preserve explicit instructions")
 			require.JSONEq(t, gjson.Get(body, "input").Raw, gjson.GetBytes(upstream.lastBody, "input").Raw)

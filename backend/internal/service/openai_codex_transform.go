@@ -303,17 +303,16 @@ func applyCodexOAuthTransformWithOptions(reqBody map[string]any, opts codexOAuth
 		}
 	}
 
-	cacheableInstructions := !opts.IsCompact && openai.GPT62ModelID(normalizedModel) != ""
+	cacheableInstructions := !opts.IsCompact && usesCodexCachePrefix(normalizedModel)
 	if cacheableInstructions {
-		if normalizeGPT62SystemMessages(reqBody) {
+		if normalizeCodexPrefixSystemMessages(reqBody) {
 			result.Modified = true
 		}
-		if !opts.SkipDefaultInstructions && applyGPT62DefaultInstructions(reqBody, normalizedModel) {
+		if !opts.SkipDefaultInstructions && applyCodexDefaultPrefix(reqBody, normalizedModel) {
 			result.Modified = true
 		}
 	} else {
 		// Older Codex endpoints retain their system-to-instructions promotion.
-		// GPT-6.2 keeps this guidance in input so multi-turn prefixes can cache.
 		if extractSystemMessagesFromInput(reqBody, opts.OmitPromotedSystemMessagesFromInput) {
 			result.Modified = true
 		}
