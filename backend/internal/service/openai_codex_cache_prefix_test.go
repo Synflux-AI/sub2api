@@ -66,7 +66,8 @@ func TestCodexCachePrefixBoundaries(t *testing.T) {
 			for pass := 0; pass < 2; pass++ {
 				result := applyCodexOAuthTransformWithOptions(body, codexOAuthTransformOptions{})
 				require.NoError(t, result.Error)
-				items := body["input"].([]any)
+				items, ok := body["input"].([]any)
+				require.True(t, ok)
 				require.Equal(t, declaration, items[0])
 				switch scenario {
 				case "explicit":
@@ -79,11 +80,42 @@ func TestCodexCachePrefixBoundaries(t *testing.T) {
 					require.Len(t, items, 4)
 					require.True(t, hasCodexDefaultMessage(items[1], base))
 				}
-				require.Equal(t, "before", items[len(items)-2].(map[string]any)["content"])
-				require.Equal(t, "developer", items[len(items)-1].(map[string]any)["role"])
-				require.Equal(t, "rules", items[len(items)-1].(map[string]any)["content"])
+				user, ok := items[len(items)-2].(map[string]any)
+				require.True(t, ok)
+				require.Equal(t, "before", user["content"])
+				guidance, ok := items[len(items)-1].(map[string]any)
+				require.True(t, ok)
+				require.Equal(t, "developer", guidance["role"])
+				require.Equal(t, "rules", guidance["content"])
 			}
 		})
+	}
+}
+
+func TestCodexCachePrefixHTTPDropsPreviousResponse(t *testing.T) {
+	const history = `{"role":"user", "content":"hello"}`
+	for _, model := range []string{"gpt-6.3-astra", "gpt-6.3-astra-2026-12-11", "gpt-6.2-sol", "gpt-6.2-astra"} {
+		for _, instructions := range []string{``, `,"instructions":" "`, `,"instructions":null`, `,"instructions":{}`, `,"instructions":"explicit"`} {
+			t.Run(model+instructions, func(t *testing.T) {
+				body := `{"model":"` + model + `","stream":true,"previous_response_id":"resp_prev","input":[` + history + `]` + instructions + `}`
+				upstream := instructionsEchoUpstream("null")
+				_, _, err := instructionsEchoForward(t, instructionsEchoOAuthAccount(false), upstream, body)
+				require.NoError(t, err)
+				out := gjson.ParseBytes(upstream.lastBody)
+				require.False(t, out.Get("previous_response_id").Exists())
+				items := out.Get("input").Array()
+				if gjson.Get(body, "instructions").String() == "explicit" {
+					require.Equal(t, "explicit", out.Get("instructions").String())
+					require.Len(t, items, 1)
+				} else {
+					require.Equal(t, `""`, out.Get("instructions").Raw)
+					require.Len(t, items, 2)
+					require.Equal(t, "developer", items[0].Get("role").String())
+					require.Equal(t, defaultCodexSynthInstructions(model), items[0].Get("content").String())
+				}
+				require.Equal(t, history, items[len(items)-1].Raw)
+			})
+		}
 	}
 }
 

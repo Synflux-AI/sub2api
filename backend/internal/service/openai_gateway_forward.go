@@ -496,7 +496,8 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		!isCompactRequest && !compatMessagesBridge && !nativeCNResponses && hasCodexDeveloperPrefix(body)
 	ordinaryCodex := account.UsesOpenAICodexProtocol() && !compatMessagesBridge && !nativeCNResponses
 	cachePrefix := ordinaryCodex && !isCompactRequest && usesCodexCachePrefix(upstreamModel)
-	if instructionsEmpty && !preserveCodexPrefix && ordinaryCodex {
+	needsCodexDefault := instructionsEmpty && !preserveCodexPrefix && ordinaryCodex
+	if needsCodexDefault {
 		if cachePrefix {
 			decoded, decodeErr := ensureReqBody()
 			if decodeErr != nil {
@@ -773,6 +774,15 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	if wsDecision.Transport != OpenAIUpstreamTransportResponsesWebsocketV2 &&
 		!account.IsOpenAIApiKey() && requestView.HasPreviousResponseID {
 		markPatchDelete("previous_response_id")
+		if cachePrefix && needsCodexDefault {
+			decoded, decodeErr := ensureReqBody()
+			if decodeErr != nil {
+				return nil, decodeErr
+			}
+			if applyCodexDefaultPrefix(decoded, upstreamModel) {
+				markDecodedModified()
+			}
+		}
 	}
 	if openAIRequestBodyMayContainEmptyBase64InputImage(body) {
 		decoded, decodeErr := ensureReqBody()
@@ -956,6 +966,12 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		agentTaskRecoveryTried := false
 		wsPrevResponseRecoveryTried := false
 		wsInvalidEncryptedContentRecoveryTried := false
+		dropPreviousResponseID := func() {
+			delete(wsReqBody, "previous_response_id")
+			if cachePrefix && needsCodexDefault {
+				applyCodexDefaultPrefix(wsReqBody, upstreamModel)
+			}
+		}
 		recoverPrevResponseNotFound := func(attempt int) bool {
 			if wsPrevResponseRecoveryTried {
 				return false
@@ -977,7 +993,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				)
 				return false
 			}
-			delete(wsReqBody, "previous_response_id")
+			dropPreviousResponseID()
 			wsPrevResponseRecoveryTried = true
 			logOpenAIWSModeInfo(
 				"reconnect_prev_response_recovery account_id=%d attempt=%d action=drop_previous_response_id retry=1 previous_response_id=%s previous_response_id_kind=%s",
@@ -1014,7 +1030,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			previousResponseID := openAIWSPayloadString(wsReqBody, "previous_response_id")
 			hasFunctionCallOutput := HasFunctionCallOutput(wsReqBody)
 			if previousResponseID != "" && !hasFunctionCallOutput {
-				delete(wsReqBody, "previous_response_id")
+				dropPreviousResponseID()
 			}
 			wsInvalidEncryptedContentRecoveryTried = true
 			logOpenAIWSModeInfo(
