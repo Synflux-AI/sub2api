@@ -29,7 +29,7 @@ const (
 )
 
 // seedreamUpstreamRequestIDHeaders 是上游可能返回的请求号响应头（对账用），按顺序取第一个非空值。
-var seedreamUpstreamRequestIDHeaders = []string{"X-Request-Id", "X-Tt-Logid"}
+var seedreamUpstreamRequestIDHeaders = []string{"X-Request-Id", "X-Tt-Logid", "X-Oneapi-Request-Id"}
 
 // IsSeedream 报告 endpoint 是否为方舟原生生图入口。
 func (e GrokMediaEndpoint) IsSeedream() bool {
@@ -72,6 +72,10 @@ func ParseSeedreamRequest(body []byte) (SeedreamRequestInfo, error) {
 	prompt := gjson.GetBytes(body, "prompt")
 	if prompt.Type != gjson.String || strings.TrimSpace(prompt.String()) == "" {
 		return info, fmt.Errorf("prompt is required")
+	}
+	// 一期只支持同步出图：流式响应是 SSE，无法按 data[] 计张，放行会导致出图不计费。
+	if gjson.GetBytes(body, "stream").Bool() {
+		return info, fmt.Errorf("stream is not supported; use synchronous image generation")
 	}
 	info.Model = strings.TrimSpace(model.String())
 	info.Prompt = prompt.String()

@@ -53,7 +53,7 @@ func (s *OpenAIGatewayService) calculateSeedreamImageCost(
 		)
 	}
 	result.ImageCount = len(usage.Outputs)
-	result.ImageSize = cost.TopLabel
+	result.ImageSize = SeedreamUsageImageSize(usage.Outputs)
 	result.ImageSizeBreakdown = cost.Breakdown
 	result.ImageSizeSource = usage.SizeSource
 	if multiplier < 0 {

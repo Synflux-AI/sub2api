@@ -67,12 +67,12 @@ func TestParseSeedreamRequest_LayerFlagsAndValidation(t *testing.T) {
 	require.True(t, info.TextRecognition)
 	require.Equal(t, "2K", info.Size)
 
-	info, err = ParseSeedreamRequest([]byte(`{"model":"m","prompt":"p"}`))
+	info, err = ParseSeedreamRequest([]byte(`{"model":"m","prompt":"p","stream":false}`))
 	require.NoError(t, err)
 	require.False(t, info.Layer)
 	require.False(t, info.TextRecognition)
 
-	for _, body := range []string{`{`, `[]`, `{"prompt":"p"}`, `{"model":"","prompt":"p"}`, `{"model":1,"prompt":"p"}`, `{"model":"m"}`} {
+	for _, body := range []string{`{`, `[]`, `{"prompt":"p"}`, `{"model":"","prompt":"p"}`, `{"model":1,"prompt":"p"}`, `{"model":"m"}`, `{"model":"m","prompt":"p","stream":true}`} {
 		_, err := ParseSeedreamRequest([]byte(body))
 		require.Error(t, err, body)
 	}

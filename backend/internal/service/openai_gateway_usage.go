@@ -309,7 +309,10 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	if result.BillingModel != "" {
 		concreteBillingModel = strings.TrimSpace(result.BillingModel)
 	}
+	// Seedream 不做此替换：入口预检与余额预占都按客户模型取像素档价，记账必须同口径，
+	// 否则同一模型在组合分组会改按上游映射名的价格扣费。
 	if apiKey != nil && apiKey.Group != nil && apiKey.Group.Platform == PlatformComposite &&
+		result.Seedream == nil &&
 		strings.TrimSpace(result.UpstreamModel) != "" &&
 		strings.EqualFold(concreteBillingModel, strings.TrimSpace(result.Model)) &&
 		!strings.EqualFold(strings.TrimSpace(result.Model), strings.TrimSpace(result.UpstreamModel)) &&

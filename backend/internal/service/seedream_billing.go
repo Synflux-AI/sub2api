@@ -113,7 +113,8 @@ type SeedreamCost struct {
 	Total         float64
 	// Breakdown 为档位标签 -> 张数；拆层产物的键带 "layer:" 前缀。
 	Breakdown map[string]int
-	// TopLabel 是命中的最高档标签（写入 usage_logs.image_size）。
+	// TopLabel 是命中的最高档标签（仅供展示；usage_logs.image_size 受库约束只能写 1K/2K/4K/mixed，
+	// 见 SeedreamUsageImageSize）。
 	TopLabel string
 	// OverflowCount 是像素超出最后一档、按最后一档计价的张数。
 	OverflowCount int
@@ -165,6 +166,34 @@ func CalculateSeedreamCost(p *ChannelImagePricing, referenceCount int, outputs [
 	}
 	result.Total = result.ReferenceCost + result.OutputCost
 	return result
+}
+
+// usage_logs.image_size 的粗分阈值（像素总数）：覆盖上游 1K / 2K 预设在各宽高比下的实际产出
+// （例如 2K 预设可产出 2816x1584 ≈ 4.46M 像素），更大的一律记 4K。
+const (
+	seedreamUsageSize1KMaxPixels int64 = 1_572_864 // 1.5 × 1024²
+	seedreamUsageSize2KMaxPixels int64 = 6_291_456 // 1.5 × 2048²
+)
+
+// SeedreamUsageImageSize 把实际产出按像素总数粗分为 usage_logs.image_size 允许的 1K/2K/4K，
+// 多张时取最高档（与 OpenAI 生图一致，各档明细见 image_size_breakdown）；没有产出返回空串。
+// 管理员自定义的档位名称不能写入 image_size（列为 VARCHAR(10) 且有 CHECK 约束，写入失败会导致
+// 已扣费却没有使用记录）。
+func SeedreamUsageImageSize(outputs []SeedreamOutputImage) string {
+	size := ""
+	for _, output := range outputs {
+		tier := ImageBillingSize4K
+		switch pixels := output.pixelCount(); {
+		case pixels <= seedreamUsageSize1KMaxPixels:
+			tier = ImageBillingSize1K
+		case pixels <= seedreamUsageSize2KMaxPixels:
+			tier = ImageBillingSize2K
+		}
+		if imageTierRank(tier) > imageTierRank(size) {
+			size = tier
+		}
+	}
+	return size
 }
 
 // matchImagePixelTier 返回像素数落入的档位下标；超出最后一档时返回最后一档且 overflow=true。

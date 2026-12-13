@@ -88,7 +88,7 @@ func TestRecordUsage_SeedreamPixelTierCost(t *testing.T) {
 	require.InDelta(t, 0.002, log.ImageInputCost, 1e-12)
 	require.InDelta(t, 0.021, log.ImageOutputCost, 1e-12)
 	require.Equal(t, 1, log.ImageCount)
-	require.Equal(t, "M", *log.ImageSize)
+	require.Equal(t, ImageBillingSize2K, *log.ImageSize, "image_size 只能写库约束允许的 1K/2K/4K，档位名称只进 breakdown")
 	require.Equal(t, map[string]int{"M": 1}, log.ImageSizeBreakdown)
 	require.Equal(t, ImageSizeSourceOutput, *log.ImageSizeSource)
 	require.NotNil(t, log.ImageReferenceCount)
@@ -113,6 +113,7 @@ func TestRecordUsage_SeedreamLayerMarksImageMode(t *testing.T) {
 	require.InDelta(t, 0.01+0.006+0.006, log.TotalCost, 1e-12)
 	require.Equal(t, 3, log.ImageCount)
 	require.Equal(t, map[string]int{"layer:2K": 1, "layer:1K": 2}, log.ImageSizeBreakdown)
+	require.Equal(t, ImageBillingSize2K, *log.ImageSize)
 	require.NotNil(t, log.ImageMode)
 	require.Equal(t, ImageModeLayer, *log.ImageMode)
 	require.Equal(t, 0, *log.ImageReferenceCount)
@@ -143,6 +144,28 @@ func TestRecordUsage_SeedreamCustomerPriceIndependentOfAccountPlatform(t *testin
 	openai := recordSeedreamUsage(t, resolver, apiKey, &Account{ID: 2, Platform: PlatformOpenAI}, usage())
 	require.InDelta(t, volc.ActualCost, openai.ActualCost, 1e-12)
 	require.InDelta(t, 3*0.002+0.047, volc.ActualCost, 1e-12)
+}
+
+// 组合分组下，即使上游映射名也配置了像素档价，仍按客户请求的模型计价（与入口预检、余额预占同口径），
+// 与 volcengine 分组的扣费一致。
+func TestRecordUsage_SeedreamCompositeBillsClientModelNotUpstreamName(t *testing.T) {
+	groupID := int64(4107)
+	cs := newSeedreamChannelService(groupID, seedreamTestImagePricingEntry())
+	cache := cs.cache.Load().(*channelCache)
+	cache.pricingByGroupModel[channelModelKey{groupID: groupID, model: "ep-seedream-upstream"}] = &ChannelModelPricing{
+		BillingMode:  BillingModeImage,
+		ImagePricing: &ChannelImagePricing{PixelTiers: []ImagePixelTier{{MaxPixels: 16_777_216, Price: 0.001}}},
+	}
+	resolver := NewModelPricingResolver(cs, NewBillingService(&config.Config{}, nil))
+	usage := func() *SeedreamUsage {
+		return &SeedreamUsage{Outputs: []SeedreamOutputImage{{Width: 2048, Height: 2048}}}
+	}
+	volc := recordSeedreamUsage(t, resolver, seedreamTestAPIKey(groupID, 1), &Account{ID: 1, Platform: PlatformVolcengine}, usage())
+	compositeKey := seedreamTestAPIKey(groupID, 1)
+	compositeKey.Group.Platform = PlatformComposite
+	composite := recordSeedreamUsage(t, resolver, compositeKey, &Account{ID: 1, Platform: PlatformVolcengine}, usage())
+	require.InDelta(t, 0.021, volc.ActualCost, 1e-12)
+	require.InDelta(t, volc.ActualCost, composite.ActualCost, 1e-12)
 }
 
 func TestHasSeedreamImagePricing(t *testing.T) {

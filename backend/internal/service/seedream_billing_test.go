@@ -131,3 +131,16 @@ func TestChannelModelPricingCloneDeepCopiesImagePricing(t *testing.T) {
 	require.Equal(t, 1.0, src.ImagePricing.LayerPixelTiers[0].Price)
 	require.Equal(t, 0.002, *src.ImagePricing.ReferencePrice)
 }
+
+func TestSeedreamUsageImageSize(t *testing.T) {
+	require.Equal(t, "", SeedreamUsageImageSize(nil))
+	require.Equal(t, ImageBillingSize1K, SeedreamUsageImageSize([]SeedreamOutputImage{{Width: 1248, Height: 832}}))
+	require.Equal(t, ImageBillingSize2K, SeedreamUsageImageSize([]SeedreamOutputImage{{Width: 1536, Height: 1536}}))
+	require.Equal(t, ImageBillingSize2K, SeedreamUsageImageSize([]SeedreamOutputImage{{Width: 2816, Height: 1584}}), "2K 预设的宽幅产出仍记 2K")
+	require.Equal(t, ImageBillingSize4K, SeedreamUsageImageSize([]SeedreamOutputImage{{Width: 1024, Height: 1024}, {Pixels: 16_777_216}}), "多张取最高档")
+	for _, out := range [][]SeedreamOutputImage{{{Width: 640, Height: 480, Layer: true}}, {{Pixels: 4_194_304}}} {
+		size := SeedreamUsageImageSize(out)
+		require.Contains(t, []string{ImageBillingSize1K, ImageBillingSize2K, ImageBillingSize4K}, size)
+		require.LessOrEqual(t, len(size), 10)
+	}
+}
