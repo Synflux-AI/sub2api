@@ -1028,7 +1028,22 @@ func TestOpenAIGatewayService_Forward_WSv2ConnectionLimitReachedRetryThenFallbac
 	require.Equal(t, int32(openAIWSReconnectRetryLimit+1), wsAttempts.Load())
 }
 
+type codexRetryLocalDialer struct{ url string }
+
+func (dialer codexRetryLocalDialer) Dial(ctx context.Context, _ string, headers http.Header, _ string) (openAIWSClientConn, int, http.Header, error) {
+	return newDefaultOpenAIWSClientDialer().Dial(ctx, dialer.url, headers, "")
+}
+
 func TestOpenAIGatewayService_Forward_WSv2PreviousResponseNotFoundRecoversByDroppingPreviousResponseID(t *testing.T) {
+	for _, model := range []string{"gpt-5.3-codex", "gpt-6.3-astra", "gpt-6.3-astra-2026-12-11", "gpt-6.2-sol", "gpt-6.2-astra"} {
+		t.Run(model, func(t *testing.T) { testWSPreviousResponseRecovery(t, model, "") })
+	}
+	for _, instructions := range []string{`" "`, `null`, `{}`, `"explicit"`} {
+		t.Run(instructions, func(t *testing.T) { testWSPreviousResponseRecovery(t, "gpt-6.3-astra", instructions) })
+	}
+}
+
+func testWSPreviousResponseRecovery(t *testing.T, model, instructions string) {
 	gin.SetMode(gin.TestMode)
 
 	var wsAttempts atomic.Int32
@@ -1046,12 +1061,11 @@ func TestOpenAIGatewayService_Forward_WSv2PreviousResponseNotFoundRecoversByDrop
 			_ = conn.Close()
 		}()
 
-		var req map[string]any
-		if err := conn.ReadJSON(&req); err != nil {
+		_, reqRaw, err := conn.ReadMessage()
+		if err != nil {
 			t.Errorf("read ws request failed: %v", err)
 			return
 		}
-		reqRaw, _ := json.Marshal(req)
 		wsRequestMu.Lock()
 		wsRequestPayloads = append(wsRequestPayloads, reqRaw)
 		wsRequestMu.Unlock()
@@ -1070,7 +1084,7 @@ func TestOpenAIGatewayService_Forward_WSv2PreviousResponseNotFoundRecoversByDrop
 			"type": "response.completed",
 			"response": map[string]any{
 				"id":    "resp_ws_prev_recover_ok",
-				"model": "gpt-5.3-codex",
+				"model": model,
 				"usage": map[string]any{
 					"input_tokens":  1,
 					"output_tokens": 1,
@@ -1127,7 +1141,19 @@ func TestOpenAIGatewayService_Forward_WSv2PreviousResponseNotFoundRecoversByDrop
 		},
 	}
 
-	body := []byte(`{"model":"gpt-5.3-codex","stream":false,"previous_response_id":"resp_prev_missing","input":[{"type":"input_text","text":"hello"}]}`)
+	if model != "gpt-5.3-codex" {
+		account = instructionsEchoOAuthAccount(false)
+		account.Extra = map[string]any{"responses_websockets_v2_enabled": true}
+		pool := newOpenAIWSConnPool(cfg)
+		defer pool.Close()
+		pool.setClientDialerForTest(codexRetryLocalDialer{url: "ws" + strings.TrimPrefix(wsServer.URL, "http")})
+		svc.openaiWSPool = pool
+	}
+	fields := ""
+	if instructions != "" {
+		fields = `,"instructions":` + instructions
+	}
+	body := []byte(`{"model":"` + model + `","stream":false,"previous_response_id":"resp_prev_missing","input":[{"role":"user","content":"hello"}]` + fields + `}`)
 	result, err := svc.Forward(context.Background(), c, account, body)
 	require.NoError(t, err)
 	require.NotNil(t, result)
@@ -1143,6 +1169,21 @@ func TestOpenAIGatewayService_Forward_WSv2PreviousResponseNotFoundRecoversByDrop
 	require.Len(t, requests, 2)
 	require.True(t, gjson.GetBytes(requests[0], "previous_response_id").Exists(), "首轮请求应保留 previous_response_id")
 	require.False(t, gjson.GetBytes(requests[1], "previous_response_id").Exists(), "恢复重试应移除 previous_response_id")
+	if model != "gpt-5.3-codex" {
+		first, retry := gjson.ParseBytes(requests[0]), gjson.ParseBytes(requests[1])
+		require.Len(t, first.Get("input").Array(), 1)
+		require.Equal(t, instructions, first.Get("instructions").Raw)
+		if instructions == `"explicit"` {
+			require.Equal(t, instructions, retry.Get("instructions").Raw)
+			require.Equal(t, first.Get("input").Raw, retry.Get("input").Raw)
+			return
+		}
+		require.Equal(t, `""`, retry.Get("instructions").Raw)
+		require.Len(t, retry.Get("input").Array(), 2)
+		require.Equal(t, "developer", retry.Get("input.0.role").String())
+		require.Equal(t, defaultCodexSynthInstructions(model), retry.Get("input.0.content").String())
+		require.Equal(t, first.Get("input.0").Raw, retry.Get("input.1").Raw)
+	}
 }
 
 func TestOpenAIGatewayService_Forward_WSv2PreviousResponseNotFoundSkipsRecoveryForFunctionCallOutput(t *testing.T) {

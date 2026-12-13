@@ -1170,7 +1170,7 @@ export default {
       },
       imagePricing: {
         title: 'Image Generation Pricing',
-        description: 'Configure image generation access and base image prices. Leave empty to use default prices.',
+        description: 'Configure image generation access and base image prices. Leave empty to fall back to channel pricing or the model default price.',
         allowImageGeneration: 'Allow image generation for this group',
         allowBatchImageGeneration: 'Allow batch image generation for this group',
         perImageBilling: 'Bill per generated image',
@@ -1189,8 +1189,8 @@ export default {
         unitPriceColumn: 'Price',
         autoColumn: 'auto/omitted',
         finalPreviewHint: 'Grey text is the actual charge after the current multiplier (×{multiplier})',
-        defaultPlaceholder: 'Default {price}',
-        matrixHint: 'Prices are picked by the requested size and quality. quality=auto, an omitted quality or an unrecognized value (such as standard/hd) uses the auto/omitted column. Empty cells fall back to channel pricing or the model default price.',
+        emptyPlaceholder: 'Not set',
+        matrixHint: 'Prices are picked by the requested size and quality. quality=auto, an omitted quality or an unrecognized value (such as standard/hd) uses the auto/omitted column.',
         unsupportedCell: 'No account in this group supports this size and quality',
         unsupportedCellHint: 'Cells shown as - are not supported by any OpenAI account in this group. Prices already entered there are kept and shown again once an account supports the combination.',
         invalidPrice: 'Image prices must be numbers greater than or equal to 0: {cells}'

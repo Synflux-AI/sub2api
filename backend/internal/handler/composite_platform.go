@@ -162,6 +162,7 @@ func bindRequestedReasoningEffort(c *gin.Context, body []byte, model string) {
 		return
 	}
 	effort := service.CanonicalRequestedReasoningEffort(body, model)
+	effort = service.UsageRequestedReasoningEffort(body, model, effort)
 	if effort == nil {
 		return
 	}
@@ -173,6 +174,7 @@ func bindRequestedReasoningEffortWithFields(c *gin.Context, body []byte, model, 
 		return
 	}
 	effort := service.CanonicalRequestedReasoningEffortWithFields(body, reasoningEffort, reasoningEffortTop, outputConfigEffort, model)
+	effort = service.UsageRequestedReasoningEffort(body, model, effort)
 	if effort == nil {
 		return
 	}
@@ -362,4 +364,14 @@ func applyCompositePoolReasoningEffortPolicyForSelectedAccount(c *gin.Context, a
 		maxEffort, mappings = anthropicCompatibleReasoningEffortPolicy(maxEffort, mappings)
 	}
 	return service.ApplyOpenAIReasoningEffortPolicy(body, maxEffort, mappings, apiKey.Group.MaxReasoningEffortOverLimit)
+}
+
+func openAIWSReasoningEffortPolicyForAccount(c *gin.Context, apiKey *service.APIKey, account *service.Account) (string, []service.ReasoningEffortMapping, string, bool) {
+	if maxEffort, mappings, overLimit, ok := openAIReasoningEffortPolicyForRequest(c, apiKey); ok {
+		return maxEffort, mappings, overLimit, true
+	}
+	if compositePoolAttemptPolicyApplies(c, apiKey) && account != nil && account.Platform == service.PlatformOpenAI && apiKey != nil && apiKey.Group != nil {
+		return apiKey.Group.MaxReasoningEffort, apiKey.Group.ReasoningEffortMappings, apiKey.Group.MaxReasoningEffortOverLimit, true
+	}
+	return "", nil, "", false
 }
