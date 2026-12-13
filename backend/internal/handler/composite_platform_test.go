@@ -120,6 +120,38 @@ func TestCompositeTargetPlatformResolvedAllowsConcreteGroupWithoutResolution(t *
 	require.True(t, compositeTargetPlatformResolved(c, apiKey, "llama-4-maverick"))
 }
 
+func TestPersistentUsageCapturedBeforePolicy(t *testing.T) {
+	const model = "gpt-6.3-astra"
+	body := []byte(`{"model":"gpt-6.3-astra","reasoning":{"effort":"low"},"input":[
+		{"type":"message","role":"developer","content":[{"type":"input_text","text":"<persistent_mode>\nStay on task.\n</persistent_mode>"}]},
+		{"type":"message","role":"developer","content":[{"type":"input_text","text":"<developer_instructions>Budget</developer_instructions>\n\nThe task deadline is 2030-01-02 12:00:00 UTC."}]},
+		{"type":"message","role":"user","content":"hello"},
+		{"type":"message","role":"developer","content":[{"type":"input_text","text":"<current_time_reminder>It is 2030-01-01 12:00:00 UTC.</current_time_reminder>"}]},
+		{"type":"configuration_update","reasoning":{"effort":"disabled"}}]}`)
+	key := &service.APIKey{Group: &service.Group{Platform: service.PlatformOpenAI, MaxReasoningEffort: "medium"}}
+	for _, preScanned := range []bool{false, true} {
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest("POST", "/v1/responses", nil)
+		var got []byte
+		var changed bool
+		var err error
+		if preScanned {
+			got, changed, err = applyOpenAIReasoningEffortPolicyForRequestWithFields(ctx, key, body, model, "low", "", "")
+		} else {
+			got, changed, err = applyOpenAIReasoningEffortPolicyForRequest(ctx, key, body)
+		}
+		require.NoError(t, err)
+		require.True(t, changed)
+		require.Equal(t, "low", gjson.GetBytes(got, "reasoning.effort").Str)
+		require.Equal(t, "medium", gjson.GetBytes(got, "input.4.reasoning.effort").Str)
+		require.Equal(t, "disabled", gjson.GetBytes(body, "input.4.reasoning.effort").Str)
+		result := &service.OpenAIForwardResult{}
+		stampOpenAIRequestedReasoningEffort(result, ctx)
+		require.NotNil(t, result.RequestedReasoningEffort)
+		require.Equal(t, "persistent", *result.RequestedReasoningEffort)
+	}
+}
+
 func TestOpenAIReasoningEffortPolicyForCompositeTarget(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	group := &service.Group{

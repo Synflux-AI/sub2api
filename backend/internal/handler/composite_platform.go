@@ -162,6 +162,7 @@ func bindRequestedReasoningEffort(c *gin.Context, body []byte, model string) {
 		return
 	}
 	effort := service.CanonicalRequestedReasoningEffort(body, model)
+	effort = service.UsageRequestedReasoningEffort(body, model, effort)
 	if effort == nil {
 		return
 	}
@@ -173,6 +174,7 @@ func bindRequestedReasoningEffortWithFields(c *gin.Context, body []byte, model, 
 		return
 	}
 	effort := service.CanonicalRequestedReasoningEffortWithFields(body, reasoningEffort, reasoningEffortTop, outputConfigEffort, model)
+	effort = service.UsageRequestedReasoningEffort(body, model, effort)
 	if effort == nil {
 		return
 	}
