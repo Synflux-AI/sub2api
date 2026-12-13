@@ -108,8 +108,10 @@ type ChannelModelPricing struct {
 	PerRequestPrice            *float64            `json:"per_request_price"`
 	Intervals                  []PricingInterval   `json:"intervals"`
 	TimePricing                *ChannelTimePricing `json:"time_pricing,omitempty"`
-	CreatedAt                  time.Time           `json:"created_at,omitempty"`
-	UpdatedAt                  time.Time           `json:"updated_at,omitempty"`
+	// ImagePricing 是「图片」模式下的按像素分档 / 参考图 / 拆层价表（可选）。
+	ImagePricing *ChannelImagePricing `json:"image_pricing,omitempty"`
+	CreatedAt    time.Time            `json:"created_at,omitempty"`
+	UpdatedAt    time.Time            `json:"updated_at,omitempty"`
 }
 
 // ChannelTimePricing 渠道模型定价的分时倍率配置。
@@ -233,6 +235,7 @@ func (p ChannelModelPricing) Clone() ChannelModelPricing {
 			cp.TimePricing.Periods = append([]ChannelTimePricingPeriod(nil), p.TimePricing.Periods...)
 		}
 	}
+	cp.ImagePricing = p.ImagePricing.Clone()
 	return cp
 }
 

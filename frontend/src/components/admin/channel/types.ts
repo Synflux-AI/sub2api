@@ -1,4 +1,4 @@
-import type { BillingMode, ChannelTimePricing, PricingInterval } from '@/api/admin/channels'
+import type { BillingMode, ChannelImagePricing, ChannelTimePricing, ImagePixelTier, PricingInterval } from '@/api/admin/channels'
 import { REASONING_EFFORT_LEVELS } from '@/constants/channel'
 
 type TranslateFn = (key: string, params?: Record<string, unknown>) => string
@@ -39,6 +39,98 @@ export interface PricingFormEntry {
   per_request_price: number | string | null
   intervals: IntervalFormEntry[]
   time_pricing: TimePricingFormEntry
+  /** 仅「图片」模式使用；缺省等同于未配置。 */
+  image_pricing?: ImagePricingFormEntry
+}
+
+export interface ImagePixelTierFormEntry {
+  max_pixels: number | string | null
+  price: number | string | null
+  label: string
+}
+
+export interface ImagePricingFormEntry {
+  pixel_tiers: ImagePixelTierFormEntry[]
+  layer_pixel_tiers: ImagePixelTierFormEntry[]
+  reference_price: number | string | null
+  reference_free_count: number | string | null
+}
+
+export function createDefaultImagePricingForm(): ImagePricingFormEntry {
+  return { pixel_tiers: [], layer_pixel_tiers: [], reference_price: null, reference_free_count: null }
+}
+
+function apiPixelTiersToForm(tiers: ImagePixelTier[] | undefined): ImagePixelTierFormEntry[] {
+  return (tiers || []).map(tier => ({ max_pixels: tier.max_pixels, price: tier.price, label: tier.label || '' }))
+}
+
+function formPixelTiersToAPI(tiers: ImagePixelTierFormEntry[]): ImagePixelTier[] {
+  return tiers.map(tier => {
+    const out: ImagePixelTier = { max_pixels: Number(tier.max_pixels), price: Number(tier.price) }
+    const label = tier.label.trim()
+    if (label) out.label = label
+    return out
+  })
+}
+
+export function apiImagePricingToForm(value: ChannelImagePricing | null | undefined): ImagePricingFormEntry {
+  if (!value) return createDefaultImagePricingForm()
+  return {
+    pixel_tiers: apiPixelTiersToForm(value.pixel_tiers),
+    layer_pixel_tiers: apiPixelTiersToForm(value.layer_pixel_tiers),
+    reference_price: value.reference_price ?? null,
+    reference_free_count: value.reference_free_count ?? null,
+  }
+}
+
+/** 像素档位表为空时返回 null（未配置，计费沿用按尺寸档的旧口径）。 */
+export function formImagePricingToAPI(value: ImagePricingFormEntry | null | undefined): ChannelImagePricing | null {
+  if (!value?.pixel_tiers?.length) return null
+  const out: ChannelImagePricing = { pixel_tiers: formPixelTiersToAPI(value.pixel_tiers) }
+  if (value.layer_pixel_tiers.length) out.layer_pixel_tiers = formPixelTiersToAPI(value.layer_pixel_tiers)
+  const referencePrice = toNullableNumber(value.reference_price)
+  if (referencePrice !== null) out.reference_price = referencePrice
+  const freeCount = toNullableNumber(value.reference_free_count)
+  if (freeCount !== null && freeCount > 0) out.reference_free_count = freeCount
+  return out
+}
+
+function validatePixelTiers(tiers: ImagePixelTierFormEntry[], t: TranslateFn): string | null {
+  let prev = 0
+  for (const tier of tiers) {
+    const pixels = Number(tier.max_pixels)
+    if (tier.max_pixels === null || tier.max_pixels === '' || !Number.isInteger(pixels) || pixels <= 0) {
+      return t('admin.channels.imagePricing.validation.maxPixels')
+    }
+    if (pixels <= prev) return t('admin.channels.imagePricing.validation.ascending')
+    const price = Number(tier.price)
+    if (tier.price === null || tier.price === '' || !Number.isFinite(price) || price < 0) {
+      return t('admin.channels.imagePricing.validation.price')
+    }
+    prev = pixels
+  }
+  return null
+}
+
+export function validateImagePricing(value: ImagePricingFormEntry | null | undefined, t: TranslateFn): string | null {
+  if (!value) return null
+  const hasExtras = value.layer_pixel_tiers.length > 0 ||
+    (value.reference_price !== null && value.reference_price !== '') ||
+    (value.reference_free_count !== null && value.reference_free_count !== '')
+  if (!value.pixel_tiers.length) {
+    return hasExtras ? t('admin.channels.imagePricing.validation.pixelTiersRequired') : null
+  }
+  const tierError = validatePixelTiers(value.pixel_tiers, t) || validatePixelTiers(value.layer_pixel_tiers, t)
+  if (tierError) return tierError
+  if (value.reference_price !== null && value.reference_price !== '') {
+    const price = Number(value.reference_price)
+    if (!Number.isFinite(price) || price < 0) return t('admin.channels.imagePricing.validation.referencePrice')
+  }
+  if (value.reference_free_count !== null && value.reference_free_count !== '') {
+    const count = Number(value.reference_free_count)
+    if (!Number.isInteger(count) || count < 0) return t('admin.channels.imagePricing.validation.freeCount')
+  }
+  return null
 }
 
 export interface TimePricingPeriodFormEntry {

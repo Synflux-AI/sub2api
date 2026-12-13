@@ -192,6 +192,10 @@ export default {
         tierProbation: '隔离观察'
       },
       usageWindowsHint: '“5h / 7d”是上游账号（如 OpenAI ChatGPT、Claude）官方的滚动用量窗口限制，由上游对账号设定，并非 sub2api 配置，也与你映射的模型无关。窗口滚动到期后用量会自动重置，无法在 sub2api 端解除该限制。',
+      volcengine: {
+        baseUrlHint: '火山方舟兼容接口基址，可填源站、代理前缀或完整的 /api/v3；该平台账号仅用于 Seedream 生图入口',
+        baseUrlRequired: '请填写 Base URL',
+      },
       ollamaCloud: {
         title: 'Ollama Cloud 用量',
         accountMode: {
@@ -406,6 +410,7 @@ export default {
         opencode_go: 'OpenCode',
         typesafe: 'TypeSafe / Jev',
         ollama_cloud: 'Ollama Cloud',
+        volcengine: 'Volcengine Ark',
       },
       cnProviders: {
         accountMode: {

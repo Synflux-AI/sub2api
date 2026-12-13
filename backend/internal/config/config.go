@@ -64,6 +64,12 @@ const (
 // 可通过 gateway.upstream_response_read_max_bytes 配置项覆盖。
 const DefaultUpstreamResponseReadMaxBytes int64 = 128 * 1024 * 1024
 
+// DefaultSeedreamResponseHeaderTimeoutSeconds 是方舟同步生图等待响应头的默认超时（秒）。
+const DefaultSeedreamResponseHeaderTimeoutSeconds = 600
+
+// MinSeedreamResponseHeaderTimeoutSeconds 是方舟同步生图超时的下限：上游要求客户端超时不低于 360 秒。
+const MinSeedreamResponseHeaderTimeoutSeconds = 360
+
 // DefaultModelsListReadMaxBytes 上游模型列表响应体的默认读取上限。
 // 可通过 gateway.models_list_read_max_bytes 配置项覆盖。
 const DefaultModelsListReadMaxBytes int64 = 8 * 1024 * 1024
@@ -1187,6 +1193,9 @@ type GatewayConfig struct {
 	// GrokResponseHeaderTimeout bounds the pre-first-byte wait for xAI/Grok.
 	// A zero value uses the provider-safe default instead of the generic gateway timeout.
 	GrokResponseHeaderTimeout int `mapstructure:"grok_response_header_timeout"`
+	// SeedreamResponseHeaderTimeout 是方舟原生同步生图等待上游响应头的超时（秒），须 >= 360。
+	// 两跳部署时前一跳应大于后一跳。
+	SeedreamResponseHeaderTimeout int `mapstructure:"seedream_response_header_timeout"`
 	// OpenAIFirstOutputTimeoutSeconds: native HTTP Responses 首个语义输出超时（秒），0表示禁用。
 	OpenAIFirstOutputTimeoutSeconds int `mapstructure:"openai_first_output_timeout_seconds"`
 	// OpenAIHighEffortFirstOutputTimeoutSeconds: high/xhigh/max 推理的首个语义输出超时（秒）。
@@ -2793,6 +2802,7 @@ func setDefaults() {
 	viper.SetDefault("gateway.openai_response_header_timeout", 0)
 	viper.SetDefault("gateway.disable_openai_transport_error_cooldown", false)
 	viper.SetDefault("gateway.grok_response_header_timeout", 120)
+	viper.SetDefault("gateway.seedream_response_header_timeout", DefaultSeedreamResponseHeaderTimeoutSeconds)
 	viper.SetDefault("gateway.openai_first_output_timeout_seconds", 0)
 	viper.SetDefault("gateway.openai_high_effort_first_output_timeout_seconds", 0)
 	viper.SetDefault("gateway.log_upstream_error_body", true)
@@ -3805,6 +3815,10 @@ func (c *Config) Validate() error {
 	}
 	if c.Gateway.GrokResponseHeaderTimeout < 0 || c.Gateway.GrokResponseHeaderTimeout > 1800 {
 		return fmt.Errorf("gateway.grok_response_header_timeout must be between 0-1800 seconds")
+	}
+	if c.Gateway.SeedreamResponseHeaderTimeout != 0 &&
+		(c.Gateway.SeedreamResponseHeaderTimeout < MinSeedreamResponseHeaderTimeoutSeconds || c.Gateway.SeedreamResponseHeaderTimeout > 3600) {
+		return fmt.Errorf("gateway.seedream_response_header_timeout must be 0 (default) or between %d-3600 seconds", MinSeedreamResponseHeaderTimeoutSeconds)
 	}
 	if c.Gateway.MaxSameAccountRetriesGemini < 0 || c.Gateway.MaxSameAccountRetriesGemini > 10 {
 		return fmt.Errorf("gateway.max_same_account_retries_gemini must be between 0-10")

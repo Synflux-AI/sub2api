@@ -1,0 +1,48 @@
+package service
+
+import (
+	"testing"
+
+	"github.com/Wei-Shaw/sub2api/internal/domain"
+	"github.com/stretchr/testify/require"
+)
+
+func TestVolcengineAccountOnlySupportsSeedreamCapability(t *testing.T) {
+	account := &Account{
+		Platform:    PlatformVolcengine,
+		Type:        AccountTypeAPIKey,
+		Credentials: map[string]any{"base_url": "https://upstream.example.com", "api_key": "sk-test"},
+	}
+	require.True(t, account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySeedreamImages))
+	for _, capability := range []OpenAIEndpointCapability{
+		"", OpenAIEndpointCapabilityChatCompletions, OpenAIEndpointCapabilityResponses,
+		OpenAIEndpointCapabilityEmbeddings, OpenAIEndpointCapabilitySeedance,
+		OpenAIEndpointCapabilityGrokMediaGeneration,
+	} {
+		require.False(t, account.SupportsOpenAIEndpointCapability(capability), string(capability))
+	}
+
+	noBase := &Account{Platform: PlatformVolcengine, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "sk"}}
+	require.False(t, noBase.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySeedreamImages))
+	oauth := &Account{Platform: PlatformVolcengine, Type: AccountTypeOAuth, Credentials: map[string]any{"base_url": "https://upstream.example.com"}}
+	require.False(t, oauth.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySeedreamImages))
+
+	openai := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{"base_url": "https://upstream.example.com", "api_key": "sk"}}
+	require.False(t, openai.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySeedreamImages))
+	require.True(t, openai.SupportsOpenAIEndpointCapability(""))
+}
+
+func TestVolcengineRegisteredOnOpenAIGateway(t *testing.T) {
+	require.True(t, domain.UsesOpenAIGateway(PlatformVolcengine))
+	require.True(t, domain.IsGroupPlatform(PlatformVolcengine))
+	require.Equal(t, PlatformVolcengine, NormalizeOpenAICompatiblePlatform(PlatformVolcengine))
+	require.True(t, SeedreamEndpointImagesGenerations.IsGenerationRequest())
+	require.False(t, SeedreamEndpointImagesGenerations.IsVideoGenerationRequest())
+	require.True(t, SeedreamEndpointImagesGenerations.IsSeedream())
+}
+
+// volcengine 分组只服务 Seedream 生图：新建默认允许生图，模型列表候选不回落到 Claude 默认列表。
+func TestVolcengineGroupDefaults(t *testing.T) {
+	require.True(t, DefaultAllowImageGenerationForPlatform(PlatformVolcengine))
+	require.Empty(t, defaultModelsListCandidateIDs(PlatformVolcengine))
+}

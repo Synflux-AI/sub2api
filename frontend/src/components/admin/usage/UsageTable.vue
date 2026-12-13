@@ -123,6 +123,16 @@
           </span>
         </template>
 
+        <template #cell-image_reference="{ row }">
+          <span data-testid="image-reference-cell" class="text-sm text-gray-900 dark:text-white">
+            {{ row.image_reference_count ?? '-' }}
+            <span
+              v-if="row.image_mode === 'layer'"
+              class="ml-1 rounded bg-gray-100 px-1 text-xs text-gray-600 dark:bg-dark-700 dark:text-gray-300"
+            >{{ t('usage.imageLayer') }}</span>
+          </span>
+        </template>
+
         <template #cell-endpoint="{ row }">
           <div class="max-w-[320px] space-y-1 text-xs">
             <div class="break-all text-gray-700 dark:text-gray-300">

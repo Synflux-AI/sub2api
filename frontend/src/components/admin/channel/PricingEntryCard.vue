@@ -266,6 +266,12 @@
               @remove="removeInterval(idx)"
             />
           </div>
+
+          <ImagePixelPricingSection
+            v-if="entry.billing_mode === 'image'"
+            :model-value="entry.image_pricing || createDefaultImagePricingForm()"
+            @update:model-value="emit('update', { ...entry, image_pricing: $event })"
+          />
         </div>
 
         <div class="mt-3 border-t border-gray-200 pt-3 dark:border-dark-600" data-testid="reasoning-effort-multipliers">
@@ -317,6 +323,8 @@ import Icon from '@/components/icons/Icon.vue'
 import IntervalRow from './IntervalRow.vue'
 import ModelTagInput from './ModelTagInput.vue'
 import TimePricingSection from './TimePricingSection.vue'
+import ImagePixelPricingSection from './ImagePixelPricingSection.vue'
+import { createDefaultImagePricingForm } from './types'
 import type { PricingFormEntry, IntervalFormEntry } from './types'
 import { perTokenToMTok, getPlatformTagClass, isValidPositiveMultiplier, validateReasoningEffortMultipliers } from './types'
 import { REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from '@/constants/channel'

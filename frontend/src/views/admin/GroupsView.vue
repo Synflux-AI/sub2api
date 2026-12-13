@@ -4285,6 +4285,8 @@ import type { PricingFormEntry } from "@/components/admin/channel/types";
 import {
   apiIntervalsToForm,
   createDefaultTimePricingForm,
+  apiImagePricingToForm,
+  formImagePricingToAPI,
   formIntervalsToAPI,
   formReasoningEffortMultipliersToAPI,
   mTokToPerToken,
@@ -4400,6 +4402,7 @@ const groupPricingFromAPI = (
     per_request_price: entry.per_request_price,
     intervals: apiIntervalsToForm(entry.intervals || []),
     time_pricing: createDefaultTimePricingForm(),
+    image_pricing: apiImagePricingToForm(entry.image_pricing),
   }));
 
 const groupPricingToAPI = (
@@ -4429,6 +4432,10 @@ const groupPricingToAPI = (
           ? []
           : formIntervalsToAPI(entry.intervals || []),
       time_pricing: null,
+      image_pricing:
+        entry.billing_mode === "image"
+          ? formImagePricingToAPI(entry.image_pricing)
+          : null,
     }));
 
 const { t } = useI18n();

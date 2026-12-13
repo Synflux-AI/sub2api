@@ -39,6 +39,21 @@ export interface ChannelTimePricing {
   periods: ChannelTimePricingPeriod[]
 }
 
+/** 按单张图片像素总数（宽×高）分档的单价，USD/张。 */
+export interface ImagePixelTier {
+  max_pixels: number
+  price: number
+  label?: string
+}
+
+/** 「图片」模式的按张扩展：像素档位、拆层档位、参考图单价与免费张数。 */
+export interface ChannelImagePricing {
+  pixel_tiers: ImagePixelTier[]
+  layer_pixel_tiers?: ImagePixelTier[]
+  reference_price?: number | null
+  reference_free_count?: number
+}
+
 export interface ChannelModelPricing {
   id?: number
   platform: string
@@ -59,6 +74,7 @@ export interface ChannelModelPricing {
   per_request_price: number | null
   intervals: PricingInterval[]
   time_pricing: ChannelTimePricing | null
+  image_pricing?: ChannelImagePricing | null
 }
 
 export interface AccountStatsPricingRule {

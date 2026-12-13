@@ -269,6 +269,10 @@ gateway:
   # Grok text Responses first-byte timeout (seconds, 0=disabled; default 120)
   # Grok 文本 Responses 首字节超时时间（秒，0=禁用；默认 120）
   grok_response_header_timeout: 120
+  # Ark-native Seedream image generation response-header timeout (seconds; 0=default 600, otherwise 360-3600).
+  # In a two-hop deployment the front hop must be larger than the back hop.
+  # 方舟原生 Seedream 生图等待响应头的超时（秒；0=默认 600，否则 360-3600）。两跳部署时前一跳须大于后一跳。
+  seedream_response_header_timeout: 600
   # Native OpenAI HTTP Responses first semantic output timeout (seconds, 0=disabled)
   # Includes response-header wait; does not apply to passthrough or WebSocket transports.
   # A timed-out request may already have incurred upstream usage; account failover can therefore duplicate upstream billing.

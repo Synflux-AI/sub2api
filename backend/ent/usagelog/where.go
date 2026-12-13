@@ -305,6 +305,16 @@ func ImageQuality(v string) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldEQ(FieldImageQuality, v))
 }
 
+// ImageReferenceCount applies equality check predicate on the "image_reference_count" field. It's identical to ImageReferenceCountEQ.
+func ImageReferenceCount(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldImageReferenceCount, v))
+}
+
+// ImageMode applies equality check predicate on the "image_mode" field. It's identical to ImageModeEQ.
+func ImageMode(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldImageMode, v))
+}
+
 // VideoCount applies equality check predicate on the "video_count" field. It's identical to VideoCountEQ.
 func VideoCount(v int) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldEQ(FieldVideoCount, v))
@@ -2833,6 +2843,131 @@ func ImageQualityEqualFold(v string) predicate.UsageLog {
 // ImageQualityContainsFold applies the ContainsFold predicate on the "image_quality" field.
 func ImageQualityContainsFold(v string) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldContainsFold(FieldImageQuality, v))
+}
+
+// ImageReferenceCountEQ applies the EQ predicate on the "image_reference_count" field.
+func ImageReferenceCountEQ(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldImageReferenceCount, v))
+}
+
+// ImageReferenceCountNEQ applies the NEQ predicate on the "image_reference_count" field.
+func ImageReferenceCountNEQ(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNEQ(FieldImageReferenceCount, v))
+}
+
+// ImageReferenceCountIn applies the In predicate on the "image_reference_count" field.
+func ImageReferenceCountIn(vs ...int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIn(FieldImageReferenceCount, vs...))
+}
+
+// ImageReferenceCountNotIn applies the NotIn predicate on the "image_reference_count" field.
+func ImageReferenceCountNotIn(vs ...int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotIn(FieldImageReferenceCount, vs...))
+}
+
+// ImageReferenceCountGT applies the GT predicate on the "image_reference_count" field.
+func ImageReferenceCountGT(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGT(FieldImageReferenceCount, v))
+}
+
+// ImageReferenceCountGTE applies the GTE predicate on the "image_reference_count" field.
+func ImageReferenceCountGTE(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGTE(FieldImageReferenceCount, v))
+}
+
+// ImageReferenceCountLT applies the LT predicate on the "image_reference_count" field.
+func ImageReferenceCountLT(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLT(FieldImageReferenceCount, v))
+}
+
+// ImageReferenceCountLTE applies the LTE predicate on the "image_reference_count" field.
+func ImageReferenceCountLTE(v int) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLTE(FieldImageReferenceCount, v))
+}
+
+// ImageReferenceCountIsNil applies the IsNil predicate on the "image_reference_count" field.
+func ImageReferenceCountIsNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIsNull(FieldImageReferenceCount))
+}
+
+// ImageReferenceCountNotNil applies the NotNil predicate on the "image_reference_count" field.
+func ImageReferenceCountNotNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotNull(FieldImageReferenceCount))
+}
+
+// ImageModeEQ applies the EQ predicate on the "image_mode" field.
+func ImageModeEQ(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldImageMode, v))
+}
+
+// ImageModeNEQ applies the NEQ predicate on the "image_mode" field.
+func ImageModeNEQ(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNEQ(FieldImageMode, v))
+}
+
+// ImageModeIn applies the In predicate on the "image_mode" field.
+func ImageModeIn(vs ...string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIn(FieldImageMode, vs...))
+}
+
+// ImageModeNotIn applies the NotIn predicate on the "image_mode" field.
+func ImageModeNotIn(vs ...string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotIn(FieldImageMode, vs...))
+}
+
+// ImageModeGT applies the GT predicate on the "image_mode" field.
+func ImageModeGT(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGT(FieldImageMode, v))
+}
+
+// ImageModeGTE applies the GTE predicate on the "image_mode" field.
+func ImageModeGTE(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGTE(FieldImageMode, v))
+}
+
+// ImageModeLT applies the LT predicate on the "image_mode" field.
+func ImageModeLT(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLT(FieldImageMode, v))
+}
+
+// ImageModeLTE applies the LTE predicate on the "image_mode" field.
+func ImageModeLTE(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLTE(FieldImageMode, v))
+}
+
+// ImageModeContains applies the Contains predicate on the "image_mode" field.
+func ImageModeContains(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldContains(FieldImageMode, v))
+}
+
+// ImageModeHasPrefix applies the HasPrefix predicate on the "image_mode" field.
+func ImageModeHasPrefix(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldHasPrefix(FieldImageMode, v))
+}
+
+// ImageModeHasSuffix applies the HasSuffix predicate on the "image_mode" field.
+func ImageModeHasSuffix(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldHasSuffix(FieldImageMode, v))
+}
+
+// ImageModeIsNil applies the IsNil predicate on the "image_mode" field.
+func ImageModeIsNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIsNull(FieldImageMode))
+}
+
+// ImageModeNotNil applies the NotNil predicate on the "image_mode" field.
+func ImageModeNotNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotNull(FieldImageMode))
+}
+
+// ImageModeEqualFold applies the EqualFold predicate on the "image_mode" field.
+func ImageModeEqualFold(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEqualFold(FieldImageMode, v))
+}
+
+// ImageModeContainsFold applies the ContainsFold predicate on the "image_mode" field.
+func ImageModeContainsFold(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldContainsFold(FieldImageMode, v))
 }
 
 // VideoCountEQ applies the EQ predicate on the "video_count" field.

@@ -693,6 +693,34 @@ func (_c *UsageLogCreate) SetNillableImageQuality(v *string) *UsageLogCreate {
 	return _c
 }
 
+// SetImageReferenceCount sets the "image_reference_count" field.
+func (_c *UsageLogCreate) SetImageReferenceCount(v int) *UsageLogCreate {
+	_c.mutation.SetImageReferenceCount(v)
+	return _c
+}
+
+// SetNillableImageReferenceCount sets the "image_reference_count" field if the given value is not nil.
+func (_c *UsageLogCreate) SetNillableImageReferenceCount(v *int) *UsageLogCreate {
+	if v != nil {
+		_c.SetImageReferenceCount(*v)
+	}
+	return _c
+}
+
+// SetImageMode sets the "image_mode" field.
+func (_c *UsageLogCreate) SetImageMode(v string) *UsageLogCreate {
+	_c.mutation.SetImageMode(v)
+	return _c
+}
+
+// SetNillableImageMode sets the "image_mode" field if the given value is not nil.
+func (_c *UsageLogCreate) SetNillableImageMode(v *string) *UsageLogCreate {
+	if v != nil {
+		_c.SetImageMode(*v)
+	}
+	return _c
+}
+
 // SetVideoCount sets the "video_count" field.
 func (_c *UsageLogCreate) SetVideoCount(v int) *UsageLogCreate {
 	_c.mutation.SetVideoCount(v)
@@ -1072,6 +1100,11 @@ func (_c *UsageLogCreate) check() error {
 			return &ValidationError{Name: "image_quality", err: fmt.Errorf(`ent: validator failed for field "UsageLog.image_quality": %w`, err)}
 		}
 	}
+	if v, ok := _c.mutation.ImageMode(); ok {
+		if err := usagelog.ImageModeValidator(v); err != nil {
+			return &ValidationError{Name: "image_mode", err: fmt.Errorf(`ent: validator failed for field "UsageLog.image_mode": %w`, err)}
+		}
+	}
 	if _, ok := _c.mutation.VideoCount(); !ok {
 		return &ValidationError{Name: "video_count", err: errors.New(`ent: missing required field "UsageLog.video_count"`)}
 	}
@@ -1305,6 +1338,14 @@ func (_c *UsageLogCreate) createSpec() (*UsageLog, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.ImageQuality(); ok {
 		_spec.SetField(usagelog.FieldImageQuality, field.TypeString, value)
 		_node.ImageQuality = &value
+	}
+	if value, ok := _c.mutation.ImageReferenceCount(); ok {
+		_spec.SetField(usagelog.FieldImageReferenceCount, field.TypeInt, value)
+		_node.ImageReferenceCount = &value
+	}
+	if value, ok := _c.mutation.ImageMode(); ok {
+		_spec.SetField(usagelog.FieldImageMode, field.TypeString, value)
+		_node.ImageMode = &value
 	}
 	if value, ok := _c.mutation.VideoCount(); ok {
 		_spec.SetField(usagelog.FieldVideoCount, field.TypeInt, value)
@@ -2384,6 +2425,48 @@ func (u *UsageLogUpsert) UpdateImageQuality() *UsageLogUpsert {
 // ClearImageQuality clears the value of the "image_quality" field.
 func (u *UsageLogUpsert) ClearImageQuality() *UsageLogUpsert {
 	u.SetNull(usagelog.FieldImageQuality)
+	return u
+}
+
+// SetImageReferenceCount sets the "image_reference_count" field.
+func (u *UsageLogUpsert) SetImageReferenceCount(v int) *UsageLogUpsert {
+	u.Set(usagelog.FieldImageReferenceCount, v)
+	return u
+}
+
+// UpdateImageReferenceCount sets the "image_reference_count" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateImageReferenceCount() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldImageReferenceCount)
+	return u
+}
+
+// AddImageReferenceCount adds v to the "image_reference_count" field.
+func (u *UsageLogUpsert) AddImageReferenceCount(v int) *UsageLogUpsert {
+	u.Add(usagelog.FieldImageReferenceCount, v)
+	return u
+}
+
+// ClearImageReferenceCount clears the value of the "image_reference_count" field.
+func (u *UsageLogUpsert) ClearImageReferenceCount() *UsageLogUpsert {
+	u.SetNull(usagelog.FieldImageReferenceCount)
+	return u
+}
+
+// SetImageMode sets the "image_mode" field.
+func (u *UsageLogUpsert) SetImageMode(v string) *UsageLogUpsert {
+	u.Set(usagelog.FieldImageMode, v)
+	return u
+}
+
+// UpdateImageMode sets the "image_mode" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateImageMode() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldImageMode)
+	return u
+}
+
+// ClearImageMode clears the value of the "image_mode" field.
+func (u *UsageLogUpsert) ClearImageMode() *UsageLogUpsert {
+	u.SetNull(usagelog.FieldImageMode)
 	return u
 }
 
@@ -3579,6 +3662,55 @@ func (u *UsageLogUpsertOne) UpdateImageQuality() *UsageLogUpsertOne {
 func (u *UsageLogUpsertOne) ClearImageQuality() *UsageLogUpsertOne {
 	return u.Update(func(s *UsageLogUpsert) {
 		s.ClearImageQuality()
+	})
+}
+
+// SetImageReferenceCount sets the "image_reference_count" field.
+func (u *UsageLogUpsertOne) SetImageReferenceCount(v int) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetImageReferenceCount(v)
+	})
+}
+
+// AddImageReferenceCount adds v to the "image_reference_count" field.
+func (u *UsageLogUpsertOne) AddImageReferenceCount(v int) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddImageReferenceCount(v)
+	})
+}
+
+// UpdateImageReferenceCount sets the "image_reference_count" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateImageReferenceCount() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateImageReferenceCount()
+	})
+}
+
+// ClearImageReferenceCount clears the value of the "image_reference_count" field.
+func (u *UsageLogUpsertOne) ClearImageReferenceCount() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearImageReferenceCount()
+	})
+}
+
+// SetImageMode sets the "image_mode" field.
+func (u *UsageLogUpsertOne) SetImageMode(v string) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetImageMode(v)
+	})
+}
+
+// UpdateImageMode sets the "image_mode" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateImageMode() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateImageMode()
+	})
+}
+
+// ClearImageMode clears the value of the "image_mode" field.
+func (u *UsageLogUpsertOne) ClearImageMode() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearImageMode()
 	})
 }
 
@@ -4952,6 +5084,55 @@ func (u *UsageLogUpsertBulk) UpdateImageQuality() *UsageLogUpsertBulk {
 func (u *UsageLogUpsertBulk) ClearImageQuality() *UsageLogUpsertBulk {
 	return u.Update(func(s *UsageLogUpsert) {
 		s.ClearImageQuality()
+	})
+}
+
+// SetImageReferenceCount sets the "image_reference_count" field.
+func (u *UsageLogUpsertBulk) SetImageReferenceCount(v int) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetImageReferenceCount(v)
+	})
+}
+
+// AddImageReferenceCount adds v to the "image_reference_count" field.
+func (u *UsageLogUpsertBulk) AddImageReferenceCount(v int) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddImageReferenceCount(v)
+	})
+}
+
+// UpdateImageReferenceCount sets the "image_reference_count" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateImageReferenceCount() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateImageReferenceCount()
+	})
+}
+
+// ClearImageReferenceCount clears the value of the "image_reference_count" field.
+func (u *UsageLogUpsertBulk) ClearImageReferenceCount() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearImageReferenceCount()
+	})
+}
+
+// SetImageMode sets the "image_mode" field.
+func (u *UsageLogUpsertBulk) SetImageMode(v string) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetImageMode(v)
+	})
+}
+
+// UpdateImageMode sets the "image_mode" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateImageMode() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateImageMode()
+	})
+}
+
+// ClearImageMode clears the value of the "image_mode" field.
+func (u *UsageLogUpsertBulk) ClearImageMode() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearImageMode()
 	})
 }
 

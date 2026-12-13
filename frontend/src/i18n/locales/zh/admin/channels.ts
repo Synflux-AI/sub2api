@@ -92,6 +92,26 @@ export default {
           perRequestPrice: '单次价格'
         }
       },
+      imagePricing: {
+        title: '按像素分档计价（可选）',
+        hint: '单位 USD/张，人民币报价请按约定汇率换算后填写。配置像素档位后按每张实际输出的像素总数（宽×高）落档逐张计价，并按参考图张数收费；不配置则沿用上方按尺寸档的价格。',
+        pixelTiers: '像素档位',
+        layerPixelTiers: '拆层档位',
+        layerPixelTiersHint: '拆层请求的底图与各图层按此表落档；留空沿用像素档位。',
+        maxPixels: '像素上限（宽×高）',
+        price: '单价 USD/张',
+        label: '档位名称',
+        referencePrice: '参考图单价 USD/张',
+        referenceFreeCount: '每次请求免费参考图张数',
+        validation: {
+          maxPixels: '像素上限必须是正整数',
+          ascending: '像素档位必须按上限严格递增',
+          price: '单价必须是不小于 0 的数字',
+          referencePrice: '参考图单价必须是不小于 0 的数字',
+          freeCount: '免费张数必须是非负整数',
+          pixelTiersRequired: '配置拆层档位或参考图价格前需先配置像素档位',
+        },
+      },
       timePricingValidation: {
         timezone: '请选择有效的 IANA 时区',
         format: '开始时间和结束时间必须使用 HH:mm:ss 格式',

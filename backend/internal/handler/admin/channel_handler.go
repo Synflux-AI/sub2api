@@ -76,6 +76,8 @@ type channelModelPricingRequest struct {
 	PerRequestPrice            *float64                   `json:"per_request_price" binding:"omitempty,min=0"`
 	Intervals                  []pricingIntervalRequest   `json:"intervals"`
 	TimePricing                *channelTimePricingRequest `json:"time_pricing"`
+	// ImagePricing 是「图片」模式的像素档 / 拆层档 / 参考图价表；null 或空档位表表示不配置。
+	ImagePricing *service.ChannelImagePricing `json:"image_pricing"`
 }
 
 type channelTimePricingRequest struct {
@@ -134,25 +136,26 @@ type channelResponse struct {
 }
 
 type channelModelPricingResponse struct {
-	ID                         int64                       `json:"id"`
-	Platform                   string                      `json:"platform"`
-	Models                     []string                    `json:"models"`
-	BillingMode                string                      `json:"billing_mode"`
-	InputPrice                 *float64                    `json:"input_price"`
-	OutputPrice                *float64                    `json:"output_price"`
-	CacheWritePrice            *float64                    `json:"cache_write_price"`
-	CacheWrite1hPrice          *float64                    `json:"cache_write_1h_price"`
-	CacheWrite12hPrice         *float64                    `json:"cache_write_12h_price"`
-	CacheReadPrice             *float64                    `json:"cache_read_price"`
-	FastMultiplier             *float64                    `json:"fast_multiplier"`
-	FlexMultiplier             *float64                    `json:"flex_multiplier"`
-	UltrafastMultiplier        *float64                    `json:"ultrafast_multiplier"`
-	ReasoningEffortMultipliers map[string]float64          `json:"reasoning_effort_multipliers"`
-	ImageInputPrice            *float64                    `json:"image_input_price"`
-	ImageOutputPrice           *float64                    `json:"image_output_price"`
-	PerRequestPrice            *float64                    `json:"per_request_price"`
-	Intervals                  []pricingIntervalResponse   `json:"intervals"`
-	TimePricing                *channelTimePricingResponse `json:"time_pricing"`
+	ID                         int64                        `json:"id"`
+	Platform                   string                       `json:"platform"`
+	Models                     []string                     `json:"models"`
+	BillingMode                string                       `json:"billing_mode"`
+	InputPrice                 *float64                     `json:"input_price"`
+	OutputPrice                *float64                     `json:"output_price"`
+	CacheWritePrice            *float64                     `json:"cache_write_price"`
+	CacheWrite1hPrice          *float64                     `json:"cache_write_1h_price"`
+	CacheWrite12hPrice         *float64                     `json:"cache_write_12h_price"`
+	CacheReadPrice             *float64                     `json:"cache_read_price"`
+	FastMultiplier             *float64                     `json:"fast_multiplier"`
+	FlexMultiplier             *float64                     `json:"flex_multiplier"`
+	UltrafastMultiplier        *float64                     `json:"ultrafast_multiplier"`
+	ReasoningEffortMultipliers map[string]float64           `json:"reasoning_effort_multipliers"`
+	ImageInputPrice            *float64                     `json:"image_input_price"`
+	ImageOutputPrice           *float64                     `json:"image_output_price"`
+	PerRequestPrice            *float64                     `json:"per_request_price"`
+	Intervals                  []pricingIntervalResponse    `json:"intervals"`
+	TimePricing                *channelTimePricingResponse  `json:"time_pricing"`
+	ImagePricing               *service.ChannelImagePricing `json:"image_pricing"`
 }
 
 type channelTimePricingResponse struct {
@@ -286,6 +289,7 @@ func pricingToResponse(p *service.ChannelModelPricing) channelModelPricingRespon
 		PerRequestPrice:            p.PerRequestPrice,
 		Intervals:                  intervals,
 		TimePricing:                timePricingToResponse(p.TimePricing),
+		ImagePricing:               p.ImagePricing.Clone(),
 	}
 }
 
@@ -389,9 +393,18 @@ func pricingRequestToService(reqs []channelModelPricingRequest, allowChannelMult
 			PerRequestPrice:            r.PerRequestPrice,
 			Intervals:                  intervals,
 			TimePricing:                timePricingRequestToService(r.TimePricing),
+			ImagePricing:               imagePricingRequestToService(r.ImagePricing),
 		})
 	}
 	return result
+}
+
+// imagePricingRequestToService 把空档位表归一为 nil（不配置）；合法性由 service 层校验。
+func imagePricingRequestToService(value *service.ChannelImagePricing) *service.ChannelImagePricing {
+	if value == nil || (len(value.PixelTiers) == 0 && len(value.LayerPixelTiers) == 0 && value.ReferencePrice == nil && value.ReferenceFreeCount == 0) {
+		return nil
+	}
+	return value.Clone()
 }
 
 func timePricingRequestToService(value *channelTimePricingRequest) *service.ChannelTimePricing {

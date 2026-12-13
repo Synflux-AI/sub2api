@@ -1013,6 +1013,12 @@ func (s *httpUpstreamService) applyProfilePoolSettings(settings poolSettings, pr
 		if s != nil && s.cfg != nil && s.cfg.Gateway.OpenAIResponseHeaderTimeout > 0 {
 			settings.responseHeaderTimeout = time.Duration(s.cfg.Gateway.OpenAIResponseHeaderTimeout) * time.Second
 		}
+	case service.HTTPUpstreamProfileSeedream:
+		// 方舟同步生图十几秒到数分钟才返回响应头；两跳部署时前一跳应配得比后一跳大。
+		settings.responseHeaderTimeout = time.Duration(config.DefaultSeedreamResponseHeaderTimeoutSeconds) * time.Second
+		if s != nil && s.cfg != nil && s.cfg.Gateway.SeedreamResponseHeaderTimeout > 0 {
+			settings.responseHeaderTimeout = time.Duration(s.cfg.Gateway.SeedreamResponseHeaderTimeout) * time.Second
+		}
 	case service.HTTPUpstreamProfileGrok:
 		// Grok can stall before its first byte under capacity pressure. Keep the
 		// generic 600s gateway timeout from turning one request into a 10-minute

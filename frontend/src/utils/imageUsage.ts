@@ -91,7 +91,13 @@ export const formatImageSizeBreakdown = (row: ImageUsageRow | null | undefined):
   if (!breakdown || Object.keys(breakdown).length === 0) {
     return ''
   }
-  return ['1K', '2K', '4K']
+  // 标准尺寸档在前；按像素计价的模型（如 Seedream）用管理员自定义档位名（含 "layer:" 拆层前缀），
+  // 按名称排在后面，不能被过滤掉。
+  const standard = ['1K', '2K', '4K']
+  const custom = Object.keys(breakdown)
+    .filter((tier) => !standard.includes(tier))
+    .sort((a, b) => a.localeCompare(b))
+  return [...standard, ...custom]
     .filter((tier) => (breakdown[tier] ?? 0) > 0)
     .map((tier) => `${tier} x ${breakdown[tier]}`)
     .join(', ')

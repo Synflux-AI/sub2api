@@ -42,6 +42,7 @@ describe("groups image pricing platform support", () => {
     expect(defaultAllowImageGenerationForPlatform("grok")).toBe(true);
     expect(defaultAllowImageGenerationForPlatform("gemini")).toBe(true);
     expect(defaultAllowImageGenerationForPlatform("antigravity")).toBe(true);
+    expect(defaultAllowImageGenerationForPlatform("volcengine")).toBe(true);
     expect(defaultAllowImageGenerationForPlatform("composite")).toBe(false);
     expect(defaultAllowImageGenerationForPlatform("openai")).toBe(false);
   });

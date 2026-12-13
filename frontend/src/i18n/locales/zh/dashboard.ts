@@ -395,6 +395,8 @@ export default {
 	  modelMismatch: '模型不一致',
     reasoningEffort: '推理强度',
     imageQuality: '质量',
+    imageReference: '参考图',
+    imageLayer: '拆层',
     requestedReasoningEffort: '请求推理强度',
     endpoint: '端点',
     endpointDistribution: '端点分布',

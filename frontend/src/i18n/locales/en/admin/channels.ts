@@ -92,6 +92,26 @@ export default {
           perRequestPrice: 'per-request price'
         }
       },
+      imagePricing: {
+        title: 'Per-pixel image pricing (optional)',
+        hint: 'USD per image. Convert CNY quotes at the agreed rate. With pixel tiers configured, each output image is priced by its pixel count (width × height) and reference images are charged per image; otherwise the size-tier prices above apply.',
+        pixelTiers: 'Pixel tiers',
+        layerPixelTiers: 'Layer tiers',
+        layerPixelTiersHint: 'Base image and layers of a layer-decomposition request use this table; empty means pixel tiers.',
+        maxPixels: 'Max pixels (W×H)',
+        price: 'Price USD/image',
+        label: 'Tier label',
+        referencePrice: 'Reference image price USD/image',
+        referenceFreeCount: 'Free reference images per request',
+        validation: {
+          maxPixels: 'Max pixels must be a positive integer',
+          ascending: 'Pixel tiers must be strictly ascending',
+          price: 'Price must be a number >= 0',
+          referencePrice: 'Reference price must be a number >= 0',
+          freeCount: 'Free count must be a non-negative integer',
+          pixelTiersRequired: 'Configure pixel tiers before layer tiers or reference pricing',
+        },
+      },
       timePricingValidation: {
         timezone: 'Select a valid IANA time zone',
         format: 'Start and end times must use HH:mm:ss format',

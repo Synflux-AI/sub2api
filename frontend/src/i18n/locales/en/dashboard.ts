@@ -390,6 +390,8 @@ export default {
 	  modelMismatch: 'Different model',
     reasoningEffort: 'Reasoning Effort',
     imageQuality: 'Quality',
+    imageReference: 'Ref. images',
+    imageLayer: 'Layers',
     requestedReasoningEffort: 'Requested reasoning effort',
     endpoint: 'Endpoint',
     endpointDistribution: 'Endpoint Distribution',

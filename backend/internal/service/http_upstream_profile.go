@@ -11,6 +11,8 @@ const (
 	HTTPUpstreamProfileOpenAI     HTTPUpstreamProfile = "openai"
 	HTTPUpstreamProfileGrok       HTTPUpstreamProfile = "grok"
 	HTTPUpstreamProfileLongStream HTTPUpstreamProfile = "long_stream"
+	// HTTPUpstreamProfileSeedream 用于方舟同步生图：上游出图可达数分钟，等待响应头的超时单独配置。
+	HTTPUpstreamProfileSeedream HTTPUpstreamProfile = "seedream"
 )
 
 type httpUpstreamProfileContextKey struct{}
@@ -38,7 +40,7 @@ func HTTPUpstreamProfileFromContext(ctx context.Context) HTTPUpstreamProfile {
 		return HTTPUpstreamProfileDefault
 	}
 	switch profile {
-	case HTTPUpstreamProfileOpenAI, HTTPUpstreamProfileGrok, HTTPUpstreamProfileLongStream:
+	case HTTPUpstreamProfileOpenAI, HTTPUpstreamProfileGrok, HTTPUpstreamProfileLongStream, HTTPUpstreamProfileSeedream:
 		return profile
 	default:
 		return HTTPUpstreamProfileDefault

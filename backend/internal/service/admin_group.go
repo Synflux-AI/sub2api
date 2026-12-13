@@ -319,6 +319,10 @@ func defaultModelsListCandidateIDs(platform string) []string {
 		return DefaultOllamaCloudModelIDs()
 	case PlatformComposite:
 		return compositeDefaultModelsListCandidateIDs()
+	case PlatformVolcengine:
+		// 方舟没有固定的公开模型清单（模型名与推理接入点由账号模型映射决定），
+		// 不能回落到 Claude 默认列表；候选只来自分组内账号的模型映射。
+		return nil
 	default:
 		ids := make([]string, 0, len(claude.DefaultModels))
 		for _, model := range claude.DefaultModels {
@@ -334,7 +338,8 @@ func defaultModelsListCandidateIDs(platform string) []string {
 // gates OpenAI image generation there.
 func DefaultAllowImageGenerationForPlatform(platform string) bool {
 	switch platform {
-	case PlatformGrok, PlatformGemini, PlatformAntigravity:
+	case PlatformGrok, PlatformGemini, PlatformAntigravity, PlatformVolcengine:
+		// volcengine 分组只承接 Seedream 生图入口，关闭生图等于分组不可用。
 		return true
 	default:
 		return false
