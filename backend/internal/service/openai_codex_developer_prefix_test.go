@@ -29,6 +29,7 @@ func TestOpenAIGatewayService_CodexOAuthPreservesDeveloperPrefix(t *testing.T) {
 		wantFallback bool
 	}{
 		{name: "6.2 plain Codex", input: developer + "," + user, model: "gpt-6.2-sol", codex: true},
+		{name: "6.3 dated Lite prefix", input: tools + "," + developer + "," + user, model: "gpt-6.3-astra-2026-12-11", codex: true, lite: true},
 		{name: "6.1 plain Codex", input: developer + "," + user, model: "gpt-6.1-sol", codex: true},
 		{name: "Lite prefix and model mapping", input: tools + "," + developer + "," + user, model: "gpt-6.2-astra", mappedModel: "gpt-6.2-sol", codex: true, lite: true, instructions: `,"instructions":" "`},
 		{name: "caller explicit instructions", input: developer + "," + user, model: "gpt-6.2-sol", codex: true, instructions: `,"instructions":"Only this turn."`},

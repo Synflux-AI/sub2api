@@ -494,20 +494,18 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	preserveCodexPrefix := instructionsEmpty && (!instructions.Exists() || instructions.Type == gjson.String) &&
 		isCodexCLI && account.IsOpenAIOAuth() && GetOpenAIClientTransport(c) == OpenAIClientTransportHTTP &&
 		!isCompactRequest && !compatMessagesBridge && !nativeCNResponses && hasCodexDeveloperPrefix(body)
-	if instructionsEmpty && !preserveCodexPrefix && account.UsesOpenAICodexProtocol() && !compatMessagesBridge && !nativeCNResponses {
-		// GPT-6.2 会把顶层 instructions 追加到 input 之后并按未缓存计费，
-		// 默认指令改放到 input 首条 developer 消息以参与前缀缓存。
-		if !isCompactRequest && openai.GPT62ModelID(upstreamModel) != "" {
+	ordinaryCodex := account.UsesOpenAICodexProtocol() && !compatMessagesBridge && !nativeCNResponses
+	cachePrefix := ordinaryCodex && !isCompactRequest && usesCodexCachePrefix(upstreamModel)
+	if instructionsEmpty && !preserveCodexPrefix && ordinaryCodex {
+		if cachePrefix {
 			decoded, decodeErr := ensureReqBody()
 			if decodeErr != nil {
 				return nil, decodeErr
 			}
-			// Resolve legacy prompt/input aliases before inserting a prefix, so
-			// the later OAuth pass cannot mistake our default for caller input.
 			if normalizeOpenAIOAuthResponsesCompatibilityFields(decoded) {
 				markDecodedModified()
 			}
-			if applyGPT62DefaultInstructions(decoded, upstreamModel) {
+			if applyCodexDefaultPrefix(decoded, upstreamModel) {
 				markDecodedModified()
 			}
 		} else {
@@ -854,7 +852,11 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				return nil, decodeErr
 			}
 			var marshalErr error
-			body, marshalErr = marshalOpenAIUpstreamJSON(decoded)
+			if cachePrefix {
+				body, marshalErr = marshalCodexCacheRequest(body, decoded)
+			} else {
+				body, marshalErr = marshalOpenAIUpstreamJSON(decoded)
+			}
 			if marshalErr != nil {
 				return nil, fmt.Errorf("serialize request body: %w", marshalErr)
 			}

@@ -206,12 +206,18 @@ func TestGPT62CacheableInstructionsPreservesSkipAndInvalidInput(t *testing.T) {
 	t.Run("invalid input is not discarded", func(t *testing.T) {
 		input := map[string]any{"invalid": "input"}
 		body := map[string]any{"input": input}
-		require.False(t, applyGPT62DefaultInstructions(body, "gpt-6.2-sol"))
+		require.False(t, applyCodexDefaultPrefix(body, "gpt-6.2-sol"))
 		require.Equal(t, input, body["input"])
 	})
 }
 
 func TestGPT62CacheableInstructionsCompatibilityEntrypoints(t *testing.T) {
+	for _, model := range []string{"gpt-6.2-sol", "gpt-6.3-astra"} {
+		t.Run(model, func(t *testing.T) { testCodexCacheCompatibility(t, model) })
+	}
+}
+
+func testCodexCacheCompatibility(t *testing.T, model string) {
 	for _, tt := range []struct {
 		name        string
 		path        string
@@ -234,7 +240,7 @@ func TestGPT62CacheableInstructionsCompatibilityEntrypoints(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			gin.SetMode(gin.TestMode)
 			account := instructionsEchoOAuthAccount(false)
-			account.Credentials["model_mapping"] = map[string]any{"public-model": "gpt-6.2-sol"}
+			account.Credentials["model_mapping"] = map[string]any{"public-model": model}
 			upstream := instructionsEchoUpstream(`""`)
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest(http.MethodPost, tt.path, strings.NewReader(tt.body))
@@ -253,7 +259,7 @@ func TestGPT62CacheableInstructionsCompatibilityEntrypoints(t *testing.T) {
 			offset := 0
 			if tt.wantDefault {
 				offset = 1
-				require.Equal(t, defaultCodexSynthInstructions("gpt-6.2-sol"), input[0].Get("content").String())
+				require.Equal(t, defaultCodexSynthInstructions(model), input[0].Get("content").String())
 			}
 			require.Equal(t, "developer", input[offset].Get("role").String())
 			require.Contains(t, input[offset].Get("content").Raw, "Client system rules.")
@@ -268,7 +274,7 @@ func TestGPT62CacheableInstructionsKeepsImageBridgeSeparate(t *testing.T) {
 		"input": []any{map[string]any{"role": "user", "content": "Create an image."}},
 		"tools": []any{map[string]any{"type": "image_generation"}},
 	}
-	require.True(t, applyGPT62DefaultInstructions(body, "gpt-6.2-sol"))
+	require.True(t, applyCodexDefaultPrefix(body, "gpt-6.2-sol"))
 	require.True(t, applyCodexImageGenerationBridgeInstructions(body))
 	result := applyCodexOAuthTransformWithOptions(body, codexOAuthTransformOptions{})
 	require.NoError(t, result.Error)
@@ -296,6 +302,10 @@ func TestGPT62CacheableInstructionsPreservesOtherRoutes(t *testing.T) {
 		{name: "passthrough", model: "gpt-6.2-sol", accountType: AccountTypeOAuth, passthrough: true},
 		{name: "native API key", model: "gpt-6.2-sol", accountType: AccountTypeAPIKey},
 		{name: "compact", model: "gpt-6.2-sol", accountType: AccountTypeOAuth, compact: true, wantDefault: true},
+		{name: "6.3 passthrough", model: "gpt-6.3-astra", accountType: AccountTypeOAuth, passthrough: true},
+		{name: "6.3 native API key", model: "gpt-6.3-astra", accountType: AccountTypeAPIKey},
+		{name: "6.3 compact", model: "gpt-6.3-astra", accountType: AccountTypeOAuth, compact: true, wantDefault: true},
+		{name: "6.3 mapped away", model: "gpt-6.3-astra", accountType: AccountTypeOAuth, mapping: map[string]any{"gpt-6.3-astra": "gpt-6.1-sol"}, wantDefault: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			gin.SetMode(gin.TestMode)
