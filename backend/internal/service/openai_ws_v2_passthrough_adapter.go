@@ -171,7 +171,8 @@ func (m *openAIWSPassthroughUsageMeta) captureRequestedReasoningEffort(originalB
 		return
 	}
 	candidates := append([]string{m.sessionRequestModel}, modelCandidates...)
-	m.requestedReasoningEffort.Store(CanonicalRequestedReasoningEffort(originalBody, candidates...))
+	requested := CanonicalRequestedReasoningEffort(originalBody, candidates...)
+	m.requestedReasoningEffort.Store(UsageRequestedReasoningEffort(originalBody, m.requestModelForFrame(originalBody), requested))
 }
 
 func (m *openAIWSPassthroughUsageMeta) updateSessionRequestModel(payload []byte) {
