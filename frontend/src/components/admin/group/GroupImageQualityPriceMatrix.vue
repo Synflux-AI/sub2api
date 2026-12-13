@@ -5,10 +5,8 @@ import type { GroupImageCapabilities, ImageQuality, ImageSizeTier } from '@/type
 import {
   IMAGE_PRICE_SIZE_TIERS,
   createImageQualityPriceForm,
-  getDefaultImagePreviewPrice,
   imagePriceQualitiesForPlatform,
   imagePriceTiersForPlatform,
-  imagePriceTierKey,
   isEmptyImagePriceCell,
   isImagePriceCellEditable,
   type ImageQualityPriceForm
@@ -60,22 +58,13 @@ const showFinalPreview = computed(() => effectiveMultiplier.value !== 1)
 
 const formatMultiplier = (value: number) => value.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')
 
+// 留空格子的实收取决于组内每个模型的渠道价或官方单价，不存在单一默认价，因此只为已填写的格子预览。
 const finalPreview = (tier: ImageSizeTier, quality: ImageQuality): string => {
   const raw = cellValue(tier, quality)
-  let base: number | null = null
-  if (!isEmptyImagePriceCell(raw)) {
-    const parsed = Number(raw)
-    base = Number.isFinite(parsed) && parsed >= 0 ? parsed : null
-  } else {
-    base = getDefaultImagePreviewPrice(props.platform, imagePriceTierKey(tier))
-  }
-  if (base === null) return ''
+  if (isEmptyImagePriceCell(raw)) return ''
+  const base = Number(raw)
+  if (!Number.isFinite(base) || base < 0) return ''
   return `×${formatMultiplier(effectiveMultiplier.value)} = ${formatPrice(base * effectiveMultiplier.value)}`
-}
-
-const cellPlaceholder = (tier: ImageSizeTier): string => {
-  const price = getDefaultImagePreviewPrice(props.platform, imagePriceTierKey(tier))
-  return price === null ? '' : t('admin.groups.imagePricing.defaultPlaceholder', { price: formatPrice(price) })
 }
 
 const hasUnsupportedCells = computed(() =>
@@ -125,7 +114,7 @@ const qualityLabel = (quality: ImageQuality) => {
                   class="input mx-auto block w-full max-w-[7rem] px-2 py-1 text-xs"
                   :data-testid="`${testIdPrefix}-${tier}-${quality}`"
                   :value="cellValue(tier, quality) ?? ''"
-                  :placeholder="cellPlaceholder(tier)"
+                  :placeholder="t('admin.groups.imagePricing.emptyPlaceholder')"
                   @input="updateCell(tier, quality, $event)"
                 />
                 <div

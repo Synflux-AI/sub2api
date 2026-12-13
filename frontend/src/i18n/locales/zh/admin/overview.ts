@@ -1167,7 +1167,7 @@ export default {
       },
       imagePricing: {
         title: '图片生成计费',
-        description: '配置图片生成能力和图片基础单价，留空则使用默认价格',
+        description: '配置图片生成能力和图片基础单价，留空则沿用渠道定价或模型默认价',
         allowImageGeneration: '允许当前分组生图',
         allowBatchImageGeneration: '允许当前分组批量生图',
         perImageBilling: '按张计费',
@@ -1186,8 +1186,8 @@ export default {
         unitPriceColumn: '单价',
         autoColumn: 'auto/不传',
         finalPreviewHint: '灰色为乘以当前倍率（×{multiplier}）后的实际收费',
-        defaultPlaceholder: '默认 {price}',
-        matrixHint: '按请求的尺寸与质量取价；quality 为 auto、未传或无法识别（如 standard/hd）时按 auto/不传 列计价。留空的格子沿用渠道定价或模型默认价。',
+        emptyPlaceholder: '未设置',
+        matrixHint: '按请求的尺寸与质量取价；quality 为 auto、未传或无法识别（如 standard/hd）时按 auto/不传 列计价。',
         unsupportedCell: '分组内没有账号支持该尺寸与质量组合',
         unsupportedCellHint: '显示为 - 的格子表示分组内没有 OpenAI 账号支持该组合；已填写的价格会保留，重新勾选账号能力后恢复显示。',
         invalidPrice: '图片单价必须为不小于 0 的数字：{cells}'

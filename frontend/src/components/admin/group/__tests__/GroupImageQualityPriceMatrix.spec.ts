@@ -36,10 +36,19 @@ describe('GroupImageQualityPriceMatrix final price preview', () => {
     expect(wrapper.find('[data-testid="group-image-price-1K-low-final"]').text()).toBe('×1.5 = $0.3')
   })
 
-  it('puts the default price into the placeholder', () => {
-    const wrapper = mountMatrix(1)
+  it('does not preview a made-up default price for empty cells', () => {
+    const wrapper = mountMatrix(1.5)
+    expect(wrapper.find('[data-testid="group-image-price-1K-auto-final"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="group-image-price-2K-high-final"]').exists()).toBe(false)
+  })
+
+  it.each(['openai', 'gemini', 'grok'])('does not put a fixed default price into the placeholder for %s groups', platform => {
+    const wrapper = mount(GroupImageQualityPriceMatrix, {
+      props: { platform, capabilities: null, modelValue: createImageQualityPriceForm() }
+    })
     const placeholder = wrapper.find('[data-testid="group-image-price-1K-auto"]').attributes('placeholder')
-    expect(placeholder).toMatch(/^admin\.groups\.imagePricing\.defaultPlaceholder:\$/)
+    expect(placeholder).toBe('admin.groups.imagePricing.emptyPlaceholder')
+    expect(placeholder).not.toMatch(/\$/)
   })
 })
 
