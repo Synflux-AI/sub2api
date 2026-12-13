@@ -10,7 +10,8 @@ import (
 type ImagePixelTier struct {
 	MaxPixels int64   `json:"max_pixels"`
 	Price     float64 `json:"price"` // USD/张
-	// Label 是该档在 image_size_breakdown / image_size 中展示的名称；为空时用 "<=<MaxPixels>px"。
+	// Label 是该档在 image_size_breakdown 中展示的名称；为空时用 "<=<MaxPixels>px"。
+	// 不写入 usage_logs.image_size（受库约束，见 SeedreamUsageImageSize）。
 	Label string `json:"label,omitempty"`
 }
 
