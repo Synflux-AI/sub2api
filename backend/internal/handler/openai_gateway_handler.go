@@ -732,6 +732,10 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	var lastFailoverErr *service.UpstreamFailoverError
 	var oauth429FailoverState service.OpenAIOAuth429FailoverState
 	var passthroughFailoverState openAIPassthroughFailoverState
+	// 同号重试标记：上一轮决定在 pendingRetryAccountID 上原地重试时记下触发错误，
+	// 下一轮选回同一账号且抢槽遇到并发/等待队列满时据此换号（#420）。
+	var pendingRetryAccountID int64
+	var pendingRetryErr *service.UpstreamFailoverError
 
 	// 生图意图的 /v1/responses 请求必须调度到确实支持 Responses API 的账号，否则
 	// 会在 forward 阶段被静默降级为无法生图的 Chat Completions 直转（#4417）。
@@ -859,6 +863,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			zap.Float64("load_skew", scheduleDecision.LoadSkew),
 		)
 		account := selection.Account
+		// 取出并清空同号重试标记：只有选回同一账号才算重试延续；选到别的账号、
+		// 或在抢槽前早退（composite 池策略、continuation 不支持等）都不再携带。
+		retryPendingErr := consumeOpenAIPendingSameAccountRetry(&pendingRetryAccountID, &pendingRetryErr, account.ID)
 		// composite 账号池状态归属守卫：携带 previous_response_id 的池请求必须
 		// 命中状态归属账号（StickyPreviousHit），否则在任何转发之前明确拒绝——
 		// 不区分候选平台（CN A→CN B / CN→OpenCode / CN→openai 的未 hit 转移
@@ -972,12 +979,21 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			}
 		}
 
-		accountReleaseFunc, slotResult := h.acquireResponsesAccountSlot(c, apiKey.GroupID, sessionHash, selection, reqStream, &streamStarted, reqLog)
+		accountReleaseFunc, slotResult := h.acquireResponsesAccountSlotWithRetryPending(c, apiKey.GroupID, sessionHash, selection, reqStream, &streamStarted, reqLog, retryPendingErr != nil)
 		if slotResult == openAISlotAcquireProfitVetoed {
 			// 利润终检否决：排除该账号重新选号，全池耗尽由下一轮选号报错；
 			// 否决次数达上限则直接终止，避免排队抢槽后才终检的延迟放大。
 			if !recordOpenAIProfitVeto(failedAccountIDs, account.ID, &profitVetoCount) {
 				h.handleOpenAIProfitVetoExhausted(c, streamStarted, reqLog, profitVetoCount)
+				return
+			}
+			continue
+		}
+		if slotResult == openAISlotAcquireBusy {
+			// 同号重试抢槽失败：这次重试没打到上游，按上一轮的上游错误换号，
+			// 不把 429 gateway_queue_full 甩给客户端（#420）。
+			lastFailoverErr = retryPendingErr
+			if !h.switchAccountAfterRetrySlotBusy(c, reqLog, "openai", account, retryPendingErr, failedAccountIDs, &switchCount, maxAccountSwitches, &oauth429FailoverState, streamStarted, nil) {
 				return
 			}
 			continue
@@ -1163,6 +1179,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 								return
 							case <-time.After(retryDelay):
 							}
+							pendingRetryAccountID, pendingRetryErr = account.ID, failoverErr
 							continue
 						}
 					}
@@ -1538,6 +1555,10 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 	attemptBudget := newRequestAttemptBudget(h.maxUpstreamAttempts)
 	var lastFailoverErr *service.UpstreamFailoverError
 	var oauth429FailoverState service.OpenAIOAuth429FailoverState
+	// 同号重试标记：上一轮决定在 pendingRetryAccountID 上原地重试时记下触发错误，
+	// 下一轮选回同一账号且抢槽遇到并发/等待队列满时据此换号（#420）。
+	var pendingRetryAccountID int64
+	var pendingRetryErr *service.UpstreamFailoverError
 	effectiveMappedModel := preferredMappedModel
 
 	// 分组利润控制：Messages 文本入口同样请求级装门并固定 pricingAt。
@@ -1614,6 +1635,9 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 			return
 		}
 		account := selection.Account
+		// 取出并清空同号重试标记：只有选回同一账号才算重试延续；选到别的账号、
+		// 或在抢槽前早退（composite 池策略、continuation 不支持等）都不再携带。
+		retryPendingErr := consumeOpenAIPendingSameAccountRetry(&pendingRetryAccountID, &pendingRetryErr, account.ID)
 		if rejectSelectedAccountIfModerated(c, account.ID, selectionReleaseFunc(selection), h.anthropicSecurityAuditError) {
 			return
 		}
@@ -1655,12 +1679,23 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 			}
 		}
 
-		accountReleaseFunc, slotResult := h.acquireResponsesAccountSlot(c, apiKey.GroupID, sessionHash, selection, reqStream, &streamStarted, reqLog)
+		accountReleaseFunc, slotResult := h.acquireResponsesAccountSlotWithRetryPending(c, apiKey.GroupID, sessionHash, selection, reqStream, &streamStarted, reqLog, retryPendingErr != nil)
 		if slotResult == openAISlotAcquireProfitVetoed {
 			// 利润终检否决：排除该账号重新选号，全池耗尽由下一轮选号报错；
 			// 否决次数达上限则直接终止，避免排队抢槽后才终检的延迟放大。
 			if !recordOpenAIProfitVeto(failedAccountIDs, account.ID, &profitVetoCount) {
 				h.handleOpenAIProfitVetoExhausted(c, streamStarted, reqLog, profitVetoCount)
+				return
+			}
+			continue
+		}
+		if slotResult == openAISlotAcquireBusy {
+			// 同号重试抢槽失败：这次重试没打到上游，按上一轮的上游错误换号，
+			// 不把 429 gateway_queue_full 甩给客户端（#420）。
+			lastFailoverErr = retryPendingErr
+			if !h.switchAccountAfterRetrySlotBusy(c, reqLog, "openai_messages", account, retryPendingErr, failedAccountIDs, &switchCount, maxAccountSwitches, &oauth429FailoverState, streamStarted, func(err *service.UpstreamFailoverError) {
+				h.handleAnthropicFailoverExhausted(c, err, streamStarted)
+			}) {
 				return
 			}
 			continue
@@ -1816,6 +1851,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 								return
 							case <-time.After(retryDelay):
 							}
+							pendingRetryAccountID, pendingRetryErr = account.ID, failoverErr
 							continue
 						}
 					}
@@ -2654,7 +2690,7 @@ func (h *OpenAIGatewayHandler) acquireResponsesUserSlot(
 	return wrapReleaseOnDone(ctx, userReleaseFunc), true
 }
 
-// openAISlotAcquireResult 是账号槽位获取的三态结果。
+// openAISlotAcquireResult 是账号槽位获取的结果。
 type openAISlotAcquireResult int
 
 const (
@@ -2665,6 +2701,11 @@ const (
 	// 未写任何响应；调用方应经 recordOpenAIProfitVeto 把该账号加入本请求排除集
 	// 后重新选号，全池耗尽由下一轮选号返回标准 no available accounts。
 	openAISlotAcquireProfitVetoed
+	// openAISlotAcquireBusy：仅在同号重试（retryPending）时返回——该账号并发与
+	// 等待队列已满或排队超时。未写出任何响应，槽位与等待计数均已释放；调用方
+	// 应按换号处理（switchAccountAfterRetrySlotBusy），而不是把 429
+	// gateway_queue_full 甩给客户端（#420）。
+	openAISlotAcquireBusy
 )
 
 // openAIWSTurnPricing 持有 WebSocket 连接内「当前 turn」的计费定价时刻。
@@ -2827,7 +2868,80 @@ func (h *OpenAIGatewayHandler) acquireResponsesAccountSlot(
 	streamStarted *bool,
 	reqLog *zap.Logger,
 ) (func(), openAISlotAcquireResult) {
-	return h.acquireOpenAIAccountSlot(c, groupID, sessionHash, selection, reqStream, streamStarted, reqLog, nil)
+	return h.acquireOpenAIAccountSlot(c, groupID, sessionHash, selection, reqStream, streamStarted, reqLog, nil, false)
+}
+
+// acquireResponsesAccountSlotWithRetryPending 与 acquireResponsesAccountSlot 相同，
+// retryPending=true 表示本次抢槽是上一轮同号重试的延续：并发/等待队列满时返回
+// openAISlotAcquireBusy 交由调用方换号，而不写出 429。
+func (h *OpenAIGatewayHandler) acquireResponsesAccountSlotWithRetryPending(
+	c *gin.Context,
+	groupID *int64,
+	sessionHash string,
+	selection *service.AccountSelectionResult,
+	reqStream bool,
+	streamStarted *bool,
+	reqLog *zap.Logger,
+	retryPending bool,
+) (func(), openAISlotAcquireResult) {
+	return h.acquireOpenAIAccountSlot(c, groupID, sessionHash, selection, reqStream, streamStarted, reqLog, nil, retryPending)
+}
+
+// consumeOpenAIPendingSameAccountRetry 取出并清空上一轮记下的同号重试标记。
+// 只有本轮选中的仍是该账号时才返回触发重试的上游错误（表示本次抢槽是重试
+// 的延续），否则返回 nil。无论结果如何标记都会被清空，避免跨轮残留。
+func consumeOpenAIPendingSameAccountRetry(pendingAccountID *int64, pendingErr **service.UpstreamFailoverError, selectedAccountID int64) *service.UpstreamFailoverError {
+	var out *service.UpstreamFailoverError
+	if *pendingErr != nil && *pendingAccountID == selectedAccountID {
+		out = *pendingErr
+	}
+	*pendingAccountID, *pendingErr = 0, nil
+	return out
+}
+
+// switchAccountAfterRetrySlotBusy 处理「同号重试抢槽失败」：这次重试没有打到上游，
+// 把该账号当作上一轮的上游失败换号。行为与各循环内联的换号块一致，但不消费
+// attemptBudget（预算在决定重试时已扣）。返回 true 表示调用方 continue 重新选号；
+// false 表示已写出耗尽响应，调用方 return。exhausted 为 nil 时按 OpenAI 格式
+// （handleFailoverExhausted）写耗尽响应；Messages 入口传 Anthropic 格式的写法。
+func (h *OpenAIGatewayHandler) switchAccountAfterRetrySlotBusy(
+	c *gin.Context,
+	reqLog *zap.Logger,
+	logPrefix string,
+	account *service.Account,
+	failoverErr *service.UpstreamFailoverError,
+	failedAccountIDs map[int64]struct{},
+	switchCount *int,
+	maxAccountSwitches int,
+	oauth429State *service.OpenAIOAuth429FailoverState,
+	streamStarted bool,
+	exhausted func(*service.UpstreamFailoverError),
+) bool {
+	if exhausted == nil {
+		exhausted = func(err *service.UpstreamFailoverError) {
+			h.handleFailoverExhausted(c, err, streamStarted)
+		}
+	}
+	h.gatewayService.RecordOpenAIAccountSwitch()
+	failedAccountIDs[account.ID] = struct{}{}
+	if *switchCount >= maxAccountSwitches {
+		exhausted(failoverErr)
+		return false
+	}
+	*switchCount++
+	if h.gatewayService.ShouldStopOpenAIOAuth429Failover(account, failoverErr.StatusCode, *switchCount, oauth429State) {
+		exhausted(failoverErr)
+		return false
+	}
+	fields := appendUpstreamRetryAfterField([]zap.Field{
+		zap.Int64("account_id", account.ID),
+		zap.Int("upstream_status", failoverErr.StatusCode),
+		zap.Int("switch_count", *switchCount),
+		zap.Int("max_switches", maxAccountSwitches),
+		zap.String("reason", "same_account_retry_slot_busy"),
+	}, failoverErr)
+	reqLog.Warn(logPrefix+".upstream_failover_switching", fields...)
+	return true
 }
 
 type openAISlotErrorWriter func(status int, errType, code, message string)
@@ -2844,6 +2958,7 @@ func (h *OpenAIGatewayHandler) acquireOpenAIAccountSlot(
 	streamStarted *bool,
 	reqLog *zap.Logger,
 	writeError openAISlotErrorWriter,
+	retryPending bool,
 ) (func(), openAISlotAcquireResult) {
 	if writeError == nil {
 		writeError = func(status int, errType, code, message string) {
@@ -2922,6 +3037,14 @@ func (h *OpenAIGatewayHandler) acquireOpenAIAccountSlot(
 	if waitErr != nil {
 		reqLog.Warn("openai.account_wait_counter_increment_failed", zap.Int64("account_id", account.ID), zap.Error(waitErr))
 	} else if !canWait {
+		if retryPending {
+			reqLog.Warn("openai.same_account_retry_slot_busy",
+				zap.Int64("account_id", account.ID),
+				zap.String("stage", "wait_queue_full"),
+				zap.Int("max_waiting", selection.WaitPlan.MaxWaiting),
+			)
+			return nil, openAISlotAcquireBusy
+		}
 		reqLog.Info("openai.account_wait_queue_full",
 			zap.Int64("account_id", account.ID),
 			zap.Int("max_waiting", selection.WaitPlan.MaxWaiting),
@@ -2948,6 +3071,15 @@ func (h *OpenAIGatewayHandler) acquireOpenAIAccountSlot(
 		streamStarted,
 	)
 	if err != nil {
+		if retryPending && !errors.Is(err, context.Canceled) {
+			reqLog.Warn("openai.same_account_retry_slot_busy",
+				zap.Int64("account_id", account.ID),
+				zap.String("stage", "wait_timeout"),
+				zap.Int("max_waiting", selection.WaitPlan.MaxWaiting),
+				zap.Error(err),
+			)
+			return nil, openAISlotAcquireBusy
+		}
 		reqLog.Warn("openai.account_slot_acquire_failed", zap.Int64("account_id", account.ID), zap.Error(err))
 		status, errType, code, message := concurrencyErrorResponse(err, "account")
 		writeError(status, errType, code, message)
