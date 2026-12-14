@@ -1641,6 +1641,100 @@ func TestImportCodexSessionsExplicitNullProxyOverrideMeansDirectOnCreate(t *test
 	if result.Created != 1 || svc.createdAccounts[0].ProxyID != nil {
 		t.Fatalf("created = %d, proxy_id = %v, want 1 created with nil proxy_id", result.Created, svc.createdAccounts[0].ProxyID)
 	}
+	if svc.createdAccounts[0].Priority != defaultCodexImportPriority {
+		t.Fatalf("default priority = %d, want %d", svc.createdAccounts[0].Priority, defaultCodexImportPriority)
+	}
+}
+
+func TestImportCodexSessionsPerItemProxyWithoutTopLevelProxyAndDefaultPriorityOne(t *testing.T) {
+	existingToken := buildCodexAccessToken(t, "acct-existing-direct", "user-existing-direct", time.Now().Add(time.Hour))
+	existingProxy := int64(10)
+	svc := newCodexImportMemoryAdminService([]service.Account{
+		{
+			ID:          60,
+			Name:        "existing-with-proxy",
+			Platform:    service.PlatformOpenAI,
+			Type:        service.AccountTypeOAuth,
+			ProxyID:     &existingProxy,
+			Credentials: map[string]any{"access_token": existingToken, "refresh_token": "rt-old"},
+		},
+	})
+	svc.proxies = []service.Proxy{
+		{ID: 10, Name: "Proxy-10", Protocol: "http", Host: "10.0.0.10", Port: 8080, Status: service.StatusActive},
+		{ID: 20, Name: "Proxy-20", Protocol: "http", Host: "10.0.0.20", Port: 8080, Status: service.StatusActive},
+	}
+	handler := NewAccountHandler(svc, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+
+	refreshedProxies := map[string]string{}
+	handler.codexImportTokenRefresh = func(_ context.Context, refreshToken, proxyURL, _ string) (*service.OpenAITokenInfo, error) {
+		refreshedProxies[refreshToken] = proxyURL
+		return &service.OpenAITokenInfo{
+			AccessToken:  buildCodexAccessToken(t, "acct-"+refreshToken, "user-"+refreshToken, time.Now().Add(time.Hour)),
+			RefreshToken: refreshToken + "-new",
+			ExpiresAt:    time.Now().Add(time.Hour).Unix(),
+			Email:        refreshToken + "@example.com",
+		}, nil
+	}
+
+	batch := fmt.Sprintf(`[
+		{"email":"direct@example.com","refresh_token":"rt-direct"},
+		{"access_token":%q,"refresh_token":"rt-existing","email":"existing@example.com"},
+		{"email":"proxied@example.com","refresh_token":"rt-proxied"}
+	]`, existingToken)
+
+	// 无顶层 proxy_id、无 priority：每条按 item_overrides 独立生效，默认优先级为 1
+	rawReq := fmt.Sprintf(`{
+		"content": %q,
+		"skip_default_group_bind": true,
+		"item_overrides": [
+			{"index": 1, "proxy_id": 0},
+			{"index": 2, "proxy_id": 0},
+			{"index": 3, "proxy_id": 20}
+		]
+	}`, batch)
+
+	var req CodexSessionImportRequest
+	if err := json.Unmarshal([]byte(rawReq), &req); err != nil {
+		t.Fatalf("unmarshal req: %v", err)
+	}
+	entries, err := parseCodexSessionImportEntries(req)
+	if err != nil {
+		t.Fatalf("parseCodexSessionImportEntries: %v", err)
+	}
+	result, err := handler.importCodexSessions(context.Background(), req, entries)
+	if err != nil {
+		t.Fatalf("importCodexSessions: %v", err)
+	}
+	if result.Created != 2 || result.Updated != 1 || result.Failed != 0 {
+		t.Fatalf("result = %+v, want 2 created + 1 updated", result)
+	}
+
+	// 条目 1：直连（ProxyID == nil），默认优先级 1，刷新走直连（""）
+	if svc.createdAccounts[0].ProxyID != nil {
+		t.Fatalf("item 1 proxy_id = %v, want nil", svc.createdAccounts[0].ProxyID)
+	}
+	if svc.createdAccounts[0].Priority != 1 {
+		t.Fatalf("item 1 priority = %d, want 1", svc.createdAccounts[0].Priority)
+	}
+	if refreshedProxies["rt-direct"] != "" {
+		t.Fatalf("rt-direct refresh proxy = %q, want empty (direct)", refreshedProxies["rt-direct"])
+	}
+
+	// 条目 2：更新已有账号显式切为直连（ProxyID == &0）
+	if len(svc.updatedAccounts) != 1 || svc.updatedAccounts[0].input.ProxyID == nil || *svc.updatedAccounts[0].input.ProxyID != 0 {
+		t.Fatalf("item 2 update proxy_id = %+v, want &0", svc.updatedAccounts)
+	}
+
+	// 条目 3：指定代理 20，默认优先级 1，刷新走代理 20
+	if svc.createdAccounts[1].ProxyID == nil || *svc.createdAccounts[1].ProxyID != 20 {
+		t.Fatalf("item 3 proxy_id = %v, want 20", svc.createdAccounts[1].ProxyID)
+	}
+	if svc.createdAccounts[1].Priority != 1 {
+		t.Fatalf("item 3 priority = %d, want 1", svc.createdAccounts[1].Priority)
+	}
+	if refreshedProxies["rt-proxied"] != "http://10.0.0.20:8080" {
+		t.Fatalf("rt-proxied refresh proxy = %q, want http://10.0.0.20:8080", refreshedProxies["rt-proxied"])
+	}
 }
 
 func TestBuildCodexItemOverrideMapValidation(t *testing.T) {

@@ -119,4 +119,49 @@ describe('ProxySelector mobile viewport & teleport behavior', () => {
     await nextTick()
     expect(document.body.querySelector('.select-dropdown')).toBeNull()
   })
+
+  it('expands compact table dropdown to dropdownMinWidth while clamping inside viewport', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 })
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      value: {
+        width: 1200,
+        height: 800,
+        offsetTop: 0,
+        offsetLeft: 0,
+        scale: 1,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn()
+      }
+    })
+
+    // Trigger near right edge of viewport -> dropdown expands to 340px and shifts left to avoid clipping
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      x: 960,
+      y: 200,
+      top: 200,
+      bottom: 232,
+      left: 960,
+      right: 1160,
+      width: 200,
+      height: 32,
+      toJSON: () => ({})
+    })
+
+    const wrapper = mount(ProxySelector, {
+      attachTo: document.body,
+      props: { modelValue: null, proxies: makeProxies(3), size: 'sm', dropdownMinWidth: 340 },
+      global: { stubs: { Icon: true, Transition: true } }
+    })
+
+    expect(wrapper.get('.select-trigger').classes()).toContain('select-trigger-sm')
+    await wrapper.get('.select-trigger').trigger('click')
+    await nextTick()
+
+    const dropdown = document.body.querySelector<HTMLElement>('.select-dropdown')!
+    expect(dropdown.style.width).toBe('340px')
+    // viewportRight (1192) - width (340) = 852
+    expect(dropdown.style.left).toBe('852px')
+  })
 })

@@ -205,6 +205,7 @@ func TestScopedCodexImportProxyModeForwarding(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, 1, result.Created)
 			require.Len(t, memory.createdAccounts, 1)
+			require.Equal(t, 1, memory.createdAccounts[0].Priority)
 			require.Equal(t, tc.mode, memory.createdAccounts[0].ProxyMode)
 			if tc.id > 0 {
 				require.Equal(t, tc.id, *memory.createdAccounts[0].ProxyID)

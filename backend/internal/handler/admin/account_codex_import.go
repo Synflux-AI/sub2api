@@ -19,7 +19,10 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const codexImportClockSkewSeconds int64 = 120
+const (
+	codexImportClockSkewSeconds int64 = 120
+	defaultCodexImportPriority        = 1
+)
 
 // codexImportModelSyncTimeout 限制单个账号的上游模型同步，避免慢代理拖垮整批导入。
 var codexImportModelSyncTimeout = 15 * time.Second
@@ -263,7 +266,7 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 	if req.Concurrency != nil {
 		concurrency = *req.Concurrency
 	}
-	priority := 50
+	priority := defaultCodexImportPriority
 	if req.Priority != nil {
 		priority = *req.Priority
 	}
