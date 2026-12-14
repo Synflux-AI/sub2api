@@ -107,3 +107,17 @@ func TestObserveOpenAIOAuth429ForRules_APIKeyAccountNotCounted(t *testing.T) {
 		require.False(t, observeOpenAIOAuth429ForRules(c, openAIRuleAccount(), 429, nil, []byte(oauth429TransientBody)))
 	}
 }
+
+func TestResetOpenAIOAuth429SeenCount_NewTurnStartsFresh(t *testing.T) {
+	c, _ := newOpenAITransportErrTestContext()
+	acc := oauth429Account(7)
+	body := []byte(oauth429TransientBody)
+
+	require.False(t, observeOpenAIOAuth429ForRules(c, acc, 429, nil, body))
+	require.True(t, observeOpenAIOAuth429ForRules(c, acc, 429, nil, body))
+
+	resetOpenAIOAuth429SeenCount(c)
+	require.False(t, observeOpenAIOAuth429ForRules(c, acc, 429, nil, body))
+
+	require.NotPanics(t, func() { resetOpenAIOAuth429SeenCount(nil) })
+}

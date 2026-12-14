@@ -34,3 +34,13 @@ func observeOpenAIOAuth429ForRules(c *gin.Context, account *Account, statusCode 
 	c.Set(openAIOAuth429SeenCountKey, seen)
 	return n >= 1
 }
+
+// resetOpenAIOAuth429SeenCount 清空本 gin.Context 上的 OAuth 429 计数。
+// WS 桥接的 gin.Context 是连接级、跨轮复用的，每轮开始时必须重置，否则后续轮的
+// 第 1 次 429 会被误判为第 2 次而跳过内置的同号重试。
+func resetOpenAIOAuth429SeenCount(c *gin.Context) {
+	if c == nil {
+		return
+	}
+	c.Set(openAIOAuth429SeenCountKey, nil)
+}
