@@ -588,6 +588,9 @@ func TestOpenAIOAuthOverloadQuarantine_ShadowModeDoesNotMutateDBAndSendsLark(t *
 		Schedulable: true,
 		Priority:    10,
 		Proxy:       &Proxy{ID: 7, Name: "jp-tokyo-01", Host: "198.51.100.7", Port: 8443},
+		Extra: map[string]any{
+			"codex_7d_used_percent": 43.0,
+		},
 	}
 	accountRepo := newOverloadQuarantineAccountRepoStub(account)
 	svc := &OpenAIGatewayService{
@@ -627,10 +630,13 @@ func TestOpenAIOAuthOverloadQuarantine_ShadowModeDoesNotMutateDBAndSendsLark(t *
 	cardText := string(cardJSON)
 	require.Contains(t, cardText, "401")
 	require.Contains(t, cardText, "codex-shadow-acc")
+	require.Contains(t, cardText, "43%")
 	require.Contains(t, cardText, "jp-tokyo-01 (198.51.100.7:8443)")
 	require.Contains(t, cardText, "SHADOW")
 	require.Contains(t, cardText, "2 / 4 (50.0%)")
 	require.Contains(t, cardText, now.Add(36*time.Hour).Format(time.RFC3339))
+	require.NotContains(t, cardText, "触发原因")
+	require.NotContains(t, cardText, "sub2api codex oauth overload quarantine")
 
 	// Advance time past cooldown (31 minutes) -> next wave can alert again.
 	now = now.Add(31 * time.Minute)
@@ -761,14 +767,18 @@ func TestOpenAIOAuthOverloadQuarantine_DisableSchedulable_IndependentOfDisableTe
 	require.False(t, cacheStub.setAccounts[0].Schedulable)
 	require.NotEmpty(t, cacheStub.setBuckets)
 
-	// Lark card sent exactly once, with "无代理" and "已停调度静置".
+	// Lark card sent exactly once, with "无代理", missing weekly usage "-", and "已停调度静置".
 	require.Equal(t, int32(1), cardCount.Load())
 	cardText, _ := lastCardBody.Load().(string)
 	require.Contains(t, cardText, "501")
 	require.Contains(t, cardText, "codex-prod-501")
+	require.Contains(t, cardText, "**周用量 (7d)**\\n-")
 	require.Contains(t, cardText, "无代理")
 	require.Contains(t, cardText, "已停调度静置")
+	require.Contains(t, cardText, "第 3 次静置")
 	require.Contains(t, cardText, now.Add(36*time.Hour).Format(time.RFC3339))
+	require.NotContains(t, cardText, "触发原因")
+	require.NotContains(t, cardText, "sub2api codex oauth overload quarantine")
 }
 
 func TestOpenAIOAuthOverloadQuarantine_LarkDisabledAndNoSecretLeakInLogs(t *testing.T) {
@@ -1503,4 +1513,417 @@ func TestOpenAIOAuthOverloadQuarantine_SetSchedulableFailurePreservesWindowAndRe
 	require.Equal(t, account.ID, accountRepo.setSchedulableLog[0].id)
 	require.False(t, accountRepo.setSchedulableLog[0].schedulable)
 	accountRepo.mu.Unlock()
+}
+
+func TestExtractAccountCodexWeeklyUsedPercentAndFormat(t *testing.T) {
+	cases := []struct {
+		name  string
+		extra map[string]any
+		want  string
+	}{
+		{
+			name:  "nil extra returns dash",
+			extra: nil,
+			want:  "-",
+		},
+		{
+			name:  "empty extra returns dash",
+			extra: map[string]any{},
+			want:  "-",
+		},
+		{
+			name: "codex_7d_used_percent preferred over primary",
+			extra: map[string]any{
+				"codex_7d_used_percent":      43.0,
+				"codex_primary_used_percent": 88.0,
+			},
+			want: "43%",
+		},
+		{
+			name: "codex_7d_used_percent zero does not fallback to primary",
+			extra: map[string]any{
+				"codex_7d_used_percent":      0,
+				"codex_primary_used_percent": 75.0,
+			},
+			want: "0%",
+		},
+		{
+			name: "codex_7d_used_percent decimal preserves one decimal place",
+			extra: map[string]any{
+				"codex_7d_used_percent": 43.54,
+			},
+			want: "43.5%",
+		},
+		{
+			name: "codex_7d_used_percent string with percent sign",
+			extra: map[string]any{
+				"codex_7d_used_percent": "62%",
+			},
+			want: "62%",
+		},
+		{
+			name: "codex_7d_used_percent json.Number",
+			extra: map[string]any{
+				"codex_7d_used_percent": json.Number("91.5"),
+			},
+			want: "91.5%",
+		},
+		{
+			name: "fallback to codex_primary_used_percent when 7d absent",
+			extra: map[string]any{
+				"codex_primary_used_percent": 57.0,
+			},
+			want: "57%",
+		},
+		{
+			name: "fallback to codex_primary_used_percent when 7d invalid",
+			extra: map[string]any{
+				"codex_7d_used_percent":      "invalid",
+				"codex_primary_used_percent": 31.2,
+			},
+			want: "31.2%",
+		},
+		{
+			name: "clamps values above 100",
+			extra: map[string]any{
+				"codex_7d_used_percent": 115.0,
+			},
+			want: "100%",
+		},
+		{
+			name: "negative values ignored",
+			extra: map[string]any{
+				"codex_7d_used_percent":      -5.0,
+				"codex_primary_used_percent": -1.0,
+			},
+			want: "-",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := extractAccountCodexWeeklyUsedPercent(tc.extra)
+			require.Equal(t, tc.want, formatWeeklyUsedPercent(got))
+		})
+	}
+}
+
+func TestFormatAccountProxySummary_LockedExitIPAndNoCredentialLeak(t *testing.T) {
+	proxyID := int64(88)
+	cases := []struct {
+		name    string
+		account *Account
+		want    string
+	}{
+		{
+			name:    "nil account",
+			account: nil,
+			want:    "无代理",
+		},
+		{
+			name:    "no proxy",
+			account: &Account{ID: 1},
+			want:    "无代理",
+		},
+		{
+			name:    "unresolved proxy id",
+			account: &Account{ID: 1, ProxyID: &proxyID},
+			want:    "Proxy #88 (未解析地址)",
+		},
+		{
+			name: "locked exit ip at end of gateway username",
+			account: &Account{
+				ID: 1,
+				Proxy: &Proxy{
+					Name:     "proxy-east-01",
+					Host:     "gateway.example.com",
+					Port:     22228,
+					Username: "cust-demo-zone-static-ip-203.0.113.10",
+					Password: "proxy-secret-password-abc",
+				},
+			},
+			want: "proxy-east-01 (203.0.113.10)",
+		},
+		{
+			name: "locked exit ip followed by session parameter",
+			account: &Account{
+				ID: 1,
+				Proxy: &Proxy{
+					Name:     "proxy-west-02",
+					Host:     "superproxy.example.net",
+					Port:     10001,
+					Username: "user-demo-country-us-ip-198.51.100.42-session-99",
+					Password: "another-secret-password",
+				},
+			},
+			want: "proxy-west-02 (198.51.100.42)",
+		},
+		{
+			name: "case-insensitive -IP- marker with underscore delimiter",
+			account: &Account{
+				ID: 1,
+				Proxy: &Proxy{
+					Name:     "proxy-jp-03",
+					Host:     "superproxy.example.net",
+					Port:     10001,
+					Username: "user-demo-IP-192.0.2.15_sticky",
+					Password: "secret-password-123",
+				},
+			},
+			want: "proxy-jp-03 (192.0.2.15)",
+		},
+		{
+			name: "multiple -ip- segments skips invalid first candidate",
+			account: &Account{
+				ID: 1,
+				Proxy: &Proxy{
+					Name:     "proxy-multi-04",
+					Host:     "gateway.example.com",
+					Port:     22228,
+					Username: "user-ip-999.1.2.3-ip-203.0.113.25-zone-a",
+					Password: "secret-password-456",
+				},
+			},
+			want: "proxy-multi-04 (203.0.113.25)",
+		},
+		{
+			name: "unnamed proxy with locked exit ip",
+			account: &Account{
+				ID: 1,
+				Proxy: &Proxy{
+					Host:     "gateway.example.com",
+					Port:     22228,
+					Username: "user-demo-ip-203.0.113.77",
+					Password: "secret-password-789",
+				},
+			},
+			want: "203.0.113.77",
+		},
+		{
+			name: "username without -ip- keeps host:port",
+			account: &Account{
+				ID: 1,
+				Proxy: &Proxy{
+					Name:     "jp-tokyo-01",
+					Host:     "198.51.100.7",
+					Port:     8443,
+					Username: "plain-user-vip-203.0.113.10",
+					Password: "secret-password-plain",
+				},
+			},
+			want: "jp-tokyo-01 (198.51.100.7:8443)",
+		},
+		{
+			name: "invalid ipv4 after -ip- falls back to host:port",
+			account: &Account{
+				ID: 1,
+				Proxy: &Proxy{
+					Name:     "proxy-fallback-01",
+					Host:     "gateway.example.com",
+					Port:     22228,
+					Username: "user-demo-ip-203.0.113.10.99",
+					Password: "secret-password-invalid-1",
+				},
+			},
+			want: "proxy-fallback-01 (gateway.example.com:22228)",
+		},
+		{
+			name: "alphanumeric suffix on ipv4 falls back to host:port",
+			account: &Account{
+				ID: 1,
+				Proxy: &Proxy{
+					Name:     "proxy-fallback-02",
+					Host:     "gateway.example.com",
+					Port:     22228,
+					Username: "user-demo-ip-203.0.113.10abc",
+					Password: "secret-password-invalid-2",
+				},
+			},
+			want: "proxy-fallback-02 (gateway.example.com:22228)",
+		},
+		{
+			name: "unspecified 0.0.0.0 falls back to host:port",
+			account: &Account{
+				ID: 1,
+				Proxy: &Proxy{
+					Name:     "proxy-fallback-03",
+					Host:     "gateway.example.com",
+					Port:     22228,
+					Username: "user-demo-ip-0.0.0.0",
+					Password: "secret-password-invalid-3",
+				},
+			},
+			want: "proxy-fallback-03 (gateway.example.com:22228)",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := formatAccountProxySummary(tc.account)
+			require.Equal(t, tc.want, got)
+			if tc.account != nil && tc.account.Proxy != nil {
+				if tc.account.Proxy.Password != "" {
+					require.NotContains(t, got, tc.account.Proxy.Password)
+				}
+				if tc.account.Proxy.Username != "" {
+					require.NotContains(t, got, tc.account.Proxy.Username)
+				}
+			}
+		})
+	}
+}
+
+func TestBuildOpenAIOAuthOverloadQuarantineCard_CompactLayoutWeeklyUsageAndLockedIP(t *testing.T) {
+	until := time.Date(2026, 12, 15, 8, 30, 0, 0, time.UTC)
+	used43 := 43.0
+
+	t.Run("disable_schedulable card is compact and includes weekly usage and locked exit ip", func(t *testing.T) {
+		card := buildOpenAIOAuthOverloadQuarantineCard(&OpenAIOAuthOverloadQuarantineNotifyInfo{
+			AccountID:         777,
+			AccountName:       "codex-demo-777",
+			ProxySummary:      "proxy-east-01 (203.0.113.10)",
+			WeeklyUsedPercent: &used43,
+			Action:            OpenAIOAuthOverloadActionDisableSchedulable,
+			TriggerMode:       "overload_rate",
+			OverloadedCount:   5,
+			TotalSamples:      20,
+			OverloadRate:      0.25,
+			ConsecutiveCount:  3,
+			WindowSeconds:     180,
+			QuarantineUntil:   until,
+			QuarantineCount:   2,
+			Reason:            "mode=overload_rate window=180s overloaded=5/20 (25.0%)",
+		})
+
+		header, ok := card["header"].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, "red", header["template"])
+		titleObj, ok := header["title"].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, "[熔断] Codex 过载已停调度静置 · codex-demo-777", titleObj["content"])
+		subtitleObj, ok := header["subtitle"].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, "ID 777 · 第 2 次静置", subtitleObj["content"])
+
+		elements, ok := card["elements"].([]any)
+		require.True(t, ok)
+		require.Len(t, elements, 1, "card should contain only the single compact fields div without redundant blocks or boilerplate footer")
+		divElem, ok := elements[0].(map[string]any)
+		require.True(t, ok)
+		fields, ok := divElem["fields"].([]any)
+		require.True(t, ok)
+		require.Len(t, fields, 4)
+
+		raw, err := json.Marshal(card)
+		require.NoError(t, err)
+		cardJSON := string(raw)
+		require.Contains(t, cardJSON, "**周用量 (7d)**\\n43%")
+		require.Contains(t, cardJSON, "**代理**\\nproxy-east-01 (203.0.113.10)")
+		require.Contains(t, cardJSON, "**过载窗口 (180s)**\\n5 / 20 (25.0%) · 连续 3 次")
+		require.Contains(t, cardJSON, "**静置至**\\n2026-12-15T08:30:00Z")
+		require.NotContains(t, cardJSON, "触发原因")
+		require.NotContains(t, cardJSON, "mode=overload_rate")
+		require.NotContains(t, cardJSON, "sub2api codex oauth overload quarantine")
+	})
+
+	t.Run("shadow card renders dash when weekly usage missing", func(t *testing.T) {
+		card := buildOpenAIOAuthOverloadQuarantineCard(&OpenAIOAuthOverloadQuarantineNotifyInfo{
+			AccountID:       888,
+			AccountName:     "codex-shadow-888",
+			ProxySummary:    "proxy-west-02 (198.51.100.42:10001)",
+			Action:          OpenAIOAuthOverloadActionShadow,
+			OverloadedCount: 4,
+			TotalSamples:    20,
+			OverloadRate:    0.20,
+			WindowSeconds:   180,
+			QuarantineUntil: until,
+		})
+
+		header, ok := card["header"].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, "orange", header["template"])
+		titleObj, ok := header["title"].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, "[SHADOW] Codex 过载观察 · codex-shadow-888", titleObj["content"])
+		subtitleObj, ok := header["subtitle"].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, "ID 888", subtitleObj["content"])
+
+		raw, err := json.Marshal(card)
+		require.NoError(t, err)
+		cardJSON := string(raw)
+		require.Contains(t, cardJSON, "**周用量 (7d)**\\n-")
+		require.Contains(t, cardJSON, "**预计静置至**\\n2026-12-15T08:30:00Z")
+	})
+}
+
+func TestOpenAIOAuthOverloadQuarantine_LarkCardHydratesLockedExitIPAndPrimaryFallbackWithoutLeakingSecrets(t *testing.T) {
+	var lastCardBody atomic.Value
+	larkServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		lastCardBody.Store(string(b))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":0,"msg":"ok"}`))
+	}))
+	defer larkServer.Close()
+
+	cfg := DefaultOpenAIOAuthOverloadQuarantineSettings()
+	cfg.Enabled = true
+	cfg.ConsecutiveOverloadLimit = 1
+	cfg.Action = OpenAIOAuthOverloadActionShadow
+	cfg.NotifyLarkEnabled = true
+
+	settingSvc := newTestSettingServiceWithOverloadQuarantine(t, cfg, nil)
+	cfgCached := *cfg
+	cfgCached.NotifyLarkWebhookURL = larkServer.URL + "/open-apis/bot/v2/hook/hydration-test-token-123456"
+	settingSvc.storeOpenAIOAuthOverloadQuarantineCache(cfgCached, time.Hour)
+
+	proxyID := int64(55)
+	// Full account persisted in DB has gateway proxy with locked exit IP + codex_primary_used_percent fallback.
+	persistedAccount := &Account{
+		ID:          1501,
+		Name:        "codex-hydrated-1501",
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
+		Schedulable: true,
+		ProxyID:     &proxyID,
+		Proxy: &Proxy{
+			ID:       proxyID,
+			Name:     "proxy-locked-55",
+			Host:     "gateway.example.com",
+			Port:     22228,
+			Username: "cust-demo-zone-res-ip-203.0.113.55",
+			Password: "super-secret-proxy-password-xyz",
+		},
+		Extra: map[string]any{
+			"codex_primary_used_percent": 68.5,
+		},
+	}
+	// Request-path snapshot only carries ProxyID without Proxy or Extra (e.g. partial projection).
+	requestSnapshot := &Account{
+		ID:          1501,
+		Name:        "codex-hydrated-1501",
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
+		Schedulable: true,
+		ProxyID:     &proxyID,
+	}
+
+	accountRepo := newOverloadQuarantineAccountRepoStub(persistedAccount)
+	svc := &OpenAIGatewayService{
+		accountRepo:    accountRepo,
+		settingService: settingSvc,
+	}
+	svc.SetLarkService(NewLarkServiceWithHTTPClient(larkServer.Client()))
+
+	overloadBody := []byte(`{"error":{"code":"server_is_overloaded","message":"Our servers are currently overloaded."}}`)
+	svc.handleOpenAIAccountUpstreamError(context.Background(), requestSnapshot, http.StatusServiceUnavailable, nil, overloadBody, "gpt-5.4")
+	svc.waitOpenAIOAuthOverloadQuarantineAsync()
+
+	cardText, _ := lastCardBody.Load().(string)
+	require.Contains(t, cardText, "68.5%")
+	require.Contains(t, cardText, "proxy-locked-55 (203.0.113.55)")
+	require.NotContains(t, cardText, "gateway.example.com")
+	require.NotContains(t, cardText, "cust-demo-zone-res")
+	require.NotContains(t, cardText, "super-secret-proxy-password-xyz")
 }

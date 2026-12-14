@@ -9,6 +9,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -1157,25 +1158,77 @@ func extractCodexQuarantineCount(extra map[string]any) int {
 	return 0
 }
 
+func extractAccountCodexWeeklyUsedPercent(extra map[string]any) *float64 {
+	if len(extra) == 0 {
+		return nil
+	}
+	if used := oauthUsageNormalizePercent(extra["codex_7d_used_percent"], false); used != nil {
+		return used
+	}
+	return oauthUsageNormalizePercent(extra["codex_primary_used_percent"], false)
+}
+
+func formatWeeklyUsedPercent(used *float64) string {
+	if used == nil || math.IsNaN(*used) || math.IsInf(*used, 0) || *used < 0 {
+		return "-"
+	}
+	rounded := math.Round(oauthUsageClampPercent(*used)*10) / 10
+	return strconv.FormatFloat(rounded, 'f', -1, 64) + "%"
+}
+
+// extractProxyLockedExitIP parses a locked IPv4 exit address embedded in a
+// proxy username via the "-ip-<IPv4>" segment (case-insensitive). It returns
+// only a validated canonical IPv4 literal or "" and never echoes raw credentials.
+func extractProxyLockedExitIP(username string) string {
+	trimmed := strings.TrimSpace(username)
+	if len(trimmed) < len("-ip-0.0.0.0") {
+		return ""
+	}
+	for i := 0; i+4 < len(trimmed); i++ {
+		if trimmed[i] != '-' ||
+			(trimmed[i+1] != 'i' && trimmed[i+1] != 'I') ||
+			(trimmed[i+2] != 'p' && trimmed[i+2] != 'P') ||
+			trimmed[i+3] != '-' {
+			continue
+		}
+		start := i + 4
+		end := start
+		for end < len(trimmed) {
+			c := trimmed[end]
+			if (c >= '0' && c <= '9') || c == '.' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+				end++
+				continue
+			}
+			break
+		}
+		if addr, err := netip.ParseAddr(trimmed[start:end]); err == nil && addr.Is4() && !addr.IsUnspecified() {
+			return addr.String()
+		}
+	}
+	return ""
+}
+
 func formatAccountProxySummary(account *Account) string {
 	if account == nil {
 		return "无代理"
 	}
 	if account.Proxy != nil {
 		name := strings.TrimSpace(account.Proxy.Name)
-		host := strings.TrimSpace(account.Proxy.Host)
-		port := account.Proxy.Port
-		hostPort := ""
-		if host != "" && port > 0 {
-			hostPort = fmt.Sprintf("%s:%d", host, port)
-		} else if host != "" {
-			hostPort = host
+		endpoint := extractProxyLockedExitIP(account.Proxy.Username)
+		if endpoint == "" {
+			host := strings.TrimSpace(account.Proxy.Host)
+			port := account.Proxy.Port
+			if host != "" && port > 0 {
+				endpoint = fmt.Sprintf("%s:%d", host, port)
+			} else if host != "" {
+				endpoint = host
+			}
 		}
 		switch {
-		case name != "" && hostPort != "":
-			return fmt.Sprintf("%s (%s)", name, hostPort)
-		case hostPort != "":
-			return hostPort
+		case name != "" && endpoint != "":
+			return fmt.Sprintf("%s (%s)", name, endpoint)
+		case endpoint != "":
+			return endpoint
 		case name != "":
 			return name
 		}
@@ -1198,9 +1251,10 @@ func (s *OpenAIGatewayService) executeOpenAIOAuthOverloadQuarantineAction(
 	reason := buildCodexQuarantineReason(decision)
 	untilStr := decision.quarantineUntil.UTC().Format(time.RFC3339)
 
-	// Hydrate proxy info if missing on the snapshot (read-only).
+	// Read latest account state when available so proxy details, weekly usage,
+	// and codex_quarantine_count reflect the freshest persisted snapshot.
 	displayAccount := account
-	if displayAccount.Proxy == nil && displayAccount.ProxyID != nil && s.accountRepo != nil {
+	if s.accountRepo != nil {
 		if fresh, err := s.accountRepo.GetByID(opCtx, account.ID); err == nil && fresh != nil {
 			displayAccount = fresh
 		}
@@ -1210,6 +1264,7 @@ func (s *OpenAIGatewayService) executeOpenAIOAuthOverloadQuarantineAction(
 		slog.Warn("openai_oauth_overload_quarantine_shadow",
 			"account_id", displayAccount.ID,
 			"account_name", displayAccount.Name,
+			"weekly_used_percent", formatWeeklyUsedPercent(extractAccountCodexWeeklyUsedPercent(displayAccount.Extra)),
 			"proxy", formatAccountProxySummary(displayAccount),
 			"action", OpenAIOAuthOverloadActionShadow,
 			"trigger_mode", decision.triggerMode,
@@ -1230,11 +1285,6 @@ func (s *OpenAIGatewayService) executeOpenAIOAuthOverloadQuarantineAction(
 	persisted := false
 	quarantineCount := extractCodexQuarantineCount(displayAccount.Extra) + 1
 	if s.accountRepo != nil {
-		// Read latest account state first to get accurate codex_quarantine_count and proxy info.
-		if fresh, err := s.accountRepo.GetByID(opCtx, account.ID); err == nil && fresh != nil {
-			displayAccount = fresh
-			quarantineCount = extractCodexQuarantineCount(fresh.Extra) + 1
-		}
 		if err := s.accountRepo.SetSchedulable(opCtx, account.ID, false); err != nil {
 			slog.Warn("openai_oauth_overload_quarantine_set_schedulable_failed",
 				"account_id", account.ID,
@@ -1288,6 +1338,7 @@ func (s *OpenAIGatewayService) executeOpenAIOAuthOverloadQuarantineAction(
 	slog.Warn("openai_oauth_overload_quarantine_disabled",
 		"account_id", displayAccount.ID,
 		"account_name", displayAccount.Name,
+		"weekly_used_percent", formatWeeklyUsedPercent(extractAccountCodexWeeklyUsedPercent(displayAccount.Extra)),
 		"proxy", formatAccountProxySummary(displayAccount),
 		"action", OpenAIOAuthOverloadActionDisableSchedulable,
 		"trigger_mode", decision.triggerMode,
@@ -1344,19 +1395,20 @@ func (s *OpenAIGatewayService) sendOpenAIOAuthOverloadLarkCard(
 	}
 
 	info := &OpenAIOAuthOverloadQuarantineNotifyInfo{
-		AccountID:        account.ID,
-		AccountName:      account.Name,
-		ProxySummary:     formatAccountProxySummary(account),
-		Action:           decision.action,
-		TriggerMode:      decision.triggerMode,
-		OverloadedCount:  decision.overloadedCount,
-		TotalSamples:     decision.totalSamples,
-		OverloadRate:     decision.overloadRate,
-		ConsecutiveCount: decision.consecutiveCount,
-		WindowSeconds:    decision.windowSeconds,
-		QuarantineUntil:  decision.quarantineUntil,
-		QuarantineCount:  quarantineCount,
-		Reason:           reason,
+		AccountID:         account.ID,
+		AccountName:       account.Name,
+		ProxySummary:      formatAccountProxySummary(account),
+		WeeklyUsedPercent: extractAccountCodexWeeklyUsedPercent(account.Extra),
+		Action:            decision.action,
+		TriggerMode:       decision.triggerMode,
+		OverloadedCount:   decision.overloadedCount,
+		TotalSamples:      decision.totalSamples,
+		OverloadRate:      decision.overloadRate,
+		ConsecutiveCount:  decision.consecutiveCount,
+		WindowSeconds:     decision.windowSeconds,
+		QuarantineUntil:   decision.quarantineUntil,
+		QuarantineCount:   quarantineCount,
+		Reason:            reason,
 	}
 	if err := larkSvc.SendOpenAIOAuthOverloadQuarantineCard(ctx, larkCfg, info); err != nil {
 		// Never print raw webhook URL in logs.
