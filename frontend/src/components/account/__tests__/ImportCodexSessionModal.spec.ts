@@ -1,6 +1,9 @@
-import { defineComponent } from 'vue'
+import { defineComponent, nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createI18n } from 'vue-i18n'
+import zhResources from '@/i18n/locales/zh/admin/resources'
+import zhAccounts from '@/i18n/locales/zh/admin/accounts'
 
 const { importCodexSessionMock, showErrorMock } = vi.hoisted(() => ({
   importCodexSessionMock: vi.fn(),
@@ -8,10 +11,24 @@ const { importCodexSessionMock, showErrorMock } = vi.hoisted(() => ({
 }))
 
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showError: showErrorMock }) }))
-vi.mock('@/api/admin', () => ({ adminAPI: { accounts: { importCodexSession: importCodexSessionMock } } }))
+vi.mock('@/api/admin', () => ({
+  adminAPI: {
+    accounts: { importCodexSession: importCodexSessionMock },
+    proxies: { testProxy: vi.fn() }
+  }
+}))
 vi.mock('vue-i18n', async () => {
   const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
-  return { ...actual, useI18n: () => ({ t: (key: string) => key }) }
+  return {
+    ...actual,
+    useI18n: () => {
+      try {
+        return actual.useI18n()
+      } catch {
+        return { t: (key: string) => key }
+      }
+    }
+  }
 })
 
 import ImportCodexSessionModal from '../ImportCodexSessionModal.vue'
@@ -28,25 +45,44 @@ const ModelWhitelistSelectorStub = defineComponent({
 })
 
 const ProxySelectorStub = defineComponent({
-  props: { modelValue: { type: Number as () => number | null, default: null }, proxies: { type: Array, default: () => [] } },
+  props: {
+    modelValue: { type: Number as () => number | null, default: null },
+    proxies: { type: Array, default: () => [] },
+    size: { type: String, default: 'md' },
+    dropdownMinWidth: { type: Number, default: 0 }
+  },
   emits: ['update:modelValue'],
-  template: '<div data-testid="top-proxy-selector">{{ modelValue ?? "direct" }}</div>'
+  template: '<div class="proxy-selector-stub">{{ modelValue ?? "direct" }}</div>'
 })
 
-const mountModal = () =>
+const sampleProxies = [
+  { id: 5, name: 'US-Proxy', protocol: 'http', host: '1.1.1.1', port: 8080, account_count: 3 },
+  { id: 8, name: 'JP-Proxy', protocol: 'socks5h', host: '2.2.2.2', port: 1080, account_count: 0 }
+]
+
+const mountModal = (options: { useRealProxySelector?: boolean } = {}) =>
   mount(ImportCodexSessionModal, {
+    attachTo: options.useRealProxySelector ? document.body : undefined,
     props: {
       show: false,
-      proxies: [
-        { id: 5, name: 'US-Proxy', host: '1.1.1.1', port: 8080 },
-        { id: 8, name: 'JP-Proxy', host: '2.2.2.2', port: 8080 }
-      ] as never,
+      proxies: sampleProxies as never,
       groups: [{ id: 9 }] as never
     },
     global: {
+      plugins: options.useRealProxySelector
+        ? [
+            createI18n({
+              legacy: false,
+              locale: 'zh',
+              missingWarn: false,
+              fallbackWarn: false,
+              messages: { zh: { admin: { proxies: zhResources.proxies, accounts: zhAccounts.accounts } } }
+            })
+          ]
+        : [],
       stubs: {
         BaseDialog: BaseDialogStub,
-        ProxySelector: ProxySelectorStub,
+        ...(options.useRealProxySelector ? { Icon: true, Transition: true } : { ProxySelector: ProxySelectorStub }),
         GroupSelector: true,
         Select: true,
         ModelWhitelistSelector: ModelWhitelistSelectorStub
@@ -57,14 +93,20 @@ const mountModal = () =>
 describe('ImportCodexSessionModal', () => {
   beforeEach(() => {
     localStorage.clear()
+    document.body.innerHTML = ''
     importCodexSessionMock.mockReset()
     showErrorMock.mockReset()
   })
 
-  it('restores saved prefs without stale ids, syncs upstream models and shows an edit entry per account', async () => {
+  afterEach(() => {
+    document.body.innerHTML = ''
+    vi.restoreAllMocks()
+  })
+
+  it('ignores legacy proxy_id and migrates legacy default priority 50 to 1, strips stale group ids, and sends per-item proxy_id', async () => {
     localStorage.setItem(
       'codex-json-import-prefs',
-      JSON.stringify({ proxy_id: 404, group_ids: [9, 404], concurrency: 8, codex_fingerprint_mode: 'device', sync_upstream_models: true })
+      JSON.stringify({ proxy_id: 5, priority: 50, group_ids: [9, 404], concurrency: 8, codex_fingerprint_mode: 'device', sync_upstream_models: true })
     )
     importCodexSessionMock.mockResolvedValue({
       total: 1, created: 1, updated: 0, skipped: 0, failed: 0,
@@ -73,6 +115,10 @@ describe('ImportCodexSessionModal', () => {
     const wrapper = mountModal()
     await wrapper.setProps({ show: true })
 
+    // 默认优先级为 1，旧缓存中的 proxy_id 不会被恢复为默认代理
+    expect((wrapper.get('[data-testid="codex-import-priority"]').element as HTMLInputElement).value).toBe('1')
+    expect(wrapper.get('[data-testid="codex-import-single-proxy"]').text()).toBe('direct')
+
     await wrapper.find('button.btn-secondary.btn-sm').trigger('click')
     await wrapper.find('textarea').setValue(JSON.stringify([{ accessToken: 't', email: 'a@x.com' }]))
     expect((wrapper.find('input[type="text"]').element as HTMLInputElement).value).toBe('a@x.com')
@@ -80,18 +126,23 @@ describe('ImportCodexSessionModal', () => {
     await wrapper.find('form').trigger('submit')
     await flushPromises()
 
-    expect(importCodexSessionMock).toHaveBeenCalledWith(
+    const [payload, opts] = importCodexSessionMock.mock.calls[0]
+    expect(payload).toEqual(
       expect.objectContaining({
         name: 'a@x.com',
-        proxy_id: null,
+        priority: 1,
         group_ids: [9],
         concurrency: 8,
         extra: { codex_fingerprint_mode: 'device' },
         sync_upstream_models: true,
-        credential_extras: undefined
-      }),
-      { itemCount: 1 }
+        credential_extras: undefined,
+        item_overrides: [{ index: 1, proxy_id: 0 }]
+      })
     )
+    expect(payload.proxy_id).toBeUndefined()
+    expect(opts).toEqual({ itemCount: 1 })
+    expect(JSON.parse(localStorage.getItem('codex-json-import-prefs') || '{}')).not.toHaveProperty('proxy_id')
+
     expect(wrapper.find('[data-testid="codex-import-result"]').text()).toContain('a@x.com')
     await wrapper.find('[data-testid="codex-import-result"] button').trigger('click')
     expect(wrapper.emitted('edit')).toEqual([[42]])
@@ -276,7 +327,7 @@ describe('ImportCodexSessionModal', () => {
     await wrapper.get('[data-testid="codex-import-use-email"]').trigger('click')
     expect((wrapper.find('input[type="text"]').element as HTMLInputElement).value).toBe('alice@example.com')
 
-    // 批量：sub2api 导出格式展开后展示逐条配置表格，默认预填 email（无 email 回退 name）
+    // 批量：无顶部默认代理，展示逐条配置表格，每条独立代理默认直连、默认优先级 1，默认预填 email（无 email 回退 name）
     const batchExport = {
       type: 'sub2api-data',
       version: 1,
@@ -290,13 +341,17 @@ describe('ImportCodexSessionModal', () => {
     await wrapper.find('textarea').setValue(JSON.stringify(batchExport))
     await flushPromises()
 
+    expect(wrapper.find('[data-testid="codex-import-single-proxy"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="codex-import-batch-table"]').exists()).toBe(true)
     expect((wrapper.get('[data-testid="codex-import-item-name-1"]').element as HTMLInputElement).value).toBe('one@example.com')
     expect((wrapper.get('[data-testid="codex-import-item-name-2"]').element as HTMLInputElement).value).toBe('Acc Two Only Name')
     expect((wrapper.get('[data-testid="codex-import-item-name-3"]').element as HTMLInputElement).value).toBe('three@example.com')
+    expect((wrapper.get('[data-testid="codex-import-item-priority-1"]').element as HTMLInputElement).value).toBe('1')
+    expect(wrapper.get('[data-testid="codex-import-item-proxy-1"]').text()).toBe('direct')
+    expect(wrapper.get('[data-testid="codex-import-item-proxy-2"]').text()).toBe('direct')
+    expect(wrapper.get('[data-testid="codex-import-item-proxy-3"]').text()).toBe('direct')
 
-    // 修改顶部默认代理与默认优先级，仅同步未手动覆盖的条目
-    wrapper.findComponent(ProxySelectorStub).vm.$emit('update:modelValue', 5)
+    // 修改顶部默认优先级，仅同步未手动覆盖的条目
     await wrapper.get('[data-testid="codex-import-item-priority-2"]').setValue('15')
     await wrapper.get('[data-testid="codex-import-priority"]').setValue('30')
     await flushPromises()
@@ -313,11 +368,14 @@ describe('ImportCodexSessionModal', () => {
     expect(importCodexSessionMock).not.toHaveBeenCalled()
     expect(showErrorMock).toHaveBeenCalledWith('admin.accounts.codexJsonImport.itemPriorityInvalid')
 
-    // 填入合法优先级，同时覆盖条目 2 名称/直连、条目 3 指定代理 8
+    // 填入合法优先级，同时为条目 1 选代理 5、条目 2 保持直连并改名/改优先级、条目 3 选代理 8
+    const rowProxySelectors = wrapper.findAllComponents(ProxySelectorStub)
+    expect(rowProxySelectors).toHaveLength(3)
+    rowProxySelectors[0].vm.$emit('update:modelValue', 5)
     await wrapper.get('[data-testid="codex-import-item-name-2"]').setValue('Custom Two')
-    await wrapper.get('[data-testid="codex-import-item-proxy-2"]').setValue('direct')
     await wrapper.get('[data-testid="codex-import-item-priority-2"]').setValue('0')
-    await wrapper.get('[data-testid="codex-import-item-proxy-3"]').setValue('proxy:8')
+    rowProxySelectors[2].vm.$emit('update:modelValue', 8)
+    await flushPromises()
 
     importCodexSessionMock.mockResolvedValue({
       total: 3, created: 3, updated: 0, skipped: 0, failed: 0, items: []
@@ -325,18 +383,99 @@ describe('ImportCodexSessionModal', () => {
     await wrapper.find('form').trigger('submit')
     await flushPromises()
 
-    expect(importCodexSessionMock).toHaveBeenCalledWith(
+    const [batchPayload, batchOpts] = importCodexSessionMock.mock.calls[0]
+    expect(batchPayload).toEqual(
       expect.objectContaining({
         name: '',
-        proxy_id: 5,
         priority: 30,
         item_overrides: [
+          { index: 1, proxy_id: 5 },
           { index: 2, name: 'Custom Two', proxy_id: 0, priority: 0 },
           { index: 3, proxy_id: 8 }
         ]
-      }),
-      { itemCount: 3 }
+      })
     )
+    expect(batchPayload.proxy_id).toBeUndefined()
+    expect(batchOpts).toEqual({ itemCount: 3 })
+  })
+
+  it('renders real ProxySelector dropdown with account_count badges via teleport in both single and batch modes', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      x: 420,
+      y: 220,
+      top: 220,
+      bottom: 252,
+      left: 420,
+      right: 620,
+      width: 200,
+      height: 32,
+      toJSON: () => ({})
+    })
+    importCodexSessionMock.mockResolvedValue({
+      total: 2, created: 2, updated: 0, skipped: 0, failed: 0, items: []
+    })
+
+    const wrapper = mountModal({ useRealProxySelector: true })
+    await wrapper.setProps({ show: true })
+    await wrapper.find('button.btn-secondary.btn-sm').trigger('click')
+
+    // 单条模式：打开代理下拉可看到挂载账号数徽章并选中代理 5，提交时逐号下发
+    await wrapper.find('textarea').setValue(JSON.stringify({ accessToken: 't1', email: 'solo@example.com' }))
+    await flushPromises()
+    await wrapper.get('[data-testid="codex-import-single-proxy"] .select-trigger').trigger('click')
+    await nextTick()
+
+    let dropdown = document.body.querySelector<HTMLElement>('.select-dropdown')
+    expect(dropdown).not.toBeNull()
+    expect(dropdown!.style.position).toBe('fixed')
+    const singleBadges = Array.from(dropdown!.querySelectorAll<HTMLElement>('[data-test="proxy-account-count"]'))
+    expect(singleBadges.map((el) => el.textContent?.trim())).toEqual(['3 个账号', '0 个账号'])
+    expect(singleBadges[0].getAttribute('title')).toBe('当前绑定此代理的账号数')
+
+    // 选中 US-Proxy（id: 5）
+    const singleOptions = dropdown!.querySelectorAll<HTMLElement>('.select-option')
+    singleOptions[1].click()
+    await nextTick()
+    expect(wrapper.get('[data-testid="codex-import-single-proxy"] .select-value').text()).toContain('US-Proxy')
+
+    // 切到批量模式：每行独立 ProxySelector，默认直连，展开后 teleport 到 body 且宽度扩至 340px 不裁切
+    await wrapper.find('textarea').setValue(
+      JSON.stringify([
+        { accessToken: 't1', email: 'first@example.com' },
+        { accessToken: 't2', email: 'second@example.com' }
+      ])
+    )
+    await flushPromises()
+    expect(wrapper.find('[data-testid="codex-import-single-proxy"]').exists()).toBe(false)
+
+    const row2Trigger = wrapper.get('[data-testid="codex-import-item-proxy-2"] .select-trigger')
+    expect(row2Trigger.classes()).toContain('select-trigger-sm')
+    await row2Trigger.trigger('click')
+    await nextTick()
+
+    dropdown = document.body.querySelector<HTMLElement>('.select-dropdown')
+    expect(dropdown).not.toBeNull()
+    expect(dropdown!.style.position).toBe('fixed')
+    expect(dropdown!.style.width).toBe('340px')
+    const batchBadges = Array.from(dropdown!.querySelectorAll<HTMLElement>('[data-test="proxy-account-count"]'))
+    expect(batchBadges.map((el) => el.textContent?.trim())).toEqual(['3 个账号', '0 个账号'])
+
+    // 为第 2 行选中 JP-Proxy（id: 8），第 1 行保持直连（0）
+    const batchOptions = dropdown!.querySelectorAll<HTMLElement>('.select-option')
+    batchOptions[2].click()
+    await nextTick()
+
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    const [payload] = importCodexSessionMock.mock.calls[0]
+    expect(payload.proxy_id).toBeUndefined()
+    expect(payload.priority).toBe(1)
+    expect(payload.item_overrides).toEqual([
+      { index: 1, proxy_id: 0 },
+      { index: 2, proxy_id: 8 }
+    ])
+    wrapper.unmount()
   })
 
   it('supports multi-file upload with BOM and validates cleared top priority on submit', async () => {

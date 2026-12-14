@@ -4,8 +4,10 @@
       type="button"
       @click="toggle"
       :disabled="disabled"
+      :title="selectedLabel"
       :class="[
         'select-trigger',
+        size === 'sm' && 'select-trigger-sm',
         isOpen && 'select-trigger-open',
         disabled && 'select-trigger-disabled'
       ]"
@@ -16,7 +18,7 @@
       <span class="select-icon">
         <Icon
           name="chevronDown"
-          size="md"
+          :size="size === 'sm' ? 'sm' : 'md'"
           :class="['transition-transform duration-200', isOpen && 'rotate-180']"
         />
       </span>
@@ -203,10 +205,14 @@ interface Props {
   modelValue: number | null
   proxies: Proxy[]
   disabled?: boolean
+  size?: 'md' | 'sm'
+  dropdownMinWidth?: number
 }
 
 const props = withDefaults(defineProps<Props>(), {
-  disabled: false
+  disabled: false,
+  size: 'md',
+  dropdownMinWidth: 0
 })
 
 const emit = defineEmits<{
@@ -252,9 +258,12 @@ const dropdownStyle = computed(() => {
   const vp = viewportMetrics.value.height > 0 ? viewportMetrics.value : readViewportMetrics()
   const viewportLeft = vp.left + dropdownViewportPadding
   const viewportRight = Math.max(viewportLeft, vp.left + vp.width - dropdownViewportPadding)
-  const left = Math.min(Math.max(viewportLeft, rect.left), viewportRight)
+  const maxViewportWidth = Math.max(0, viewportRight - viewportLeft)
+  const minWidth = props.dropdownMinWidth > 0 ? props.dropdownMinWidth : 0
+  const baseWidth = rect.width > 0 ? Math.max(rect.width, minWidth) : maxViewportWidth
+  const width = Math.min(baseWidth, maxViewportWidth)
+  const left = Math.min(Math.max(viewportLeft, rect.left), Math.max(viewportLeft, viewportRight - width))
   const availableWidth = Math.max(0, viewportRight - left)
-  const width = rect.width > 0 ? Math.min(rect.width, availableWidth) : availableWidth
 
   const viewportTop = vp.top + dropdownViewportPadding
   const viewportBottom = vp.top + vp.height - dropdownViewportPadding
@@ -466,6 +475,10 @@ onUnmounted(() => {
 
 .select-trigger-open {
   @apply border-primary-500 ring-2 ring-primary-500/30;
+}
+
+.select-trigger-sm {
+  @apply h-8 gap-1.5 rounded-lg px-2.5 py-1 text-xs;
 }
 
 .select-trigger-disabled {

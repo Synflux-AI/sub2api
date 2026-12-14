@@ -166,7 +166,7 @@ func (h *AccountHandler) importScopedCodexSessions(ctx context.Context, api serv
 				return nil
 			})
 		} else {
-			concurrency, priority := 3, 50
+			concurrency, priority := 3, defaultCodexImportPriority
 			if req.Concurrency != nil {
 				concurrency = *req.Concurrency
 			}
