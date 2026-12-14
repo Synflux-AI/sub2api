@@ -21,7 +21,7 @@ import (
 
 const (
 	codexImportClockSkewSeconds int64 = 120
-	defaultCodexImportPriority        = 1
+	defaultCodexImportPriority  int   = 1
 )
 
 // codexImportModelSyncTimeout 限制单个账号的上游模型同步，避免慢代理拖垮整批导入。
