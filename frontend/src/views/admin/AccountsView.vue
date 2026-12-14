@@ -1,8 +1,8 @@
 <template>
   <AppLayout>
-    <TablePageLayout>
+    <TablePageLayout class="accounts-layout">
       <template #filters>
-        <div class="flex flex-wrap-reverse items-start justify-between gap-3">
+        <div class="flex flex-wrap-reverse items-start justify-between gap-2 md:gap-3">
           <AccountTableFilters
             v-model:searchQuery="params.search"
             :filters="params"
@@ -13,12 +13,14 @@
           />
           <AccountTableActions
             :loading="loading"
+            class="max-md:w-full max-md:gap-2"
             @refresh="handleManualRefresh"
             @create="showCreate = true"
           >
             <template #beforeCreate>
-              <button class="btn btn-secondary" data-testid="open-codex-json-import" @click="showImportCodex = true">
-                {{ t('admin.accounts.codexJsonImport.entry') }}
+              <button class="btn btn-secondary max-md:px-2" data-testid="open-codex-json-import" :aria-label="t('admin.accounts.codexJsonImport.entry')" @click="showImportCodex = true">
+                <Icon name="upload" size="sm" class="md:hidden" />
+                <span class="hidden md:inline">{{ t('admin.accounts.codexJsonImport.entry') }}</span>
               </button>
             </template>
             <template #after>
@@ -32,7 +34,7 @@
                   class="btn btn-secondary px-2 md:px-3"
                   :title="t('admin.accounts.autoRefresh')"
                 >
-                  <Icon name="refresh" size="sm" :class="[autoRefreshEnabled ? 'animate-spin' : '']" />
+                  <Icon name="refresh" size="sm" :class="[autoRefreshEnabled && !mobileSort ? 'animate-spin' : '']" />
                   <span class="hidden md:inline">
                     {{
                       autoRefreshEnabled
@@ -43,7 +45,7 @@
                 </button>
                 <div
                   v-if="showAutoRefreshDropdown"
-                  class="absolute right-0 z-50 mt-2 w-56 origin-top-right rounded-lg border border-gray-200 bg-white shadow-lg dark:border-dark-700 dark:bg-dark-800"
+                  class="absolute left-0 z-50 mt-2 w-56 origin-top-right rounded-lg border border-gray-200 bg-white shadow-lg md:left-auto md:right-0 dark:border-dark-700 dark:bg-dark-800"
                 >
                   <div class="p-2">
                     <button
@@ -164,6 +166,12 @@
                 </Teleport>
               </div>
             </template>
+            <template #afterCreate>
+              <span class="ml-auto flex items-center gap-1 text-xs text-gray-500 md:hidden" role="status">
+                {{ t(loading ? 'common.loading' : mobileSort ? 'admin.accounts.mobile.snapshot' : 'admin.accounts.mobile.swipe') }}
+                <Icon v-if="!loading && !mobileSort" name="arrowsUpDown" size="sm" class="rotate-90" />
+              </span>
+            </template>
           </AccountTableActions>
         </div>
         <div
@@ -181,6 +189,7 @@
       </template>
       <template #table>
         <AccountBulkActionsBar
+          :inert="!isDesktopViewport && (loading || selectingAllResults)"
           :selected-ids="selIds"
           :total-results="pagination.total"
           :selecting-all="selectingAllResults"
@@ -197,7 +206,7 @@
           @toggle-schedulable="handleBulkToggleSchedulable"
           @toggle-draining="handleBulkToggleDraining"
         />
-        <div ref="accountTableRef" class="flex min-h-0 flex-1 flex-col overflow-hidden" :aria-busy="loading" :inert="loading && accounts.length > 0">
+        <div ref="accountTableRef" class="flex min-h-0 flex-1 flex-col overflow-hidden" :aria-busy="loading" :inert="(!isDesktopViewport && selectingAllResults) || (loading && accounts.length > 0)">
         <DataTable
           ref="dataTableRef"
           :columns="cols"
@@ -213,6 +222,25 @@
           :overscan="5"
           :virtualize-threshold="50"
         >
+          <template #mobile-list="{ rows, cells }">
+            <AccountMobileTable
+              :rows="rows"
+              :cells="cells"
+              :columns="cols"
+              :selected="isSelected"
+              :page="pagination.page"
+              :sort="mobileSort"
+              :metrics="mobileMetrics"
+              @sort="handleMobileSort"
+              @select="toggleSel"
+            >
+              <template #select-all>
+                <input type="checkbox" class="h-4 w-4 rounded border-gray-300 text-primary-600" :aria-label="t('common.selectAll')"
+                  :checked="allVisibleSelected" :indeterminate="!allVisibleSelected && rows.some((row: AccountListItem) => isSelected(row.id))"
+                  @change="toggleSelectAllVisible" />
+              </template>
+            </AccountMobileTable>
+          </template>
           <template #header-select>
             <input
               type="checkbox"
@@ -600,6 +628,8 @@ import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import { CreateAccountModal, EditAccountModal, ImportCodexSessionModal, BulkEditAccountModal, SyncFromCrsModal, TempUnschedStatusModal } from '@/components/account'
 import AccountTableActions from '@/components/admin/account/AccountTableActions.vue'
 import AccountTableFilters from '@/components/admin/account/AccountTableFilters.vue'
+import AccountMobileTable from '@/components/admin/account/AccountMobileTable.vue'
+import { useMobileAccountList } from '@/composables/useMobileAccountList'
 import AccountBulkActionsBar from '@/components/admin/account/AccountBulkActionsBar.vue'
 import AccountActionMenu from '@/components/admin/account/AccountActionMenu.vue'
 import ImportDataModal from '@/components/admin/account/ImportDataModal.vue'
@@ -1044,6 +1074,14 @@ const queueBatchedUsage = (account: Account, options?: { force?: boolean }) => {
 }
 
 const refreshTodayStatsBatch = async () => {
+  const snapshot = mobileList.getSnapshot()
+  if (snapshot?.stats && mobileSort.value) {
+    todayStatsReqSeq.value++
+    todayStatsByAccountId.value = snapshot.stats
+    todayStatsError.value = null
+    todayStatsLoading.value = false
+    return
+  }
   // Why this checks both columns:
   // - today_stats column shows dedicated today's metrics.
   // - usage column also embeds today's stats for Key/Bedrock rows.
@@ -1246,6 +1284,12 @@ const toggleColumn = (key: string) => {
     hiddenColumns.add(key)
   }
   saveColumnsToStorage()
+  if (!wasHidden && mobileSort.value && (mobileSort.value.key === key ||
+    (key === 'usage' && ['five_hour', 'seven_day'].includes(mobileSort.value.key)))) {
+    mobileSort.value = null
+    void reload()
+    return
+  }
   if ((key === 'today_stats' || key === 'usage') && wasHidden) {
     refreshTodayStatsBatch().catch((error) => {
       console.error('Failed to load account today stats after showing column:', error)
@@ -1268,6 +1312,12 @@ const syncAccountListDerivedParams = () => {
   requestParams.include_scheduler_score = shouldIncludeSchedulerScore() ? '1' : '0'
 }
 
+const mobileList = useMobileAccountList(groupsByID, () => appStore.showError(t('admin.accounts.mobile.sortFailed')))
+const mobileSort = mobileList.sort
+const mobileMetrics = computed(() => ({
+  stats: todayStatsByAccountId.value, groups: groupsByID.value, now: mobileList.snapshotTime.value ?? upstreamBillingNow.value
+}))
+
 const {
   items: accounts,
   loading,
@@ -1279,7 +1329,7 @@ const {
   handlePageChange: baseHandlePageChange,
   handlePageSizeChange: baseHandlePageSizeChange
 } = useTableLoader<AccountListItem, any>({
-  fetchFn: adminAPI.accounts.list,
+  fetchFn: mobileList.fetchPage,
   initialParams: {
     ...loadInitialAccountFilterValues(),
     type: '',
@@ -1345,7 +1395,9 @@ useSwipeSelect(accountTableRef, {
   batchUpdate
 }, swipeVirtualContext)
 
+let listVersion = 0
 const resetAutoRefreshCache = () => {
+  listVersion++
   autoRefreshETag.value = null
   upstreamBillingRateETag.value = null
 }
@@ -1355,6 +1407,7 @@ type AccountLoadOptions = {
 }
 
 const load = async (options: AccountLoadOptions = {}) => {
+  mobileList.invalidate()
   const requestParams = params as any
   syncAccountListDerivedParams()
   hasPendingListSync.value = false
@@ -1366,6 +1419,7 @@ const load = async (options: AccountLoadOptions = {}) => {
 }
 
 const reload = async () => {
+  mobileList.invalidate()
   syncAccountListDerivedParams()
   hasPendingListSync.value = false
   resetAutoRefreshCache()
@@ -1455,6 +1509,11 @@ const refreshUpstreamBillingRates = async (force = false) => {
     (typeof document !== 'undefined' && document.hidden)
   )) return
 
+  if (mobileSort.value) {
+    if (force) await load()
+    return
+  }
+  const version = listVersion
   const controller = new AbortController()
   upstreamBillingRateAbortController = controller
   upstreamBillingRateRefreshing.value = true
@@ -1467,7 +1526,7 @@ const refreshUpstreamBillingRates = async (force = false) => {
       buildUpstreamBillingRateFilters(),
       { etag: force ? null : upstreamBillingRateETag.value, signal: controller.signal }
     )
-    if (loading.value || requestContextKey !== upstreamBillingRateContextKey()) return
+    if (version !== listVersion || loading.value || mobileSort.value || requestContextKey !== upstreamBillingRateContextKey()) return
     if (result.etag) upstreamBillingRateETag.value = result.etag
     if (!result.notModified && result.data) await applyUpstreamBillingRateSnapshots(result.data)
   } catch (error) {
@@ -1500,6 +1559,13 @@ const saveAccountFilterValues = () => {
 }
 
 const debouncedReload = () => {
+  mobileList.invalidate()
+  if (!isDesktopViewport.value) {
+    accounts.value = []
+    pagination.total = 0
+    pagination.pages = 0
+    pagination.page = 1
+  }
   saveAccountFilterValues()
   clearSelection()
   syncAccountListDerivedParams()
@@ -1523,6 +1589,17 @@ const handlePageSizeChange = (size: number) => {
   resetAutoRefreshCache()
   pendingTodayStatsRefresh.value = true
   baseHandlePageSizeChange(size)
+}
+
+const handleMobileSort = (key: string) => {
+  const previous = mobileSort.value
+  mobileSort.value = previous?.key !== key ? { key, order: 'asc' }
+    : previous.order === 'asc' ? { key, order: 'desc' } : null
+  if (!mobileSort.value || key === 'id') mobileList.invalidate()
+  resetAutoRefreshCache()
+  hasPendingListSync.value = false
+  pendingTodayStatsRefresh.value = true
+  void baseReload()
 }
 
 const handleSort = (key: string, order: AccountSortOrder) => {
@@ -1657,7 +1734,8 @@ const mergeAccountsIncrementally = (nextRows: Account[]) => {
 }
 
 const refreshAccountsIncrementally = async () => {
-  if (autoRefreshFetching.value) return
+  if (autoRefreshFetching.value || mobileSort.value) return
+  const version = listVersion
   syncAccountListDerivedParams()
   autoRefreshFetching.value = true
   try {
@@ -1678,6 +1756,7 @@ const refreshAccountsIncrementally = async () => {
       { etag: autoRefreshETag.value }
     )
 
+    if (version !== listVersion || mobileSort.value) return
     if (result.etag) {
       autoRefreshETag.value = result.etag
     }
@@ -2165,11 +2244,13 @@ const handleBulkProbeUpstreamBilling = async () => {
 }
 const updateSchedulableInList = (accountIds: number[], schedulable: boolean) => {
   if (accountIds.length === 0) return
+  mobileList.invalidate()
   const idSet = new Set(accountIds)
   accounts.value = accounts.value.map((account) => (idSet.has(account.id) ? { ...account, schedulable } : account))
 }
 const updateDrainingInList = (accountIds: number[], draining: boolean, drainUntil: string | null = null) => {
   if (accountIds.length === 0) return
+  mobileList.invalidate()
   const idSet = new Set(accountIds)
   accounts.value = accounts.value.map((account) => {
     if (!idSet.has(account.id)) return account
@@ -2357,7 +2438,8 @@ const handleSelectAllResults = async () => {
   const filters = buildBulkEditFilterSnapshot()
   selectingAllResults.value = true
   try {
-    const ids = await fetchAllAccountIds(
+    const snapshot = mobileSort.value && mobileList.getSnapshot()
+    const ids = snapshot ? snapshot.rows.map(row => row.id) : await fetchAllAccountIds(
       (page, pageSize, requestFilters) => adminAPI.accounts.list(page, pageSize, requestFilters),
       filters
     )
@@ -2393,8 +2475,10 @@ const openBulkEditSelected = () => {
 }
 
 const openBulkEditFiltered = async () => {
+  const version = selectionRequestVersion.value
   const filters = buildBulkEditFilterSnapshot()
   const preview = await adminAPI.accounts.list(1, 100, filters)
+  if (version !== selectionRequestVersion.value) return
   const { selectedPlatforms, selectedTypes } = collectSelectionMetadata(preview.items)
   bulkEditTarget.value = {
     mode: 'filtered',
@@ -2494,6 +2578,7 @@ const syncPaginationAfterLocalRemoval = () => {
 const patchAccountInList = (updatedAccount: Account) => {
   const index = accounts.value.findIndex(account => account.id === updatedAccount.id)
   if (index === -1) return
+  mobileList.invalidate()
   const mergedAccount = mergeRuntimeFields(accounts.value[index], updatedAccount)
   if (!accountMatchesCurrentFilters(mergedAccount)) {
     accounts.value = accounts.value.filter(account => account.id !== mergedAccount.id)
@@ -2894,6 +2979,10 @@ onMounted(async () => {
     isDesktopViewport.value = desktopViewportMediaQuery.matches
     desktopViewportListener = (event: MediaQueryListEvent) => {
       isDesktopViewport.value = event.matches
+      if (event.matches && mobileSort.value) {
+        mobileSort.value = null
+        void reload()
+      }
     }
     if (typeof desktopViewportMediaQuery.addEventListener === 'function') {
       desktopViewportMediaQuery.addEventListener('change', desktopViewportListener)
@@ -2948,6 +3037,12 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+@media (max-width: 767px) {
+  .accounts-layout {
+    @apply -mx-2 -mt-2 gap-2;
+    height: auto;
+  }
+}
 .account-tools-menu-item {
   @apply flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-dark-700;
 }
