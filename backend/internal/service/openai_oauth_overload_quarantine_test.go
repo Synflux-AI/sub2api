@@ -1795,14 +1795,23 @@ func TestBuildOpenAIOAuthOverloadQuarantineCard_CompactLayoutWeeklyUsageAndLocke
 			Reason:            "mode=overload_rate window=180s overloaded=5/20 (25.0%)",
 		})
 
-		header := card["header"].(map[string]any)
+		header, ok := card["header"].(map[string]any)
+		require.True(t, ok)
 		require.Equal(t, "red", header["template"])
-		require.Equal(t, "[熔断] Codex 过载已停调度静置 · codex-demo-777", header["title"].(map[string]any)["content"])
-		require.Equal(t, "ID 777 · 第 2 次静置", header["subtitle"].(map[string]any)["content"])
+		titleObj, ok := header["title"].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, "[熔断] Codex 过载已停调度静置 · codex-demo-777", titleObj["content"])
+		subtitleObj, ok := header["subtitle"].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, "ID 777 · 第 2 次静置", subtitleObj["content"])
 
-		elements := card["elements"].([]any)
+		elements, ok := card["elements"].([]any)
+		require.True(t, ok)
 		require.Len(t, elements, 1, "card should contain only the single compact fields div without redundant blocks or boilerplate footer")
-		fields := elements[0].(map[string]any)["fields"].([]any)
+		divElem, ok := elements[0].(map[string]any)
+		require.True(t, ok)
+		fields, ok := divElem["fields"].([]any)
+		require.True(t, ok)
 		require.Len(t, fields, 4)
 
 		raw, err := json.Marshal(card)
@@ -1830,10 +1839,15 @@ func TestBuildOpenAIOAuthOverloadQuarantineCard_CompactLayoutWeeklyUsageAndLocke
 			QuarantineUntil: until,
 		})
 
-		header := card["header"].(map[string]any)
+		header, ok := card["header"].(map[string]any)
+		require.True(t, ok)
 		require.Equal(t, "orange", header["template"])
-		require.Equal(t, "[SHADOW] Codex 过载观察 · codex-shadow-888", header["title"].(map[string]any)["content"])
-		require.Equal(t, "ID 888", header["subtitle"].(map[string]any)["content"])
+		titleObj, ok := header["title"].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, "[SHADOW] Codex 过载观察 · codex-shadow-888", titleObj["content"])
+		subtitleObj, ok := header["subtitle"].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, "ID 888", subtitleObj["content"])
 
 		raw, err := json.Marshal(card)
 		require.NoError(t, err)
