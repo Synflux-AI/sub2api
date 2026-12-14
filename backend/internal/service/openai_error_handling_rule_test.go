@@ -214,6 +214,7 @@ func TestOpenAIBuiltinOwnsError(t *testing.T) {
 		msg        string
 		body       []byte
 		account    *Account
+		released   bool
 		want       bool
 	}{
 		{
@@ -233,6 +234,16 @@ func TestOpenAIBuiltinOwnsError(t *testing.T) {
 			name: "OAuth 账号的 429 归内置", statusCode: http.StatusTooManyRequests,
 			msg: "rate limited", body: []byte(`{"error":{"message":"rate limited"}}`),
 			account: &Account{ID: 7, Platform: PlatformOpenAI, Type: AccountTypeOAuth}, want: true,
+		},
+		{
+			name: "OAuth 429 放行给规则后不再独占", statusCode: 429, msg: "rate limited",
+			body:    []byte(`{"error":{"message":"rate limited"}}`),
+			account: &Account{ID: 7, Platform: PlatformOpenAI, Type: AccountTypeOAuth}, released: true, want: false,
+		},
+		{
+			name: "放行标记不影响 body too large 独占", statusCode: 413, msg: "request body too large",
+			body:    []byte(`{"error":{"message":"request body too large"}}`),
+			account: &Account{ID: 7, Platform: PlatformOpenAI, Type: AccountTypeOAuth}, released: true, want: true,
 		},
 		{
 			name: "API Key 账号的 429 规则可覆盖", statusCode: http.StatusTooManyRequests,
@@ -258,7 +269,7 @@ func TestOpenAIBuiltinOwnsError(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, openAIBuiltinOwnsError(tt.statusCode, tt.msg, tt.body, tt.account))
+			require.Equal(t, tt.want, openAIBuiltinOwnsError(tt.statusCode, tt.msg, tt.body, tt.account, tt.released))
 		})
 	}
 }
@@ -272,15 +283,15 @@ func TestOpenAIBuiltinOwnsError_GrokContentPolicyRejection(t *testing.T) {
 	grokAccount := grokMediaRuleAccount()
 	contentPolicyBody := []byte(`{"error":{"code":"new_sensitive","message":"image is sensitive"}}`)
 
-	require.True(t, openAIBuiltinOwnsError(http.StatusForbidden, "image is sensitive", contentPolicyBody, grokAccount),
+	require.True(t, openAIBuiltinOwnsError(http.StatusForbidden, "image is sensitive", contentPolicyBody, grokAccount, false),
 		"Grok 内容策略拒绝必须归内置独占，否则一条宽泛的 403 规则会把它接管")
 
 	// 同样的 403，但 body 不是内容策略拒绝时规则仍可覆盖——不能把整个 Grok 403 都锁死。
 	notContentPolicyBody := []byte(`{"error":{"code":"forbidden","message":"some other reason"}}`)
-	require.False(t, openAIBuiltinOwnsError(http.StatusForbidden, "some other reason", notContentPolicyBody, grokAccount))
+	require.False(t, openAIBuiltinOwnsError(http.StatusForbidden, "some other reason", notContentPolicyBody, grokAccount, false))
 
 	// 非 Grok 账号即便 body 长得像内容策略拒绝也不受影响：判据里显式挂了平台条件。
-	require.False(t, openAIBuiltinOwnsError(http.StatusForbidden, "image is sensitive", contentPolicyBody, openAIRuleAccount()))
+	require.False(t, openAIBuiltinOwnsError(http.StatusForbidden, "image is sensitive", contentPolicyBody, openAIRuleAccount(), false))
 }
 
 // 端到端钉住测试：一条完全合理的「403 → 换号」规则（管理员视角，403 通常意味着鉴权
@@ -358,7 +369,7 @@ func TestOpenAIBuiltinOwnsError_TypedClassificationsReserved(t *testing.T) {
 		t.Skip("access-state marker 表已变，样本失效")
 	}
 	require.True(t, openAIBuiltinOwnsError(
-		http.StatusForbidden, "Your account is not active", accessStateBody, openAIRuleAccount()))
+		http.StatusForbidden, "Your account is not active", accessStateBody, openAIRuleAccount(), false))
 }
 
 // 规则未命中时，转发路径必须一行行为不变：override 报告 handled=false。
