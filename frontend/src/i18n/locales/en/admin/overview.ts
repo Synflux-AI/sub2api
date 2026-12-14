@@ -1250,6 +1250,30 @@ export default {
         peakMultiplier: 'Peak multiplier',
         multiplierHint: 'Applies to token billing multiplier; image tokens in token billing are also affected. 0 means peak token requests are billed at 0x.'
       },
+      modelRateRules: {
+        title: 'Model Rate Rules',
+        hint: 'Exact matches take priority over wildcards; wildcards match top to bottom.',
+        addRule: 'Add Rule',
+        removeRule: 'Remove Rule',
+        modelsLabel: 'Models',
+        modelsPlaceholder: '*luna*, claude-fable-*',
+        modeLabel: 'Mode',
+        modeFixed: 'Fixed',
+        modeScale: 'Scale',
+        multiplierLabel: 'Multiplier',
+        factorLabel: 'Factor',
+        fixedPreview: 'Ignores user-specific discounts; billed at ×{multiplier}',
+        scalePreview: 'Group rate × factor: ×{base} → ×{effective}',
+        badgeCount: 'Rules: {count}',
+        tooltipFixed: '{models}: fixed ×{multiplier}',
+        tooltipScale: '{models}: ×{factor} (×{base} → ×{effective})',
+        errors: {
+          modelsRequired: 'Enter at least one model name or wildcard',
+          pureWildcard: 'Pure wildcard * is not allowed',
+          multiplierInvalid: 'Enter a valid number ≥ 0',
+          invalidRules: 'Please check model rate rules'
+        }
+      },
       profitControl: {
         enable: 'Enable profit control',
         enabledHint: 'Scheduling only admits accounts whose account multiplier ≤ the request\'s effective downstream multiplier × (1 − min margin − safety buffer). Account multipliers may be maintained manually or synchronized from probes; existing ordering, stickiness and breakers keep working among qualified accounts. Image/video scheduling is not covered yet.',

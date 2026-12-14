@@ -1247,6 +1247,30 @@ export default {
         peakMultiplier: '高峰倍率',
         multiplierHint: '作用于 token 计费倍率；token 计费的图片 token 同样适用，0 表示高峰 token 请求按 0 倍计费'
       },
+      modelRateRules: {
+        title: '模型倍率规则',
+        hint: '精确匹配优先于通配符，同为通配符按自上而下首条命中为准。',
+        addRule: '添加规则',
+        removeRule: '删除规则',
+        modelsLabel: '模型匹配',
+        modelsPlaceholder: '*luna*, claude-fable-*',
+        modeLabel: '方式',
+        modeFixed: '固定倍率',
+        modeScale: '乘系数',
+        multiplierLabel: '倍率',
+        factorLabel: '系数',
+        fixedPreview: '忽略客户专属折扣，统一按 ×{multiplier} 计费',
+        scalePreview: '当前分组倍率 × 系数：×{base} → ×{effective}',
+        badgeCount: '{count} 条规则',
+        tooltipFixed: '{models}：固定 ×{multiplier}',
+        tooltipScale: '{models}：×{factor}（×{base} → ×{effective}）',
+        errors: {
+          modelsRequired: '请输入至少一个模型名或通配符',
+          pureWildcard: '禁止使用纯通配符 *',
+          multiplierInvalid: '请输入 ≥ 0 的有效数字',
+          invalidRules: '请检查模型倍率规则配置'
+        }
+      },
       profitControl: {
         enable: '启用利润控制',
         enabledHint: '调度时仅允许"账号倍率 ≤ 请求实际下游倍率 ×（1 − 最低毛利率 − 安全缓冲）"的账号进入候选池；账号倍率可手工维护或由探测同步，既有排序、粘性与熔断在合格账号间照常工作。图片/视频调度暂不参与。',

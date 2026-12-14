@@ -263,10 +263,24 @@
             </div>
           </template>
 
-          <template #cell-rate_multiplier="{ value }">
-            <span class="text-sm text-gray-700 dark:text-gray-300"
-              >{{ value }}x</span
-            >
+          <template #cell-rate_multiplier="{ value, row }">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-sm text-gray-700 dark:text-gray-300"
+                >{{ value }}x</span
+              >
+              <span
+                v-if="row.model_rate_rules?.length"
+                class="inline-flex items-center rounded bg-primary-50 px-1.5 py-0.5 text-[11px] font-medium text-primary-700 dark:bg-primary-900/30 dark:text-primary-300"
+                :title="formatModelRateRulesTooltip(row.model_rate_rules, row.rate_multiplier)"
+                data-testid="group-model-rate-rules-badge"
+              >
+                {{
+                  t("admin.groups.modelRateRules.badgeCount", {
+                    count: row.model_rate_rules.length,
+                  })
+                }}
+              </span>
+            </div>
           </template>
 
           <template #cell-is_exclusive="{ value }">
@@ -616,6 +630,12 @@
           />
           <p class="input-hint">{{ t("admin.groups.rateMultiplierHint") }}</p>
         </div>
+        <GroupModelRateRulesField
+          ref="createModelRateRulesRef"
+          v-model="createForm.model_rate_rules"
+          :group-rate-multiplier="createForm.rate_multiplier"
+          id-prefix="create-group-model-rate-rules"
+        />
         <div>
           <label class="input-label">{{ t("admin.groups.form.rpmLimit") }}</label>
           <input
@@ -2232,6 +2252,12 @@
             data-tour="group-form-multiplier"
           />
         </div>
+        <GroupModelRateRulesField
+          ref="editModelRateRulesRef"
+          v-model="editForm.model_rate_rules"
+          :group-rate-multiplier="editForm.rate_multiplier"
+          id-prefix="edit-group-model-rate-rules"
+        />
         <div>
           <label class="input-label">{{ t("admin.groups.form.rpmLimit") }}</label>
           <input
@@ -4279,6 +4305,7 @@ import GroupRPMOverridesModal from "@/components/admin/group/GroupRPMOverridesMo
 import GroupImageQualityPriceMatrix from "@/components/admin/group/GroupImageQualityPriceMatrix.vue";
 import GroupCapacityBadge from "@/components/common/GroupCapacityBadge.vue";
 import ReasoningEffortPolicyFields from "@/components/admin/group/ReasoningEffortPolicyFields.vue";
+import GroupModelRateRulesField from "@/components/admin/group/GroupModelRateRulesField.vue";
 import CodexManifestAccountsField from "@/components/admin/group/CodexManifestAccountsField.vue";
 import PricingEntryCard from "@/components/admin/channel/PricingEntryCard.vue";
 import type { PricingFormEntry } from "@/components/admin/channel/types";
@@ -4323,6 +4350,14 @@ import {
 } from "./groupModelAllowlist";
 import { createModelAllowlistCandidatesTracker } from "./modelAllowlistCandidates";
 import { normalizeSupportedModelScopesForPlatform } from "./groupsSupportedModelScopes";
+import {
+  computeScaleEffectiveMultiplier,
+  formatRateMultiplierNumber,
+  modelRateRulesToAPI,
+  modelRateRulesToDrafts,
+  validateModelRateRuleDrafts,
+  type ModelRateRuleDraft,
+} from "./groupsModelRateRules";
 import {
   isProfitControlPlatform,
   profitPercentToDecimal,
@@ -4913,6 +4948,39 @@ type ReasoningEffortPolicyFieldsExpose = {
 const createReasoningEffortPolicyRef = ref<ReasoningEffortPolicyFieldsExpose | null>(null);
 const editReasoningEffortPolicyRef = ref<ReasoningEffortPolicyFieldsExpose | null>(null);
 
+type GroupModelRateRulesFieldExpose = {
+  validate: () => boolean;
+  resetValidation: () => void;
+};
+const createModelRateRulesRef = ref<GroupModelRateRulesFieldExpose | null>(null);
+const editModelRateRulesRef = ref<GroupModelRateRulesFieldExpose | null>(null);
+
+const formatModelRateRulesTooltip = (
+  rules: NonNullable<AdminGroup["model_rate_rules"]>,
+  groupRateMultiplier: number,
+): string =>
+  rules
+    .map((rule) => {
+      const models = (rule.models ?? []).join(", ");
+      if (rule.mode === "scale") {
+        const preview = computeScaleEffectiveMultiplier(
+          groupRateMultiplier,
+          rule.multiplier,
+        );
+        if (preview) {
+          return t("admin.groups.modelRateRules.tooltipScale", {
+            models,
+            ...preview,
+          });
+        }
+      }
+      return t("admin.groups.modelRateRules.tooltipFixed", {
+        models,
+        multiplier: formatRateMultiplierNumber(rule.multiplier),
+      });
+    })
+    .join("\n");
+
 // 固定账号获取 Codex Model Manifest（仅 openai 分组编辑对话框）
 type CodexManifestAccountsFieldExpose = {
   validate: () => boolean;
@@ -4969,6 +5037,7 @@ const createForm = reactive({
   i18n: {} as GroupI18n,
   platform: "anthropic" as GroupPlatform,
   rate_multiplier: 1.0,
+  model_rate_rules: [] as ModelRateRuleDraft[],
   is_exclusive: false,
   subscription_type: "standard" as SubscriptionType,
   daily_limit_usd: null as number | null,
@@ -5338,6 +5407,7 @@ const editForm = reactive({
   i18n: {} as GroupI18n,
   platform: "anthropic" as GroupPlatform,
   rate_multiplier: 1.0,
+  model_rate_rules: [] as ModelRateRuleDraft[],
   is_exclusive: false,
   status: "active" as "active" | "inactive",
   subscription_type: "standard" as SubscriptionType,
@@ -5794,6 +5864,8 @@ const closeCreateModal = () => {
   createForm.i18n = {};
   createForm.platform = "anthropic";
   createForm.rate_multiplier = 1.0;
+  createForm.model_rate_rules = [];
+  createModelRateRulesRef.value?.resetValidation?.();
   createForm.is_exclusive = false;
   createForm.subscription_type = "standard";
   createForm.daily_limit_usd = null;
@@ -5919,6 +5991,16 @@ const handleCreateGroup = async () => {
   if (!validateProfitControlForm(createForm)) {
     return;
   }
+  const createModelRateRulesValid =
+    createModelRateRulesRef.value &&
+    typeof createModelRateRulesRef.value.validate === "function"
+      ? createModelRateRulesRef.value.validate()
+      : Object.keys(validateModelRateRuleDrafts(createForm.model_rate_rules))
+          .length === 0;
+  if (!authStore.isSimpleMode && !createModelRateRulesValid) {
+    appStore.showError(t("admin.groups.modelRateRules.errors.invalidRules"));
+    return;
+  }
   if (!validateGroupReasoningMultipliers(createForm.model_pricing)) return;
   const createImageQualityPrices = buildImageQualityPricesPayload(createForm);
   if (!createImageQualityPrices) return;
@@ -5934,6 +6016,7 @@ const handleCreateGroup = async () => {
   try {
     const {
       video_model_prices: _createFormVideoModelPrices,
+      model_rate_rules: _createFormModelRateRules,
       ...createGroupForm
     } = createForm;
     const videoModelPrices = serializeVideoModelPrices(
@@ -5942,6 +6025,7 @@ const handleCreateGroup = async () => {
     // 构建请求数据，包含模型路由配置
     const requestData = {
       ...createGroupForm,
+      model_rate_rules: modelRateRulesToAPI(createForm.model_rate_rules),
       // 尺寸 × 质量图片单价：只提交已填写的格子
       image_quality_prices: createImageQualityPrices,
       force_openai_fast: normalizeGroupOpenAIFast(
@@ -6089,6 +6173,8 @@ const handleEdit = async (group: AdminGroup) => {
   );
   editForm.platform = group.platform;
   editForm.rate_multiplier = group.rate_multiplier;
+  editForm.model_rate_rules = modelRateRulesToDrafts(group.model_rate_rules);
+  editModelRateRulesRef.value?.resetValidation?.();
   editForm.is_exclusive = group.is_exclusive;
   editForm.status = group.status;
   editForm.subscription_type = group.subscription_type || "standard";
@@ -6224,6 +6310,8 @@ const closeEditModal = () => {
   editForm.max_reasoning_effort_over_limit = reasoningEffortOverLimitDowngrade;
   editForm.reasoning_effort_mappings = [];
   editReasoningEffortPolicyRef.value?.resetValidation();
+  editForm.model_rate_rules = [];
+  editModelRateRulesRef.value?.resetValidation?.();
   editModelRoutingRules.value = [];
   editForm.copy_accounts_from_group_ids = [];
   editForm.peak_rate_enabled = false;
@@ -6274,6 +6362,16 @@ const handleUpdateGroup = async () => {
   if (!validateProfitControlForm(editForm)) {
     return;
   }
+  const editModelRateRulesValid =
+    editModelRateRulesRef.value &&
+    typeof editModelRateRulesRef.value.validate === "function"
+      ? editModelRateRulesRef.value.validate()
+      : Object.keys(validateModelRateRuleDrafts(editForm.model_rate_rules))
+          .length === 0;
+  if (!authStore.isSimpleMode && !editModelRateRulesValid) {
+    appStore.showError(t("admin.groups.modelRateRules.errors.invalidRules"));
+    return;
+  }
   if (!validateGroupReasoningMultipliers(editForm.model_pricing)) return;
   const editImageQualityPrices = buildImageQualityPricesPayload(editForm);
   if (!editImageQualityPrices) return;
@@ -6299,8 +6397,13 @@ const handleUpdateGroup = async () => {
   submitting.value = true;
   try {
     // 转换 fallback_group_id: null -> 0 (后端使用 0 表示清除)
+    const {
+      model_rate_rules: _editFormModelRateRules,
+      ...editGroupForm
+    } = editForm;
     const payload = {
-      ...editForm,
+      ...editGroupForm,
+      model_rate_rules: modelRateRulesToAPI(editForm.model_rate_rules),
       // 尺寸 × 质量图片单价整体替换（{} 表示清空）；不支持图片计费的平台不提交，保持原值。
       image_quality_prices: supportsImagePricingPlatform(editForm.platform)
         ? editImageQualityPrices
