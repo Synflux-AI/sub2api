@@ -31,6 +31,7 @@
       </div>
     </template>
 
+    <slot v-else-if="$slots['mobile-list']" name="mobile-list" :rows="sortedData" :cells="$slots" />
     <template v-else>
       <div v-if="selectable" class="flex items-center justify-end gap-2 px-1">
         <label class="flex items-center gap-2 text-sm font-medium text-gray-600 dark:text-gray-300">

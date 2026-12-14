@@ -154,6 +154,14 @@ export default {
         failed: '更新优先级失败'
       },
       groupCountTotal: '共 {count} 个分组',
+      mobile: {
+        swipe: '左右滑动',
+        snapshot: '手动刷新',
+        pin: '固定名称列',
+        unpin: '取消固定名称列',
+        cost: '今日费用',
+        sortFailed: '未能获取完整列表，已恢复默认排序。'
+      },
       columns: {
         name: '名称',
         id: '账号ID',

@@ -318,6 +318,14 @@ export default {
         viewTempUnschedDetails: 'View temp unschedulable details',
         tempUnschedulableUntil: 'Resumes {time}'
       },
+      mobile: {
+        swipe: 'Swipe',
+        snapshot: 'Manual refresh',
+        pin: 'Pin name column',
+        unpin: 'Unpin name column',
+        cost: 'Cost today',
+        sortFailed: 'Could not load all accounts. Default order restored.'
+      },
       columns: {
         name: 'Name',
         id: 'Account ID',
