@@ -58,19 +58,20 @@ func NewLarkServiceWithHTTPClient(client *http.Client) *LarkService {
 
 // OpenAIOAuthOverloadQuarantineNotifyInfo holds fields rendered in the Codex OAuth overload quarantine card.
 type OpenAIOAuthOverloadQuarantineNotifyInfo struct {
-	AccountID        int64
-	AccountName      string
-	ProxySummary     string
-	Action           string // "shadow" or "disable_schedulable"
-	TriggerMode      string
-	OverloadedCount  int
-	TotalSamples     int
-	OverloadRate     float64
-	ConsecutiveCount int
-	WindowSeconds    int
-	QuarantineUntil  time.Time
-	QuarantineCount  int
-	Reason           string
+	AccountID         int64
+	AccountName       string
+	ProxySummary      string
+	WeeklyUsedPercent *float64
+	Action            string // "shadow" or "disable_schedulable"
+	TriggerMode       string
+	OverloadedCount   int
+	TotalSamples      int
+	OverloadRate      float64
+	ConsecutiveCount  int
+	WindowSeconds     int
+	QuarantineUntil   time.Time
+	QuarantineCount   int
+	Reason            string
 }
 
 // PaymentOrderNotifyInfo holds the data needed to build a payment order notification card.
@@ -866,24 +867,33 @@ func buildPaymentOrderCard(o *PaymentOrderNotifyInfo) map[string]any {
 }
 
 func buildOpenAIOAuthOverloadQuarantineCard(info *OpenAIOAuthOverloadQuarantineNotifyInfo) map[string]any {
-	modeLabel := "SHADOW"
 	headerColor := "orange"
-	titlePrefix := "[SHADOW] Codex OAuth 过载观察"
+	titlePrefix := "[SHADOW] Codex 过载观察"
+	untilLabel := "预计静置至"
 	if info.Action == OpenAIOAuthOverloadActionDisableSchedulable {
-		modeLabel = "已停调度静置"
 		headerColor = "red"
-		titlePrefix = "[熔断] Codex OAuth 过载停调度静置"
+		titlePrefix = "[熔断] Codex 过载已停调度静置"
+		untilLabel = "静置至"
 	}
 
 	accountName := strings.TrimSpace(info.AccountName)
 	if accountName == "" {
 		accountName = fmt.Sprintf("account#%d", info.AccountID)
 	}
+	subtitle := fmt.Sprintf("ID %d", info.AccountID)
+	if info.QuarantineCount > 0 {
+		subtitle = fmt.Sprintf("%s · 第 %d 次静置", subtitle, info.QuarantineCount)
+	}
+
 	proxySummary := strings.TrimSpace(info.ProxySummary)
 	if proxySummary == "" {
 		proxySummary = "无代理"
 	}
 
+	windowLabel := "过载窗口"
+	if info.WindowSeconds > 0 {
+		windowLabel = fmt.Sprintf("过载窗口 (%ds)", info.WindowSeconds)
+	}
 	windowStats := fmt.Sprintf("%d / %d (%.1f%%)", info.OverloadedCount, info.TotalSamples, info.OverloadRate*100)
 	if info.ConsecutiveCount > 0 {
 		windowStats = fmt.Sprintf("%s · 连续 %d 次", windowStats, info.ConsecutiveCount)
@@ -897,62 +907,33 @@ func buildOpenAIOAuthOverloadQuarantineCard(info *OpenAIOAuthOverloadQuarantineN
 	fields := []any{
 		map[string]any{
 			"is_short": true,
-			"text":     map[string]any{"tag": "lark_md", "content": fmt.Sprintf("**账号 ID**\n%d", info.AccountID)},
+			"text":     map[string]any{"tag": "lark_md", "content": fmt.Sprintf("**周用量 (7d)**\n%s", formatWeeklyUsedPercent(info.WeeklyUsedPercent))},
 		},
 		map[string]any{
 			"is_short": true,
-			"text":     map[string]any{"tag": "lark_md", "content": fmt.Sprintf("**账号名**\n%s", accountName)},
+			"text":     map[string]any{"tag": "lark_md", "content": fmt.Sprintf("**代理**\n%s", proxySummary)},
 		},
 		map[string]any{
 			"is_short": true,
-			"text":     map[string]any{"tag": "lark_md", "content": fmt.Sprintf("**触发模式**\n%s", modeLabel)},
+			"text":     map[string]any{"tag": "lark_md", "content": fmt.Sprintf("**%s**\n%s", windowLabel, windowStats)},
 		},
 		map[string]any{
 			"is_short": true,
-			"text":     map[string]any{"tag": "lark_md", "content": fmt.Sprintf("**绑定代理**\n%s", proxySummary)},
+			"text":     map[string]any{"tag": "lark_md", "content": fmt.Sprintf("**%s**\n%s", untilLabel, untilText)},
 		},
-		map[string]any{
-			"is_short": true,
-			"text":     map[string]any{"tag": "lark_md", "content": fmt.Sprintf("**窗口统计 (%ds)**\n%s", info.WindowSeconds, windowStats)},
-		},
-		map[string]any{
-			"is_short": true,
-			"text":     map[string]any{"tag": "lark_md", "content": fmt.Sprintf("**预计满静置时间**\n%s", untilText)},
-		},
-	}
-
-	detailLines := []string{
-		fmt.Sprintf("**触发原因**: %s", strings.TrimSpace(info.Reason)),
-	}
-	if info.QuarantineCount > 0 {
-		detailLines = append(detailLines, fmt.Sprintf("**累计静置次数**: %d", info.QuarantineCount))
 	}
 
 	return map[string]any{
 		"config": map[string]any{"wide_screen_mode": true, "enable_forward": true},
 		"header": map[string]any{
 			"title":    map[string]any{"tag": "plain_text", "content": fmt.Sprintf("%s · %s", titlePrefix, accountName)},
-			"subtitle": map[string]any{"tag": "plain_text", "content": fmt.Sprintf("account_id=%d · %s", info.AccountID, modeLabel)},
+			"subtitle": map[string]any{"tag": "plain_text", "content": subtitle},
 			"template": headerColor,
 		},
 		"elements": []any{
 			map[string]any{
 				"tag":    "div",
 				"fields": fields,
-			},
-			map[string]any{
-				"tag": "div",
-				"text": map[string]any{
-					"tag":     "lark_md",
-					"content": strings.Join(detailLines, "\n"),
-				},
-			},
-			map[string]any{"tag": "hr"},
-			map[string]any{
-				"tag": "note",
-				"elements": []any{
-					map[string]any{"tag": "plain_text", "content": "sub2api codex oauth overload quarantine"},
-				},
 			},
 		},
 	}
