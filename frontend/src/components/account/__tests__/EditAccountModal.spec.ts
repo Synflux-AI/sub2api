@@ -1765,7 +1765,7 @@ describe('EditAccountModal', () => {
 	  expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.auto_pause_7d_disabled).toBeUndefined()
 	})
 
-  it('不再为 OpenAI 账号提供 Seedance 能力，保存时丢弃遗留的 seedance 值', async () => {
+  it('preserves Seedance when exactly two endpoint capabilities are selected', async () => {
     const account = buildAccount()
     account.credentials.openai_capabilities = ['chat_completions', 'seedance']
     updateAccountMock.mockReset()
@@ -1773,9 +1773,9 @@ describe('EditAccountModal', () => {
     checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
     updateAccountMock.mockResolvedValue(account)
     const wrapper = mountModal(account)
-    expect(wrapper.find('[data-testid="openai-endpoint-capability-seedance"]').exists()).toBe(false)
+    expect(wrapper.get<HTMLInputElement>('[data-testid="openai-endpoint-capability-seedance"]').element.checked).toBe(true)
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
-    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials?.openai_capabilities).toEqual(['chat_completions'])
+    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials?.openai_capabilities).toEqual(['chat_completions', 'seedance'])
   })
 
   it('persists the muse_video capability without extra configuration', async () => {

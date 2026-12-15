@@ -55,7 +55,7 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 	platform := service.PlatformGrok
 	noAccountCode, noAccountMessage := "grok_media_no_eligible_account", "No eligible Grok media accounts"
 	if endpoint.IsSeedance() {
-		platform = service.PlatformVolcengine
+		platform = service.PlatformOpenAI
 		noAccountCode, noAccountMessage = "seedance_no_eligible_account", "No eligible Seedance accounts"
 	}
 	if endpoint.IsMuseVideo() {
@@ -113,28 +113,11 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 
 	contentType := c.GetHeader("Content-Type")
 	requestInfo := service.ParseGrokMediaRequest(contentType, body)
-	var seedancePlan service.SeedanceBillingPlan
 	if endpoint == service.SeedanceEndpointCreate {
 		requestInfo, err = service.ParseSeedanceRequest(body)
 		if err != nil {
 			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 			return
-		}
-		// 计费口径在创建时冻结：按秒时校验时长 / 分辨率并要求已配价格，用于在途预留。
-		seedancePlan, err = h.gatewayService.PlanSeedanceBilling(c.Request.Context(), apiKey, subject.UserID, requestInfo.Model, body)
-		if err != nil {
-			var planErr *service.SeedanceBillingPlanError
-			if errors.As(err, &planErr) {
-				markLocalGatewayError(c)
-				h.errorResponse(c, planErr.StatusCode, planErr.ErrType, planErr.Message)
-				return
-			}
-			h.errorResponse(c, http.StatusInternalServerError, "api_error", "Failed to resolve video pricing")
-			return
-		}
-		if seedancePlan.PerSecond {
-			requestInfo.Resolution = seedancePlan.Resolution
-			requestInfo.DurationSeconds = seedancePlan.DurationSeconds
 		}
 	}
 	if endpoint == service.MuseVideoEndpointCreate {
@@ -316,7 +299,6 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		if boundLookupAccountID > 0 {
 			selection, scheduleDecision, err = h.gatewayService.SelectMediaVideoRequestAccount(
 				requestCtx, apiKey.GroupID, sessionHash, boundLookupAccountID, routingModel, platform,
-				grokMediaLookupCapability(endpoint),
 			)
 		} else {
 			selection, scheduleDecision, err = h.gatewayService.SelectAccountWithSchedulerForCapability(
@@ -463,19 +445,19 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		writerSizeBeforeForward := c.Writer.Size()
 		result, err := func() (*service.OpenAIForwardResult, error) {
 			defer releaseAccount()
-			owner := service.VideoTaskOwner{
-				GroupID:       apiKey.GroupID,
-				UserID:        subject.UserID,
-				APIKeyID:      apiKey.ID,
-				OriginalModel: clientRequestedModel(c, requestModel),
-			}
 			if endpoint.IsSeedance() {
-				return h.gatewayService.ForwardSeedance(requestCtx, c, account, endpoint, owner, requestID, body)
+				return h.gatewayService.ForwardSeedance(requestCtx, c, account, endpoint, requestID, body)
 			}
 			if endpoint.IsSeedream() {
 				return h.gatewayService.ForwardSeedream(requestCtx, c, account, body, clientRequestedModel(c, requestModel))
 			}
 			if endpoint.IsMuseVideo() {
+				owner := service.VideoTaskOwner{
+					GroupID:       apiKey.GroupID,
+					UserID:        subject.UserID,
+					APIKeyID:      apiKey.ID,
+					OriginalModel: clientRequestedModel(c, requestModel),
+				}
 				return h.gatewayService.ForwardMuseVideo(requestCtx, c, account, endpoint, owner, requestID, body)
 			}
 			return h.gatewayService.ForwardGrokMedia(requestCtx, c, account, endpoint, requestID, body, contentType)
@@ -596,12 +578,6 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 				// Wall-clock start for usage duration_ms: create accepted → first done discovery.
 				CreatedAt: videoCreateStartedAt,
 			}
-			if endpoint == service.SeedanceEndpointCreate && seedancePlan.PerSecond {
-				pending.VideoBillingMode = service.SeedanceBillingModePerSecond
-				pending.VideoResolution = seedancePlan.Resolution
-				pending.VideoDurationSeconds = seedancePlan.DurationSeconds
-				pending.VideoDurationMaxSeconds = service.SeedanceMaxBillingDurationSeconds
-			}
 			if err := h.gatewayService.StoreGrokVideoPendingBilling(requestCtx, result.ResponseID, subject.UserID, apiKey.ID, pending); err != nil {
 				reqLog.Warn("grok_media.store_video_pending_billing_failed_retrying",
 					zap.Int64("account_id", account.ID),
@@ -625,8 +601,8 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 			if billResult := prepareMuseVideoCompletionBilling(requestCtx, h, reqLog, apiKey, subject, requestID, result); billResult != nil {
 				recordGrokMediaUsage(c, h, reqLog, apiKey, subject, subscription, account, billResult, billResult.Model, body, requestID)
 			}
-		} else if endpoint == service.SeedanceEndpointStatus || endpoint == service.SeedanceEndpointContent {
-			if billResult := prepareSeedanceCompletionBilling(requestCtx, h, reqLog, c, apiKey, subject, requestID, result); billResult != nil {
+		} else if endpoint == service.SeedanceEndpointStatus {
+			if billResult := prepareSeedanceCompletionBilling(requestCtx, h, apiKey, subject, requestID, result); billResult != nil {
 				recordGrokMediaUsage(c, h, reqLog, apiKey, subject, subscription, account, billResult, billResult.Model, body, requestID)
 			}
 		} else if endpoint == service.GrokMediaEndpointVideoStatus || endpoint == service.GrokMediaEndpointVideoContent {
@@ -671,15 +647,6 @@ func grokMediaRequiredCapability(endpoint service.GrokMediaEndpoint) service.Ope
 	}
 	if endpoint.IsGenerationRequest() {
 		return service.OpenAIEndpointCapabilityGrokMediaGeneration
-	}
-	return ""
-}
-
-// grokMediaLookupCapability 是绑定账号查询（状态、删除、下载）需校验的能力：Seedance
-// 由 volcengine 账号承接，而 volcengine 账号不接受空能力；Grok / Muse 查询保持空值。
-func grokMediaLookupCapability(endpoint service.GrokMediaEndpoint) service.OpenAIEndpointCapability {
-	if endpoint.IsSeedance() {
-		return service.OpenAIEndpointCapabilitySeedance
 	}
 	return ""
 }

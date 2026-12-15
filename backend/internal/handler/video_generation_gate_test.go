@@ -50,10 +50,10 @@ func TestGrokMediaVideoCreationGatedByVideoFlagOnly(t *testing.T) {
 }
 
 func TestSeedanceCreationGatedByVideoFlag(t *testing.T) {
-	h, _, _, upstream := newGrokMediaSlotHandler(t, false, false, service.PlatformVolcengine)
+	h, _, _, upstream := newGrokMediaSlotHandler(t, false, false, service.PlatformOpenAI)
 	c, w := grokMediaSlotContext(context.Background(), true)
 	key, _ := middleware.GetAPIKeyFromContext(c)
-	key.Group.Platform = service.PlatformVolcengine
+	key.Group.Platform = service.PlatformOpenAI
 	key.Group.AllowImageGeneration = true
 	key.Group.AllowVideoGeneration = false
 	c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks",

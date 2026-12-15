@@ -22,10 +22,6 @@ func TestSeedanceNativeRoutes(t *testing.T) {
 			router.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(`{"model":"seedance","content":[{"type":"text","text":"waves"}]}`)))
 			require.NotEqual(t, http.StatusNotFound, w.Code, method+" "+path)
 		}
-		path := prefix + "/contents/generations/tasks/task-1/content"
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
-		require.NotEqual(t, http.StatusNotFound, w.Code, "GET "+path)
 	}
 }
 
@@ -33,9 +29,6 @@ func TestSeedanceRejectsOtherPlatforms(t *testing.T) {
 	for _, platform := range []string{service.PlatformGrok, service.PlatformAnthropic, service.PlatformGemini} {
 		w := httptest.NewRecorder()
 		newGatewayRoutesTestRouter(platform).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", strings.NewReader(`{"model":"seedance","content":[{}]}`)))
-		require.Equal(t, http.StatusForbidden, w.Code)
-		w = httptest.NewRecorder()
-		newGatewayRoutesTestRouter(platform).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v3/contents/generations/tasks/task-1/content", nil))
 		require.Equal(t, http.StatusForbidden, w.Code)
 	}
 }
