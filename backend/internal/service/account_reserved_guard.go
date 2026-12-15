@@ -151,10 +151,14 @@ func (s *OpenAIGatewayService) SelectAccountWithLoadAwareness(ctx context.Contex
 	return selection, nil
 }
 
+// SelectMediaVideoRequestAccount 只放行任务绑定账号。requiredCapability 为空时按通用
+// OpenAI 兼容账号校验；volcengine 账号不承接空能力（避免进入文本入口），因此 Seedance
+// 查询 / 删除 / 下载必须传入 Seedance 能力。
 func (s *OpenAIGatewayService) SelectMediaVideoRequestAccount(
 	ctx context.Context, groupID *int64, sessionHash string, accountID int64, requestedModel, platform string,
+	requiredCapability OpenAIEndpointCapability,
 ) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
-	selection, decision, err := s.selectUnguardedMediaVideoRequestAccount(ctx, groupID, sessionHash, accountID, requestedModel, platform)
+	selection, decision, err := s.selectUnguardedMediaVideoRequestAccount(ctx, groupID, sessionHash, accountID, requestedModel, platform, requiredCapability)
 	if err == nil && reservedGuardSelection(ctx, selection, "openai.select_media_video") {
 		return nil, decision, ErrNoAvailableAccounts
 	}

@@ -50,6 +50,7 @@ func (e GrokMediaEndpoint) RequiresRequestBody() bool {
 
 func (e GrokMediaEndpoint) IsVideoLookupRequest() bool {
 	return e == GrokMediaEndpointVideoStatus || e == GrokMediaEndpointVideoContent || e == SeedanceEndpointStatus || e == SeedanceEndpointDelete ||
+		e == SeedanceEndpointContent ||
 		e == MuseVideoEndpointStatus || e == MuseVideoEndpointContent
 }
 
@@ -352,11 +353,12 @@ func (s *OpenAIGatewayService) ResolveGrokMediaVideoRequestAccount(
 func (s *OpenAIGatewayService) SelectGrokMediaVideoRequestAccount(
 	ctx context.Context, groupID *int64, sessionHash string, accountID int64, requestedModel string,
 ) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
-	return s.SelectMediaVideoRequestAccount(ctx, groupID, sessionHash, accountID, requestedModel, PlatformGrok)
+	return s.SelectMediaVideoRequestAccount(ctx, groupID, sessionHash, accountID, requestedModel, PlatformGrok, "")
 }
 
 func (s *OpenAIGatewayService) selectUnguardedMediaVideoRequestAccount(
 	ctx context.Context, groupID *int64, sessionHash string, accountID int64, requestedModel, platform string,
+	requiredCapability OpenAIEndpointCapability,
 ) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
 	decision := OpenAIAccountScheduleDecision{Layer: openAIAccountScheduleLayerSessionSticky}
 	if accountID <= 0 || strings.TrimSpace(sessionHash) == "" {
@@ -368,7 +370,8 @@ func (s *OpenAIGatewayService) selectUnguardedMediaVideoRequestAccount(
 		GroupID: groupID, Platform: platform, SessionHash: sessionHash,
 		StickyAccountID: accountID, PreserveStickyBinding: true, DisableStickyEscape: true,
 		RequestedModel: requestedModel, RequiredTransport: OpenAIUpstreamTransportHTTPSSE,
-		RequirePrivacySet: s.openAIGroupRequiresPrivacySet(ctx, groupID),
+		RequiredCapability: requiredCapability,
+		RequirePrivacySet:  s.openAIGroupRequiresPrivacySet(ctx, groupID),
 	})
 	if err != nil {
 		return nil, decision, err
@@ -403,6 +406,8 @@ type GrokVideoPendingBilling struct {
 	AccountID      int64  `json:"account_id,omitempty"`
 	// VideoDurationMaxSeconds 是该任务模型的时长上限；>0 时覆盖 Grok 的 15 秒上限。
 	VideoDurationMaxSeconds int `json:"video_duration_max_seconds,omitempty"`
+	// VideoBillingMode 是创建时冻结的计费口径（Seedance）："per_second" 按秒，空为按 token。
+	VideoBillingMode string `json:"video_billing_mode,omitempty"`
 }
 
 // GrokVideoPendingCreatedAtNow formats a create-accept timestamp for pending billing.
