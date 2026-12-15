@@ -7,16 +7,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestVolcengineAccountOnlySupportsSeedreamCapability(t *testing.T) {
+// volcengine 账号只承接方舟原生入口（Seedream 生图、Seedance 视频任务），不进入文本入口候选。
+func TestVolcengineAccountOnlySupportsArkNativeCapabilities(t *testing.T) {
 	account := &Account{
 		Platform:    PlatformVolcengine,
 		Type:        AccountTypeAPIKey,
 		Credentials: map[string]any{"base_url": "https://upstream.example.com", "api_key": "sk-test"},
 	}
 	require.True(t, account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySeedreamImages))
+	require.True(t, account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySeedance))
 	for _, capability := range []OpenAIEndpointCapability{
 		"", OpenAIEndpointCapabilityChatCompletions, OpenAIEndpointCapabilityResponses,
-		OpenAIEndpointCapabilityEmbeddings, OpenAIEndpointCapabilitySeedance,
+		OpenAIEndpointCapabilityEmbeddings, OpenAIEndpointCapabilityMuseVideo,
 		OpenAIEndpointCapabilityGrokMediaGeneration,
 	} {
 		require.False(t, account.SupportsOpenAIEndpointCapability(capability), string(capability))
@@ -24,11 +26,14 @@ func TestVolcengineAccountOnlySupportsSeedreamCapability(t *testing.T) {
 
 	noBase := &Account{Platform: PlatformVolcengine, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "sk"}}
 	require.False(t, noBase.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySeedreamImages))
+	require.False(t, noBase.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySeedance))
 	oauth := &Account{Platform: PlatformVolcengine, Type: AccountTypeOAuth, Credentials: map[string]any{"base_url": "https://upstream.example.com"}}
 	require.False(t, oauth.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySeedreamImages))
+	require.False(t, oauth.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySeedance))
 
 	openai := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{"base_url": "https://upstream.example.com", "api_key": "sk"}}
 	require.False(t, openai.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySeedreamImages))
+	require.False(t, openai.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySeedance))
 	require.True(t, openai.SupportsOpenAIEndpointCapability(""))
 }
 

@@ -695,16 +695,11 @@ describe('BulkEditAccountModal', () => {
     })
   })
 
-  it('persists Seedance in a two-capability bulk update', async () => {
+  it('不再为 OpenAI 账号提供 Seedance 能力（Seedance 由 volcengine 平台承接）', async () => {
     const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
     await wrapper.get('#bulk-edit-openai-endpoint-capabilities-enabled').setValue(true)
-    await wrapper.get('[data-testid="bulk-edit-openai-endpoint-capability-embeddings"]').setValue(false)
-    await wrapper.get('[data-testid="bulk-edit-openai-endpoint-capability-seedance"]').setValue(true)
-    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
-    await flushPromises()
-    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
-      credentials: { openai_capabilities: ['chat_completions', 'seedance'] }
-    })
+    expect(wrapper.find('[data-testid="bulk-edit-openai-endpoint-capability-seedance"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="bulk-edit-openai-endpoint-capability-muse_video"]').exists()).toBe(true)
   })
 
   it('关闭端点能力修改后 Responses 路由恢复独立可编辑', async () => {

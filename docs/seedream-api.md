@@ -9,7 +9,7 @@
 1. **账号**：账号管理 → 新建 → 选择 **Volcengine** 平台，只有 API Key 一种类型。
    - Base URL 必填，可填源站（`https://upstream.example.com`）、代理前缀，或完整的 `.../api/v3`，网关统一拼接为 `{base}/api/v3/images/generations`。
    - 按需配置模型映射：公开模型名 → 上游模型名 / 推理接入点。
-   - `volcengine` 账号只服务本入口，不会被 Chat / Responses / Messages 等文本入口选中。
+   - `volcengine` 账号只服务方舟原生入口（本入口与 [Seedance 视频任务](seedance-api.md)），不会被 Chat / Responses / Messages 等文本入口选中。两类请求共用同一账号时共享并发与冷却，需要隔离时可分别建账号与分组。
 2. **分组**：新建 `volcengine` 平台分组（或在组合分组中加入 `volcengine` 账号），新建 `volcengine` 分组默认已开启「允许图片生成」；组合分组需手动开启。
 3. **定价**：在渠道定价（或分组模型定价）中为模型新增一条「图片」模式条目，并填写下方「按像素分档计价」。**未配置像素档位的模型，入口直接返回 403**，避免按 0 元或按尺寸档旧口径计费。
 
