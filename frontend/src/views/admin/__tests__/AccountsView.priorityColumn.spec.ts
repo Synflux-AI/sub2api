@@ -157,8 +157,12 @@ describe('admin AccountsView priority column preferences', () => {
     expect(listAccounts).toHaveBeenCalledTimes(1)
     expect(wrapper.get<HTMLInputElement>('[data-account] input').element.checked).toBe(true)
     expect(wrapper.find('[data-column="five_hour"] .sort').exists()).toBe(false)
+    expect(wrapper.findAll('.sort icon-stub')).toHaveLength(1)
+    expect(wrapper.get('[data-column="name"] .sort icon-stub').attributes('name')).toBe('arrowUp')
     await wrapper.get('[data-column="priority"] .sort').trigger('click')
     await flushPromises()
+    expect(wrapper.findAll('.sort icon-stub')).toHaveLength(1)
+    expect(wrapper.get('[data-column="priority"][aria-sort="ascending"] .sort icon-stub').attributes('name')).toBe('arrowUp')
     expect(listAccounts).toHaveBeenLastCalledWith(1, 20,
       expect.objectContaining({ sort_by: 'priority', sort_order: 'asc' }), expect.anything())
     await toggle.trigger('click')
