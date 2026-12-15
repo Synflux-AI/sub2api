@@ -144,6 +144,27 @@ describe('admin AccountsView priority column preferences', () => {
     wrapper.unmount()
   })
 
+  it('keeps the full compact name as the details button without a row icon', async () => {
+    const name = 'ExampleAccount'.repeat(6)
+    listAccounts.mockResolvedValue({
+      items: [{ id: 1, name, status: 'active', platform: 'openai', type: 'apikey' }],
+      total: 1, page: 1, page_size: 20, pages: 1
+    })
+    const wrapper = mountView(true)
+    await flushPromises()
+    await wrapper.get('[data-testid="compact-list"]').trigger('click')
+    const button = wrapper.get('[data-account] [data-column="name"] button')
+    expect(button.text()).toBe(name)
+    expect(button.find('icon-stub, .truncate').exists()).toBe(false)
+    await button.trigger('click')
+    expect(button.attributes('aria-expanded')).toBe('true')
+    expect(wrapper.find('.details').exists()).toBe(true)
+    await button.trigger('click')
+    expect(button.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('.details').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('keeps selection and server sorting when switching desktop layouts', async () => {
     listAccounts.mockResolvedValue({
       items: [{ id: 1, name: 'Demo', status: 'active', priority: 1, platform: 'openai', type: 'apikey' }],

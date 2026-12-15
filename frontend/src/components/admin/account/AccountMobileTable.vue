@@ -33,10 +33,10 @@
             <label v-if="col.key === 'select'" class="check">
               <input type="checkbox" class="h-4 w-4 rounded border-gray-300 text-primary-600" :aria-label="row.name" :checked="selected(row.id)" @change="emit('select', row.id)" />
             </label>
-            <button v-else-if="col.key === 'name'" class="flex h-full w-full items-center gap-1 text-left text-[13px] font-medium text-gray-900"
+            <button v-else-if="col.key === 'name'" type="button"
+              class="w-full self-stretch whitespace-normal py-1 text-left text-[13px] font-medium text-gray-900 [overflow-wrap:anywhere]"
               :aria-expanded="opened === row.id" @click="toggleDetails(row.id)">
-              <span class="min-w-0 flex-1 truncate">{{ row.name }}</span>
-              <Icon :name="opened === row.id ? 'chevronUp' : 'chevronDown'" size="xs" class="mr-1 shrink-0 text-gray-400" />
+              {{ row.name }}
             </button>
             <button v-else-if="col.key === 'status'" class="h-full w-full" @click="toggleDetails(row.id)">
               <span class="inline-block max-w-full truncate rounded px-1.5 py-1 align-middle font-medium" :class="statusStyle(row)">
@@ -119,7 +119,7 @@ watch([() => props.page, () => props.sort], () => {
 })
 
 const widths: Record<string, number> = {
-  select: 36, name: 118, status: 88, five_hour: 56, seven_day: 56, capacity: 76, schedulable: 136,
+  select: 36, status: 88, five_hour: 56, seven_day: 56, capacity: 76, schedulable: 136,
   reset_count: 80, actions: 60, id: 78, priority: 80, created_at: 162, expires_at: 162, upstream_billing_rate: 164
 }
 const leading = ['select', 'name', 'status', 'usage', 'capacity', 'schedulable', 'actions']
@@ -137,7 +137,9 @@ const fields = computed(() => {
       sortable: props.serverSort ? sortable : !['select', 'actions', 'reset_count'].includes(key)
     }))
 })
-const tracks = computed(() => fields.value.map(({ key }) => `minmax(${widths[key] ?? 136}px, max-content)`).join(' '))
+const tracks = computed(() => fields.value.map(({ key }) =>
+  key === 'name' ? 'clamp(118px, 42cqw, 240px)' : `minmax(${widths[key] ?? 136}px, max-content)`
+).join(' '))
 const detailFields = computed(() => props.columns.filter(col => !['select', 'actions', 'schedulable'].includes(col.key)))
 const Cell = ({ field, row }: { field: string; row: AccountListItem }) => props.cells[`cell-${field}`]?.({
   row, value: row[field as keyof AccountListItem], expanded: true, mobile: !props.serverSort
@@ -181,9 +183,10 @@ const display = (row: AccountListItem, key: string) => {
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
 }
-.fields [role="cell"] { contain: inline-size; }
+.fields [role="cell"] { contain: inline-size; min-height: 2.5rem; }
+.fields [role="columnheader"] { height: 2.5rem; }
 .field {
-  @apply flex h-10 shrink-0 items-center justify-center whitespace-nowrap border-b border-gray-100 bg-inherit;
+  @apply flex shrink-0 items-center justify-center whitespace-nowrap border-b border-gray-100 bg-inherit;
 }
 .pinned {
   @apply sticky left-0 z-10 shadow-[2px_0_4px_rgba(0,0,0,0.08)];
