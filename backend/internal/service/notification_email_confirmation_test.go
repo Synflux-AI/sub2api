@@ -4,8 +4,11 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"html"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -20,7 +23,7 @@ type notificationLinkStub struct {
 	email     string
 	token     string
 	subject   string
-	body      string
+	body      emailBody
 	sendError error
 	canceled  string
 }
@@ -38,7 +41,7 @@ func (stub *notificationLinkStub) CancelNotificationCode(_ context.Context, _ in
 func (stub *notificationLinkStub) Confirm(context.Context, uuid.UUID, string) (int64, error) {
 	return 0, ErrServiceUnavailable
 }
-func (stub *notificationLinkStub) SendEmail(_ context.Context, _ string, subject string, body string) error {
+func (stub *notificationLinkStub) sendEmail(_ context.Context, _ string, subject string, body emailBody) error {
 	stub.subject = subject
 	stub.body = body
 	return stub.sendError
@@ -61,9 +64,9 @@ func TestNotificationEmailLinkDelivery(t *testing.T) {
 	require.NoError(t, send("https://example.com/"))
 	require.Equal(t, "alice@example.com", store.email)
 	require.Equal(t, "[Example <App>] 邀请您接收余额提醒", store.subject)
-	require.Contains(t, store.body, "Example &lt;App&gt;")
-	require.Contains(t, store.body, `src="https://example.com/images/logo.png"`)
-	for _, content := range []string{store.body, htmlToPlainText(store.body, store.subject)} {
+	require.Contains(t, store.body.HTML, "Example &lt;App&gt;")
+	require.Contains(t, store.body.HTML, `src="https://example.com/images/logo.png"`)
+	for _, content := range []string{store.body.HTML, store.body.Text} {
 		require.Contains(t, content, "邀请您接收余额提醒")
 		require.Contains(t, content, "您好！")
 		require.Contains(t, content, "有人邀请您接收其账户的余额提醒。该账户余额低于预警值时，您会收到提醒邮件。")
@@ -71,8 +74,8 @@ func TestNotificationEmailLinkDelivery(t *testing.T) {
 		require.Contains(t, content, "查看邀请")
 		require.Contains(t, content, "如不想接收提醒，请忽略此邮件。")
 	}
-	require.NotContains(t, store.body, store.email)
-	_, suffix, ok := strings.Cut(store.body, `href="`)
+	require.NotContains(t, store.body.HTML, store.email)
+	_, suffix, ok := strings.Cut(store.body.HTML, `href="`)
 	require.True(t, ok)
 	link, _, ok := strings.Cut(suffix, `"`)
 	require.True(t, ok)
@@ -116,11 +119,64 @@ func TestNotificationEmailTemplateBrand(t *testing.T) {
 	require.Equal(t, "Example", brand.Name)
 	require.Equal(t, "/logo-mark.svg", brand.Logo)
 	body := brand.invitation(&url.URL{Scheme: "https", Host: "app.example.com"})
-	require.Contains(t, body, `src="https://example.com/email-logo.png"`)
-	require.NotContains(t, body, "verification_code")
+	require.Contains(t, body.HTML, `src="https://example.com/email-logo.png"`)
+	require.NotContains(t, body.HTML, "verification_code")
 	settings.values[key] = strings.Replace(raw, ".png", ".png?tracking=1", 1)
 	require.Empty(t, users.NotificationEmailBrand(t.Context()).emailLogo)
 	settings.values[key] = raw
 	settings.values[SettingKeySiteName] = "Other"
 	require.Empty(t, users.NotificationEmailBrand(t.Context()).emailLogo)
+}
+
+func TestNotificationEmailHTTPPayload(t *testing.T) {
+	payloads := make(chan httpEmailSendRequest, 1)
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload httpEmailSendRequest
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if payload.To == "reject@example.com" {
+			// 模拟网关在错误信息中回显含令牌的正文。
+			http.Error(w, payload.Text, http.StatusBadRequest)
+			return
+		}
+		payloads <- payload
+		_, _ = w.Write([]byte(`{"success":true}`))
+	}))
+	defer gateway.Close()
+	settings := &emailHTTPSettingRepoStub{values: map[string]string{
+		SettingKeyEmailTransport:     EmailTransportHTTP,
+		SettingKeyEmailHTTPBaseURL:   gateway.URL,
+		SettingKeyEmailHTTPAccountID: "test",
+		SettingKeyEmailHTTPToken:     "test-secret",
+		SettingKeySMTPFrom:           "noreply@example.com",
+	}}
+	sender := NewEmailService(settings, nil)
+	store := &notificationLinkStub{}
+	users := NewUserService(store, settings, nil, nil)
+	invite := func(address string) error {
+		return users.RequestNotificationEmail(t.Context(), 42, address, "https://example.com/app/", sender, &emailCacheStub{})
+	}
+	require.NoError(t, invite("alice@example.com"))
+	payload := <-payloads
+	require.Equal(t, "alice@example.com", payload.To)
+	_, suffix, ok := strings.Cut(payload.HTML, `href="`)
+	require.True(t, ok)
+	href, _, ok := strings.Cut(suffix, `"`)
+	require.True(t, ok)
+	link := html.UnescapeString(href)
+	require.Equal(t, "https://example.com/app/api/v1/notification-emails/confirm#request_id="+store.request.String()+"&token="+store.token, link)
+	require.Contains(t, strings.Split(payload.Text, "\n"), link)
+	require.Equal(t, 1, strings.Count(payload.Text, store.token))
+	require.NotContains(t, payload.Text, "&amp;")
+	require.NotContains(t, payload.Subject, store.token)
+
+	// 普通邮件仍使用原有的文本提取规则。
+	require.NoError(t, sender.SendEmail(t.Context(), payload.To, "Test", `<a href="https://example.com/">Example</a>`))
+	require.Equal(t, "Example", (<-payloads).Text)
+	err := invite("reject@example.com")
+	require.ErrorIs(t, err, ErrServiceUnavailable)
+	require.NotContains(t, err.Error(), store.token)
+	require.Equal(t, store.request.String(), store.canceled)
 }
