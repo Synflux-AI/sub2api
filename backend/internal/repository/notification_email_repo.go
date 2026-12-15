@@ -212,7 +212,7 @@ func (repo *NotificationEmailRepository) Request(ctx context.Context, userID int
 		return uuid.Nil, "", err
 	}
 	secret := base64.RawURLEncoding.EncodeToString(random[:])
-	if err := repo.reserve(ctx, userID, email, requestID, secret, 24*time.Hour, false); err != nil {
+	if err := repo.reserve(ctx, userID, email, requestID, secret, service.NotificationInvitationTTL, false); err != nil {
 		return uuid.Nil, "", err
 	}
 	return requestID, secret, nil

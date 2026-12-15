@@ -22,6 +22,7 @@ import (
 const (
 	NotificationEmailEventAuthVerifyCode              = "auth.verify_code"
 	NotificationEmailEventAuthPasswordReset           = "auth.password_reset"
+	NotificationEmailEventInvitation                  = "notification_email.invitation"
 	NotificationEmailEventNotificationEmailVerifyCode = "notification_email.verify_code"
 	NotificationEmailEventSubscriptionPurchaseSuccess = "subscription.purchase_success"
 	NotificationEmailEventSubscriptionExpiryReminder  = "subscription.expiry_reminder"
@@ -293,9 +294,15 @@ func (s *NotificationEmailService) GetTemplate(ctx context.Context, event, local
 
 	var stored notificationEmailStoredTemplate
 	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+		if normalizedEvent == NotificationEmailEventInvitation {
+			return tmpl, nil
+		}
 		return NotificationEmailTemplate{}, fmt.Errorf("decode email template override: %w", err)
 	}
 	if err := validateNotificationEmailTemplate(normalizedEvent, stored.Subject, stored.HTML); err != nil {
+		if normalizedEvent == NotificationEmailEventInvitation {
+			return tmpl, nil
+		}
 		return NotificationEmailTemplate{}, err
 	}
 	tmpl.Subject = stored.Subject
@@ -364,6 +371,14 @@ func (s *NotificationEmailService) PreviewTemplate(ctx context.Context, input No
 	}
 	if err := validateNotificationEmailTemplate(normalizedEvent, subject, htmlBody); err != nil {
 		return NotificationEmailPreview{}, err
+	}
+	if normalizedEvent == NotificationEmailEventInvitation {
+		brand := loadNotificationEmailBrand(ctx, s.settingRepo)
+		target := &url.URL{Scheme: "https", Host: "example.com", Path: "/api/v1/notification-emails/confirm", Fragment: "request_id=preview&token=preview"}
+		if base, err := url.Parse(s.baseURL(ctx)); err == nil && base.Scheme == "https" && base.Hostname() != "" {
+			target.Host = base.Host
+		}
+		return brand.renderInvitation(subject, htmlBody, target)
 	}
 	variables := s.sampleVariables(ctx, normalizedEvent, normalizedLocale)
 	for key, value := range input.Variables {
@@ -445,8 +460,12 @@ func (s *NotificationEmailService) RememberRecipientLocale(ctx context.Context, 
 }
 
 func (s *NotificationEmailService) ResolveRecipientLocale(ctx context.Context, userID int64, email string) string {
+	return s.recipientLocale(ctx, userID, email, notificationEmailDefaultLocale)
+}
+
+func (s *NotificationEmailService) recipientLocale(ctx context.Context, userID int64, email, fallback string) string {
 	if s == nil || s.settingRepo == nil {
-		return notificationEmailDefaultLocale
+		return fallback
 	}
 	if userID > 0 {
 		if locale, err := s.settingRepo.GetValue(ctx, notificationEmailLocaleUserKeyPrefix+strconv.FormatInt(userID, 10)); err == nil && strings.TrimSpace(locale) != "" {
@@ -458,7 +477,7 @@ func (s *NotificationEmailService) ResolveRecipientLocale(ctx context.Context, u
 			return normalizeNotificationLocale(locale)
 		}
 	}
-	return notificationEmailDefaultLocale
+	return fallback
 }
 
 func (s *NotificationEmailService) IsUnsubscribed(ctx context.Context, email, event string) (bool, error) {
@@ -707,6 +726,9 @@ func validateNotificationEmailTemplate(event, subject, htmlBody string) error {
 			return fmt.Errorf("unsupported placeholder {{%s}} for event %s", placeholder, event)
 		}
 	}
+	if event == NotificationEmailEventInvitation {
+		return validateInvitation(subject, htmlBody)
+	}
 	return nil
 }
 
@@ -764,7 +786,8 @@ func renderNotificationEmailString(event, raw string, variables map[string]strin
 }
 
 func notificationEmailRawHTMLAllowed(event, placeholder string) bool {
-	return event == NotificationEmailEventOpsScheduledReport && placeholder == "report_html"
+	return event == NotificationEmailEventOpsScheduledReport && placeholder == "report_html" ||
+		event == NotificationEmailEventInvitation && placeholder == "brand_header"
 }
 
 func notificationEmailAllowedPlaceholderSet(event string) map[string]struct{} {
@@ -1023,6 +1046,7 @@ func addNotificationEmailOpsSummarySampleVariables(variables map[string]string) 
 var notificationEmailEventOrder = []string{
 	NotificationEmailEventAuthVerifyCode,
 	NotificationEmailEventAuthPasswordReset,
+	NotificationEmailEventInvitation,
 	NotificationEmailEventNotificationEmailVerifyCode,
 	NotificationEmailEventSubscriptionPurchaseSuccess,
 	NotificationEmailEventSubscriptionExpiryReminder,
@@ -1052,6 +1076,13 @@ var notificationEmailEventDefinitions = map[string]NotificationEmailEventInfo{
 		Category:     "auth",
 		Optional:     false,
 		Placeholders: append(append([]string{}, notificationEmailCommonPlaceholders...), "reset_url", "expires_in_minutes"),
+	},
+	NotificationEmailEventInvitation: {
+		Event:        NotificationEmailEventInvitation,
+		Label:        "Notification email invitation",
+		Description:  "Sent when someone invites a notification recipient. Use {{confirm_url}} as the full link in an anchor href.",
+		Category:     "auth",
+		Placeholders: []string{"site_name", "brand_header", "confirm_url", "expires_in_hours"},
 	},
 	NotificationEmailEventNotificationEmailVerifyCode: {
 		Event:        NotificationEmailEventNotificationEmailVerifyCode,
@@ -1155,6 +1186,10 @@ var notificationEmailEventDefinitions = map[string]NotificationEmailEventInfo{
 }
 
 var notificationEmailOfficialTemplates = map[string]map[string]notificationEmailOfficialTemplate{
+	NotificationEmailEventInvitation: {
+		notificationEmailLocaleChinese: invitationTemplate("zh-CN", "邀请您确认通知邮箱", "您好！", "有人邀请您将此邮箱设为其账户的通知邮箱。请在 {{expires_in_hours}} 小时内查看并确认邀请。", "查看邀请", "如果您不希望接收通知，请忽略此邮件。"),
+		notificationEmailDefaultLocale: invitationTemplate("en", "Confirm your notification email", "Hello!", "Someone invited you to receive notifications for their account. Review and confirm the invitation within {{expires_in_hours}} hours.", "View invitation", "If you don’t want to receive notifications, ignore this email."),
+	},
 	NotificationEmailEventAuthVerifyCode: {
 		notificationEmailDefaultLocale: {
 			Subject: "[{{site_name}}] Email verification code",
