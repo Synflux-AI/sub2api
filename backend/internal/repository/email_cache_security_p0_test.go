@@ -324,13 +324,22 @@ func TestSecurityP0_SendEmailIdentityBindCode_ConcurrentRateLimitAndCooldown(t *
 	require.Equal(t, int32(6), sends.Load())
 }
 
+type secP0NotificationRepo struct {
+	service.UserRepository
+	*NotificationEmailRepository
+}
+
+func (*secP0NotificationRepo) ReserveNotificationCode(context.Context, int64, string, string, time.Duration) (string, error) {
+	return "test-request", nil
+}
+
 func TestSecurityP0_SendNotifyEmailCode_ReserveBeforeSendPreventsTOCTOU(t *testing.T) {
 	cache, _, _ := newMiniredisEmailCache(t)
 	ctx := context.Background()
 	srv, sends := newMockHTTPEmailServer(t, 40*time.Millisecond)
 	settingRepo := &secP0SettingRepoStub{values: httpEmailSettings(srv.URL)}
 	emailSvc := service.NewEmailService(settingRepo, cache)
-	userSvc := service.NewUserService(nil, nil, nil, nil)
+	userSvc := service.NewUserService(&secP0NotificationRepo{}, nil, nil, nil)
 
 	// 1. Concurrent 20-way distinct-email race with slow 40ms SMTP/HTTP send -> strictly capped at 5.
 	const workers = 20

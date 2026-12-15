@@ -1,12 +1,34 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
+	"time"
 )
 
-// NotifyEmailEntry represents a notification email with enable/disable and verification state.
-// All emails are user-managed; maximum 3 entries per user.
+type notificationEmailWriter interface {
+	ReserveNotificationCode(context.Context, int64, string, string, time.Duration) (string, error)
+	CancelNotificationCode(context.Context, int64, string) error
+	VerifyLegacyCodeAddress(context.Context, int64, string, string, string) error
+	Remove(context.Context, int64, string) error
+	Toggle(context.Context, int64, string, bool) error
+}
+
+func (s *UserService) updateNotificationEmails(ctx context.Context, userID int64, change func(notificationEmailWriter) error) error {
+	writer, ok := s.userRepo.(notificationEmailWriter)
+	if !ok {
+		return ErrServiceUnavailable
+	}
+	if err := change(writer); err != nil {
+		return err
+	}
+	if s.authCacheInvalidator != nil {
+		s.authCacheInvalidator.InvalidateAuthCacheByUserID(ctx, userID)
+	}
+	return nil
+}
+
 type NotifyEmailEntry struct {
 	Email    string `json:"email"`
 	Disabled bool   `json:"disabled"`
@@ -15,7 +37,7 @@ type NotifyEmailEntry struct {
 
 // parseNotifyEmails parses a JSON string into []NotifyEmailEntry.
 // It auto-detects the format:
-//   - Old format ["email1","email2"] → converted to [{email, disabled:false, verified:true}, ...]
+//   - Old format ["email1","email2"] → converted to [{email, disabled:false, verified:false}, ...]
 //   - New format [{email,disabled,verified}, ...] → parsed directly
 //
 // Returns nil on empty/invalid input.

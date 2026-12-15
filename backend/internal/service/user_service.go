@@ -45,7 +45,6 @@ var (
 )
 
 const (
-	maxNotifyEmails      = 3 // Maximum number of notification emails per user
 	maxInlineAvatarBytes = 100 * 1024
 	targetAvatarBytes    = 20 * 1024
 
@@ -1264,12 +1263,29 @@ func (s *UserService) SendNotifyEmailCode(ctx context.Context, userID int64, ema
 		return fmt.Errorf("generate code: %w", err)
 	}
 
-	if err := saveNotifyVerifyCode(ctx, cache, normalizedEmail, code); err != nil {
+	writer, ok := s.userRepo.(notificationEmailWriter)
+	if !ok {
+		_ = cache.ReleaseVerifyCodeCooldownLock(ctx, cooldownKey)
+		return ErrServiceUnavailable
+	}
+	requestID, err := writer.ReserveNotificationCode(ctx, userID, normalizedEmail, code, verifyCodeTTL)
+	if err != nil {
+		_ = cache.ReleaseVerifyCodeCooldownLock(ctx, cooldownKey)
+		return err
+	}
+	cancelRequest := func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		_ = writer.CancelNotificationCode(cleanup, userID, requestID)
+	}
+	if err := saveNotifyVerifyCode(ctx, cache, normalizedEmail, code, requestID); err != nil {
+		cancelRequest()
 		_ = cache.ReleaseVerifyCodeCooldownLock(ctx, cooldownKey)
 		return err
 	}
 
 	if err := s.sendNotifyVerifyEmail(ctx, emailService, userID, normalizedEmail, code, firstEmailLocale(locale)); err != nil {
+		cancelRequest()
 		// 删除未送达的验证码，但保留已计数的限流配额与冷却锁，防止利用发信失败反复刷信。
 		_ = cache.DeleteNotifyVerifyCode(ctx, normalizedEmail)
 		return err
@@ -1279,12 +1295,13 @@ func (s *UserService) SendNotifyEmailCode(ctx context.Context, userID int64, ema
 }
 
 // saveNotifyVerifyCode saves the verification code to cache.
-func saveNotifyVerifyCode(ctx context.Context, cache EmailCache, email, code string) error {
+func saveNotifyVerifyCode(ctx context.Context, cache EmailCache, email, code, requestID string) error {
 	data := &VerificationCodeData{
-		Code:      code,
-		Attempts:  0,
-		CreatedAt: time.Now(),
-		ExpiresAt: time.Now().Add(verifyCodeTTL),
+		NotifyRequestID: requestID,
+		Code:            code,
+		Attempts:        0,
+		CreatedAt:       time.Now(),
+		ExpiresAt:       time.Now().Add(verifyCodeTTL),
 	}
 	if err := cache.SetNotifyVerifyCode(ctx, email, data, verifyCodeTTL); err != nil {
 		return fmt.Errorf("save verify code: %w", err)
@@ -1327,90 +1344,39 @@ func (s *UserService) sendNotifyVerifyEmail(ctx context.Context, emailService *E
 
 // VerifyAndAddNotifyEmail verifies the code and adds the email to user's extra emails.
 func (s *UserService) VerifyAndAddNotifyEmail(ctx context.Context, userID int64, email, code string, cache EmailCache) error {
-	if err := verifyNotifyCode(ctx, cache, email, code); err != nil {
-		return err
-	}
-	_ = cache.DeleteNotifyVerifyCode(ctx, email)
-	return s.addOrVerifyNotifyEmail(ctx, userID, email)
-}
-
-// verifyNotifyCode validates the verification code against the cached data.
-func verifyNotifyCode(ctx context.Context, cache EmailCache, email, code string) error {
-	return verifyCodeWithAttempts(ctx, email, code, cache.GetNotifyVerifyCode, cache.IncrNotifyVerifyCodeAttempts, nil)
-}
-
-// addOrVerifyNotifyEmail adds the email to user's extra notification emails or marks it as verified.
-// Note: concurrent calls for the same user could race on the read-modify-write of
-// BalanceNotifyExtraEmails. The window is small (requires two verify flows completing
-// simultaneously), and the worst case is a duplicate entry which is harmless.
-func (s *UserService) addOrVerifyNotifyEmail(ctx context.Context, userID int64, email string) error {
-	user, err := s.userRepo.GetByID(ctx, userID)
-	if err != nil {
-		return err
-	}
-	for i, e := range user.BalanceNotifyExtraEmails {
-		if strings.EqualFold(e.Email, email) {
-			if !e.Verified {
-				user.BalanceNotifyExtraEmails[i].Verified = true
-				return s.userRepo.Update(ctx, user, UserUpdateFields{BalanceNotifyExtraEmails: true})
-			}
-			return nil // Already verified
+	email = strings.ToLower(strings.TrimSpace(email))
+	var requestID string
+	readCode := func(ctx context.Context, address string) (*VerificationCodeData, error) {
+		data, err := cache.GetNotifyVerifyCode(ctx, address)
+		if data != nil {
+			requestID = data.NotifyRequestID
 		}
+		return data, err
 	}
-	if len(user.BalanceNotifyExtraEmails) >= maxNotifyEmails {
-		return infraerrors.BadRequest("TOO_MANY_NOTIFY_EMAILS", fmt.Sprintf("maximum %d notification emails allowed", maxNotifyEmails))
+	if err := verifyCodeWithAttempts(ctx, email, code, readCode, cache.IncrNotifyVerifyCodeAttempts, nil); err != nil {
+		return err
 	}
-	user.BalanceNotifyExtraEmails = append(user.BalanceNotifyExtraEmails, NotifyEmailEntry{
-		Email:    email,
-		Disabled: false,
-		Verified: true,
+	err := s.updateNotificationEmails(ctx, userID, func(writer notificationEmailWriter) error {
+		return writer.VerifyLegacyCodeAddress(ctx, userID, email, requestID, code)
 	})
-	return s.userRepo.Update(ctx, user, UserUpdateFields{BalanceNotifyExtraEmails: true})
+	if err == nil {
+		_ = cache.DeleteNotifyVerifyCode(ctx, email)
+	}
+	return err
 }
 
 // RemoveNotifyEmail removes an email from user's extra notification emails.
 func (s *UserService) RemoveNotifyEmail(ctx context.Context, userID int64, email string) error {
-	user, err := s.userRepo.GetByID(ctx, userID)
-	if err != nil {
-		return err
-	}
-
-	filtered := make([]NotifyEmailEntry, 0, len(user.BalanceNotifyExtraEmails))
-	found := false
-	for _, e := range user.BalanceNotifyExtraEmails {
-		if strings.EqualFold(e.Email, email) {
-			found = true
-		} else {
-			filtered = append(filtered, e)
-		}
-	}
-	if !found {
-		return infraerrors.BadRequest("EMAIL_NOT_FOUND", "notification email not found")
-	}
-	user.BalanceNotifyExtraEmails = filtered
-	return s.userRepo.Update(ctx, user, UserUpdateFields{BalanceNotifyExtraEmails: true})
+	return s.updateNotificationEmails(ctx, userID, func(writer notificationEmailWriter) error {
+		return writer.Remove(ctx, userID, email)
+	})
 }
 
 // ToggleNotifyEmail toggles the disabled state of a notification email entry.
 func (s *UserService) ToggleNotifyEmail(ctx context.Context, userID int64, email string, disabled bool) error {
-	user, err := s.userRepo.GetByID(ctx, userID)
-	if err != nil {
-		return err
-	}
-
-	found := false
-	for i, e := range user.BalanceNotifyExtraEmails {
-		if strings.EqualFold(e.Email, email) {
-			user.BalanceNotifyExtraEmails[i].Disabled = disabled
-			found = true
-			break
-		}
-	}
-	if !found {
-		return infraerrors.BadRequest("EMAIL_NOT_FOUND", "notification email not found")
-	}
-
-	return s.userRepo.Update(ctx, user, UserUpdateFields{BalanceNotifyExtraEmails: true})
+	return s.updateNotificationEmails(ctx, userID, func(writer notificationEmailWriter) error {
+		return writer.Toggle(ctx, userID, email, disabled)
+	})
 }
 
 // notifyVerifyEmailTemplate is the HTML template for notify email verification.
