@@ -438,7 +438,8 @@ describe('ImportCodexSessionModal', () => {
     await nextTick()
     expect(wrapper.get('[data-testid="codex-import-single-proxy"] .select-value').text()).toContain('US-Proxy')
 
-    // 切到批量模式：每行独立 ProxySelector，默认直连，展开后 teleport 到 body 且宽度扩至 340px 不裁切
+    expect(wrapper.get('[data-testid="codex-import-single-proxy"] .select-value').classes()).toContain('[overflow-wrap:anywhere]')
+
     await wrapper.find('textarea').setValue(
       JSON.stringify([
         { accessToken: 't1', email: 'first@example.com' },
@@ -456,7 +457,9 @@ describe('ImportCodexSessionModal', () => {
     dropdown = document.body.querySelector<HTMLElement>('.select-dropdown')
     expect(dropdown).not.toBeNull()
     expect(dropdown!.style.position).toBe('fixed')
-    expect(dropdown!.style.width).toBe('340px')
+    expect(dropdown!.style.width).toBe('560px')
+    expect(dropdown!.querySelector('.select-option .font-medium')?.classList.contains('[overflow-wrap:anywhere]')).toBe(true)
+    expect(row2Trigger.get('.select-value').classes()).toContain('[overflow-wrap:anywhere]')
     const batchBadges = Array.from(dropdown!.querySelectorAll<HTMLElement>('[data-test="proxy-account-count"]'))
     expect(batchBadges.map((el) => el.textContent?.trim())).toEqual(['3 个账号', '0 个账号'])
 

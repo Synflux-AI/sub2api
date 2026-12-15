@@ -7,12 +7,13 @@
       :title="selectedLabel"
       :class="[
         'select-trigger',
+        wrapLabels && 'select-trigger-wrap',
         size === 'sm' && 'select-trigger-sm',
         isOpen && 'select-trigger-open',
         disabled && 'select-trigger-disabled'
       ]"
     >
-      <span class="select-value">
+      <span class="select-value" :class="labelClass">
         {{ selectedLabel }}
       </span>
       <span class="select-icon">
@@ -93,8 +94,8 @@
             :class="['select-option', modelValue === proxy.id && 'select-option-selected']"
           >
             <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-2">
-                <span class="truncate font-medium">{{ proxy.name }}</span>
+              <div class="flex items-center gap-2" :class="{ 'flex-wrap': wrapLabels }">
+                <span class="font-medium" :class="labelClass">{{ proxy.name }}</span>
                 <!-- Test result badges -->
                 <template v-if="testResults[proxy.id]">
                   <span
@@ -116,7 +117,7 @@
                   </span>
                 </template>
               </div>
-              <div class="truncate text-xs text-gray-500 dark:text-gray-400">
+              <div class="text-xs text-gray-500 dark:text-gray-400" :class="labelClass">
                 {{ proxy.protocol }}://{{ proxy.host }}:{{ proxy.port }}
               </div>
             </div>
@@ -207,6 +208,7 @@ interface Props {
   disabled?: boolean
   size?: 'md' | 'sm'
   dropdownMinWidth?: number
+  wrapLabels?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -343,6 +345,8 @@ const detachPositionListeners = () => {
 const testResults = reactive<Record<number, ProxyTestResult>>({})
 const testingProxyIds = reactive(new Set<number>())
 const batchTesting = ref(false)
+
+const labelClass = computed(() => props.wrapLabels ? '[overflow-wrap:anywhere]' : 'truncate')
 
 const selectedProxy = computed(() => {
   if (props.modelValue === null) return null
@@ -481,12 +485,16 @@ onUnmounted(() => {
   @apply h-8 gap-1.5 rounded-lg px-2.5 py-1 text-xs;
 }
 
+.select-trigger-sm.select-trigger-wrap {
+  @apply h-auto min-h-8;
+}
+
 .select-trigger-disabled {
   @apply cursor-not-allowed bg-gray-100 opacity-60 dark:bg-dark-900;
 }
 
 .select-value {
-  @apply flex-1 truncate text-left;
+  @apply flex-1 text-left;
 }
 
 .select-icon {

@@ -125,8 +125,8 @@
         </div>
       </div>
 
-      <div class="grid grid-cols-1 gap-3.5" :class="isBatch ? 'sm:grid-cols-3' : 'sm:grid-cols-2'">
-        <div v-if="!isBatch" class="sm:col-span-2">
+      <div class="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+        <div v-if="!isBatch" class="sm:col-span-3">
           <label class="input-label">{{ t('admin.accounts.accountName') }}</label>
           <input
             v-model="name"
@@ -135,11 +135,12 @@
             :placeholder="singlePreviewItem?.suggestedName || ''"
           />
         </div>
-        <div v-if="!isBatch">
+        <div v-if="!isBatch" class="sm:col-span-3">
           <label class="input-label">{{ t('admin.accounts.proxy') }}</label>
           <ProxySelector
             v-model="singleProxyId"
             :proxies="proxies"
+            wrap-labels
             data-testid="codex-import-single-proxy"
           />
         </div>
@@ -183,26 +184,27 @@
           {{ t('admin.accounts.codexJsonImport.batchConfigTitle', { count: itemConfigs.length }) }}
         </div>
         <div class="max-h-64 overflow-x-auto overflow-y-auto">
-          <table class="w-full min-w-[560px] table-fixed border-collapse text-xs">
-            <thead class="sticky top-0 z-10 border-b border-gray-200 bg-gray-50/95 text-left text-gray-500 backdrop-blur-sm dark:border-dark-700 dark:bg-dark-800/95 dark:text-dark-400">
+          <table class="w-full table-fixed border-collapse text-xs max-sm:block">
+            <thead class="sticky top-0 z-10 border-b border-gray-200 bg-gray-50/95 text-left text-gray-500 backdrop-blur-sm max-sm:sr-only dark:border-dark-700 dark:bg-dark-800/95 dark:text-dark-400">
               <tr>
                 <th class="w-10 px-2.5 py-2 font-medium">#</th>
                 <th class="px-2 py-2 font-medium">{{ t('admin.accounts.accountName') }}</th>
-                <th class="w-56 px-2 py-2 font-medium">{{ t('admin.accounts.proxy') }}</th>
+                <th class="w-1/2 px-2 py-2 font-medium">{{ t('admin.accounts.proxy') }}</th>
                 <th class="w-24 px-2.5 py-2 font-medium">{{ t('admin.accounts.priority') }}</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-gray-100 bg-white dark:divide-dark-700 dark:bg-dark-900/40">
+            <tbody class="divide-y divide-gray-100 bg-white max-sm:block dark:divide-dark-700 dark:bg-dark-900/40">
               <tr
                 v-for="row in itemConfigs"
                 :key="row.index"
-                class="hover:bg-gray-50/70 dark:hover:bg-dark-800/40"
+                class="hover:bg-gray-50/70 max-sm:grid max-sm:grid-cols-[auto_minmax(0,1fr)_5rem] max-sm:items-end dark:hover:bg-dark-800/40"
                 data-testid="codex-import-preview-item"
               >
-                <td class="px-2.5 py-1.5 font-mono text-gray-400 dark:text-dark-400">
+                <td class="px-2.5 py-1.5 font-mono text-gray-400 max-sm:pb-3.5 dark:text-dark-400">
                   #{{ row.index }}
                 </td>
                 <td class="px-2 py-1.5">
+                  <span class="sm:hidden">{{ t('admin.accounts.accountName') }}</span>
                   <input
                     :value="row.name"
                     type="text"
@@ -213,17 +215,20 @@
                     @input="handleItemNameInput(row, ($event.target as HTMLInputElement).value)"
                   />
                 </td>
-                <td class="px-2 py-1.5">
+                <td class="px-2 py-1.5 max-sm:order-last max-sm:col-span-full">
+                  <span class="sm:hidden">{{ t('admin.accounts.proxy') }}</span>
                   <ProxySelector
                     :model-value="row.proxyId"
                     :proxies="proxies"
                     size="sm"
-                    :dropdown-min-width="340"
+                    wrap-labels
+                    :dropdown-min-width="560"
                     :data-testid="`codex-import-item-proxy-${row.index}`"
                     @update:model-value="handleItemProxyChange(row, $event)"
                   />
                 </td>
                 <td class="px-2.5 py-1.5">
+                  <span class="sm:hidden">{{ t('admin.accounts.priority') }}</span>
                   <input
                     :value="row.priorityInput"
                     type="number"
