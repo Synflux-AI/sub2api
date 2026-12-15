@@ -1227,27 +1227,10 @@ func (s *UserService) SendNotifyEmailCode(ctx context.Context, userID int64, ema
 	}
 
 	normalizedEmail := strings.ToLower(strings.TrimSpace(email))
+	if err := reserveNotificationSend(ctx, userID, normalizedEmail, cache); err != nil {
+		return err
+	}
 	cooldownKey := NotifyVerifyCodeCooldownKey(normalizedEmail)
-
-	acquired, err := cache.AcquireVerifyCodeCooldownLock(ctx, cooldownKey, verifyCodeCooldown)
-	if err != nil {
-		slog.Error("failed to acquire notify verify code cooldown lock", "user_id", userID, "error", err)
-		return ErrServiceUnavailable
-	}
-	if !acquired {
-		return ErrVerifyCodeTooFrequent
-	}
-
-	count, err := cache.IncrNotifyCodeUserRate(ctx, userID, notifyCodeUserRateWindow)
-	if err != nil {
-		_ = cache.ReleaseVerifyCodeCooldownLock(ctx, cooldownKey)
-		slog.Error("failed to increment notify code user rate", "user_id", userID, "error", err)
-		return ErrServiceUnavailable
-	}
-	if count > notifyCodeUserRateLimit {
-		_ = cache.ReleaseVerifyCodeCooldownLock(ctx, cooldownKey)
-		return ErrNotifyCodeUserRateLimit
-	}
 
 	code, err := emailService.GenerateVerifyCode()
 	if err != nil {

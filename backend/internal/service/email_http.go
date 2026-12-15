@@ -124,7 +124,7 @@ func (s *EmailService) testHTTPEmailConfig(config *SMTPConfig) error {
 	return err
 }
 
-func (s *EmailService) sendEmailViaHTTP(config *SMTPConfig, to, subject, body string) error {
+func (s *EmailService) sendEmailViaHTTP(parent context.Context, config *SMTPConfig, to, subject, body string) error {
 	baseURL, accountID, token, fromAddr, err := validateHTTPEmailConfig(config, true)
 	if err != nil {
 		return err
@@ -160,7 +160,7 @@ func (s *EmailService) sendEmailViaHTTP(config *SMTPConfig, to, subject, body st
 	}
 
 	endpointURL := strings.TrimRight(baseURL, "/") + "/accounts/" + url.PathEscape(accountID) + "/email/sending/send"
-	ctx, cancel := context.WithTimeout(context.Background(), emailHTTPTimeout)
+	ctx, cancel := context.WithTimeout(parent, emailHTTPTimeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpointURL, bytes.NewReader(payloadBytes))

@@ -54,6 +54,10 @@ func RegisterUserRoutes(
 			user.DELETE("/access-token", h.UserAccessToken.Revoke)
 
 			// 通知邮箱管理
+			user.GET("/notification-emails", h.User.ListNotificationEmails)
+			user.POST("/notification-emails", h.User.RequestNotificationEmail(settingService))
+			user.PUT("/notification-emails", h.User.UpdateNotificationEmail)
+			user.DELETE("/notification-emails", h.User.DeleteNotificationEmail)
 			notifyEmail := user.Group("/notify-email")
 			{
 				notifyEmail.POST("/send-code", h.User.SendNotifyEmailCode)

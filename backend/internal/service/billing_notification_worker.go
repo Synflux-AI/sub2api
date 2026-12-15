@@ -17,8 +17,7 @@ const (
 )
 
 // Notification work is best effort and must not create an unbounded queue or
-// compete with committed-charge persistence for usage workers. A task includes
-// both settings reads and email delivery, including all quota dimensions.
+// compete with committed-charge persistence for usage workers.
 type usageNotificationWorker struct {
 	pool        pond.Pool
 	ctx         context.Context
@@ -38,6 +37,10 @@ func newUsageNotificationWorker() *usageNotificationWorker {
 }
 
 func (w *usageNotificationWorker) submit(task func(context.Context)) bool {
+	return w.submitWithTimeout(usageNotificationTimeout, task)
+}
+
+func (w *usageNotificationWorker) submitWithTimeout(timeout time.Duration, task func(context.Context)) bool {
 	if w == nil || task == nil {
 		return false
 	}
@@ -45,7 +48,7 @@ func (w *usageNotificationWorker) submit(task func(context.Context)) bool {
 		if w.ctx.Err() != nil {
 			return
 		}
-		ctx, cancel := context.WithTimeout(w.ctx, usageNotificationTimeout)
+		ctx, cancel := context.WithTimeout(w.ctx, timeout)
 		defer cancel()
 		defer func() {
 			if recovered := recover(); recovered != nil {
@@ -83,21 +86,27 @@ func (s *BalanceNotifyService) submitUsageNotifications(p *postUsageBillingParam
 	}
 	balanceEnabled := !p.IsSubscriptionBill && p.Cost.ActualCost > 0 && s.canNotifyBalance(p.User)
 	quotaEnabled := p.Cost.TotalCost > 0 && p.Account != nil && p.Account.SupportsAccountQuota() && p.Account.HasAnyQuotaLimit()
-	if !balanceEnabled && !quotaEnabled {
-		return
-	}
-	s.usageNotifications.submit(func(ctx context.Context) {
-		notifyBalanceLow(ctx, p, deps, result)
-		if ctx.Err() == nil {
+	if quotaEnabled {
+		s.quotaNotifications.submit(func(ctx context.Context) {
 			notifyAccountQuota(ctx, p, deps, result)
-		}
-	})
+		})
+	}
+	if balanceEnabled {
+		waves := 1 + len(p.User.BalanceNotifyExtraEmails)/balanceDeliveryConcurrency
+		s.usageNotifications.submitWithTimeout(usageNotificationTimeout+time.Duration(waves)*emailSendTimeout, func(ctx context.Context) {
+			notifyBalanceLow(ctx, p, deps, result)
+		})
+	}
 }
 
 // Stop cancels notification work and waits for the bounded workers to exit.
 // Billing persistence belongs to usage tasks and is never dropped here.
 func (s *BalanceNotifyService) Stop() {
 	if s != nil {
+		if s.quotaNotifications != nil {
+			s.quotaNotifications.cancel()
+		}
 		s.usageNotifications.stop()
+		s.quotaNotifications.stop()
 	}
 }
