@@ -396,4 +396,7 @@ func TestSecurityP0_SendNotifyEmailCode_ReserveBeforeSendPreventsTOCTOU(t *testi
 	require.Equal(t, int32(1), sameOK.Load())
 	require.Equal(t, int32(sameWorkers-1), sameCooldown.Load())
 	require.Equal(t, int32(6), sends.Load())
+	legacy, err := cache.GetNotifyVerifyCode(ctx, "same-notify@example.com")
+	require.Error(t, err)
+	require.Nil(t, legacy)
 }

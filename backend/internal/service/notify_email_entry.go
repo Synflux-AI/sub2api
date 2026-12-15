@@ -10,7 +10,7 @@ import (
 type notificationEmailWriter interface {
 	ReserveNotificationCode(context.Context, int64, string, string, time.Duration) (string, error)
 	CancelNotificationCode(context.Context, int64, string) error
-	VerifyLegacyCodeAddress(context.Context, int64, string, string, string) error
+	VerifyNotificationCode(context.Context, int64, string, string, int) error
 	Remove(context.Context, int64, string) error
 	Toggle(context.Context, int64, string, bool) error
 }

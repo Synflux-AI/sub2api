@@ -52,13 +52,20 @@ func (repo *NotificationEmailRepository) withOwner(ctx context.Context, userID i
 	defer func() { _ = tx.Rollback() }()
 	owner := notificationOwner{id: userID}
 	var raw string
-	err = tx.QueryRowContext(ctx, `SELECT email, balance_notify_extra_emails FROM users
+	err = tx.QueryRowContext(ctx, `SELECT notification_primary_email(signup_source,email), balance_notify_extra_emails FROM users
 		WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, userID).Scan(&owner.primary, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return service.ErrUserNotFound
 	}
 	if err != nil {
 		return err
+	}
+	var enabled bool
+	if err = tx.QueryRowContext(ctx, `SELECT enabled FROM notification_email_cutover WHERE singleton FOR SHARE`).Scan(&enabled); err != nil {
+		return err
+	}
+	if !enabled {
+		return service.ErrServiceUnavailable
 	}
 	owner.entries = service.ParseNotifyEmails(raw)
 	if len(owner.entries) == 0 && strings.TrimSpace(raw) != "[]" && strings.TrimSpace(raw) != "" {
@@ -134,13 +141,13 @@ func (repo *NotificationEmailRepository) Request(ctx context.Context, userID int
 		return uuid.Nil, "", err
 	}
 	secret := base64.RawURLEncoding.EncodeToString(random[:])
-	if err := repo.reserve(ctx, userID, email, requestID, secret, 24*time.Hour); err != nil {
+	if err := repo.reserve(ctx, userID, email, requestID, secret, 24*time.Hour, false); err != nil {
 		return uuid.Nil, "", err
 	}
 	return requestID, secret, nil
 }
 
-func (repo *NotificationEmailRepository) reserve(ctx context.Context, userID int64, email string, requestID uuid.UUID, secret string, ttl time.Duration) error {
+func (repo *NotificationEmailRepository) reserve(ctx context.Context, userID int64, email string, requestID uuid.UUID, secret string, ttl time.Duration, isCode bool) error {
 	digest := confirmationDigest(userID, email, requestID, secret)
 	return repo.withOwner(ctx, userID, func(tx *sql.Tx, owner *notificationOwner) error {
 		if err := owner.checkSlot(ctx, tx, email); err != nil {
@@ -150,9 +157,9 @@ func (repo *NotificationEmailRepository) reserve(ctx context.Context, userID int
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO notification_email_requests
-			(user_id,email,request_id,token_digest,expires_at) VALUES ($1,$2,$3,$4,clock_timestamp()+$5*interval '1 second')
+			(user_id,email,request_id,token_digest,expires_at,is_code) VALUES ($1,$2,$3,$4,clock_timestamp()+$5*interval '1 second',$6)
 			ON CONFLICT (user_id,email) DO UPDATE SET request_id=excluded.request_id,
-			token_digest=excluded.token_digest,expires_at=excluded.expires_at`, userID, email, requestID, digest[:], ttl.Seconds())
+			is_code=excluded.is_code,attempts=0,token_digest=excluded.token_digest,expires_at=excluded.expires_at`, userID, email, requestID, digest[:], ttl.Seconds(), isCode)
 		return err
 	})
 }
@@ -173,7 +180,7 @@ func (repo *NotificationEmailRepository) Confirm(ctx context.Context, requestID 
 		var email string
 		var stored []byte
 		err := tx.QueryRowContext(ctx, `DELETE FROM notification_email_requests
-			WHERE user_id=$1 AND request_id=$2 AND expires_at>clock_timestamp() RETURNING email,token_digest`, userID, requestID).Scan(&email, &stored)
+			WHERE user_id=$1 AND request_id=$2 AND NOT is_code AND expires_at>clock_timestamp() RETURNING email,token_digest`, userID, requestID).Scan(&email, &stored)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errNotificationToken
 		}
@@ -193,6 +200,9 @@ func (repo *NotificationEmailRepository) Confirm(ctx context.Context, requestID 
 }
 
 func (owner *notificationOwner) save(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, `SET LOCAL sub2api.notification_writer = 'v2'`); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx, `UPDATE users SET balance_notify_extra_emails=$2, updated_at=clock_timestamp() WHERE id=$1`,
 		owner.id, service.MarshalNotifyEmails(owner.entries))
 	return err
@@ -214,7 +224,7 @@ func (owner *notificationOwner) verify(ctx context.Context, tx *sql.Tx, email st
 
 func (repo *NotificationEmailRepository) ReserveNotificationCode(ctx context.Context, userID int64, address, code string, ttl time.Duration) (string, error) {
 	requestID := uuid.New()
-	err := repo.reserve(ctx, userID, notificationKey(address), requestID, "code:"+code, ttl)
+	err := repo.reserve(ctx, userID, notificationKey(address), requestID, "code:"+code, ttl, true)
 	return requestID.String(), err
 }
 
@@ -223,31 +233,39 @@ func (repo *NotificationEmailRepository) CancelNotificationCode(ctx context.Cont
 	return err
 }
 
-func (repo *NotificationEmailRepository) VerifyLegacyCodeAddress(ctx context.Context, userID int64, address, request, code string) error {
-	return repo.withOwner(ctx, userID, func(tx *sql.Tx, owner *notificationOwner) error {
+func (repo *NotificationEmailRepository) VerifyNotificationCode(ctx context.Context, userID int64, address, code string, maxAttempts int) error {
+	var rejected error
+	err := repo.withOwner(ctx, userID, func(tx *sql.Tx, owner *notificationOwner) error {
 		email := notificationKey(address)
-		if request != "" {
-			requestID, err := uuid.Parse(request)
-			if err != nil {
-				return service.ErrInvalidVerifyCode
-			}
-			digest := confirmationDigest(userID, email, requestID, "code:"+code)
-			var consumed int
-			err = tx.QueryRowContext(ctx, `DELETE FROM notification_email_requests WHERE user_id=$1 AND email=$2 AND request_id=$3
-				AND token_digest=$4 AND expires_at>clock_timestamp() RETURNING 1`, userID, email, requestID, digest[:]).Scan(&consumed)
-			if errors.Is(err, sql.ErrNoRows) {
-				return service.ErrInvalidVerifyCode
-			}
-			if err != nil {
-				return err
-			}
+		var requestID uuid.UUID
+		var stored []byte
+		var attempts int
+		err := tx.QueryRowContext(ctx, `UPDATE notification_email_requests SET attempts=least(attempts+1,$3+1)
+			WHERE user_id=$1 AND email=$2 AND is_code AND expires_at>clock_timestamp()
+			RETURNING request_id,token_digest,attempts`, userID, email, maxAttempts).Scan(&requestID, &stored, &attempts)
+		if errors.Is(err, sql.ErrNoRows) {
+			return service.ErrInvalidVerifyCode
 		}
-		err := owner.verify(ctx, tx, email)
-		if errors.Is(err, errNotificationVerified) {
+		if err != nil {
+			return err
+		}
+		if attempts > maxAttempts {
+			return service.ErrVerifyCodeMaxAttempts
+		}
+		digest := confirmationDigest(userID, email, requestID, "code:"+code)
+		if subtle.ConstantTimeCompare(digest[:], stored) != 1 {
+			rejected = service.ErrInvalidVerifyCode
+			if attempts == maxAttempts {
+				rejected = service.ErrVerifyCodeMaxAttempts
+			}
 			return nil
 		}
-		return err
+		return owner.verify(ctx, tx, email)
 	})
+	if err != nil {
+		return err
+	}
+	return rejected
 }
 
 func (repo *NotificationEmailRepository) Toggle(ctx context.Context, userID int64, address string, disabled bool) error {

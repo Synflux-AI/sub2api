@@ -10,6 +10,8 @@ CREATE TABLE notification_email_requests (
     user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     email text NOT NULL,
     request_id uuid NOT NULL UNIQUE,
+    is_code boolean NOT NULL,
+    attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     token_digest bytea NOT NULL CHECK (octet_length(token_digest) = 32),
     expires_at timestamptz NOT NULL,
     PRIMARY KEY (user_id, email)
@@ -24,6 +26,11 @@ CREATE TABLE notification_email_send_limits (
 CREATE FUNCTION notification_email_key(address text) RETURNS text
 LANGUAGE sql IMMUTABLE STRICT AS $$
     SELECT lower(regexp_replace(address, '^[[:space:]]+|[[:space:]]+$', '', 'g'))
+$$;
+
+CREATE FUNCTION notification_primary_email(source text, address text) RETURNS text
+LANGUAGE sql IMMUTABLE AS $$
+    SELECT CASE WHEN source = 'email' THEN notification_email_key(address) ELSE '' END
 $$;
 
 CREATE FUNCTION legacy_notification_emails(raw_entries text)
@@ -76,13 +83,14 @@ BEGIN
     END IF;
     IF TG_OP = 'UPDATE' THEN
         IF OLD.email IS NOT DISTINCT FROM NEW.email
+           AND OLD.signup_source IS NOT DISTINCT FROM NEW.signup_source
            AND OLD.balance_notify_extra_emails IS NOT DISTINCT FROM NEW.balance_notify_extra_emails
            AND OLD.deleted_at IS NOT DISTINCT FROM NEW.deleted_at THEN
             RETURN NEW;
         END IF;
         DELETE FROM notification_email_requests AS pending
         WHERE pending.user_id = NEW.id AND (
-            NEW.deleted_at IS NOT NULL OR pending.email = notification_email_key(NEW.email)
+            NEW.deleted_at IS NOT NULL OR pending.email = notification_primary_email(NEW.signup_source, NEW.email)
             OR (EXISTS (SELECT 1 FROM user_notification_emails AS prev
                         WHERE prev.user_id = NEW.id AND prev.email = pending.email)
                 AND NOT EXISTS (SELECT 1 FROM legacy_notification_emails(NEW.balance_notify_extra_emails) AS curr
@@ -92,7 +100,7 @@ BEGIN
     END IF;
     INSERT INTO user_notification_emails (user_id, email, verified, disabled)
     SELECT NEW.id, email, verified, disabled FROM legacy_notification_emails(NEW.balance_notify_extra_emails)
-    WHERE email <> notification_email_key(NEW.email);
+    WHERE email <> notification_primary_email(NEW.signup_source, NEW.email);
     DELETE FROM notification_email_requests AS pending USING user_notification_emails AS curr
     WHERE pending.user_id = NEW.id AND curr.user_id = NEW.id AND curr.email = pending.email AND curr.verified;
     RETURN NEW;
@@ -100,5 +108,5 @@ END;
 $$;
 
 CREATE TRIGGER sync_user_notification_emails
-AFTER INSERT OR UPDATE OF email, balance_notify_extra_emails, deleted_at ON users
+AFTER INSERT OR UPDATE OF email, signup_source, balance_notify_extra_emails, deleted_at ON users
 FOR EACH ROW EXECUTE FUNCTION sync_user_notification_emails();

@@ -5,6 +5,7 @@ package repository
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -15,6 +16,17 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
+
+func enableNotificationWrites(t *testing.T) {
+	t.Helper()
+	var active bool
+	require.NoError(t, integrationDB.QueryRowContext(t.Context(), `UPDATE notification_email_cutover SET enabled=true WHERE NOT enabled RETURNING enabled`).Scan(&active))
+	require.True(t, active)
+	t.Cleanup(func() {
+		_, err := integrationDB.ExecContext(context.Background(), `UPDATE notification_email_cutover SET enabled=false`)
+		require.NoError(t, err)
+	})
+}
 
 func notificationTestUser(t *testing.T, raw string) (int64, string) {
 	t.Helper()
@@ -82,6 +94,7 @@ func TestNotificationEmailBackfillAndLegacyWrites(t *testing.T) {
 }
 
 func TestNotificationEmailConfirmation(t *testing.T) {
+	enableNotificationWrites(t)
 	ctx := t.Context()
 	repo := NewNotificationEmailRepository(integrationDB)
 	userID, primary := notificationTestUser(t, `[]`)
@@ -130,6 +143,7 @@ func advanceNotificationCooldown(t *testing.T, email string) {
 }
 
 func TestNotificationEmailAddressLimit(t *testing.T) {
+	enableNotificationWrites(t)
 	ctx := t.Context()
 	repo := NewNotificationEmailRepository(integrationDB)
 	first, _ := notificationTestUser(t, `[]`)
@@ -159,6 +173,7 @@ func TestNotificationEmailAddressLimit(t *testing.T) {
 }
 
 func TestNotificationEmailConcurrentSlots(t *testing.T) {
+	enableNotificationWrites(t)
 	ctx := t.Context()
 	repo := NewNotificationEmailRepository(integrationDB)
 	userID, _ := notificationTestUser(t, `[]`)
@@ -170,7 +185,7 @@ func TestNotificationEmailConcurrentSlots(t *testing.T) {
 		workers.Go(func() {
 			email := uuid.NewString() + "@example.com"
 			if index%2 == 0 {
-				results[index] = repo.VerifyLegacyCodeAddress(ctx, userID, email, "", "")
+				_, results[index] = repo.ReserveNotificationCode(ctx, userID, email, "123456", time.Minute)
 			} else {
 				_, _, results[index] = repo.Request(ctx, userID, email)
 			}
@@ -204,6 +219,7 @@ func (spy *notificationCacheSpy) InvalidateAuthCacheByUserID(_ context.Context, 
 }
 
 func TestNotificationEmailCodeCompatibility(t *testing.T) {
+	enableNotificationWrites(t)
 	ctx := t.Context()
 	userID, _ := notificationTestUser(t, `[]`)
 	other, _ := notificationTestUser(t, `[]`)
@@ -217,36 +233,171 @@ func TestNotificationEmailCodeCompatibility(t *testing.T) {
 		t.Helper()
 		request, err := repo.ReserveNotificationCode(ctx, userID, email, code, time.Minute)
 		require.NoError(t, err)
-		require.NoError(t, cache.SetNotifyVerifyCode(ctx, email, &service.VerificationCodeData{Code: code, NotifyRequestID: request}, time.Minute))
 		return request
 	}
 	request := reserve()
+	legacy, _ := cache.GetNotifyVerifyCode(ctx, email)
+	require.Nil(t, legacy)
 	_, err := repo.Confirm(ctx, uuid.MustParse(request), "code:"+code)
 	require.ErrorIs(t, err, errNotificationToken)
 	require.ErrorIs(t, users.VerifyAndAddNotifyEmail(ctx, other, email, code, cache), service.ErrInvalidVerifyCode)
 	require.Empty(t, spy.ids)
 	require.NoError(t, users.RemoveNotifyEmail(ctx, userID, email))
+	require.NoError(t, cache.SetNotifyVerifyCode(ctx, email, &service.VerificationCodeData{Code: code}, time.Minute))
 	require.ErrorIs(t, users.VerifyAndAddNotifyEmail(ctx, userID, email, code, cache), service.ErrInvalidVerifyCode)
 	advanceNotificationCooldown(t, email)
-	reserve()
-	require.NoError(t, users.VerifyAndAddNotifyEmail(ctx, userID, email, code, cache))
+	previous := reserve()
+	advanceNotificationCooldown(t, email)
+	_, err = repo.ReserveNotificationCode(ctx, userID, email, "654321", time.Minute)
+	require.NoError(t, err)
+	require.NoError(t, repo.CancelNotificationCode(ctx, userID, previous))
+	require.ErrorIs(t, users.VerifyAndAddNotifyEmail(ctx, userID, email, code, cache), service.ErrInvalidVerifyCode)
+	require.NoError(t, users.VerifyAndAddNotifyEmail(ctx, userID, email, "654321", cache))
+	require.ErrorIs(t, users.VerifyAndAddNotifyEmail(ctx, userID, email, "654321", cache), service.ErrInvalidVerifyCode)
 	require.NoError(t, users.ToggleNotifyEmail(ctx, userID, email, true))
 	require.NoError(t, users.RemoveNotifyEmail(ctx, userID, email))
 	require.Equal(t, []int64{userID, userID, userID, userID}, spy.ids)
 	require.NoError(t, cache.SetNotifyVerifyCode(ctx, email, &service.VerificationCodeData{Code: code}, time.Minute))
-	require.NoError(t, users.VerifyAndAddNotifyEmail(ctx, userID, email, code, cache))
+	require.ErrorIs(t, users.VerifyAndAddNotifyEmail(ctx, userID, email, code, cache), service.ErrInvalidVerifyCode)
 }
 
 func TestNotificationEmailGrandfathered(t *testing.T) {
+	enableNotificationWrites(t)
 	ctx := t.Context()
-	userID, _ := notificationTestUser(t, `[{"email":"a@example.com","verified":true},{"email":"b@example.com","verified":true,"disabled":true},{"email":"c@example.com","disabled":true}]`)
+	address := uuid.NewString() + "@example.com"
+	userID, _ := notificationTestUser(t, fmt.Sprintf(`[{"email":"a@example.com","verified":true},{"email":"b@example.com","verified":true,"disabled":true},{"email":"%s","disabled":true}]`, address))
 	repo := NewNotificationEmailRepository(integrationDB)
-	require.ErrorIs(t, repo.VerifyLegacyCodeAddress(ctx, userID, "new@example.com", "", ""), errNotificationLimit)
-	require.NoError(t, repo.VerifyLegacyCodeAddress(ctx, userID, " C@EXAMPLE.COM ", "", ""))
+	_, _, err := repo.Request(ctx, userID, "new@example.com")
+	require.ErrorIs(t, err, errNotificationLimit)
+	_, err = repo.ReserveNotificationCode(ctx, userID, " "+address+" ", "123456", time.Minute)
+	require.NoError(t, err)
+	require.NoError(t, repo.VerifyNotificationCode(ctx, userID, address, "123456", 5))
 	var count, disabled int
 	require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE disabled) FROM user_notification_emails WHERE user_id=$1 AND verified`, userID).Scan(&count, &disabled))
 	require.Equal(t, 3, count)
 	require.Equal(t, 2, disabled)
-	require.NoError(t, repo.Remove(ctx, userID, "c@example.com"))
-	require.ErrorIs(t, repo.VerifyLegacyCodeAddress(ctx, userID, "new@example.com", "", ""), errNotificationLimit)
+	require.NoError(t, repo.Remove(ctx, userID, address))
+	_, _, err = repo.Request(ctx, userID, "new@example.com")
+	require.ErrorIs(t, err, errNotificationLimit)
+}
+
+func TestNotificationEmailNonEmailSignup(t *testing.T) {
+	ctx := t.Context()
+	userID, login := notificationTestUser(t, `[]`)
+	raw := fmt.Sprintf(`[{"email":"%s","verified":true,"disabled":true}]`, login)
+	_, err := integrationDB.ExecContext(ctx, `UPDATE users SET signup_source='oidc',balance_notify_extra_emails=$2 WHERE id=$1`, userID, raw)
+	require.NoError(t, err)
+	check := func(verified, disabled bool) {
+		t.Helper()
+		var entry service.NotifyEmailEntry
+		require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT email,verified,disabled FROM user_notification_emails WHERE user_id=$1`, userID).Scan(&entry.Email, &entry.Verified, &entry.Disabled))
+		require.Equal(t, service.NotifyEmailEntry{Email: login, Verified: verified, Disabled: disabled}, entry)
+	}
+	check(true, true)
+	_, err = integrationDB.ExecContext(ctx, `DELETE FROM user_notification_emails WHERE user_id=$1`, userID)
+	require.NoError(t, err)
+	backfill, err := migrations.FS.ReadFile("261_backfill_notification_emails.sql")
+	require.NoError(t, err)
+	_, err = integrationDB.ExecContext(ctx, string(backfill))
+	require.NoError(t, err)
+	check(true, true)
+	_, err = integrationDB.ExecContext(ctx, `UPDATE users SET signup_source='email' WHERE id=$1`, userID)
+	require.NoError(t, err)
+	var count int
+	require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT count(*) FROM user_notification_emails WHERE user_id=$1`, userID).Scan(&count))
+	require.Zero(t, count)
+	_, err = integrationDB.ExecContext(ctx, `UPDATE users SET signup_source='github',balance_notify_extra_emails=$2 WHERE id=$1`, userID, fmt.Sprintf(`[{"email":"%s"}]`, login))
+	require.NoError(t, err)
+	check(false, false)
+	enableNotificationWrites(t)
+	repo := NewNotificationEmailRepository(integrationDB)
+	request, secret, err := repo.Request(ctx, userID, login)
+	require.NoError(t, err)
+	check(false, false)
+	_, err = repo.Confirm(ctx, request, secret)
+	require.NoError(t, err)
+	check(true, false)
+}
+
+func TestNotificationEmailCutoverRejectsStaleWrites(t *testing.T) {
+	ctx := t.Context()
+	const before = `[{"email":"a@example.com","verified":true},{"email":"b@example.com","verified":true,"disabled":true}]`
+	const stale = `[{"email":"a@example.com","verified":true},{"email":"b@example.com","verified":true,"disabled":false}]`
+	userID, _ := notificationTestUser(t, `[{"email":"a@example.com","verified":true},{"email":"b@example.com","verified":true}]`)
+	repo := NewNotificationEmailRepository(integrationDB)
+	require.ErrorIs(t, repo.Remove(ctx, userID, "a@example.com"), service.ErrServiceUnavailable)
+	_, err := repo.ReserveNotificationCode(ctx, userID, "extra@example.com", "123456", time.Minute)
+	require.ErrorIs(t, err, service.ErrServiceUnavailable)
+	_, _, err = repo.Request(ctx, userID, "extra@example.com")
+	require.ErrorIs(t, err, service.ErrServiceUnavailable)
+	legacy := testTx(t)
+	_, err = legacy.ExecContext(ctx, `UPDATE users SET balance_notify_extra_emails=$2 WHERE id=$1`, userID, before)
+	require.NoError(t, err)
+	probe := testTx(t)
+	_, err = probe.ExecContext(ctx, `SELECT * FROM notification_email_cutover FOR UPDATE NOWAIT`)
+	require.ErrorContains(t, err, "could not obtain lock")
+	require.NoError(t, legacy.Commit())
+	enableNotificationWrites(t)
+	assertRejected := func(raw string) {
+		t.Helper()
+		_, err := integrationDB.ExecContext(ctx, `UPDATE users SET balance_notify_extra_emails=$2 WHERE id=$1`, userID, raw)
+		require.ErrorContains(t, err, "legacy notification email write rejected")
+	}
+	require.NoError(t, repo.Toggle(ctx, userID, "a@example.com", true))
+	assertRejected(stale)
+	require.NoError(t, repo.Remove(ctx, userID, "a@example.com"))
+	assertRejected(stale)
+	request, secret, err := repo.Request(ctx, userID, uuid.NewString()+"@example.com")
+	require.NoError(t, err)
+	_, err = repo.Confirm(ctx, request, secret)
+	require.NoError(t, err)
+	assertRejected(stale)
+	assertRejected(stale[:len(stale)-1] + `,{"email":"third@example.com","verified":true}]`)
+	var raw string
+	require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT balance_notify_extra_emails FROM users WHERE id=$1`, userID).Scan(&raw))
+	entries := service.ParseNotifyEmails(raw)
+	require.Len(t, entries, 2)
+	require.True(t, entries[0].Disabled)
+	require.NotContains(t, raw, "a@example.com")
+}
+
+func TestNotificationEmailConcurrentRevokeAndAttempts(t *testing.T) {
+	enableNotificationWrites(t)
+	ctx := t.Context()
+	userID, _ := notificationTestUser(t, `[]`)
+	repo := NewNotificationEmailRepository(integrationDB)
+	email := uuid.NewString() + "@example.com"
+	_, err := repo.ReserveNotificationCode(ctx, userID, email, "123456", time.Minute)
+	require.NoError(t, err)
+	var workers sync.WaitGroup
+	results := make([]error, 12)
+	for index := range results {
+		workers.Go(func() { results[index] = repo.VerifyNotificationCode(ctx, userID, email, "000000", 5) })
+	}
+	workers.Wait()
+	invalid := 0
+	for _, result := range results {
+		if errors.Is(result, service.ErrInvalidVerifyCode) {
+			invalid++
+		} else {
+			require.ErrorIs(t, result, service.ErrVerifyCodeMaxAttempts)
+		}
+	}
+	require.Equal(t, 4, invalid)
+	require.ErrorIs(t, repo.VerifyNotificationCode(ctx, userID, email, "123456", 5), service.ErrVerifyCodeMaxAttempts)
+	advanceNotificationCooldown(t, email)
+	_, err = repo.ReserveNotificationCode(ctx, userID, email, "654321", time.Minute)
+	require.NoError(t, err)
+	var removed, verified error
+	workers.Go(func() { removed = repo.Remove(ctx, userID, email) })
+	workers.Go(func() { verified = repo.VerifyNotificationCode(ctx, userID, email, "654321", 5) })
+	workers.Wait()
+	require.NoError(t, removed)
+	if verified != nil {
+		require.ErrorIs(t, verified, service.ErrInvalidVerifyCode)
+	}
+	require.ErrorIs(t, repo.VerifyNotificationCode(ctx, userID, email, "654321", 5), service.ErrInvalidVerifyCode)
+	var raw string
+	require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT balance_notify_extra_emails FROM users WHERE id=$1`, userID).Scan(&raw))
+	require.Equal(t, "[]", raw)
 }

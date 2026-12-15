@@ -1238,14 +1238,6 @@ func (s *UserService) SendNotifyEmailCode(ctx context.Context, userID int64, ema
 		return ErrVerifyCodeTooFrequent
 	}
 
-	// 兜底检查存量验证码创建时间，兼容未走冷却锁的旧键
-	if existing, getErr := cache.GetNotifyVerifyCode(ctx, normalizedEmail); getErr == nil && existing != nil {
-		if time.Since(existing.CreatedAt) < verifyCodeCooldown {
-			_ = cache.ReleaseVerifyCodeCooldownLock(ctx, cooldownKey)
-			return ErrVerifyCodeTooFrequent
-		}
-	}
-
 	count, err := cache.IncrNotifyCodeUserRate(ctx, userID, notifyCodeUserRateWindow)
 	if err != nil {
 		_ = cache.ReleaseVerifyCodeCooldownLock(ctx, cooldownKey)
@@ -1273,39 +1265,13 @@ func (s *UserService) SendNotifyEmailCode(ctx context.Context, userID int64, ema
 		_ = cache.ReleaseVerifyCodeCooldownLock(ctx, cooldownKey)
 		return err
 	}
-	cancelRequest := func() {
+	if err := s.sendNotifyVerifyEmail(ctx, emailService, userID, normalizedEmail, code, firstEmailLocale(locale)); err != nil {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
 		_ = writer.CancelNotificationCode(cleanup, userID, requestID)
-	}
-	if err := saveNotifyVerifyCode(ctx, cache, normalizedEmail, code, requestID); err != nil {
-		cancelRequest()
-		_ = cache.ReleaseVerifyCodeCooldownLock(ctx, cooldownKey)
 		return err
 	}
 
-	if err := s.sendNotifyVerifyEmail(ctx, emailService, userID, normalizedEmail, code, firstEmailLocale(locale)); err != nil {
-		cancelRequest()
-		// 删除未送达的验证码，但保留已计数的限流配额与冷却锁，防止利用发信失败反复刷信。
-		_ = cache.DeleteNotifyVerifyCode(ctx, normalizedEmail)
-		return err
-	}
-
-	return nil
-}
-
-// saveNotifyVerifyCode saves the verification code to cache.
-func saveNotifyVerifyCode(ctx context.Context, cache EmailCache, email, code, requestID string) error {
-	data := &VerificationCodeData{
-		NotifyRequestID: requestID,
-		Code:            code,
-		Attempts:        0,
-		CreatedAt:       time.Now(),
-		ExpiresAt:       time.Now().Add(verifyCodeTTL),
-	}
-	if err := cache.SetNotifyVerifyCode(ctx, email, data, verifyCodeTTL); err != nil {
-		return fmt.Errorf("save verify code: %w", err)
-	}
 	return nil
 }
 
@@ -1343,26 +1309,10 @@ func (s *UserService) sendNotifyVerifyEmail(ctx context.Context, emailService *E
 }
 
 // VerifyAndAddNotifyEmail verifies the code and adds the email to user's extra emails.
-func (s *UserService) VerifyAndAddNotifyEmail(ctx context.Context, userID int64, email, code string, cache EmailCache) error {
-	email = strings.ToLower(strings.TrimSpace(email))
-	var requestID string
-	readCode := func(ctx context.Context, address string) (*VerificationCodeData, error) {
-		data, err := cache.GetNotifyVerifyCode(ctx, address)
-		if data != nil {
-			requestID = data.NotifyRequestID
-		}
-		return data, err
-	}
-	if err := verifyCodeWithAttempts(ctx, email, code, readCode, cache.IncrNotifyVerifyCodeAttempts, nil); err != nil {
-		return err
-	}
-	err := s.updateNotificationEmails(ctx, userID, func(writer notificationEmailWriter) error {
-		return writer.VerifyLegacyCodeAddress(ctx, userID, email, requestID, code)
+func (s *UserService) VerifyAndAddNotifyEmail(ctx context.Context, userID int64, email, code string, _ EmailCache) error {
+	return s.updateNotificationEmails(ctx, userID, func(writer notificationEmailWriter) error {
+		return writer.VerifyNotificationCode(ctx, userID, email, code, maxVerifyCodeAttempts)
 	})
-	if err == nil {
-		_ = cache.DeleteNotifyVerifyCode(ctx, email)
-	}
-	return err
 }
 
 // RemoveNotifyEmail removes an email from user's extra notification emails.
