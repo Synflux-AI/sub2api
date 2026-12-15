@@ -112,7 +112,7 @@ func (h *UserHandler) NotificationEmailConfirmationPage(c *gin.Context) {
 
 const confirmationPage = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>确认通知邮箱 · %[3]s</title>
+<title>确认接收余额提醒？ · %[3]s</title>
 <style nonce="%[1]s">
 body{margin:0;padding:32px 16px;background:#f8fafc;color:#334155;font:15px/1.7 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
 main{max-width:460px;margin:clamp(0px,12vh,120px) auto;overflow-wrap:anywhere}
@@ -128,11 +128,11 @@ footer{margin:14px 4px;color:#64748b;font-size:13px}
 @media(max-width:480px){button{width:100%%}main{margin-top:5vh}}
 </style></head><body><main>
 <header><img width="28" height="28" alt="" src="%[2]s">%[3]s</header>
-<section><div role="status"><h1>确认通知邮箱</h1>
-<p>您好！确认后，您将收到邀请人账号的余额不足等通知。</p></div>
-<button type="button" hidden>确认接收通知</button>
+<section><div role="status"><h1>确认接收余额提醒？</h1>
+<p>当对方的账户余额低于预警值时，我们会向此邮箱发送提醒。</p></div>
+<button type="button" hidden>确认接收</button>
 <noscript>请启用 JavaScript 后重新打开邮件链接。</noscript></section>
-<footer>邀请自发出起 24 小时内有效。如不认识邀请人，请关闭此页。</footer></main>
+<footer>邀请链接有效期为 24 小时。如不想接收提醒，请关闭此页。</footer></main>
 <script nonce="%[1]s">
 const params = new URLSearchParams(location.hash.slice(1));
 history.replaceState(null, '', location.pathname);
@@ -163,13 +163,13 @@ if (!request_id || !token || !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.tes
       if (result.status === 400) {
         finish('邀请已失效', '链接已过期或已使用。如仍需确认，请联系邀请人重新发送。', 'expired');
       } else if (result.ok && (await result.json()).data?.success === true) {
-        finish('通知邮箱已确认', '您将收到该账号的通知邮件。现在可以关闭此页。', 'success');
+        finish('已确认接收余额提醒', '现在可以关闭此页。', 'success');
       } else {
         throw Error();
       }
     } catch {
       message.textContent = '暂时无法确认，请稍后重试。';
-      button.textContent = '重试确认接收通知';
+      button.textContent = '重新确认接收';
       button.disabled = false;
     }
   });

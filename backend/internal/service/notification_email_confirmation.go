@@ -67,7 +67,7 @@ func (s *UserService) RequestNotificationEmail(ctx context.Context, userID int64
 	target = target.JoinPath("api/v1/notification-emails/confirm")
 	target.Fragment = url.Values{"request_id": {requestID.String()}, "token": {token}}.Encode()
 	brand := s.NotificationEmailBrand(ctx)
-	subject := "[" + brand.Name + "] 确认通知邮箱"
+	subject := "[" + brand.Name + "] 邀请您接收余额提醒"
 	if err := sender.SendEmail(ctx, email, subject, brand.invitation(target)); err != nil {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
@@ -192,11 +192,12 @@ func (brand NotificationEmailBrand) invitation(target *url.URL) string {
 <table role="presentation" width="100%%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;font:15px/1.7 -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;color:#475569;overflow-wrap:anywhere">
 <tr><td style="padding:0 4px 16px;font-size:20px;font-weight:650;color:#1e293b">%s</td></tr>
 <tr><td bgcolor="#ffffff" style="padding:24px;border:1px solid #e2e8f0;border-radius:12px">
-<h1 style="margin:0 0 16px;font-size:22px;line-height:1.4;color:#334155">通知邮箱邀请</h1>
+<h1 style="margin:0 0 16px;font-size:22px;line-height:1.4;color:#334155">邀请您接收余额提醒</h1>
 <p style="margin:0 0 8px">您好！</p>
-<p style="margin:0">有人邀请您接收其账号的余额不足等通知。若您同意，请在 <strong>24 小时内</strong>打开下方页面并确认。</p>
-<p style="margin:20px 0 0"><a href="%s" style="display:inline-block;padding:10px 20px;border-radius:8px;background:#3e4ebc;color:#fff;text-decoration:none;font-weight:600">打开确认页</a></p>
+<p style="margin:0">有人邀请您接收其账户的余额提醒。该账户余额低于预警值时，您会收到提醒邮件。</p>
+<p style="margin:12px 0 0;color:#64748b">邀请链接有效期为 24 小时。</p>
+<p style="margin:20px 0 0"><a href="%s" style="display:inline-block;padding:10px 20px;border-radius:8px;background:#3e4ebc;color:#fff;text-decoration:none;font-weight:600">查看邀请</a></p>
 </td></tr>
-<tr><td style="padding:14px 4px 0;font-size:13px;color:#64748b">如果您不认识邀请人，请忽略这封邮件。</td></tr>
+<tr><td style="padding:14px 4px 0;font-size:13px;color:#64748b">如不想接收提醒，请忽略此邮件。</td></tr>
 </table></td></tr></table></body></html>`, header, html.EscapeString(target.String()))
 }
