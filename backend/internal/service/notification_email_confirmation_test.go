@@ -63,13 +63,13 @@ func TestNotificationEmailLinkDelivery(t *testing.T) {
 	}
 	require.NoError(t, send("https://example.com/"))
 	require.Equal(t, "alice@example.com", store.email)
-	require.Equal(t, "[Example <App>] 邀请您接收余额提醒", store.subject)
+	require.Equal(t, "[Example <App>] 邀请您确认通知邮箱", store.subject)
 	require.Contains(t, store.body.HTML, "Example &lt;App&gt;")
 	require.Contains(t, store.body.HTML, `src="https://example.com/images/logo.png"`)
 	for _, content := range []string{store.body.HTML, store.body.Text} {
-		require.Contains(t, content, "邀请您接收余额提醒")
+		require.Contains(t, content, "邀请您确认通知邮箱")
 		require.Contains(t, content, "您好！")
-		require.Contains(t, content, "有人邀请您接收其账户的余额提醒。该账户余额低于预警值时，您会收到提醒邮件。")
+		require.Contains(t, content, "有人邀请您将此邮箱设为其账户的通知邮箱。确认后，当该账户余额低于预警值时，您会收到提醒邮件。")
 		require.Contains(t, content, "邀请链接有效期为 24 小时。")
 		require.Contains(t, content, "查看邀请")
 		require.Contains(t, content, "如不想接收提醒，请忽略此邮件。")

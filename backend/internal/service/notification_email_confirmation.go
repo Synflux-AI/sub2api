@@ -176,8 +176,8 @@ func notificationTemplateLogo(raw string) (string, string) {
 }
 
 const (
-	invitationTitle   = "邀请您接收余额提醒"
-	invitationMessage = "有人邀请您接收其账户的余额提醒。该账户余额低于预警值时，您会收到提醒邮件。"
+	invitationTitle   = "邀请您确认通知邮箱"
+	invitationMessage = "有人邀请您将此邮箱设为其账户的通知邮箱。确认后，当该账户余额低于预警值时，您会收到提醒邮件。"
 	invitationExpiry  = "邀请链接有效期为 24 小时。"
 	invitationFooter  = "如不想接收提醒，请忽略此邮件。"
 )

@@ -112,7 +112,7 @@ func (h *UserHandler) NotificationEmailConfirmationPage(c *gin.Context) {
 
 const confirmationPage = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>确认接收余额提醒？ · %[3]s</title>
+<title>确认通知邮箱 · %[3]s</title>
 <style nonce="%[1]s">
 body{margin:0;padding:32px 16px;background:#f8fafc;color:#334155;font:15px/1.7 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
 main{max-width:460px;margin:clamp(0px,12vh,120px) auto;overflow-wrap:anywhere}
@@ -128,7 +128,7 @@ footer{margin:14px 4px;color:#64748b;font-size:13px}
 @media(max-width:480px){button{width:100%%}main{margin-top:5vh}}
 </style></head><body><main>
 <header><img width="28" height="28" alt="" src="%[2]s">%[3]s</header>
-<section><div role="status"><h1>确认接收余额提醒？</h1>
+<section><div role="status"><h1>确认通知邮箱</h1>
 <p>当对方的账户余额低于预警值时，我们会向此邮箱发送提醒。</p></div>
 <button type="button" hidden>确认接收</button>
 <noscript>请启用 JavaScript 后重新打开邮件链接。</noscript></section>
@@ -163,7 +163,7 @@ if (!request_id || !token || !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.tes
       if (result.status === 400) {
         finish('邀请已失效', '链接已过期或已使用。如仍需确认，请联系邀请人重新发送。', 'expired');
       } else if (result.ok && (await result.json()).data?.success === true) {
-        finish('已确认接收余额提醒', '现在可以关闭此页。', 'success');
+        finish('通知邮箱已确认', '现在可以关闭此页。', 'success');
       } else {
         throw Error();
       }
