@@ -107,7 +107,11 @@ func (h *UserHandler) NotificationEmailConfirmationPage(c *gin.Context) {
 	c.Header("Referrer-Policy", "no-referrer")
 	c.Header("Content-Security-Policy", fmt.Sprintf("default-src 'none'; script-src 'nonce-%s'; style-src 'nonce-%s'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'", nonce, nonce))
 	brand := h.userService.NotificationEmailBrand(c.Request.Context())
-	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(fmt.Sprintf(confirmationPage, nonce, html.EscapeString(brand.Logo), html.EscapeString(brand.Name))))
+	var logo string
+	if brand.Logo != "" {
+		logo = fmt.Sprintf(`<img width="28" height="28" alt="" src="%s">`, html.EscapeString(brand.Logo))
+	}
+	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(fmt.Sprintf(confirmationPage, nonce, logo, html.EscapeString(brand.Name))))
 }
 
 const confirmationPage = `<!doctype html>
@@ -121,13 +125,13 @@ img{object-fit:contain}
 section{padding:clamp(20px,5vw,28px);background:white;border:1px solid #e2e8f0;border-radius:12px}
 h1{font-size:22px;line-height:1.4;margin:0 0 12px}
 p{color:#475569;margin:0}
-button{margin-top:20px;padding:11px 20px;background:#3e4ebc;color:white;border:0;border-radius:8px;font:inherit;font-weight:600;cursor:pointer}
-button:hover{background:#32409e}button:disabled{opacity:.65;cursor:wait}
+button{margin-top:20px;padding:11px 20px;background:#0f766e;color:white;border:0;border-radius:8px;font:inherit;font-weight:600;cursor:pointer}
+button:hover{background:#115e59}button:disabled{opacity:.65;cursor:wait}
 footer{margin:14px 4px;color:#64748b;font-size:13px}
 .success{color:#15803d}.expired{color:#92400e}
 @media(max-width:480px){button{width:100%%}main{margin-top:5vh}}
 </style></head><body><main>
-<header><img width="28" height="28" alt="" src="%[2]s">%[3]s</header>
+<header>%[2]s%[3]s</header>
 <section><div role="status"><h1>确认通知邮箱</h1>
 <p>当对方的账户余额低于预警值时，我们会向此邮箱发送提醒。</p></div>
 <button type="button" hidden>确认接收</button>
