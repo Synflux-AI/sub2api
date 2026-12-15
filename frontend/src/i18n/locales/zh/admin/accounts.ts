@@ -151,6 +151,8 @@ export default {
         failed: '更新优先级失败'
       },
       groupCountTotal: '共 {count} 个分组',
+      compactView: '紧凑列表',
+      standardView: '标准视图',
       mobile: {
         swipe: '左右滑动',
         snapshot: '手动刷新',
