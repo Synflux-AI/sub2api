@@ -192,6 +192,7 @@ import {
 } from '@/api/admin/accounts'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import OpenAIReferralCell from '@/components/account/OpenAIReferralCell.vue'
+import { readCachedResetCredits } from '@/utils/resetCredits'
 
 const props = defineProps<{
   account: Account
@@ -283,48 +284,6 @@ const autoResetStateClass = computed(() => {
       return 'bg-gray-100 text-gray-600 dark:bg-dark-800 dark:text-gray-300'
   }
 })
-
-// Rehydrate the card from the persisted snapshot. Credits that already expired
-// are dropped and the count is clamped to what remains: the snapshot has no
-// freshness signal, so an unfiltered read would offer to consume credits that no
-// longer exist. A snapshot claiming credits with no usable expiration left is
-// treated as absent, which keeps the reset button gated on a live query.
-const readCachedResetCredits = (account: Account): OpenAIQuotaUsage | null => {
-  const cached = account.extra?.codex_reset_credit_snapshot
-  if (!cached || typeof cached !== 'object' || Array.isArray(cached)) return null
-
-  const { available_count: count, credits: rawCredits } = cached as {
-    available_count?: unknown
-    credits?: unknown
-  }
-  if (typeof count !== 'number' || !Number.isFinite(count)) return null
-
-  const now = Date.now()
-  const credits: { expires_at?: string }[] = []
-  if (Array.isArray(rawCredits)) {
-    for (const credit of rawCredits) {
-      if (!credit || typeof credit !== 'object') continue
-      const expiresAt = (credit as { expires_at?: unknown }).expires_at
-      if (typeof expiresAt !== 'string' || expiresAt.trim() === '') continue
-      const expiryTime = new Date(expiresAt).getTime()
-      // Unparsable timestamps are kept: they are already rendered verbatim and
-      // dropping them would silently understate the available count.
-      if (!Number.isNaN(expiryTime) && expiryTime <= now) continue
-      credits.push({ expires_at: expiresAt })
-    }
-  }
-  const availableCount = Math.min(Math.max(count, 0), credits.length)
-  // A snapshot that claimed credits but has none left is no longer informative;
-  // report "unknown" so the operator re-queries instead of trusting it.
-  if (count > 0 && availableCount <= 0) return null
-  return {
-    fetched_at: 0,
-    rate_limit_reset_credits: {
-      available_count: availableCount,
-      credits
-    }
-  }
-}
 
 cachedData.value = readCachedResetCredits(props.account)
 data.value = cachedData.value

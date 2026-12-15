@@ -323,6 +323,9 @@ export default {
         pin: 'Pin name column',
         unpin: 'Unpin name column',
         cost: 'Cost today',
+        resetCount: 'Reset count',
+        queryResets: 'Check',
+        resetFailed: 'Failed, retry',
         sortFailed: 'Could not load all accounts. Default order restored.'
       },
       columns: {

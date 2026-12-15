@@ -159,6 +159,9 @@ export default {
         pin: '固定名称列',
         unpin: '取消固定名称列',
         cost: '今日费用',
+        resetCount: '重置次数',
+        queryResets: '点击查询',
+        resetFailed: '失败，重试',
         sortFailed: '未能获取完整列表，已恢复默认排序。'
       },
       columns: {
