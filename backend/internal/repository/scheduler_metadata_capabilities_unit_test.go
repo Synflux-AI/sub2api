@@ -21,33 +21,15 @@ func TestSchedulerMetadataKeepsOpenAICapabilities(t *testing.T) {
 		Credentials: map[string]any{
 			"api_key":             "sk-test",
 			"base_url":            "https://relay.example.com/api/v3",
-			"openai_capabilities": []string{"muse_video"},
+			"openai_capabilities": []string{"seedance"},
 		},
 	}
 
 	projected := buildSchedulerMetadataAccount(account)
 
-	require.Equal(t, []string{"muse_video"}, projected.Credentials["openai_capabilities"])
+	require.Equal(t, []string{"seedance"}, projected.Credentials["openai_capabilities"])
 	require.Equal(t, "https://relay.example.com/api/v3", projected.Credentials["base_url"])
-	require.True(t, projected.SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilityMuseVideo))
-}
-
-// volcengine 账号承接 Seedance 只依赖投影中的 base_url，快照态选号不会误判 capability_mismatch。
-func TestSchedulerMetadataKeepsVolcengineSeedanceEligibility(t *testing.T) {
-	account := service.Account{
-		ID:       3,
-		Platform: service.PlatformVolcengine,
-		Type:     service.AccountTypeAPIKey,
-		Credentials: map[string]any{
-			"api_key":  "sk-test",
-			"base_url": "https://relay.example.com/api/v3",
-		},
-	}
-
-	projected := buildSchedulerMetadataAccount(account)
-
 	require.True(t, projected.SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilitySeedance))
-	require.True(t, projected.SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilitySeedreamImages))
 }
 
 func TestSchedulerMetadataDropsUnlistedCredentials(t *testing.T) {

@@ -4,11 +4,10 @@
 
 ## 配置
 
-1. 创建 **Volcengine Ark**（`volcengine`）平台的 **API Key** 账号，填写 Ark API Key，Base URL 使用 `https://ark.cn-beijing.volces.com/api/v3`。兼容服务可填写自己的 `/api/v3` 或 `/v3` Base URL。`volcengine` 平台即表示方舟上游，无需勾选端点能力；同一账号也可承接 Seedream 生图（见 [Seedream 原生生图 API](seedream-api.md)），但不会被文本入口选中。
-2. OpenAI 平台账号不再承接 Seedance：即使历史凭证里带有 `seedance` 端点能力，也不会被选中。
-3. 将账号加入 `volcengine` 分组并启用分组的「允许当前分组生视频」开关（`allow_video_generation`）；组合分组也可路由到这些账号。Seedance 入口拒绝其他平台的分组（403）。
-4. 配置模型映射，例如将公开模型名 `seedance-video` 映射到实际 `doubao-seedance-*` 模型、`ep-*` 推理接入点或兼容上游的模型名。`volcengine` 账号的默认可用模型列表（账号可用模型、分组模型列表候选）只含 Seedream，建议通过映射显式声明 Seedance 的公开模型名，便于在模型列表中展示。
-5. 配置价格，二选一（见下文「计费口径」）：按秒在分组 `video_model_prices` 中为公开模型名配置分辨率单价；按 token 配置该模型的输出 token 价格。
+1. 创建 OpenAI 平台的 **API Key** 账号，填写 Ark API Key，Base URL 使用 `https://ark.cn-beijing.volces.com/api/v3`。兼容服务可填写自己的 `/api/v3` 或 `/v3` Base URL。
+2. 在账号的端点能力中勾选 **Seedance (Ark)**。默认不启用，避免请求误调度到其他 OpenAI 账号。支持创建、编辑与批量编辑。
+3. 将账号加入 OpenAI 分组并启用分组的「允许图片生成」媒体权限；合成分组也可路由到这些账号。
+4. 配置模型映射，例如将公开模型名 `seedance-video` 映射到实际 `doubao-seedance-*` 模型或 `ep-*` 推理接入点。配置对应模型的输出 token 价格；本接口不使用 Grok 的按秒视频价格。
 
 ## 调用
 
@@ -33,48 +32,12 @@ curl -X DELETE "$SUB2API_BASE_URL/api/v3/contents/generations/tasks/$TASK_ID" \
   -H "Authorization: Bearer $SUB2API_KEY"
 ```
 
-# 任务成功后下载成片（需要 API Key；支持 Range）。
-curl -L "$SUB2API_BASE_URL/api/v3/contents/generations/tasks/$TASK_ID/content" \
-  -H "Authorization: Bearer $SUB2API_KEY" -o output.mp4
-```
-
-亦支持 `/v3`、`/v1` 和无版本前缀别名。Ark SDK 的 Base URL 可改为 `$SUB2API_BASE_URL/api/v3`。文本、图片、视频、音频内容、角色及扩展参数原样传递，仅按账号配置改写模型名。客户端请求头 `Idempotency-Key` 会在创建与删除时转发给上游。
-
-## 响应改写与成片代理
-
-查询响应保持 Ark 原生结构，但不暴露上游信息：
-
-- `content.video_url` 改写为本站地址 `<本站>/<前缀>/contents/generations/tasks/{task_id}/content`，前缀沿用客户端请求时使用的 `/api/v3`、`/v3`、`/v1` 或无前缀；`content` 中其他上游链接（如尾帧图）被移除。
-- `model` 回写为客户端请求时使用的模型名。
-- 下载地址需要 API Key 鉴权，只有创建任务的同一用户、API Key、分组可以访问。网关先用绑定账号向上游确认任务已 `succeeded`（并据此结算），再用上游签名地址拉取成片流式转发，不携带账号凭据，不跟随第二次跳转。任务未成功返回 409 `video_not_ready`；上游链接失效或下载失败返回 502 `video_content_unavailable`，不透传上游错误内容，客户端可稍后重试。
-- 成片流量经过网关，请按视频体量评估带宽；上游签名地址通常约 24 小时有效，过期后网关会在下次下载时重新查询获取新地址。
+亦支持 `/v3`、`/v1` 和无版本前缀别名。Ark SDK 的 Base URL 可改为 `$SUB2API_BASE_URL/api/v3`。文本、图片、视频、音频内容、角色及扩展参数原样传递，仅按账号配置改写模型名；响应保持上游原生格式。
 
 ## 任务与计费
 
 - 查询和删除只能访问同一用户、同一 API Key、同一分组创建的任务，并始终使用原提交账号；不会转到其他账号查询。
-### 计费口径
-
-计费口径按模型价格配置自动选择，并在创建任务时写入任务快照；之后修改价格配置不会改变已提交任务的口径。
-
-| 条件 | 口径 | 计费 |
-| --- | --- | --- |
-| 渠道定价为 `video` 模式，或分组 `video_model_prices` 为该模型配置了任一分辨率单价 | 按秒 | 秒数 × 分辨率单价 × 倍率 |
-| 其他（含渠道定价为 `token` 模式；仅配置了分组通用视频价 `video_price_*` 不切换口径） | 按 token | `usage.completion_tokens` × 输出 token 单价 |
-
-按秒计费时，创建请求在本地额外校验：
-
-- `duration` 必须是 1～3600 的整数秒；不传按 5 秒。不支持 `-1`（自动时长），返回 400。
-- `resolution` 只支持 `480p` / `720p` / `1080p`（大小写不限）；不传时普通任务按 720p、`draft: true` 样片按 480p、`draft_task` 成片按 1080p。
-- 对应分辨率在分组模型价、分组通用视频价、渠道价中都查不到时返回 403，不会提交到上游。
-- `draft_task` 成片继承样片时长：读取同一 API Key 下样片任务的快照（24 小时有效），找不到时返回 400，需重新生成样片。样片与成片分别计费。
-- 创建时按「请求时长 × 单价」预留在途余额。
-- 结算时秒数与分辨率优先取上游查询响应中的 `duration` / `resolution`，缺失时用创建快照。
-
-按 token 计费时，上游查询响应未返回 `usage` 的成功任务不计费，记录 error 日志 `seedance.completion_usage_missing` 并写入 ops 上游错误；这种上游请改用按秒计费。
-
-### 结算与去重
-
-- 创建时不扣费。首次在查询或下载中观测到 `succeeded` 时结算一次；查询与下载共用同一抢占键，重复轮询由共享缓存声明和持久化用量去重共同保护。失败、排队及运行中的任务不计费。
+- 创建时不扣 token 用量。首次查询到 `succeeded` 后，根据上游 `usage.completion_tokens` 计费；重复查询由共享缓存声明和持久化用量去重共同保护。失败、排队及运行中的任务不计费。
 - Redis 保存任务绑定及创建时的模型快照，默认 24 小时。需保留 Redis 状态并在有效期内查询完成结果。当前不会后台轮询；只使用回调而不查询的任务不会自动结算。
 - 不开放上游的任务列表接口，防止共享账号的任务泄露给其他用户。删除遵循上游语义，不自动退款。
 - 异步创建的上游错误不自动重试，以免重复创建付费任务。

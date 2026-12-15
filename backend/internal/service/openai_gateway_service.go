@@ -311,9 +311,6 @@ type OpenAIForwardResult struct {
 	VideoDurationSeconds int
 	// VideoDurationMaxSeconds 是该模型的时长上限；>0 时计费按它而不是 Grok 的 15 秒收敛。
 	VideoDurationMaxSeconds int
-	// VideoTaskSucceeded 标记本次查询观测到异步视频任务的成功终态（Seedance），
-	// 用于发现「已成功但没有可计费单位」的任务并告警。
-	VideoTaskSucceeded bool
 	// WebSearchCalls 是 Codex alpha/search 网页搜索调用次数（每次成功请求为 1）。
 	// 上游不返回 usage 字段，>0 时走按次计费（分组单价 × 次数 × 倍率）。
 	WebSearchCalls int

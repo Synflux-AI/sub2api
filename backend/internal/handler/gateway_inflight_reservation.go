@@ -186,8 +186,8 @@ func grokMediaInflightEstimate(endpoint service.GrokMediaEndpoint, model string,
 			VideoResolution:      info.Resolution,
 			VideoDurationSeconds: info.DurationSeconds,
 		}
-		if endpoint == service.MuseVideoEndpointCreate || (endpoint == service.SeedanceEndpointCreate && info.DurationSeconds > 0) {
-			// Muse / 按秒计费的 Seedance 时长已在入口校验，按请求时长预留，不受 Grok 15 秒上限约束。
+		if endpoint == service.MuseVideoEndpointCreate {
+			// Muse 视频接入的时长已在入口校验，按请求时长预留，不受 Grok 15 秒上限约束。
 			req.VideoDurationMaxSeconds = max(info.DurationSeconds, 1)
 		}
 		return req

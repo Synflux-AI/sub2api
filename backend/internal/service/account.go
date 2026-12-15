@@ -2251,16 +2251,15 @@ func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapa
 	if a == nil {
 		return false
 	}
-	// volcengine 账号只服务火山方舟原生入口（Seedream 生图、Seedance 视频任务）：文本入口
-	// （能力为空或 chat/responses 等）一律不选中；这两个入口也只由配置了 base_url 的
-	// volcengine API Key 账号承接，平台本身即表示方舟上游，无需再勾选端点能力。
-	if a.Platform == PlatformVolcengine || capability == OpenAIEndpointCapabilitySeedreamImages || capability == OpenAIEndpointCapabilitySeedance {
-		return (capability == OpenAIEndpointCapabilitySeedreamImages || capability == OpenAIEndpointCapabilitySeedance) &&
-			a.Platform == PlatformVolcengine && a.Type == AccountTypeAPIKey && strings.TrimSpace(a.GetCredential("base_url")) != ""
+	// volcengine 账号只服务 Seedream 生图入口：文本入口（能力为空或 chat/responses 等）
+	// 一律不选中；Seedream 生图当前也只由 volcengine API Key 账号承接。
+	if a.Platform == PlatformVolcengine || capability == OpenAIEndpointCapabilitySeedreamImages {
+		return capability == OpenAIEndpointCapabilitySeedreamImages && a.Platform == PlatformVolcengine &&
+			a.Type == AccountTypeAPIKey && strings.TrimSpace(a.GetCredential("base_url")) != ""
 	}
-	// Muse 视频接入必须显式启用（未配置能力集不等于放行），且只适用于带自定义
-	// base_url 的 OpenAI API Key 账号，避免误调度。
-	if capability == OpenAIEndpointCapabilityMuseVideo {
+	// Seedance 与 Muse 视频接入都必须显式启用（未配置能力集不等于放行），
+	// 且只适用于带自定义 base_url 的 OpenAI API Key 账号，避免误调度。
+	if capability == OpenAIEndpointCapabilitySeedance || capability == OpenAIEndpointCapabilityMuseVideo {
 		configured, _ := a.openAIEndpointCapabilitySet()
 		return configured[string(capability)] && a.Platform == PlatformOpenAI && a.Type == AccountTypeAPIKey &&
 			strings.TrimSpace(a.GetCredential("base_url")) != ""
