@@ -177,9 +177,8 @@ func notificationTemplateLogo(raw string) (string, string) {
 
 const (
 	invitationTitle   = "邀请您确认通知邮箱"
-	invitationMessage = "有人邀请您将此邮箱设为其账户的通知邮箱。确认后，当该账户余额低于预警值时，您会收到提醒邮件。"
-	invitationExpiry  = "邀请链接有效期为 24 小时。"
-	invitationFooter  = "如不想接收提醒，请忽略此邮件。"
+	invitationMessage = "有人邀请您将此邮箱设为其账户的通知邮箱。请在 24 小时内查看并确认邀请。"
+	invitationFooter  = "如果您不希望接收通知，请忽略此邮件。"
 )
 
 // 沿用品牌邮件的表格外壳和内联样式，兼容会移除 style 标签的邮件客户端。
@@ -194,7 +193,7 @@ func (brand NotificationEmailBrand) invitation(target *url.URL) emailBody {
 	}
 	link := target.String()
 	// 纯文本必须保留完整片段，通用 HTML 转换只会提取按钮文字。
-	text := strings.Join([]string{brand.Name, invitationTitle, "您好！", invitationMessage, invitationExpiry, "查看邀请", link, invitationFooter}, "\n\n")
+	text := strings.Join([]string{brand.Name, invitationTitle, "您好！", invitationMessage, "查看邀请", link, invitationFooter}, "\n\n")
 	body := fmt.Sprintf(`<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head>
 <body style="margin:0;background:#f8fafc">
@@ -204,8 +203,7 @@ func (brand NotificationEmailBrand) invitation(target *url.URL) emailBody {
 <tr><td bgcolor="#ffffff" style="padding:24px;border:1px solid #e2e8f0;border-radius:12px">
 <h1 style="margin:0 0 16px;font-size:22px;line-height:1.4;color:#334155">`+invitationTitle+`</h1>
 <p style="margin:0 0 8px">您好！</p>
-<p style="margin:0">`+invitationMessage+`</p>
-<p style="margin:12px 0 0;color:#64748b">`+invitationExpiry+`</p>
+<p style="margin:0;text-wrap:balance">`+invitationMessage+`</p>
 <p style="margin:20px 0 0"><a href="%s" style="display:inline-block;padding:10px 20px;border-radius:8px;background:#3e4ebc;color:#fff;text-decoration:none;font-weight:600">查看邀请</a></p>
 </td></tr>
 <tr><td style="padding:14px 4px 0;font-size:13px;color:#64748b">`+invitationFooter+`</td></tr>

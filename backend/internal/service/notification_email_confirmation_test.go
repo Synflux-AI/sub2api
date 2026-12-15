@@ -69,10 +69,10 @@ func TestNotificationEmailLinkDelivery(t *testing.T) {
 	for _, content := range []string{store.body.HTML, store.body.Text} {
 		require.Contains(t, content, "邀请您确认通知邮箱")
 		require.Contains(t, content, "您好！")
-		require.Contains(t, content, "有人邀请您将此邮箱设为其账户的通知邮箱。确认后，当该账户余额低于预警值时，您会收到提醒邮件。")
-		require.Contains(t, content, "邀请链接有效期为 24 小时。")
+		require.Contains(t, content, "有人邀请您将此邮箱设为其账户的通知邮箱。请在 24 小时内查看并确认邀请。")
+		require.NotContains(t, content, "余额")
 		require.Contains(t, content, "查看邀请")
-		require.Contains(t, content, "如不想接收提醒，请忽略此邮件。")
+		require.Contains(t, content, "如果您不希望接收通知，请忽略此邮件。")
 	}
 	require.NotContains(t, store.body.HTML, store.email)
 	_, suffix, ok := strings.Cut(store.body.HTML, `href="`)
