@@ -8,10 +8,13 @@
           <label v-if="col.key === 'select'" class="check"><slot name="select-all" /></label>
           <span v-else-if="!col.sortable" class="px-2">{{ col.label }}</span>
           <template v-else>
-            <button type="button" class="sort flex h-full flex-auto items-center justify-center gap-1 px-1 font-medium"
+            <button type="button" class="sort flex h-full flex-auto items-center justify-center px-2 font-medium"
               :class="{ 'bg-primary-50 text-primary-800': sort?.key === col.key }" @click="emit('sort', col.key)">
-              {{ col.label }}
-              <Icon :name="sort?.key !== col.key ? 'sort' : sort.order === 'asc' ? 'arrowUp' : 'arrowDown'" size="sm" class="shrink-0" />
+              <span class="relative" :class="{ '-translate-x-[7px]': sort?.key === col.key }">
+                {{ col.label }}
+                <Icon v-if="sort?.key === col.key" :name="sort.order === 'asc' ? 'arrowUp' : 'arrowDown'"
+                  size="xs" class="absolute -right-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+              </span>
             </button>
             <button v-if="col.key === 'name'" type="button" class="grid h-full w-10 place-items-center"
               :aria-label="t(pinned ? 'admin.accounts.mobile.unpin' : 'admin.accounts.mobile.pin')"
