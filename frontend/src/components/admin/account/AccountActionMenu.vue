@@ -66,6 +66,14 @@
               <Icon name="refresh" size="sm" />
               {{ t('admin.accounts.resetQuota') }}
             </button>
+            <template v-if="mobile">
+              <hr class="my-2 border-gray-200 dark:border-dark-700" />
+              <button type="button" class="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-sm text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20"
+                @click.stop="emit('close'); emit('delete', account)">
+                <Icon name="trash" size="sm" />
+                {{ t('admin.accounts.deleteAccount') }}
+              </button>
+            </template>
           </template>
         </div>
       </div>
@@ -81,8 +89,8 @@ import { Icon } from '@/components/icons'
 import type { Account } from '@/types'
 import { supportsAccountQuota } from '@/utils/accountQuota'
 
-const props = defineProps<{ show: boolean; account: Account | null; anchorRect: DOMRect | null }>()
-const emit = defineEmits(['close', 'test', 'stats', 'schedule', 'toggle-draining', 'duplicate', 'reauth', 'refresh-token', 'recover-state', 'reset-quota', 'set-privacy', 'create-spark-shadow'])
+const props = defineProps<{ show: boolean; account: Account | null; anchorRect: DOMRect | null; mobile?: boolean }>()
+const emit = defineEmits(['close', 'delete', 'test', 'stats', 'schedule', 'toggle-draining', 'duplicate', 'reauth', 'refresh-token', 'recover-state', 'reset-quota', 'set-privacy', 'create-spark-shadow'])
 const { t } = useI18n()
 const menuRef = ref<HTMLElement | null>(null)
 const { width: viewportWidth, height: viewportHeight } = useWindowSize()
