@@ -337,7 +337,7 @@ func defaultModelsListCandidateIDs(platform string) []string {
 func DefaultAllowImageGenerationForPlatform(platform string) bool {
 	switch platform {
 	case PlatformGrok, PlatformGemini, PlatformAntigravity, PlatformVolcengine:
-		// volcengine 分组只承接 Seedream 生图入口，关闭生图等于分组不可用。
+		// volcengine 分组的 Seedream 生图入口受生图开关控制，默认开启；Seedance 视频另看生视频开关。
 		return true
 	default:
 		return false
