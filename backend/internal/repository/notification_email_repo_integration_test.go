@@ -347,7 +347,8 @@ func TestNotificationEmailCutoverRejectsStaleWrites(t *testing.T) {
 	assertRejected(stale)
 	require.NoError(t, repo.Remove(ctx, userID, "a@example.com"))
 	assertRejected(stale)
-	request, secret, err := repo.Request(ctx, userID, uuid.NewString()+"@example.com")
+	replacement := uuid.NewString() + "a@example.com"
+	request, secret, err := repo.Request(ctx, userID, replacement)
 	require.NoError(t, err)
 	_, err = repo.Confirm(ctx, request, secret)
 	require.NoError(t, err)
@@ -355,10 +356,10 @@ func TestNotificationEmailCutoverRejectsStaleWrites(t *testing.T) {
 	assertRejected(stale[:len(stale)-1] + `,{"email":"third@example.com","verified":true}]`)
 	var raw string
 	require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT balance_notify_extra_emails FROM users WHERE id=$1`, userID).Scan(&raw))
-	entries := service.ParseNotifyEmails(raw)
-	require.Len(t, entries, 2)
-	require.True(t, entries[0].Disabled)
-	require.NotContains(t, raw, "a@example.com")
+	require.Equal(t, []service.NotifyEmailEntry{
+		{Email: "b@example.com", Disabled: true, Verified: true},
+		{Email: replacement, Verified: true},
+	}, service.ParseNotifyEmails(raw))
 }
 
 func TestNotificationEmailConcurrentRevokeAndAttempts(t *testing.T) {
