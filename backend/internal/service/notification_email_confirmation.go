@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"html"
 	"log/slog"
@@ -47,14 +46,22 @@ func reserveNotificationSend(ctx context.Context, userID int64, email string, ca
 	return nil
 }
 
+func notificationConfirmationURL(base string) (*url.URL, error) {
+	target, err := url.Parse(strings.TrimSpace(base))
+	if err != nil || target.Scheme != "https" || target.Hostname() == "" || target.User != nil || target.RawQuery != "" || target.Fragment != "" {
+		return nil, ErrServiceUnavailable
+	}
+	return target.JoinPath("api/v1/notification-emails/confirm"), nil
+}
+
 func (s *UserService) RequestNotificationEmail(ctx context.Context, userID int64, address, base string, sender notificationLinkSender, cache EmailCache) error {
 	store, ok := s.userRepo.(notificationLinkStore)
 	if !ok || sender == nil || cache == nil {
 		return ErrServiceUnavailable
 	}
-	target, err := url.Parse(strings.TrimSpace(base))
-	if err != nil || target.Scheme != "https" || target.Hostname() == "" || target.User != nil || target.RawQuery != "" || target.Fragment != "" {
-		return ErrServiceUnavailable
+	target, err := notificationConfirmationURL(base)
+	if err != nil {
+		return err
 	}
 	email := strings.ToLower(strings.TrimSpace(address))
 	if err := reserveNotificationSend(ctx, userID, email, cache); err != nil {
@@ -65,7 +72,6 @@ func (s *UserService) RequestNotificationEmail(ctx context.Context, userID int64
 		_ = cache.ReleaseVerifyCodeCooldownLock(ctx, NotifyVerifyCodeCooldownKey(email))
 		return err
 	}
-	target = target.JoinPath("api/v1/notification-emails/confirm")
 	target.Fragment = url.Values{"request_id": {requestID.String()}, "token": {token}}.Encode()
 	invitation, err := s.notificationInvitation(ctx, email, target)
 	if err == nil {
@@ -98,9 +104,8 @@ func (s *UserService) ConfirmNotificationEmail(ctx context.Context, requestID uu
 
 // NotificationEmailBrand 仅包含公开品牌信息。
 type NotificationEmailBrand struct {
-	Name      string
-	Logo      string
-	emailLogo string
+	Name string
+	Logo string
 }
 
 var notificationLogoData = regexp.MustCompile(`^data:image/(png|jpeg|gif|webp|svg\+xml);base64,[a-zA-Z0-9+/]+=*$`)
@@ -113,24 +118,18 @@ func (s *UserService) NotificationEmailBrand(ctx context.Context) NotificationEm
 }
 
 func loadNotificationEmailBrand(ctx context.Context, repo SettingRepository) NotificationEmailBrand {
-	brand := NotificationEmailBrand{Name: defaultSiteName, Logo: "/logo.svg"}
+	brand := NotificationEmailBrand{Name: defaultSiteName}
 	if repo == nil {
 		return brand
 	}
-	templateKey := notificationEmailTemplateKey(NotificationEmailEventNotificationEmailVerifyCode, notificationEmailLocaleChinese)
-	values, err := repo.GetMultiple(ctx, []string{SettingKeySiteName, SettingKeySiteLogo, SettingKeyFrontendURL, templateKey})
+	values, err := repo.GetMultiple(ctx, []string{SettingKeySiteName, SettingKeySiteLogo, SettingKeyFrontendURL})
 	if err != nil {
 		return brand
 	}
 	if name := strings.TrimSpace(sanitizeEmailHeader(values[SettingKeySiteName])); name != "" {
 		brand.Name = name
 	}
-	if logo, name := notificationTemplateLogo(values[templateKey]); logo != "" && (brand.Name == defaultSiteName || brand.Name == name) {
-		brand.Name = name
-		brand.emailLogo = logo
-		brand.Logo = "/logo-mark.svg"
-	}
-	// 公开确认页仅加载后台上传的图片或本站资源。
+	// 邮件和确认页仅加载后台上传的图片或本站资源，缺图时显示站名。
 	logo := strings.TrimSpace(values[SettingKeySiteLogo])
 	if notificationLogoData.MatchString(logo) {
 		brand.Logo = logo
@@ -150,40 +149,16 @@ func loadNotificationEmailBrand(ctx context.Context, repo SettingRepository) Not
 	return brand
 }
 
-// 复用通知验证码模板的固定组合标。只取首张图的静态地址和品牌名，避免带入模板内容或追踪参数。
-func notificationTemplateLogo(raw string) (string, string) {
-	var stored notificationEmailStoredTemplate
-	if raw == "" || json.Unmarshal([]byte(raw), &stored) != nil {
-		return "", ""
+func (brand NotificationEmailBrand) invitationHeader(target *url.URL) string {
+	name := html.EscapeString(brand.Name)
+	logo := brand.Logo
+	if logo == "" {
+		return name
 	}
-	tokens := xhtml.NewTokenizer(strings.NewReader(stored.HTML))
-	for {
-		kind := tokens.Next()
-		if kind == xhtml.ErrorToken {
-			return "", ""
-		}
-		if kind != xhtml.StartTagToken && kind != xhtml.SelfClosingTagToken {
-			continue
-		}
-		tag := tokens.Token()
-		if tag.Data != "img" {
-			continue
-		}
-		var src, name string
-		for _, attr := range tag.Attr {
-			switch attr.Key {
-			case "src":
-				src = attr.Val
-			case "alt":
-				name = strings.TrimSpace(sanitizeEmailHeader(attr.Val))
-			}
-		}
-		u, err := url.Parse(src)
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RequestURI() != "/email-logo.png" || u.Fragment != "" || name == "" || strings.Contains(name, "{{") {
-			return "", ""
-		}
-		return u.String(), name
+	if strings.HasPrefix(logo, "/") {
+		logo = target.Scheme + "://" + target.Host + logo
 	}
+	return fmt.Sprintf(`<img src="%s" width="28" height="28" alt="" style="vertical-align:middle;margin-right:8px;object-fit:contain">%s`, html.EscapeString(logo), name)
 }
 
 // NotificationInvitationTTL 同时用于保存邀请和渲染邮件。
@@ -205,20 +180,12 @@ func (s *UserService) notificationInvitation(ctx context.Context, email string, 
 }
 
 func (brand NotificationEmailBrand) renderInvitation(subject, body string, target *url.URL) (NotificationEmailPreview, error) {
-	logo := brand.Logo
-	if strings.HasPrefix(logo, "/") {
-		logo = target.Scheme + "://" + target.Host + logo
-	}
-	header := fmt.Sprintf(`<img src="%s" width="28" height="28" alt="" style="vertical-align:middle;margin-right:8px">%s`, html.EscapeString(logo), html.EscapeString(brand.Name))
-	if brand.emailLogo != "" {
-		header = fmt.Sprintf(`<img src="%s" width="148" height="28" alt="%s" style="display:block;border:0;font-size:18px;font-weight:600;color:#3e4ebc">`, html.EscapeString(brand.emailLogo), html.EscapeString(brand.Name))
-	}
 	variables := map[string]string{
 		"site_name":        brand.Name,
 		"confirm_url":      target.String(),
 		"expires_in_hours": strconv.Itoa(int(NotificationInvitationTTL / time.Hour)),
 	}
-	return renderNotificationEmail(NotificationEmailEventInvitation, subject, body, variables, map[string]string{"brand_header": header})
+	return renderNotificationEmail(NotificationEmailEventInvitation, subject, body, variables, map[string]string{"brand_header": brand.invitationHeader(target)})
 }
 
 // 按浏览器解析后的节点校验，禁止把确认令牌拼入其他地址、图片、注释或主题。
@@ -295,7 +262,7 @@ func invitationTemplate(lang, title, greeting, message, button, footer string) n
 <h1 style="margin:0 0 16px;font-size:22px;line-height:1.4;color:#334155">%s</h1>
 <p style="margin:0 0 8px">%s</p>
 <p style="margin:0;text-wrap:balance">%s</p>
-<p style="margin:20px 0 0"><a href="{{confirm_url}}" style="display:inline-block;padding:10px 20px;border-radius:8px;background:#3e4ebc;color:#fff;text-decoration:none;font-weight:600">%s</a></p>
+<p style="margin:20px 0 0"><a href="{{confirm_url}}" style="display:inline-block;padding:10px 20px;border-radius:8px;background:#0f766e;color:#fff;text-decoration:none;font-weight:600">%s</a></p>
 </td></tr>
 <tr><td style="padding:14px 4px 0;font-size:13px;color:#64748b">%s</td></tr>
 </table></td></tr></table></body></html>`, lang, title, greeting, message, button, footer),

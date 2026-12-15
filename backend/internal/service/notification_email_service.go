@@ -109,11 +109,12 @@ type NotificationEmailPreview struct {
 }
 
 type NotificationEmailPreviewInput struct {
-	Event     string            `json:"event"`
-	Locale    string            `json:"locale"`
-	Subject   string            `json:"subject"`
-	HTML      string            `json:"html"`
-	Variables map[string]string `json:"variables,omitempty"`
+	FrontendURL string            `json:"-"`
+	Event       string            `json:"event"`
+	Locale      string            `json:"locale"`
+	Subject     string            `json:"subject"`
+	HTML        string            `json:"html"`
+	Variables   map[string]string `json:"variables,omitempty"`
 }
 
 type NotificationEmailSendInput struct {
@@ -374,10 +375,15 @@ func (s *NotificationEmailService) PreviewTemplate(ctx context.Context, input No
 	}
 	if normalizedEvent == NotificationEmailEventInvitation {
 		brand := loadNotificationEmailBrand(ctx, s.settingRepo)
-		target := &url.URL{Scheme: "https", Host: "example.com", Path: "/api/v1/notification-emails/confirm", Fragment: "request_id=preview&token=preview"}
-		if base, err := url.Parse(s.baseURL(ctx)); err == nil && base.Scheme == "https" && base.Hostname() != "" {
-			target.Host = base.Host
+		base := input.FrontendURL
+		if base == "" && s.settingRepo != nil {
+			base, _ = s.settingRepo.GetValue(ctx, SettingKeyFrontendURL)
 		}
+		target, err := notificationConfirmationURL(base)
+		if err != nil {
+			target, _ = notificationConfirmationURL("https://example.com")
+		}
+		target.Fragment = "request_id=preview&token=preview"
 		return brand.renderInvitation(subject, htmlBody, target)
 	}
 	variables := s.sampleVariables(ctx, normalizedEvent, normalizedLocale)
