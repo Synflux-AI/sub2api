@@ -35,6 +35,7 @@ DROP TABLE IF EXISTS identity_adoption_decisions CASCADE;
 DROP TABLE IF EXISTS pending_auth_sessions CASCADE;
 DROP TABLE IF EXISTS auth_identities CASCADE;
 
+DROP TRIGGER IF EXISTS sync_user_notification_emails ON users;
 ALTER TABLE users
 	DROP COLUMN IF EXISTS signup_source,
 	DROP COLUMN IF EXISTS last_login_at,

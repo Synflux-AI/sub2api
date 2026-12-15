@@ -29,6 +29,7 @@ import (
 )
 
 type userRepository struct {
+	*NotificationEmailRepository
 	client *dbent.Client
 	sql    sqlExecutor
 }
@@ -40,7 +41,8 @@ func NewUserRepository(client *dbent.Client, sqlDB *sql.DB) service.UserReposito
 }
 
 func newUserRepositoryWithSQL(client *dbent.Client, sqlq sqlExecutor) *userRepository {
-	return &userRepository{client: client, sql: sqlq}
+	db, _ := sqlq.(*sql.DB)
+	return &userRepository{client: client, sql: sqlq, NotificationEmailRepository: NewNotificationEmailRepository(db)}
 }
 
 func (r *userRepository) Create(ctx context.Context, userIn *service.User) error {
