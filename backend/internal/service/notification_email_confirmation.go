@@ -2,13 +2,17 @@ package service
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"html"
 	"log/slog"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	xhtml "golang.org/x/net/html"
 )
 
 type notificationLinkStore interface {
@@ -62,8 +66,9 @@ func (s *UserService) RequestNotificationEmail(ctx context.Context, userID int64
 	}
 	target = target.JoinPath("api/v1/notification-emails/confirm")
 	target.Fragment = url.Values{"request_id": {requestID.String()}, "token": {token}}.Encode()
-	body := "<p>有人申请将此邮箱添加为通知收件人。请在 24 小时内打开确认页，核对申请后点击确认。</p><p><a href=\"" + html.EscapeString(target.String()) + "\">查看通知邮箱申请</a></p><p>若你不希望接收通知，请忽略本邮件。</p>"
-	if err := sender.SendEmail(ctx, email, "确认通知邮箱", body); err != nil {
+	brand := s.NotificationEmailBrand(ctx)
+	subject := "[" + brand.Name + "] 确认通知邮箱"
+	if err := sender.SendEmail(ctx, email, subject, brand.invitation(target)); err != nil {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
 		_ = store.CancelNotificationCode(cleanup, userID, requestID.String())
@@ -85,4 +90,113 @@ func (s *UserService) ConfirmNotificationEmail(ctx context.Context, requestID uu
 		s.authCacheInvalidator.InvalidateAuthCacheByUserID(ctx, userID)
 	}
 	return nil
+}
+
+// NotificationEmailBrand 仅包含公开品牌信息。
+type NotificationEmailBrand struct {
+	Name      string
+	Logo      string
+	emailLogo string
+}
+
+var notificationLogoData = regexp.MustCompile(`^data:image/(png|jpeg|gif|webp|svg\+xml);base64,[a-zA-Z0-9+/]+=*$`)
+
+func (s *UserService) NotificationEmailBrand(ctx context.Context) NotificationEmailBrand {
+	brand := NotificationEmailBrand{Name: defaultSiteName, Logo: "/logo.svg"}
+	if s == nil || s.settingRepo == nil {
+		return brand
+	}
+	templateKey := notificationEmailTemplateKey(NotificationEmailEventNotificationEmailVerifyCode, notificationEmailLocaleChinese)
+	values, err := s.settingRepo.GetMultiple(ctx, []string{SettingKeySiteName, SettingKeySiteLogo, SettingKeyFrontendURL, templateKey})
+	if err != nil {
+		return brand
+	}
+	if name := strings.TrimSpace(sanitizeEmailHeader(values[SettingKeySiteName])); name != "" {
+		brand.Name = name
+	}
+	if logo, name := notificationTemplateLogo(values[templateKey]); logo != "" && (brand.Name == defaultSiteName || brand.Name == name) {
+		brand.Name = name
+		brand.emailLogo = logo
+		brand.Logo = "/logo-mark.svg"
+	}
+	// 公开确认页仅加载后台上传的图片或本站资源。
+	logo := strings.TrimSpace(values[SettingKeySiteLogo])
+	if notificationLogoData.MatchString(logo) {
+		brand.Logo = logo
+		return brand
+	}
+	u, err := url.Parse(logo)
+	if err != nil || u.User != nil || !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") || strings.Contains(u.Path, `\`) {
+		return brand
+	}
+	if u.IsAbs() || u.Host != "" {
+		base, err := url.Parse(values[SettingKeyFrontendURL])
+		if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Host, base.Host) {
+			return brand
+		}
+	}
+	brand.Logo = u.EscapedPath()
+	return brand
+}
+
+// 复用通知验证码模板的固定组合标。只取首张图的静态地址和品牌名，避免带入模板内容或追踪参数。
+func notificationTemplateLogo(raw string) (string, string) {
+	var stored notificationEmailStoredTemplate
+	if raw == "" || json.Unmarshal([]byte(raw), &stored) != nil {
+		return "", ""
+	}
+	tokens := xhtml.NewTokenizer(strings.NewReader(stored.HTML))
+	for {
+		kind := tokens.Next()
+		if kind == xhtml.ErrorToken {
+			return "", ""
+		}
+		if kind != xhtml.StartTagToken && kind != xhtml.SelfClosingTagToken {
+			continue
+		}
+		tag := tokens.Token()
+		if tag.Data != "img" {
+			continue
+		}
+		var src, name string
+		for _, attr := range tag.Attr {
+			switch attr.Key {
+			case "src":
+				src = attr.Val
+			case "alt":
+				name = strings.TrimSpace(sanitizeEmailHeader(attr.Val))
+			}
+		}
+		u, err := url.Parse(src)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RequestURI() != "/email-logo.png" || u.Fragment != "" || name == "" || strings.Contains(name, "{{") {
+			return "", ""
+		}
+		return u.String(), name
+	}
+}
+
+// 沿用品牌邮件的表格外壳和内联样式，兼容会移除 style 标签的邮件客户端。
+func (brand NotificationEmailBrand) invitation(target *url.URL) string {
+	logo := brand.Logo
+	if strings.HasPrefix(logo, "/") {
+		logo = target.Scheme + "://" + target.Host + logo
+	}
+	header := fmt.Sprintf(`<img src="%s" width="28" height="28" alt="" style="vertical-align:middle;margin-right:8px">%s`, html.EscapeString(logo), html.EscapeString(brand.Name))
+	if brand.emailLogo != "" {
+		header = fmt.Sprintf(`<img src="%s" width="148" height="28" alt="%s" style="display:block;border:0;font-size:18px;font-weight:600;color:#3e4ebc">`, html.EscapeString(brand.emailLogo), html.EscapeString(brand.Name))
+	}
+	return fmt.Sprintf(`<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head>
+<body style="margin:0;background:#f8fafc">
+<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f8fafc"><tr><td align="center" style="padding:32px 16px">
+<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;font:15px/1.7 -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;color:#475569;overflow-wrap:anywhere">
+<tr><td style="padding:0 4px 16px;font-size:20px;font-weight:650;color:#1e293b">%s</td></tr>
+<tr><td bgcolor="#ffffff" style="padding:24px;border:1px solid #e2e8f0;border-radius:12px">
+<h1 style="margin:0 0 16px;font-size:22px;line-height:1.4;color:#334155">通知邮箱邀请</h1>
+<p style="margin:0 0 8px">您好！</p>
+<p style="margin:0">有人邀请您接收其账号的余额不足等通知。若您同意，请在 <strong>24 小时内</strong>打开下方页面并确认。</p>
+<p style="margin:20px 0 0"><a href="%s" style="display:inline-block;padding:10px 20px;border-radius:8px;background:#3e4ebc;color:#fff;text-decoration:none;font-weight:600">打开确认页</a></p>
+</td></tr>
+<tr><td style="padding:14px 4px 0;font-size:13px;color:#64748b">如果您不认识邀请人，请忽略这封邮件。</td></tr>
+</table></td></tr></table></body></html>`, header, html.EscapeString(target.String()))
 }

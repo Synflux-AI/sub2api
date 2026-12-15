@@ -53,10 +53,11 @@ func (spy *notificationHandlerInvalidator) InvalidateAuthCacheByUserID(_ context
 func TestNotificationEmailPublicConfirmation(t *testing.T) {
 	repo := &notificationHandlerRepo{}
 	spy := &notificationHandlerInvalidator{}
-	users := &UserHandler{userService: service.NewUserService(repo, nil, spy, nil)}
+	settings := &settingHandlerPublicRepoStub{values: map[string]string{service.SettingKeySiteName: "Example <App>", service.SettingKeySiteLogo: "/icon.png"}}
+	users := &UserHandler{userService: service.NewUserService(repo, settings, spy, nil)}
 	router := gin.New()
 	const path = "/api/v1/notification-emails/confirm"
-	router.GET(path, NotificationEmailConfirmationPage)
+	router.GET(path, users.NotificationEmailConfirmationPage)
 	router.POST(path, users.ConfirmNotificationEmail)
 	token := strings.Repeat("a", 43)
 	body := fmt.Sprintf(`{"request_id":"%s","token":"%s"}`, uuid.New(), token)
@@ -75,6 +76,11 @@ func TestNotificationEmailPublicConfirmation(t *testing.T) {
 	require.Contains(t, page.Header().Get("Content-Security-Policy"), "default-src 'none'")
 	require.Equal(t, "no-referrer", page.Header().Get("Referrer-Policy"))
 	require.Contains(t, page.Body.String(), "确认接收通知")
+	require.Contains(t, page.Body.String(), "Example &lt;App&gt;")
+	require.Contains(t, page.Body.String(), `src="/icon.png"`)
+	require.Contains(t, page.Header().Get("Content-Security-Policy"), "img-src 'self' data:")
+	require.Contains(t, page.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'")
+	require.False(t, repo.confirmed)
 	call("POST", "text/plain", body, 400)
 	call("POST", "application/json", "{}", 400)
 	require.False(t, repo.confirmed)

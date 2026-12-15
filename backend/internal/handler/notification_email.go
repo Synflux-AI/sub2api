@@ -2,6 +2,7 @@ package handler
 
 import (
 	"fmt"
+	"html"
 	"net/http"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
@@ -97,40 +98,80 @@ func (h *UserHandler) ConfirmNotificationEmail(c *gin.Context) {
 	response.Success(c, gin.H{"success": true})
 }
 
-func NotificationEmailConfirmationPage(c *gin.Context) {
+func (h *UserHandler) NotificationEmailConfirmationPage(c *gin.Context) {
 	nonce, err := middleware.GenerateNonce()
 	if response.ErrorFrom(c, err) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
 	c.Header("Referrer-Policy", "no-referrer")
-	c.Header("Content-Security-Policy", fmt.Sprintf("default-src 'none'; script-src 'nonce-%s'; style-src 'nonce-%s'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'", nonce, nonce))
-	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(fmt.Sprintf(`<!doctype html>
-<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>确认通知邮箱</title>
-<style nonce="%[1]s">
-body{margin:0;padding:18px;background:#f6f8fa;color:#203047;font:16px/1.7 system-ui,sans-serif}
-main{margin:14vh auto;padding:clamp(24px,5vw,38px);max-width:390px;background:white;border:1px solid #dce3eb;border-radius:16px;box-shadow:0 6px 30px #20304708}
-svg{display:block;color:#145d54;background:#e8f5f1;padding:12px;border-radius:14px;margin-bottom:20px}
-h1{font-size:24px;margin:0}p{color:#526176;margin:12px 0 24px}button{background:#145d54;color:white;border:0;border-radius:8px;padding:10px 20px;font:inherit;cursor:pointer}button:disabled{opacity:.6}
-</style><main><svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m3 6 9 7 9-7"/></svg><h1>确认通知邮箱</h1>
-<p role="status">确认后，你将收到申请账号的通知邮件。如果你不认识这项申请，请直接关闭页面。</p>
-<button type="button" disabled>确认接收通知</button><noscript>请启用 JavaScript 后重新打开邮件链接。</noscript></main>
-<script nonce="%[1]s">
-const params=new URLSearchParams(location.hash.slice(1));
-const request_id=params.get('request_id'),token=params.get('token');
-history.replaceState(null,'',location.pathname);
-const button=document.querySelector('button'),statusText=document.querySelector('p');
-if(request_id && token){button.disabled=false}else{button.hidden=true;statusText.textContent='链接不完整，请重新打开邮件中的链接。'}
-button.addEventListener('click',async()=>{
- button.disabled=true;
- try{
-  const result=await fetch(location.pathname,{method:'POST',credentials:'omit',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({request_id,token})});
-  if(result.status===429||result.status>=500)throw Error();
-  const confirmed=result.ok && (await result.json()).data?.success===true;
-  statusText.textContent=confirmed?'邮箱已确认，可以关闭此页面。':'申请已失效或无法确认，请联系申请人重新发送。';
-  button.hidden=true;
- }catch{statusText.textContent='暂时无法确认，请稍后再试。';button.disabled=false}
-});
-</script></html>`, nonce)))
+	c.Header("Content-Security-Policy", fmt.Sprintf("default-src 'none'; script-src 'nonce-%s'; style-src 'nonce-%s'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'", nonce, nonce))
+	brand := h.userService.NotificationEmailBrand(c.Request.Context())
+	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(fmt.Sprintf(confirmationPage, nonce, html.EscapeString(brand.Logo), html.EscapeString(brand.Name))))
 }
+
+const confirmationPage = `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>确认通知邮箱 · %[3]s</title>
+<style nonce="%[1]s">
+body{margin:0;padding:32px 16px;background:#f8fafc;color:#334155;font:15px/1.7 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+main{max-width:460px;margin:clamp(0px,12vh,120px) auto;overflow-wrap:anywhere}
+header{display:flex;align-items:center;gap:8px;margin:0 4px 16px;font-size:20px;font-weight:650;color:#1e293b}
+img{object-fit:contain}
+section{padding:clamp(20px,5vw,28px);background:white;border:1px solid #e2e8f0;border-radius:12px}
+h1{font-size:22px;line-height:1.4;margin:0 0 12px}
+p{color:#475569;margin:0}
+button{margin-top:20px;padding:11px 20px;background:#3e4ebc;color:white;border:0;border-radius:8px;font:inherit;font-weight:600;cursor:pointer}
+button:hover{background:#32409e}button:disabled{opacity:.65;cursor:wait}
+footer{margin:14px 4px;color:#64748b;font-size:13px}
+.success{color:#15803d}.expired{color:#92400e}
+@media(max-width:480px){button{width:100%%}main{margin-top:5vh}}
+</style></head><body><main>
+<header><img width="28" height="28" alt="" src="%[2]s">%[3]s</header>
+<section><div role="status"><h1>确认通知邮箱</h1>
+<p>您好！确认后，您将收到邀请人账号的余额不足等通知。</p></div>
+<button type="button" hidden>确认接收通知</button>
+<noscript>请启用 JavaScript 后重新打开邮件链接。</noscript></section>
+<footer>邀请自发出起 24 小时内有效。如不认识邀请人，请关闭此页。</footer></main>
+<script nonce="%[1]s">
+const params = new URLSearchParams(location.hash.slice(1));
+history.replaceState(null, '', location.pathname);
+const request_id = params.get('request_id');
+const token = params.get('token');
+const button = document.querySelector('button');
+const message = document.querySelector('p');
+function finish(title, detail, state) {
+  const heading = document.querySelector('h1');
+  heading.textContent = document.title = title;
+  heading.className = state;
+  message.textContent = detail;
+  button.hidden = true;
+  document.querySelector('footer').hidden = true;
+}
+if (!request_id || !token || !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(request_id) || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+  finish('邀请链接不完整', '请重新打开邮件中的完整链接。', 'expired');
+} else {
+  button.hidden = false;
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    button.textContent = '正在确认…';
+    try {
+      const result = await fetch(location.pathname, {
+        method: 'POST', credentials: 'omit', redirect: 'error',
+        headers: {'Content-Type': 'application/json'}, body: JSON.stringify({request_id, token})
+      });
+      if (result.status === 400) {
+        finish('邀请已失效', '链接已过期或已使用。如仍需确认，请联系邀请人重新发送。', 'expired');
+      } else if (result.ok && (await result.json()).data?.success === true) {
+        finish('通知邮箱已确认', '您将收到该账号的通知邮件。现在可以关闭此页。', 'success');
+      } else {
+        throw Error();
+      }
+    } catch {
+      message.textContent = '暂时无法确认，请稍后重试。';
+      button.textContent = '重试确认接收通知';
+      button.disabled = false;
+    }
+  });
+}
+</script></body></html>`

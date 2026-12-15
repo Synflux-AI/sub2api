@@ -19,6 +19,7 @@ type notificationLinkStub struct {
 	request   uuid.UUID
 	email     string
 	token     string
+	subject   string
 	body      string
 	sendError error
 	canceled  string
@@ -37,7 +38,8 @@ func (stub *notificationLinkStub) CancelNotificationCode(_ context.Context, _ in
 func (stub *notificationLinkStub) Confirm(context.Context, uuid.UUID, string) (int64, error) {
 	return 0, ErrServiceUnavailable
 }
-func (stub *notificationLinkStub) SendEmail(_ context.Context, _ string, _ string, body string) error {
+func (stub *notificationLinkStub) SendEmail(_ context.Context, _ string, subject string, body string) error {
+	stub.subject = subject
 	stub.body = body
 	return stub.sendError
 }
@@ -45,7 +47,10 @@ func (stub *notificationLinkStub) SendEmail(_ context.Context, _ string, _ strin
 func TestNotificationEmailLinkDelivery(t *testing.T) {
 	ctx := t.Context()
 	store := &notificationLinkStub{}
-	users := NewUserService(store, nil, nil, nil)
+	settings := newNotificationEmailMemorySettingRepo()
+	settings.values[SettingKeySiteName] = "Example <App>\r\n"
+	settings.values[SettingKeySiteLogo] = "/images/logo.png"
+	users := NewUserService(store, settings, nil, nil)
 	send := func(base string) error {
 		return users.RequestNotificationEmail(ctx, 42, " Alice@Example.com ", base, store, &emailCacheStub{})
 	}
@@ -55,6 +60,13 @@ func TestNotificationEmailLinkDelivery(t *testing.T) {
 	}
 	require.NoError(t, send("https://example.com/"))
 	require.Equal(t, "alice@example.com", store.email)
+	require.Equal(t, "[Example <App>] 确认通知邮箱", store.subject)
+	require.Contains(t, store.body, "Example &lt;App&gt;")
+	require.Contains(t, store.body, `src="https://example.com/images/logo.png"`)
+	require.Contains(t, store.body, "您好！")
+	require.Contains(t, store.body, "24 小时内")
+	require.Contains(t, store.body, "打开确认页")
+	require.NotContains(t, store.body, store.email)
 	_, suffix, ok := strings.Cut(store.body, `href="`)
 	require.True(t, ok)
 	link, _, ok := strings.Cut(suffix, `"`)
@@ -72,4 +84,38 @@ func TestNotificationEmailLinkDelivery(t *testing.T) {
 	store.sendError = errors.New("private transport response")
 	require.ErrorIs(t, send("https://example.com"), ErrServiceUnavailable)
 	require.Equal(t, store.request.String(), store.canceled)
+}
+
+func TestNotificationEmailBrand(t *testing.T) {
+	settings := newNotificationEmailMemorySettingRepo()
+	settings.values[SettingKeyFrontendURL] = "https://example.com"
+	users := NewUserService(nil, settings, nil, nil)
+	for _, logo := range []string{"", "https://other.example/logo.png", "//other.example/logo.png", "javascript:alert(1)", "data:text/html;base64,WA=="} {
+		settings.values[SettingKeySiteLogo] = logo
+		require.Equal(t, NotificationEmailBrand{Name: defaultSiteName, Logo: "/logo.svg"}, users.NotificationEmailBrand(t.Context()))
+	}
+	settings.values[SettingKeySiteLogo] = "https://example.com/icon.png"
+	require.Equal(t, "/icon.png", users.NotificationEmailBrand(t.Context()).Logo)
+	const uploaded = "data:image/svg+xml;base64,PHN2Zy8+"
+	settings.values[SettingKeySiteLogo] = uploaded
+	require.Equal(t, uploaded, users.NotificationEmailBrand(t.Context()).Logo)
+}
+
+func TestNotificationEmailTemplateBrand(t *testing.T) {
+	settings := newNotificationEmailMemorySettingRepo()
+	key := notificationEmailTemplateKey(NotificationEmailEventNotificationEmailVerifyCode, notificationEmailLocaleChinese)
+	const raw = `{"html":"<img alt='Example' src='https://example.com/email-logo.png'><p>{{verification_code}}</p>"}`
+	settings.values[key] = raw
+	users := NewUserService(nil, settings, nil, nil)
+	brand := users.NotificationEmailBrand(t.Context())
+	require.Equal(t, "Example", brand.Name)
+	require.Equal(t, "/logo-mark.svg", brand.Logo)
+	body := brand.invitation(&url.URL{Scheme: "https", Host: "app.example.com"})
+	require.Contains(t, body, `src="https://example.com/email-logo.png"`)
+	require.NotContains(t, body, "verification_code")
+	settings.values[key] = strings.Replace(raw, ".png", ".png?tracking=1", 1)
+	require.Empty(t, users.NotificationEmailBrand(t.Context()).emailLogo)
+	settings.values[key] = raw
+	settings.values[SettingKeySiteName] = "Other"
+	require.Empty(t, users.NotificationEmailBrand(t.Context()).emailLogo)
 }
