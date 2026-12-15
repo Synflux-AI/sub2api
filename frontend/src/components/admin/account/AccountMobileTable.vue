@@ -140,7 +140,7 @@ const fields = computed(() => {
 const tracks = computed(() => fields.value.map(({ key }) => `minmax(${widths[key] ?? 136}px, max-content)`).join(' '))
 const detailFields = computed(() => props.columns.filter(col => !['select', 'actions', 'schedulable'].includes(col.key)))
 const Cell = ({ field, row }: { field: string; row: AccountListItem }) => props.cells[`cell-${field}`]?.({
-  row, value: row[field as keyof AccountListItem], expanded: true
+  row, value: row[field as keyof AccountListItem], expanded: true, mobile: !props.serverSort
 })
 const isQuota = (key: string) => key === 'five_hour' || key === 'seven_day'
 const statusStyle = (row: AccountListItem) => {

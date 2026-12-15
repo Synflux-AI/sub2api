@@ -3,6 +3,7 @@ import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { defineComponent } from 'vue'
 
 import AccountsView from '../AccountsView.vue'
+import { adminAPI } from '@/api/admin'
 import AccountActionMenu from '@/components/admin/account/AccountActionMenu.vue'
 
 const {
@@ -67,7 +68,8 @@ vi.mock('@/stores/auth', () => ({
 
 vi.mock('vue-i18n', async () => {
   const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
-  return { ...actual, useI18n: () => ({ t: (key: string) => key }) }
+  return { ...actual, useI18n: () => ({ t: (key: string, params?: { name?: string }) =>
+    key === 'admin.accounts.deleteConfirm' ? `${key} ${params?.name}` : key }) }
 })
 
 const DataTableStub = defineComponent({
@@ -104,19 +106,20 @@ const AccountStatsModalStub = defineComponent({
   template: '<div data-test="stats-account">{{ show ? account?.name : "" }}</div>'
 })
 
-function mountView(stubActionMenu = true, realUsageCell = false) {
+function mountView(stubActionMenu = true, realUsageCell = false, mobile = false) {
   return mount(AccountsView, {
     attachTo: document.body,
     global: {
       stubs: {
         AppLayout: { template: '<div><slot /></div>' },
         TablePageLayout: { template: '<div><slot name="filters" /><slot name="table" /><slot name="pagination" /></div>' },
-        DataTable: DataTableStub,
+        DataTable: mobile ? false : DataTableStub,
         AccountTableActions: { template: `<div><button data-test="manual-refresh" @click="$emit('refresh')">refresh</button><button data-test="open-create" @click="$emit('create')">create</button><slot name="after" /></div>` },
         AccountTableFilters: true,
         AccountBulkActionsBar: true,
         Pagination: true,
-        ConfirmDialog: true,
+        ConfirmDialog: !mobile,
+        Transition: mobile,
         AccountActionMenu: stubActionMenu,
         ImportDataModal: true,
         ReAuthAccountModal: true,
@@ -395,6 +398,57 @@ describe('admin AccountsView lite account list', () => {
     wrapper.unmount()
   })
 
+  it('requires explicit confirmation for the selected mobile account after dismissal and switching', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation(() => ({
+      matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn()
+    }) as unknown as MediaQueryList)
+    const second = { ...listRow, id: 43, name: 'second row' }
+    listAccounts.mockResolvedValue({ items: [listRow, second], total: 2, page: 1, page_size: 20, pages: 1 })
+    const remove = vi.mocked(adminAPI.accounts.delete).mockReset()
+    const wrapper = mountView(false, false, true)
+    await flushPromises()
+    const body = new DOMWrapper(document.body)
+    const openMore = async () => {
+      const actions = wrapper.get('.details .actions').findAll('button')
+      expect(actions.map(button => button.text())).toEqual(['common.edit', 'common.more'])
+      await actions[1].trigger('click')
+    }
+    const requestDelete = async (name: string) => {
+      await openMore()
+      const button = body.get('.action-menu-content hr + button:last-child')
+      expect(button.text()).toBe('admin.accounts.deleteAccount')
+      await button.trigger('click')
+      expect(body.find('.action-menu-content').exists()).toBe(false)
+      expect(body.findAll('[role="dialog"]')).toHaveLength(1)
+      expect(body.get('.modal-body').text()).toContain(name)
+      expect(remove).not.toHaveBeenCalled()
+    }
+    await wrapper.get('[data-account="42"] [aria-expanded]').trigger('click')
+    await openMore()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+    expect(body.find('.action-menu-content').exists()).toBe(false)
+    await requestDelete(listRow.name)
+    const cancel = body.get('[role="dialog"] .modal-footer button:first-child')
+    expect(cancel.text()).toBe('common.cancel')
+    await cancel.trigger('click')
+    await flushPromises()
+    expect(body.find('[role="dialog"]').exists()).toBe(false)
+    await requestDelete(listRow.name)
+    await body.get('[role="dialog"] .modal-header button').trigger('click')
+    await flushPromises()
+    expect(body.find('[role="dialog"]').exists()).toBe(false)
+    await wrapper.get('[data-account="43"] [aria-expanded]').trigger('click')
+    await requestDelete(second.name)
+    const confirm = body.get('[role="dialog"] .modal-footer button:last-child')
+    expect(confirm.text()).toBe('common.delete')
+    await Promise.all([confirm.trigger('click'), confirm.trigger('click')])
+    await flushPromises()
+    expect(remove).toHaveBeenCalledTimes(1)
+    expect(remove).toHaveBeenCalledWith(second.id)
+    wrapper.unmount()
+  })
+
   it('keeps the action menu open during internal scrolling but closes it on table scrolling', async () => {
     const wrapper = mountView(false)
     await flushPromises()
@@ -402,6 +456,8 @@ describe('admin AccountsView lite account list', () => {
     const trigger = wrapper.findAll('button').find(button => button.text() === 'common.more')!
     await trigger.trigger('click')
     const menu = new DOMWrapper(document.body.querySelector('.action-menu-content')!)
+    expect(wrapper.get('[data-account-name]').text()).toContain('common.delete')
+    expect(menu.text()).not.toContain('admin.accounts.deleteAccount')
     menu.element.dispatchEvent(new Event('scroll'))
     await flushPromises()
     expect(wrapper.findComponent(AccountActionMenu).props('show')).toBe(true)
