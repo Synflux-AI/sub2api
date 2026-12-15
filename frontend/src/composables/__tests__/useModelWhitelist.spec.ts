@@ -59,6 +59,43 @@ describe('useModelWhitelist', () => {
     }
   })
 
+  // volcengine 与后端同源静态表（backend/internal/service/volcengine_models.go
+  // DefaultVolcengineModelIDs()）——集合必须与后端一致，两侧各有测试钉住。
+  const volcengineBackendCatalog = [
+    'doubao-seedream-5-5-261028',
+    'doubao-seedream-5-0-pro-260628',
+    'doubao-seedream-5-0-flash-260915',
+    'doubao-seedream-5-0-260128',
+    'doubao-seedream-4-5-251128',
+    'doubao-seedream-4-0-250828',
+    'dola-seedream-5-5-261028',
+    'dola-seedream-5-0-pro-260628',
+    'dola-seedream-5-0-flash-260915',
+    'seedream-5-0-260128',
+    'seedream-4-5-251128',
+    'seedream-4-0-250828'
+  ]
+
+  it('volcengine 模型列表与后端 DefaultVolcengineModelIDs 同一集合且不含 claude 模型', () => {
+    const models = getModelsByPlatform('volcengine')
+
+    expect(models).toEqual(volcengineBackendCatalog)
+    expect(models).not.toBe(claudeModels)
+    for (const model of models) {
+      expect(model.toLowerCase()).not.toContain('claude')
+    }
+  })
+
+  it('volcengine 预设映射返回国内外 Seedream 模型，不回落 Claude 预设', () => {
+    const presets = getPresetMappingsByPlatform('volcengine')
+
+    expect(presets.map(p => p.from)).toEqual(volcengineBackendCatalog)
+    for (const preset of presets) {
+      expect(preset.from.toLowerCase()).not.toContain('claude')
+      expect(preset.to.toLowerCase()).not.toContain('claude')
+    }
+  })
+
   it('平台清单中没有内置模型列表的多协议供应商不预填白名单', () => {
     setPlatformCatalog({
       ...BUILTIN_PLATFORM_CATALOG,

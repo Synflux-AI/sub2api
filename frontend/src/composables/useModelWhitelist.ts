@@ -253,6 +253,27 @@ const doubaoModels = [
   'doubao-1.5-pro-vision-32k', 'doubao-1.5-thinking-pro'
 ]
 
+// 火山引擎（国内火山方舟 + 国外 BytePlus ModelArk）Seedream 生图模型
+// 与后端同源静态表：backend/internal/service/volcengine_models.go 的
+// DefaultVolcengineModelIDs() —— 两侧集合必须一致，各有测试钉住
+// （对侧：volcengine_models_test.go），改任一侧须同步另一侧。
+const volcengineModels = [
+  // 国内（火山方舟 Volcengine Ark）
+  'doubao-seedream-5-5-261028',
+  'doubao-seedream-5-0-pro-260628',
+  'doubao-seedream-5-0-flash-260915',
+  'doubao-seedream-5-0-260128',
+  'doubao-seedream-4-5-251128',
+  'doubao-seedream-4-0-250828',
+  // 国外（BytePlus ModelArk）
+  'dola-seedream-5-5-261028',
+  'dola-seedream-5-0-pro-260628',
+  'dola-seedream-5-0-flash-260915',
+  'seedream-5-0-260128',
+  'seedream-4-5-251128',
+  'seedream-4-0-250828'
+]
+
 // MiniMax
 const minimaxModels = [
   'MiniMax-M3',
@@ -314,6 +335,7 @@ const allModelsList: string[] = Array.from(new Set([
   ...yiModels,
   ...moonshotModels,
   ...doubaoModels,
+  ...volcengineModels,
   ...minimaxModels,
   ...baiduModels,
   ...sparkModels,
@@ -403,6 +425,21 @@ const grokPresetMappings = [
   { label: 'Imagine Image', from: 'grok-imagine', to: 'grok-imagine-image-quality', color: 'bg-sky-100 text-sky-700 hover:bg-sky-200 dark:bg-sky-900/30 dark:text-sky-400' },
   { label: 'Imagine Edit', from: 'grok-imagine-edit', to: 'grok-imagine-image-quality', color: 'bg-rose-100 text-rose-700 hover:bg-rose-200 dark:bg-rose-900/30 dark:text-rose-400' },
   { label: 'Imagine Video', from: 'grok-imagine-video-1.5', to: 'grok-imagine-video-1.5', color: 'bg-amber-100 text-amber-700 hover:bg-amber-200 dark:bg-amber-900/30 dark:text-amber-400' }
+]
+
+const volcenginePresetMappings = [
+  { label: 'CN Seedream 5.5', from: 'doubao-seedream-5-5-261028', to: 'doubao-seedream-5-5-261028', color: 'bg-red-100 text-red-700 hover:bg-red-200 dark:bg-red-900/30 dark:text-red-400' },
+  { label: 'CN 5.0 Pro', from: 'doubao-seedream-5-0-pro-260628', to: 'doubao-seedream-5-0-pro-260628', color: 'bg-red-100 text-red-700 hover:bg-red-200 dark:bg-red-900/30 dark:text-red-400' },
+  { label: 'CN 5.0 Flash', from: 'doubao-seedream-5-0-flash-260915', to: 'doubao-seedream-5-0-flash-260915', color: 'bg-orange-100 text-orange-700 hover:bg-orange-200 dark:bg-orange-900/30 dark:text-orange-400' },
+  { label: 'CN 5.0 Lite', from: 'doubao-seedream-5-0-260128', to: 'doubao-seedream-5-0-260128', color: 'bg-amber-100 text-amber-700 hover:bg-amber-200 dark:bg-amber-900/30 dark:text-amber-400' },
+  { label: 'CN 4.5', from: 'doubao-seedream-4-5-251128', to: 'doubao-seedream-4-5-251128', color: 'bg-rose-100 text-rose-700 hover:bg-rose-200 dark:bg-rose-900/30 dark:text-rose-400' },
+  { label: 'CN 4.0', from: 'doubao-seedream-4-0-250828', to: 'doubao-seedream-4-0-250828', color: 'bg-rose-100 text-rose-700 hover:bg-rose-200 dark:bg-rose-900/30 dark:text-rose-400' },
+  { label: 'Global Seedream 5.5', from: 'dola-seedream-5-5-261028', to: 'dola-seedream-5-5-261028', color: 'bg-sky-100 text-sky-700 hover:bg-sky-200 dark:bg-sky-900/30 dark:text-sky-400' },
+  { label: 'Global 5.0 Pro', from: 'dola-seedream-5-0-pro-260628', to: 'dola-seedream-5-0-pro-260628', color: 'bg-sky-100 text-sky-700 hover:bg-sky-200 dark:bg-sky-900/30 dark:text-sky-400' },
+  { label: 'Global 5.0 Flash', from: 'dola-seedream-5-0-flash-260915', to: 'dola-seedream-5-0-flash-260915', color: 'bg-cyan-100 text-cyan-700 hover:bg-cyan-200 dark:bg-cyan-900/30 dark:text-cyan-400' },
+  { label: 'Global 5.0 Lite', from: 'seedream-5-0-260128', to: 'seedream-5-0-260128', color: 'bg-teal-100 text-teal-700 hover:bg-teal-200 dark:bg-teal-900/30 dark:text-teal-400' },
+  { label: 'Global 4.5', from: 'seedream-4-5-251128', to: 'seedream-4-5-251128', color: 'bg-indigo-100 text-indigo-700 hover:bg-indigo-200 dark:bg-indigo-900/30 dark:text-indigo-400' },
+  { label: 'Global 4.0', from: 'seedream-4-0-250828', to: 'seedream-4-0-250828', color: 'bg-indigo-100 text-indigo-700 hover:bg-indigo-200 dark:bg-indigo-900/30 dark:text-indigo-400' }
 ]
 
 // Antigravity 预设映射（支持通配符）
@@ -576,6 +613,7 @@ export function getModelsByPlatform(platform: string): string[] {
       'deepseek-v4-flash:0731',
       'deepseek-v4-pro:0813'
     ]
+    case 'volcengine': return volcengineModels
     case 'doubao': return doubaoModels
     case 'minimax': return minimaxModels
     case 'baidu': return baiduModels
@@ -596,6 +634,7 @@ export function getPresetMappingsByPlatform(platform: string) {
   if (platform === 'grok' || platform === 'xai') return grokPresetMappings
   if (platform === 'antigravity') return antigravityPresetMappings
   if (platform === 'bedrock') return bedrockPresetMappings
+  if (platform === 'volcengine') return volcenginePresetMappings
   return anthropicPresetMappings
 }
 

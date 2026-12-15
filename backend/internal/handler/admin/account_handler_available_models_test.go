@@ -604,3 +604,78 @@ func TestAccountHandlerGetAvailableModels_TypeSafeOnlyReturnsJev(t *testing.T) {
 		require.Equal(t, "jev-latest", resp.Data[0].ID)
 	}
 }
+
+func TestAccountHandlerGetAvailableModels_VolcengineDefaultsToSeedreamModelsWithoutMapping(t *testing.T) {
+	svc := &availableModelsAdminService{
+		stubAdminService: newStubAdminService(),
+		account: service.Account{
+			ID:       47,
+			Name:     "volcengine-apikey",
+			Platform: service.PlatformVolcengine,
+			Type:     service.AccountTypeAPIKey,
+			Status:   service.StatusActive,
+			Credentials: map[string]any{
+				"api_key":  "vk-secret",
+				"base_url": "https://upstream.example.com/api/v3",
+			},
+		},
+	}
+	router := setupAvailableModelsRouter(svc)
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/admin/accounts/47/models", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var resp struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+
+	got := make([]string, 0, len(resp.Data))
+	for _, item := range resp.Data {
+		got = append(got, item.ID)
+		require.NotContains(t, strings.ToLower(item.ID), "claude")
+	}
+	require.Equal(t, service.DefaultVolcengineModelIDs(), got)
+}
+
+func TestAccountHandlerGetAvailableModels_VolcengineUsesExplicitModelMapping(t *testing.T) {
+	svc := &availableModelsAdminService{
+		stubAdminService: newStubAdminService(),
+		account: service.Account{
+			ID:       48,
+			Name:     "volcengine-mapped",
+			Platform: service.PlatformVolcengine,
+			Type:     service.AccountTypeAPIKey,
+			Status:   service.StatusActive,
+			Credentials: map[string]any{
+				"api_key":  "vk-secret",
+				"base_url": "https://upstream.example.com/api/v3",
+				"model_mapping": map[string]any{
+					"dola-seedream-5-5-261028":   "dola-seedream-5-5-261028",
+					"doubao-seedream-5-5-261028": "ep-custom-seedream",
+				},
+			},
+		},
+	}
+	router := setupAvailableModelsRouter(svc)
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/admin/accounts/48/models", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var resp struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+
+	got := make([]string, 0, len(resp.Data))
+	for _, item := range resp.Data {
+		got = append(got, item.ID)
+	}
+	require.Equal(t, []string{"dola-seedream-5-5-261028", "doubao-seedream-5-5-261028"}, got)
+}

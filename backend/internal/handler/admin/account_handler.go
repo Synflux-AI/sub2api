@@ -3199,6 +3199,26 @@ func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service
 		return
 	}
 
+	if account.Platform == service.PlatformVolcengine {
+		mapping := account.GetModelMapping()
+		var ids []string
+		if len(mapping) == 0 {
+			ids = service.DefaultVolcengineModelIDs()
+		} else {
+			ids = make([]string, 0, len(mapping))
+			for requestedModel := range mapping {
+				ids = append(ids, requestedModel)
+			}
+			sort.Strings(ids)
+		}
+		models := make([]claude.Model, 0, len(ids))
+		for _, id := range ids {
+			models = append(models, claude.Model{ID: id, Type: "model", DisplayName: id})
+		}
+		response.Success(c, models)
+		return
+	}
+
 	// Handle Claude/Anthropic accounts
 	// For OAuth and Setup-Token accounts: return default models
 	if account.IsOAuth() {

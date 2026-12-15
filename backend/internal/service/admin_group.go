@@ -320,9 +320,7 @@ func defaultModelsListCandidateIDs(platform string) []string {
 	case PlatformComposite:
 		return compositeDefaultModelsListCandidateIDs()
 	case PlatformVolcengine:
-		// 方舟没有固定的公开模型清单（模型名与推理接入点由账号模型映射决定），
-		// 不能回落到 Claude 默认列表；候选只来自分组内账号的模型映射。
-		return nil
+		return DefaultVolcengineModelIDs()
 	default:
 		ids := make([]string, 0, len(claude.DefaultModels))
 		for _, model := range claude.DefaultModels {

@@ -41,8 +41,8 @@ func TestVolcengineRegisteredOnOpenAIGateway(t *testing.T) {
 	require.True(t, SeedreamEndpointImagesGenerations.IsSeedream())
 }
 
-// volcengine 分组只服务 Seedream 生图：新建默认允许生图，模型列表候选不回落到 Claude 默认列表。
+// volcengine 分组只服务 Seedream 生图：新建默认允许生图，模型列表候选返回 Seedream 默认生图模型，不回落到 Claude 默认列表。
 func TestVolcengineGroupDefaults(t *testing.T) {
 	require.True(t, DefaultAllowImageGenerationForPlatform(PlatformVolcengine))
-	require.Empty(t, defaultModelsListCandidateIDs(PlatformVolcengine))
+	require.Equal(t, DefaultVolcengineModelIDs(), defaultModelsListCandidateIDs(PlatformVolcengine))
 }
