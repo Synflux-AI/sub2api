@@ -42,6 +42,13 @@
             </button>
             <Cell v-else-if="col.key === 'schedulable' || col.key === 'upstream_billing_rate'" :row="row" :field="col.key" />
             <button v-else-if="col.key === 'actions'" class="h-full w-full text-primary-700" @click="toggleDetails(row.id)">{{ t('common.more') }}</button>
+            <template v-else-if="col.key === 'reset_count'">
+              <ClaudeResetCreditsCell v-if="row.platform === 'anthropic' && row.type === 'oauth'" :account="row" count-only />
+              <span v-else-if="row.platform === 'openai' && row.type === 'oauth'">
+                {{ readCachedResetCredits(row, metrics.now)?.rate_limit_reset_credits?.available_count ?? '—' }}
+              </span>
+              <span v-else>—</span>
+            </template>
             <button v-else-if="isQuota(col.key)" class="h-full w-full font-medium" :class="quotaStyle(row, col.key)" @click="toggleDetails(row.id)">
               {{ display(row, col.key) }}
             </button>
@@ -69,6 +76,8 @@ import { useI18n } from 'vue-i18n'
 import type { AccountListItem } from '@/types'
 import type { Column } from '@/components/common/types'
 import Icon from '@/components/icons/Icon.vue'
+import ClaudeResetCreditsCell from '@/components/account/ClaudeResetCreditsCell.vue'
+import { readCachedResetCredits } from '@/utils/resetCredits'
 import { formatDateTime, formatRelativeTime } from '@/utils/format'
 import { mobileStatus, mobileValue, type MobileMetrics, type MobileSort } from '@/utils/mobileAccountSort'
 
@@ -108,17 +117,21 @@ watch([() => props.page, () => props.sort], () => {
 
 const widths: Record<string, number> = {
   select: 36, name: 118, status: 88, five_hour: 56, seven_day: 56, capacity: 76, schedulable: 136,
-  actions: 60, id: 78, priority: 80, created_at: 162, expires_at: 162, upstream_billing_rate: 164
+  reset_count: 80, actions: 60, id: 78, priority: 80, created_at: 162, expires_at: 162, upstream_billing_rate: 164
 }
 const leading = ['select', 'name', 'status', 'usage', 'capacity', 'schedulable', 'actions']
 const fields = computed(() => {
   const columns = [...leading.flatMap(key => props.columns.filter(col => col.key === key)),
     ...props.columns.filter(col => !leading.includes(col.key))]
   return columns.flatMap(col => col.key === 'usage'
-    ? [{ key: 'five_hour', label: '5h', sortable: false }, { key: 'seven_day', label: '7d', sortable: false }]
+    ? [
+        { key: 'five_hour', label: '5h', sortable: false },
+        { key: 'seven_day', label: '7d', sortable: false },
+        { key: 'reset_count', label: t('admin.accounts.mobile.resetCount'), sortable: false }
+      ]
     : [col]).map(({ key, label, sortable }) => ({
       key, label: key === 'capacity' ? t('admin.accounts.concurrency') : key === 'today_stats' ? t('admin.accounts.mobile.cost') : label,
-      sortable: props.serverSort ? sortable : !['select', 'actions'].includes(key)
+      sortable: props.serverSort ? sortable : !['select', 'actions', 'reset_count'].includes(key)
     }))
 })
 const tracks = computed(() => fields.value.map(({ key }) => `minmax(${widths[key] ?? 136}px, max-content)`).join(' '))

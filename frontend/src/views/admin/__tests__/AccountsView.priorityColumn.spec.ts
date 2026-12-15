@@ -2,6 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
 import AccountsView from '../AccountsView.vue'
+import { getClaudeResetCredits } from '@/api/admin/claudeResetCredits'
+
+vi.mock('@/api/admin/claudeResetCredits', () => ({ getClaudeResetCredits: vi.fn() }))
 
 const { listAccounts } = vi.hoisted(() => ({
   listAccounts: vi.fn()
@@ -104,6 +107,41 @@ describe('admin AccountsView priority column preferences', () => {
       page_size: 20,
       pages: 0
     })
+  })
+
+  it('shows filtered reset counts and queries Claude totals only on click without expanding', async () => {
+    const rows = [
+      { available_count: 2, credits: [{ expires_at: '2000-01-01' }, { expires_at: '2099-01-01' }] },
+      { available_count: 0 },
+      { available_count: 1, credits: [{ expires_at: '2000-01-01' }] },
+      undefined
+    ].map((snapshot, index) => ({
+      id: index + 1, name: 'Demo', status: 'active', platform: 'openai', type: 'oauth',
+      extra: { codex_reset_credit_snapshot: snapshot }
+    }))
+    listAccounts.mockResolvedValue({
+      items: [...rows, { ...rows[0], id: 5, platform: 'anthropic' }], total: 5, page: 1, page_size: 20, pages: 1
+    })
+    const wrapper = mountView(true)
+    await flushPromises()
+    await wrapper.get('[data-testid="compact-list"]').trigger('click')
+    const counts = wrapper.findAll('[data-account] [data-column="reset_count"]')
+    expect(counts.map(cell => cell.text())).toEqual(['1', '0', '—', '—', 'admin.accounts.mobile.queryResets'])
+    expect(getClaudeResetCredits).not.toHaveBeenCalled()
+    const query = wrapper.get('[data-account="5"] [data-column="reset_count"] button')
+    vi.mocked(getClaudeResetCredits).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({
+      eligible: true, available_count: 0, fetched_at: '2026-01-01',
+      credits: [1, 2].map(resets_left => ({ resets_left, label: '', clears: [], percent_used: {}, blocking: [], use_requires_limit: true, redeemable: false }))
+    })
+    await query.trigger('click')
+    await flushPromises()
+    expect(query.text()).toBe('admin.accounts.mobile.resetFailed')
+    await query.trigger('click')
+    await flushPromises()
+    expect(getClaudeResetCredits).toHaveBeenCalledWith(5)
+    expect(query.text()).toBe('3')
+    expect(wrapper.find('.details').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('keeps selection and server sorting when switching desktop layouts', async () => {

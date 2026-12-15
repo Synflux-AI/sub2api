@@ -1,5 +1,16 @@
 <template>
-  <div class="space-y-1">
+  <button
+    v-if="countOnly && visible"
+    type="button"
+    class="h-full w-full font-medium text-primary-700 disabled:opacity-50"
+    :class="{ 'text-red-700': error }"
+    :disabled="loading"
+    :aria-label="countButtonTitle"
+    @click.stop="refresh"
+  >
+    {{ loading ? '…' : error ? t('admin.accounts.mobile.resetFailed') : status ? totalResets : t('admin.accounts.mobile.queryResets') }}
+  </button>
+  <div v-else class="space-y-1">
     <!--
       Same action row layout as OpenAIQuotaResetCell: the parent's local
       "查询" button is passed in via #pre-actions so related buttons share one
@@ -128,7 +139,7 @@ import {
 } from '@/api/admin/claudeResetCredits'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 
-const props = defineProps<{ account: Account }>()
+const props = defineProps<{ account: Account; countOnly?: boolean }>()
 // Fired after a redemption attempt so the parent can refresh the usage row.
 const emit = defineEmits<{ redeemed: [outcome: ClaudeResetOutcome] }>()
 const { t } = useI18n()
