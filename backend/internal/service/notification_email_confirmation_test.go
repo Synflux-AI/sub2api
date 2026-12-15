@@ -100,7 +100,7 @@ func TestNotificationEmailBrand(t *testing.T) {
 	users := NewUserService(nil, settings, nil, nil)
 	for _, logo := range []string{"", "https://other.example/logo.png", "//other.example/logo.png", "javascript:alert(1)", "data:text/html;base64,WA=="} {
 		settings.values[SettingKeySiteLogo] = logo
-		require.Equal(t, NotificationEmailBrand{Name: defaultSiteName, Logo: "/logo.svg"}, users.NotificationEmailBrand(t.Context()))
+		require.Equal(t, NotificationEmailBrand{Name: defaultSiteName}, users.NotificationEmailBrand(t.Context()))
 	}
 	settings.values[SettingKeySiteLogo] = "https://example.com/icon.png"
 	require.Equal(t, "/icon.png", users.NotificationEmailBrand(t.Context()).Logo)
@@ -109,23 +109,41 @@ func TestNotificationEmailBrand(t *testing.T) {
 	require.Equal(t, uploaded, users.NotificationEmailBrand(t.Context()).Logo)
 }
 
-func TestNotificationEmailTemplateBrand(t *testing.T) {
-	settings := newNotificationEmailMemorySettingRepo()
+type notificationBrandSettings struct {
+	*notificationEmailMemorySettingRepo
+	requested []string
+}
+
+func (repo *notificationBrandSettings) GetMultiple(ctx context.Context, keys []string) (map[string]string, error) {
+	repo.requested = append(repo.requested, keys...)
+	return repo.notificationEmailMemorySettingRepo.GetMultiple(ctx, keys)
+}
+
+func TestNotificationEmailBrandUsesOnlySiteSettings(t *testing.T) {
+	settings := &notificationBrandSettings{notificationEmailMemorySettingRepo: newNotificationEmailMemorySettingRepo()}
 	key := notificationEmailTemplateKey(NotificationEmailEventNotificationEmailVerifyCode, notificationEmailLocaleChinese)
-	const raw = `{"html":"<img alt='Example' src='https://example.com/email-logo.png'><p>{{verification_code}}</p>"}`
-	settings.values[key] = raw
+	settings.values[key] = `{"html":"<img alt='Other' src='https://other.example/banner.png'>"}`
 	users := NewUserService(nil, settings, nil, nil)
 	brand := users.NotificationEmailBrand(t.Context())
-	require.Equal(t, "Example", brand.Name)
-	require.Equal(t, "/logo-mark.svg", brand.Logo)
-	body := brand.invitation(&url.URL{Scheme: "https", Host: "app.example.com"})
-	require.Contains(t, body.HTML, `src="https://example.com/email-logo.png"`)
-	require.NotContains(t, body.HTML, "verification_code")
-	settings.values[key] = strings.Replace(raw, ".png", ".png?tracking=1", 1)
-	require.Empty(t, users.NotificationEmailBrand(t.Context()).emailLogo)
-	settings.values[key] = raw
-	settings.values[SettingKeySiteName] = "Other"
-	require.Empty(t, users.NotificationEmailBrand(t.Context()).emailLogo)
+	require.ElementsMatch(t, []string{SettingKeySiteName, SettingKeySiteLogo, SettingKeyFrontendURL}, settings.requested)
+	require.Equal(t, NotificationEmailBrand{Name: defaultSiteName}, brand)
+
+	settings.values[SettingKeySiteName] = "Example & Co"
+	store := &notificationLinkStub{}
+	users = NewUserService(store, settings, nil, nil)
+	send := func() {
+		t.Helper()
+		require.NoError(t, users.RequestNotificationEmail(t.Context(), 42, "alice@example.com", "https://app.example.com", store, &emailCacheStub{}))
+		require.Contains(t, store.subject, "[Example & Co]")
+		require.Contains(t, store.body.HTML, "Example &amp; Co")
+		require.Contains(t, store.body.Text, "Example & Co")
+		require.NotContains(t, store.body.HTML, "other.example")
+	}
+	send()
+	require.NotContains(t, store.body.HTML, "<img")
+	settings.values[SettingKeySiteLogo] = "/assets/icon.png"
+	send()
+	require.Contains(t, store.body.HTML, `src="https://app.example.com/assets/icon.png"`)
 }
 
 func TestNotificationEmailHTTPPayload(t *testing.T) {

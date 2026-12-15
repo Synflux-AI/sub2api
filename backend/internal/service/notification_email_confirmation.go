@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"html"
 	"log/slog"
@@ -12,7 +11,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	xhtml "golang.org/x/net/html"
 )
 
 type notificationLinkStore interface {
@@ -94,32 +92,32 @@ func (s *UserService) ConfirmNotificationEmail(ctx context.Context, requestID uu
 
 // NotificationEmailBrand 仅包含公开品牌信息。
 type NotificationEmailBrand struct {
-	Name      string
-	Logo      string
-	emailLogo string
+	Name string
+	Logo string
 }
 
 var notificationLogoData = regexp.MustCompile(`^data:image/(png|jpeg|gif|webp|svg\+xml);base64,[a-zA-Z0-9+/]+=*$`)
 
 func (s *UserService) NotificationEmailBrand(ctx context.Context) NotificationEmailBrand {
-	brand := NotificationEmailBrand{Name: defaultSiteName, Logo: "/logo.svg"}
-	if s == nil || s.settingRepo == nil {
+	if s == nil {
+		return loadNotificationEmailBrand(ctx, nil)
+	}
+	return loadNotificationEmailBrand(ctx, s.settingRepo)
+}
+
+func loadNotificationEmailBrand(ctx context.Context, repo SettingRepository) NotificationEmailBrand {
+	brand := NotificationEmailBrand{Name: defaultSiteName}
+	if repo == nil {
 		return brand
 	}
-	templateKey := notificationEmailTemplateKey(NotificationEmailEventNotificationEmailVerifyCode, notificationEmailLocaleChinese)
-	values, err := s.settingRepo.GetMultiple(ctx, []string{SettingKeySiteName, SettingKeySiteLogo, SettingKeyFrontendURL, templateKey})
+	values, err := repo.GetMultiple(ctx, []string{SettingKeySiteName, SettingKeySiteLogo, SettingKeyFrontendURL})
 	if err != nil {
 		return brand
 	}
 	if name := strings.TrimSpace(sanitizeEmailHeader(values[SettingKeySiteName])); name != "" {
 		brand.Name = name
 	}
-	if logo, name := notificationTemplateLogo(values[templateKey]); logo != "" && (brand.Name == defaultSiteName || brand.Name == name) {
-		brand.Name = name
-		brand.emailLogo = logo
-		brand.Logo = "/logo-mark.svg"
-	}
-	// 公开确认页仅加载后台上传的图片或本站资源。
+	// 邮件和确认页仅加载后台上传的图片或本站资源，缺图时显示站名。
 	logo := strings.TrimSpace(values[SettingKeySiteLogo])
 	if notificationLogoData.MatchString(logo) {
 		brand.Logo = logo
@@ -139,58 +137,26 @@ func (s *UserService) NotificationEmailBrand(ctx context.Context) NotificationEm
 	return brand
 }
 
-// 复用通知验证码模板的固定组合标。只取首张图的静态地址和品牌名，避免带入模板内容或追踪参数。
-func notificationTemplateLogo(raw string) (string, string) {
-	var stored notificationEmailStoredTemplate
-	if raw == "" || json.Unmarshal([]byte(raw), &stored) != nil {
-		return "", ""
-	}
-	tokens := xhtml.NewTokenizer(strings.NewReader(stored.HTML))
-	for {
-		kind := tokens.Next()
-		if kind == xhtml.ErrorToken {
-			return "", ""
-		}
-		if kind != xhtml.StartTagToken && kind != xhtml.SelfClosingTagToken {
-			continue
-		}
-		tag := tokens.Token()
-		if tag.Data != "img" {
-			continue
-		}
-		var src, name string
-		for _, attr := range tag.Attr {
-			switch attr.Key {
-			case "src":
-				src = attr.Val
-			case "alt":
-				name = strings.TrimSpace(sanitizeEmailHeader(attr.Val))
-			}
-		}
-		u, err := url.Parse(src)
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RequestURI() != "/email-logo.png" || u.Fragment != "" || name == "" || strings.Contains(name, "{{") {
-			return "", ""
-		}
-		return u.String(), name
-	}
-}
-
 const (
 	invitationTitle   = "邀请您确认通知邮箱"
 	invitationMessage = "有人邀请您将此邮箱设为其账户的通知邮箱。请在 24 小时内查看并确认邀请。"
 	invitationFooter  = "如果您不希望接收通知，请忽略此邮件。"
 )
 
-// 沿用品牌邮件的表格外壳和内联样式，兼容会移除 style 标签的邮件客户端。
-func (brand NotificationEmailBrand) invitation(target *url.URL) emailBody {
+func (brand NotificationEmailBrand) invitationHeader(target *url.URL) string {
+	name := html.EscapeString(brand.Name)
 	logo := brand.Logo
+	if logo == "" {
+		return name
+	}
 	if strings.HasPrefix(logo, "/") {
 		logo = target.Scheme + "://" + target.Host + logo
 	}
-	header := fmt.Sprintf(`<img src="%s" width="28" height="28" alt="" style="vertical-align:middle;margin-right:8px">%s`, html.EscapeString(logo), html.EscapeString(brand.Name))
-	if brand.emailLogo != "" {
-		header = fmt.Sprintf(`<img src="%s" width="148" height="28" alt="%s" style="display:block;border:0;font-size:18px;font-weight:600;color:#3e4ebc">`, html.EscapeString(brand.emailLogo), html.EscapeString(brand.Name))
-	}
+	return fmt.Sprintf(`<img src="%s" width="28" height="28" alt="" style="vertical-align:middle;margin-right:8px;object-fit:contain">%s`, html.EscapeString(logo), name)
+}
+
+// 表格和内联样式兼容会移除 style 标签的邮件客户端。
+func (brand NotificationEmailBrand) invitation(target *url.URL) emailBody {
 	link := target.String()
 	// 纯文本必须保留完整片段，通用 HTML 转换只会提取按钮文字。
 	text := strings.Join([]string{brand.Name, invitationTitle, "您好！", invitationMessage, "查看邀请", link, invitationFooter}, "\n\n")
@@ -204,9 +170,9 @@ func (brand NotificationEmailBrand) invitation(target *url.URL) emailBody {
 <h1 style="margin:0 0 16px;font-size:22px;line-height:1.4;color:#334155">`+invitationTitle+`</h1>
 <p style="margin:0 0 8px">您好！</p>
 <p style="margin:0;text-wrap:balance">`+invitationMessage+`</p>
-<p style="margin:20px 0 0"><a href="%s" style="display:inline-block;padding:10px 20px;border-radius:8px;background:#3e4ebc;color:#fff;text-decoration:none;font-weight:600">查看邀请</a></p>
+<p style="margin:20px 0 0"><a href="%s" style="display:inline-block;padding:10px 20px;border-radius:8px;background:#0f766e;color:#fff;text-decoration:none;font-weight:600">查看邀请</a></p>
 </td></tr>
 <tr><td style="padding:14px 4px 0;font-size:13px;color:#64748b">`+invitationFooter+`</td></tr>
-</table></td></tr></table></body></html>`, header, html.EscapeString(link))
+</table></td></tr></table></body></html>`, brand.invitationHeader(target), html.EscapeString(link))
 	return emailBody{HTML: body, Text: text}
 }
