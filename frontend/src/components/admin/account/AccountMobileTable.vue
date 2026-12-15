@@ -1,17 +1,17 @@
 <template>
   <div ref="viewport" class="account-scroll overflow-auto rounded-lg border border-gray-200 bg-white text-xs text-gray-700 tabular-nums">
-    <div role="table" class="w-max min-w-full">
-      <div role="row" class="sticky top-0 z-20 flex bg-gray-50 text-gray-600">
+    <div role="table" class="grid w-max min-w-full" :style="{ gridTemplateColumns: tracks }">
+      <div role="row" class="fields sticky top-0 z-20 bg-gray-50 text-gray-600">
         <div v-for="col in fields" :key="col.key" role="columnheader" :data-column="col.key"
-          :class="['field', { pinned: pinned && col.key === 'name' }]" :style="{ width: col.width }"
+          :class="['field', { pinned: pinned && col.key === 'name' }]"
           :aria-sort="!col.sortable ? undefined : sort?.key !== col.key ? 'none' : sort.order === 'asc' ? 'ascending' : 'descending'">
           <label v-if="col.key === 'select'" class="check"><slot name="select-all" /></label>
           <span v-else-if="!col.sortable" class="px-2">{{ col.label }}</span>
           <template v-else>
-            <button type="button" class="sort flex h-full flex-1 items-center justify-center gap-1 font-medium"
+            <button type="button" class="sort flex h-full flex-auto items-center justify-center gap-1 px-1 font-medium"
               :class="{ 'bg-primary-50 text-primary-800': sort?.key === col.key }" @click="emit('sort', col.key)">
               {{ col.label }}
-              <Icon :name="sort?.key !== col.key ? 'sort' : sort.order === 'asc' ? 'arrowUp' : 'arrowDown'" size="sm" />
+              <Icon :name="sort?.key !== col.key ? 'sort' : sort.order === 'asc' ? 'arrowUp' : 'arrowDown'" size="sm" class="shrink-0" />
             </button>
             <button v-if="col.key === 'name'" type="button" class="grid h-full w-10 place-items-center"
               :aria-label="t(pinned ? 'admin.accounts.mobile.unpin' : 'admin.accounts.mobile.pin')"
@@ -24,9 +24,9 @@
         </div>
       </div>
       <template v-for="row in rows" :key="row.id">
-        <div role="row" :data-account="row.id" class="flex" :class="selected(row.id) || opened === row.id ? 'bg-primary-50' : 'bg-white'">
+        <div role="row" :data-account="row.id" class="fields" :class="selected(row.id) || opened === row.id ? 'bg-primary-50' : 'bg-white'">
           <div v-for="col in fields" :key="col.key" role="cell" :data-column="col.key"
-            :class="['field', { pinned: pinned && col.key === 'name' }]" :style="{ width: col.width }">
+            :class="['field', { pinned: pinned && col.key === 'name' }]">
             <label v-if="col.key === 'select'" class="check">
               <input type="checkbox" class="h-4 w-4 rounded border-gray-300 text-primary-600" :aria-label="row.name" :checked="selected(row.id)" @change="emit('select', row.id)" />
             </label>
@@ -48,7 +48,7 @@
             <button v-else class="h-full w-full truncate px-1" @click="toggleDetails(row.id)">{{ display(row, col.key) }}</button>
           </div>
         </div>
-        <div v-if="opened === row.id" role="row" class="sticky left-0 w-[100cqw] bg-gray-50">
+        <div v-if="opened === row.id" role="row" class="sticky left-0 col-span-full w-[100cqw] bg-gray-50">
           <div role="cell" class="details space-y-3 p-3 [overflow-wrap:anywhere]">
             <div class="actions"><Cell :row="row" field="actions" /></div>
             <p v-if="row.error_message" class="text-red-700">{{ row.error_message }}</p>
@@ -78,6 +78,7 @@ const props = defineProps<{
   cells: Slots
   selected: (id: number) => boolean
   sort: MobileSort | null
+  serverSort?: boolean
   metrics: MobileMetrics
   page: number
 }>()
@@ -114,12 +115,13 @@ const fields = computed(() => {
   const columns = [...leading.flatMap(key => props.columns.filter(col => col.key === key)),
     ...props.columns.filter(col => !leading.includes(col.key))]
   return columns.flatMap(col => col.key === 'usage'
-    ? [{ key: 'five_hour', label: '5h' }, { key: 'seven_day', label: '7d' }]
-    : [col]).map(({ key, label }) => ({
+    ? [{ key: 'five_hour', label: '5h', sortable: false }, { key: 'seven_day', label: '7d', sortable: false }]
+    : [col]).map(({ key, label, sortable }) => ({
       key, label: key === 'capacity' ? t('admin.accounts.concurrency') : key === 'today_stats' ? t('admin.accounts.mobile.cost') : label,
-      sortable: !['select', 'actions'].includes(key), width: `${widths[key] ?? 136}px`
+      sortable: props.serverSort ? sortable : !['select', 'actions'].includes(key)
     }))
 })
+const tracks = computed(() => fields.value.map(({ key }) => `minmax(${widths[key] ?? 136}px, max-content)`).join(' '))
 const detailFields = computed(() => props.columns.filter(col => !['select', 'actions', 'schedulable'].includes(col.key)))
 const Cell = ({ field, row }: { field: string; row: AccountListItem }) => props.cells[`cell-${field}`]?.({
   row, value: row[field as keyof AccountListItem], expanded: true
@@ -158,6 +160,12 @@ const display = (row: AccountListItem, key: string) => {
   container-type: inline-size;
   max-height: max(16rem, calc(100dvh - 15rem));
 }
+.fields {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+.fields [role="cell"] { contain: inline-size; }
 .field {
   @apply flex h-10 shrink-0 items-center justify-center whitespace-nowrap border-b border-gray-100 bg-inherit;
 }

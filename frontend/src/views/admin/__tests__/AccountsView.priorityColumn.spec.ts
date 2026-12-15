@@ -53,7 +53,7 @@ const DataTableStub = {
   `
 }
 
-function mountView() {
+function mountView(realTable = false) {
   return mount(AccountsView, {
     global: {
       stubs: {
@@ -61,7 +61,7 @@ function mountView() {
         TablePageLayout: {
           template: '<div><slot name="filters" /><slot name="table" /><slot name="pagination" /></div>'
         },
-        DataTable: DataTableStub,
+        DataTable: realTable ? false : DataTableStub,
         AccountTableActions: { template: '<div><slot name="after" /></div>' },
         AccountTableFilters: true,
         AccountBulkActionsBar: true,
@@ -104,6 +104,29 @@ describe('admin AccountsView priority column preferences', () => {
       page_size: 20,
       pages: 0
     })
+  })
+
+  it('keeps selection and server sorting when switching desktop layouts', async () => {
+    listAccounts.mockResolvedValue({
+      items: [{ id: 1, name: 'Demo', status: 'active', priority: 1, platform: 'openai', type: 'apikey' }],
+      total: 1, page: 1, page_size: 20, pages: 1
+    })
+    const wrapper = mountView(true)
+    await flushPromises()
+    const toggle = wrapper.get('[data-testid="compact-list"]')
+    await wrapper.get('tbody input[type="checkbox"]').setValue(true)
+    await toggle.trigger('click')
+    expect(listAccounts).toHaveBeenCalledTimes(1)
+    expect(wrapper.get<HTMLInputElement>('[data-account] input').element.checked).toBe(true)
+    expect(wrapper.find('[data-column="five_hour"] .sort').exists()).toBe(false)
+    await wrapper.get('[data-column="priority"] .sort').trigger('click')
+    await flushPromises()
+    expect(listAccounts).toHaveBeenLastCalledWith(1, 20,
+      expect.objectContaining({ sort_by: 'priority', sort_order: 'asc' }), expect.anything())
+    await toggle.trigger('click')
+    expect(wrapper.get('th[aria-sort="ascending"]').text()).toContain('admin.accounts.columns.priority')
+    expect(listAccounts).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
   })
 
   it('shows priority as a sortable column for fresh preferences', async () => {

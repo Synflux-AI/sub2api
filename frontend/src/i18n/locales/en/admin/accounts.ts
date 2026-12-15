@@ -315,6 +315,8 @@ export default {
         viewTempUnschedDetails: 'View temp unschedulable details',
         tempUnschedulableUntil: 'Resumes {time}'
       },
+      compactView: 'Compact list',
+      standardView: 'Standard view',
       mobile: {
         swipe: 'Swipe',
         snapshot: 'Manual refresh',

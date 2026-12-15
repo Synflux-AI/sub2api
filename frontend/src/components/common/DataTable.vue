@@ -1,5 +1,9 @@
 <template>
-  <div v-if="!isDesktopViewport" class="space-y-3">
+  <div
+    v-if="!showDesktopTable"
+    class="space-y-3"
+    :class="{ 'flex min-h-0 flex-col': compact && isDesktopViewport && data?.length && !loading }"
+  >
     <template v-if="loading">
       <div v-for="i in 5" :key="i" class="rounded-lg border border-gray-200 bg-white p-4 dark:border-dark-700 dark:bg-dark-900">
         <div class="space-y-3">
@@ -31,7 +35,7 @@
       </div>
     </template>
 
-    <slot v-else-if="$slots['mobile-list']" name="mobile-list" :rows="sortedData" :cells="$slots" />
+    <slot v-else-if="$slots['mobile-list']" name="mobile-list" :rows="sortedData" :cells="$slots" :sort="handleSort" />
     <template v-else>
       <div v-if="selectable" class="flex items-center justify-end gap-2 px-1">
         <label class="flex items-center gap-2 text-sm font-medium text-gray-600 dark:text-gray-300">
@@ -431,6 +435,7 @@ onUnmounted(() => {
 })
 
 interface Props {
+  compact?: boolean
   columns: Column[]
   data: any[]
   loading?: boolean
@@ -640,8 +645,9 @@ const columnsSignature = computed(() =>
   props.columns.map((column) => `${column.key}:${column.sortable ? '1' : '0'}`).join('|')
 )
 
+const showDesktopTable = computed(() => isDesktopViewport.value && !props.compact)
 watch(
-  isDesktopViewport,
+  showDesktopTable,
   async (isDesktop) => {
     detachDesktopTableTracking()
     if (!isDesktop) return
@@ -755,7 +761,7 @@ const toggleAllVisible = (checked: boolean) => {
 // 是否启用虚拟化:仅桌面端且行数超过阈值时开启。小列表全量渲染,彻底绕开虚拟器的
 // 估算/测量/滚动补偿链路,消除可变行高导致的滚动抖动。
 const shouldVirtualize = computed(() =>
-  isDesktopViewport.value && (sortedData.value?.length ?? 0) > (props.virtualizeThreshold ?? 100)
+  showDesktopTable.value && (sortedData.value?.length ?? 0) > (props.virtualizeThreshold ?? 100)
 )
 
 const rowVirtualizer = useVirtualizer(computed(() => ({

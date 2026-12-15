@@ -24,6 +24,14 @@
               </button>
             </template>
             <template #after>
+              <button
+                type="button"
+                class="btn btn-secondary hidden md:inline-flex"
+                data-testid="compact-list"
+                @click="compactList = !compactList"
+              >
+                {{ t(compactList ? 'admin.accounts.standardView' : 'admin.accounts.compactView') }}
+              </button>
               <!-- Auto Refresh Dropdown -->
               <div class="relative" ref="autoRefreshDropdownRef">
                 <button
@@ -209,6 +217,7 @@
         <div ref="accountTableRef" class="flex min-h-0 flex-1 flex-col overflow-hidden" :aria-busy="loading" :inert="(!isDesktopViewport && selectingAllResults) || (loading && accounts.length > 0)">
         <DataTable
           ref="dataTableRef"
+          :compact="compactList"
           :columns="cols"
           :data="accounts"
           :loading="loading && accounts.length === 0"
@@ -222,16 +231,17 @@
           :overscan="5"
           :virtualize-threshold="50"
         >
-          <template #mobile-list="{ rows, cells }">
+          <template #mobile-list="{ rows, cells, sort }">
             <AccountMobileTable
               :rows="rows"
               :cells="cells"
               :columns="cols"
               :selected="isSelected"
               :page="pagination.page"
-              :sort="mobileSort"
+              :server-sort="isDesktopViewport"
+              :sort="isDesktopViewport ? desktopSort : mobileSort"
               :metrics="mobileMetrics"
-              @sort="handleMobileSort"
+              @sort="isDesktopViewport ? sort($event) : handleMobileSort($event)"
               @select="toggleSel"
             >
               <template #select-all>
@@ -893,6 +903,8 @@ const loadInitialAccountSortState = (): AccountSortState => {
   }
 }
 const sortState = reactive<AccountSortState>(loadInitialAccountSortState())
+const compactList = ref(false)
+const desktopSort = computed(() => ({ key: sortState.sort_by, order: sortState.sort_order }))
 
 // Auto refresh settings
 const showAutoRefreshDropdown = ref(false)
