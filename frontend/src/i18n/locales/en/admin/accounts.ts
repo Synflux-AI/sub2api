@@ -933,6 +933,21 @@ export default {
         testMode: 'Test mode',
         testModeDefault: 'Default request',
         testModeCompact: 'Compact probe',
+        testModePelican: 'Pelican test',
+        compactTestMode: 'Mode: Compact probe',
+        pelicanTestMode: 'Mode: Pelican test (SVG)',
+        pelicanTestHint:
+          'Fixed prompt: "请生成一个 SVG：一只鹈鹕正在骑自行车。直接输出完整可运行的 SVG 代码。" The generated SVG will be rendered safely below.',
+        sendingPelicanRequest: 'Sending pelican SVG test request...',
+        pelicanPreviewTitle: 'Pelican SVG Preview',
+        pelicanPreviewAlt: 'Pelican riding a bicycle SVG preview',
+        pelicanSvgValid: 'Valid SVG',
+        pelicanSvgMissing:
+          'No complete SVG code found in the response. Check whether the model output is degraded.',
+        pelicanSvgInvalid: 'Invalid SVG XML: {error}',
+        pelicanCopySvg: 'Copy SVG',
+        pelicanSvgCopied: 'SVG code copied',
+        pelicanDownloadSvg: 'Download pelican.svg',
         modelRestrictionDisabledByPassthrough: 'Automatic passthrough ignores model restrictions by default. Enable "Filter passthrough accounts by model" to use them for account selection only.',
       },
       grok: {

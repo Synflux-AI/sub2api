@@ -220,4 +220,153 @@ describe('AccountTestModal', () => {
       mode: 'compact'
     })
   })
+
+  it('OpenAI 鹈鹕测试会携带 pelican 模式并安全渲染 SVG 预览、支持复制与下载', async () => {
+    getAvailableModels.mockResolvedValue([
+      { id: 'gpt-5.4', display_name: 'GPT-5.4' }
+    ])
+    const svgPayload =
+      '```svg\n<svg viewBox="0 0 320 240"><circle cx="80" cy="180" r="30" /><circle cx="240" cy="180" r="30" /></svg>\n```'
+    global.fetch = vi.fn().mockResolvedValue(
+      createStreamResponse([
+        'data: {"type":"test_start","model":"gpt-5.4"}\n',
+        `data: ${JSON.stringify({ type: 'content', text: svgPayload })}\n`,
+        'data: {"type":"test_complete","success":true}\n'
+      ])
+    ) as any
+
+    const originalCreateObjectURL = URL.createObjectURL
+    const originalRevokeObjectURL = URL.revokeObjectURL
+    const createObjectURLSpy = vi.fn().mockReturnValue('blob:pelican-svg')
+    const revokeObjectURLSpy = vi.fn()
+    Object.defineProperty(URL, 'createObjectURL', {
+      value: createObjectURLSpy,
+      configurable: true,
+      writable: true
+    })
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      value: revokeObjectURLSpy,
+      configurable: true,
+      writable: true
+    })
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    try {
+      const wrapper = mountModal({
+        id: 43,
+        name: 'OpenAI API Key',
+        platform: 'openai',
+        type: 'apikey',
+        status: 'active'
+      })
+      await wrapper.setProps({ show: true })
+      await flushPromises()
+
+      ;(wrapper.vm as any).selectedModelId = 'gpt-5.4'
+      ;(wrapper.vm as any).testMode = 'pelican'
+      await (wrapper.vm as any).startTest()
+      await flushPromises()
+      await flushPromises()
+
+      expect(global.fetch).toHaveBeenCalledTimes(1)
+      const [, request] = (global.fetch as any).mock.calls[0]
+      expect(JSON.parse(request.body)).toMatchObject({
+        model_id: 'gpt-5.4',
+        prompt: '',
+        mode: 'pelican'
+      })
+
+      const svgImg = wrapper.find('img[alt="admin.accounts.openai.pelicanPreviewAlt"]')
+      expect(svgImg.exists()).toBe(true)
+      expect(svgImg.attributes('src')?.startsWith('data:image/svg+xml;charset=utf-8,')).toBe(true)
+
+      const copyBtn = wrapper
+        .findAll('button')
+        .find((b) => b.text().includes('admin.accounts.openai.pelicanCopySvg'))
+      expect(copyBtn).toBeTruthy()
+      await copyBtn!.trigger('click')
+      expect(copyToClipboard).toHaveBeenCalledTimes(1)
+      expect(copyToClipboard.mock.calls[0][0]).toContain('<svg')
+
+      const downloadBtn = wrapper
+        .findAll('button')
+        .find((b) => b.text().includes('admin.accounts.openai.pelicanDownloadSvg'))
+      expect(downloadBtn).toBeTruthy()
+      await downloadBtn!.trigger('click')
+      expect(createObjectURLSpy).toHaveBeenCalledTimes(1)
+      expect(clickSpy).toHaveBeenCalledTimes(1)
+      expect(revokeObjectURLSpy).toHaveBeenCalledWith('blob:pelican-svg')
+    } finally {
+      Object.defineProperty(URL, 'createObjectURL', {
+        value: originalCreateObjectURL,
+        configurable: true,
+        writable: true
+      })
+      Object.defineProperty(URL, 'revokeObjectURL', {
+        value: originalRevokeObjectURL,
+        configurable: true,
+        writable: true
+      })
+    }
+  })
+
+  it('OpenAI 鹈鹕测试未返回 SVG 时展示告警提示', async () => {
+    getAvailableModels.mockResolvedValue([
+      { id: 'gpt-5.4', display_name: 'GPT-5.4' }
+    ])
+    global.fetch = vi.fn().mockResolvedValue(
+      createStreamResponse([
+        'data: {"type":"test_start","model":"gpt-5.4"}\n',
+        'data: {"type":"content","text":"hello world"}\n',
+        'data: {"type":"test_complete","success":true}\n'
+      ])
+    ) as any
+
+    const wrapper = mountModal({
+      id: 44,
+      name: 'OpenAI OAuth',
+      platform: 'openai',
+      type: 'oauth',
+      status: 'active'
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+
+    ;(wrapper.vm as any).selectedModelId = 'gpt-5.4'
+    ;(wrapper.vm as any).testMode = 'pelican'
+    await (wrapper.vm as any).startTest()
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('admin.accounts.openai.pelicanSvgMissing')
+  })
+
+  it('OpenAI 切换到图片模型时会隐藏鹈鹕模式并回退到默认模式', async () => {
+    getAvailableModels.mockResolvedValue([
+      { id: 'gpt-5.4', display_name: 'GPT-5.4' },
+      { id: 'gpt-image-2', display_name: 'GPT Image 2' }
+    ])
+
+    const wrapper = mountModal({
+      id: 45,
+      name: 'OpenAI API Key',
+      platform: 'openai',
+      type: 'apikey',
+      status: 'active'
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+
+    ;(wrapper.vm as any).selectedModelId = 'gpt-5.4'
+    ;(wrapper.vm as any).testMode = 'pelican'
+    await flushPromises()
+
+    expect((wrapper.vm as any).openAITestModeOptions.map((o: any) => o.value)).toContain('pelican')
+
+    ;(wrapper.vm as any).selectedModelId = 'gpt-image-2'
+    await flushPromises()
+
+    expect((wrapper.vm as any).testMode).toBe('default')
+    expect((wrapper.vm as any).openAITestModeOptions.map((o: any) => o.value)).not.toContain('pelican')
+  })
 })
