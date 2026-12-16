@@ -81,10 +81,19 @@ func TestNotificationEmailPublicConfirmation(t *testing.T) {
 	require.Contains(t, page.Body.String(), "通知邮箱已确认")
 	require.Contains(t, page.Body.String(), "Example &lt;App&gt;")
 	require.Contains(t, page.Body.String(), `src="/icon.png"`)
+	settings.values[service.SettingKeyConfirmationWordmark] = "data:image/png;base64,AAAA"
+	settings.values[service.SettingKeyConfirmationColor] = "#123ABC"
+	branded := call(http.MethodGet, "", "", 200)
+	require.Contains(t, branded.Body.String(), `<header><img class="wordmark" alt="Example &lt;App&gt;" src="data:image/png;base64,AAAA"></header>`)
+	require.Contains(t, branded.Body.String(), "--accent:#123ABC")
+	require.NotContains(t, branded.Body.String(), "/icon.png")
+	settings.values[service.SettingKeyConfirmationWordmark] = "https://other.example/logo.png"
+	settings.values[service.SettingKeyConfirmationColor] = "</style>"
 	delete(settings.values, service.SettingKeySiteLogo)
 	withoutLogo := call(http.MethodGet, "", "", 200)
 	require.Contains(t, withoutLogo.Body.String(), "<header>Example &lt;App&gt;</header>")
 	require.NotContains(t, withoutLogo.Body.String(), "<img")
+	require.Contains(t, withoutLogo.Body.String(), "--accent:#0f766e")
 	require.Contains(t, page.Header().Get("Content-Security-Policy"), "img-src 'self' data:")
 	require.Contains(t, page.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'")
 	require.False(t, repo.confirmed)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"log/slog"
+	"math"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -104,11 +105,38 @@ func (s *UserService) ConfirmNotificationEmail(ctx context.Context, requestID uu
 
 // NotificationEmailBrand 仅包含公开品牌信息。
 type NotificationEmailBrand struct {
-	Name string
-	Logo string
+	Name     string
+	Logo     string
+	Wordmark string
+	Color    string
 }
 
 var notificationLogoData = regexp.MustCompile(`^data:image/(png|jpeg|gif|webp|svg\+xml);base64,[a-zA-Z0-9+/]+=*$`)
+
+var confirmationColorPattern = regexp.MustCompile("^#[a-fA-F0-9]{6}$")
+
+// ValidConfirmationColor 要求主色与白色按钮文字的对比度至少为 4.5:1。
+func ValidConfirmationColor(color string) bool {
+	if !confirmationColorPattern.MatchString(color) {
+		return false
+	}
+	linear := func(pair string) float64 {
+		value, _ := strconv.ParseUint(pair, 16, 8)
+		c := float64(value) / 255
+		if c <= 0.04045 {
+			return c / 12.92
+		}
+		return math.Pow((c+0.055)/1.055, 2.4)
+	}
+	luminance := 0.2126*linear(color[1:3]) + 0.7152*linear(color[3:5]) + 0.0722*linear(color[5:7])
+	return 1.05/(luminance+0.05) >= 4.5
+}
+
+func ValidConfirmationWordmark(image string) bool {
+	// 300 KiB 上传上限，Base64 每三个字节编码为四个字符。
+	_, encoded, ok := strings.Cut(image, ",")
+	return ok && len(encoded) <= 400*1024 && notificationLogoData.MatchString(image)
+}
 
 func (s *UserService) NotificationEmailBrand(ctx context.Context) NotificationEmailBrand {
 	if s == nil {
@@ -122,12 +150,18 @@ func loadNotificationEmailBrand(ctx context.Context, repo SettingRepository) Not
 	if repo == nil {
 		return brand
 	}
-	values, err := repo.GetMultiple(ctx, []string{SettingKeySiteName, SettingKeySiteLogo, SettingKeyFrontendURL})
+	values, err := repo.GetMultiple(ctx, []string{SettingKeySiteName, SettingKeySiteLogo, SettingKeyFrontendURL, SettingKeyConfirmationWordmark, SettingKeyConfirmationColor})
 	if err != nil {
 		return brand
 	}
 	if name := strings.TrimSpace(sanitizeEmailHeader(values[SettingKeySiteName])); name != "" {
 		brand.Name = name
+	}
+	if image := values[SettingKeyConfirmationWordmark]; ValidConfirmationWordmark(image) {
+		brand.Wordmark = image
+	}
+	if color := values[SettingKeyConfirmationColor]; ValidConfirmationColor(color) {
+		brand.Color = color
 	}
 	// 邮件和确认页仅加载后台上传的图片或本站资源，缺图时显示站名。
 	logo := strings.TrimSpace(values[SettingKeySiteLogo])

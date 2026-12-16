@@ -296,3 +296,24 @@ func TestDiffSettingsIncludesEmailHTTPFieldsWithoutExposingToken(t *testing.T) {
 	require.Contains(t, changed, "email_http_token")
 	require.NotContains(t, changed, "secret-token")
 }
+
+func TestUpdateSettingsConfirmationBrand(t *testing.T) {
+	h, repo := newStepUpSwitchTestHandler(t, map[string]string{})
+	const image = "data:image/svg+xml;base64,PHN2Zy8+"
+	rec := doUpdateSettings(t, h, map[string]any{"confirmation_wordmark": image, "confirmation_color": "#123ABC"}, nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), "#123ABC")
+	require.Equal(t, http.StatusOK, doUpdateSettings(t, h, map[string]any{"site_name": "Example"}, nil).Code)
+	for _, payload := range []map[string]any{
+		{"confirmation_color": "#ffffff"}, {"confirmation_color": "#123456;display:none"},
+		{"confirmation_wordmark": "https://example.com/logo.png"},
+	} {
+		require.Equal(t, http.StatusBadRequest, doUpdateSettings(t, h, payload, nil).Code)
+	}
+	require.Equal(t, image, repo.values[service.SettingKeyConfirmationWordmark])
+	require.Equal(t, "#123ABC", repo.values[service.SettingKeyConfirmationColor])
+	rec = doUpdateSettings(t, h, map[string]any{"confirmation_wordmark": "", "confirmation_color": ""}, nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Empty(t, repo.values[service.SettingKeyConfirmationWordmark])
+	require.Empty(t, repo.values[service.SettingKeyConfirmationColor])
+}

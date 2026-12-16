@@ -156,6 +156,8 @@ type SystemSettings struct {
 
 	SiteName                    string           `json:"site_name"`
 	SiteLogo                    string           `json:"site_logo"`
+	ConfirmationWordmark        string           `json:"confirmation_wordmark"`
+	ConfirmationColor           string           `json:"confirmation_color"`
 	SiteSubtitle                string           `json:"site_subtitle"`
 	APIBaseURL                  string           `json:"api_base_url"`
 	ContactInfo                 string           `json:"contact_info"`

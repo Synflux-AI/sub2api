@@ -125,7 +125,7 @@ func TestNotificationEmailBrandUsesOnlySiteSettings(t *testing.T) {
 	settings.values[key] = `{"html":"<img alt='Other' src='https://other.example/banner.png'>"}`
 	users := NewUserService(nil, settings, nil, nil)
 	brand := users.NotificationEmailBrand(t.Context())
-	require.ElementsMatch(t, []string{SettingKeySiteName, SettingKeySiteLogo, SettingKeyFrontendURL}, settings.requested)
+	require.ElementsMatch(t, []string{SettingKeySiteName, SettingKeySiteLogo, SettingKeyFrontendURL, SettingKeyConfirmationWordmark, SettingKeyConfirmationColor}, settings.requested)
 	require.Equal(t, NotificationEmailBrand{Name: defaultSiteName}, brand)
 
 	settings.values[SettingKeySiteName] = "Example & Co"
