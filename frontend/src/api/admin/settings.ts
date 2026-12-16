@@ -1283,6 +1283,27 @@ export interface EmailTemplatePreviewResponse {
   html: string;
 }
 
+export type ConfirmationState = "confirm" | "success" | "expired" | "retry";
+export type ConfirmationPage = Record<ConfirmationState, {
+  title: string;
+  body: string;
+  hint: string;
+  button: string;
+  layout: "left" | "center";
+  style: "plain" | "card";
+}>;
+
+export function confirmationPage(locale: "zh" | "en") {
+  const path = "/admin/settings/confirmation-page/" + locale;
+  return {
+    get: async () => (await apiClient.get<ConfirmationPage>(path)).data,
+    save: async (page: ConfirmationPage) => (await apiClient.put<ConfirmationPage>(path, page)).data,
+    restore: async () => (await apiClient.post<ConfirmationPage>(path + "/restore-official")).data,
+    preview: async (state: ConfirmationState, page: ConfirmationPage) =>
+      (await apiClient.post<{ html: string }>(path + "/preview/" + state, page)).data.html,
+  };
+}
+
 export async function getEmailTemplates(): Promise<EmailTemplateListResponse> {
   const { data } = await apiClient.get<EmailTemplateListResponse>(
     "/admin/settings/email-templates",

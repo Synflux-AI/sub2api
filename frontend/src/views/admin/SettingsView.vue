@@ -9791,6 +9791,7 @@
             </div>
           </div>
 
+          <ConfirmationPageEditor />
           <EmailTemplateEditor />
 
           <!-- Balance Low Notification -->
@@ -10067,6 +10068,7 @@ import PayloadCaptureSettings from "@/components/admin/settings/PayloadCaptureSe
 import ProxySelector from "@/components/common/ProxySelector.vue";
 import ImageUpload from "@/components/common/ImageUpload.vue";
 import BackupSettings from "@/views/admin/BackupView.vue";
+import ConfirmationPageEditor from "@/views/admin/settings/ConfirmationPageEditor.vue";
 import EmailTemplateEditor from "@/views/admin/settings/EmailTemplateEditor.vue";
 import RechargeBonusTierEditor from "@/components/admin/settings/RechargeBonusTierEditor.vue";
 import {
