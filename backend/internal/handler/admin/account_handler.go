@@ -221,6 +221,7 @@ type AccountWithConcurrency struct {
 	*dto.Account
 	simpleMode         bool                         `json:"-"`
 	CurrentConcurrency int                          `json:"current_concurrency"`
+	ConcurrencyUnknown bool                         `json:"concurrency_unknown,omitempty"`
 	SchedulerScore     *AccountSchedulerScore       `json:"scheduler_score,omitempty"`
 	SchedulerScores    []AccountSchedulerGroupScore `json:"scheduler_scores,omitempty"`
 	// 以下字段仅对 Anthropic OAuth/SetupToken 账号有效，且仅在启用相应功能时返回
@@ -242,6 +243,7 @@ type AccountWithConcurrency struct {
 type AccountListItemWithConcurrency struct {
 	*dto.AccountListItem
 	CurrentConcurrency int                          `json:"current_concurrency"`
+	ConcurrencyUnknown bool                         `json:"concurrency_unknown,omitempty"`
 	SchedulerScore     *AccountSchedulerScore       `json:"scheduler_score,omitempty"`
 	SchedulerScores    []AccountSchedulerGroupScore `json:"scheduler_scores,omitempty"`
 	CurrentWindowCost  *float64                     `json:"current_window_cost,omitempty"`
@@ -696,6 +698,10 @@ func (h *AccountHandler) listAccountSchedulerScoreFilterPool(
 	return accounts
 }
 
+func (h *AccountHandler) newAccountListMetrics() *service.AccountListMetrics {
+	return &service.AccountListMetrics{Concurrency: h.concurrencyService, Ollama: h.ollamaCloudUsage, OpenCode: h.opencodeGoUsage}
+}
+
 // List handles listing all accounts with pagination
 // GET /api/v1/admin/accounts
 func (h *AccountHandler) List(c *gin.Context) {
@@ -740,7 +746,8 @@ func (h *AccountHandler) List(c *gin.Context) {
 		return
 	}
 
-	accounts, total, err := h.adminService.ListAccounts(c.Request.Context(), page, pageSize, platform, accountType, status, search, groupID, privacyMode, sortBy, sortOrder, proxyID)
+	metrics := h.newAccountListMetrics()
+	accounts, total, err := h.adminService.ListAccounts(metrics.WithContext(c.Request.Context()), page, pageSize, platform, accountType, status, search, groupID, privacyMode, sortBy, sortOrder, proxyID)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -750,17 +757,9 @@ func (h *AccountHandler) List(c *gin.Context) {
 		for index := range accounts {
 			accountPointers[index] = &accounts[index]
 		}
-		if h.ollamaCloudUsage != nil {
-			if err := h.ollamaCloudUsage.ResolveAccounts(c.Request.Context(), accountPointers); err != nil {
-				response.ErrorFrom(c, err)
-				return
-			}
-		}
-		if h.opencodeGoUsage != nil {
-			if err := h.opencodeGoUsage.ResolveOpenCodeGoUsageAccounts(c.Request.Context(), accountPointers); err != nil {
-				response.ErrorFrom(c, err)
-				return
-			}
+		if err := metrics.ResolveUsage(c.Request.Context(), accountPointers); err != nil {
+			response.ErrorFrom(c, err)
+			return
 		}
 	}
 
@@ -770,7 +769,7 @@ func (h *AccountHandler) List(c *gin.Context) {
 		accountIDs[i] = acc.ID
 	}
 
-	concurrencyCounts := make(map[int64]int)
+	concurrencyCounts := metrics.Counts
 	var windowCosts map[int64]float64
 	var activeSessions map[int64]int
 	var rpmCounts map[int64]int
@@ -789,11 +788,9 @@ func (h *AccountHandler) List(c *gin.Context) {
 		schedulerScores, schedulerGroupScores = h.buildOpenAIAccountSchedulerScores(c.Request.Context(), accounts, schedulerFilterPool)
 	}
 
-	// 始终获取并发数（Redis ZCARD，极低开销）
-	if h.concurrencyService != nil {
-		if cc, ccErr := h.concurrencyService.GetAccountConcurrencyBatch(c.Request.Context(), accountIDs); ccErr == nil && cc != nil {
-			concurrencyCounts = cc
-		}
+	if concurrencyCounts == nil {
+		metrics.LoadCounts(c.Request.Context(), accountIDs)
+		concurrencyCounts = metrics.Counts
 	}
 
 	// 账号健康分（开启健康度调度时返回；Redis pipeline 批量读，低开销）
@@ -889,10 +886,12 @@ func (h *AccountHandler) List(c *gin.Context) {
 				accountResponse.GroupIDs = filterSimpleModeGroupIDs(accountResponse.GroupIDs, simpleModeCompositeServiceGroupIDs(acc))
 			}
 		}
+		count, known := concurrencyCounts[acc.ID]
 		item := AccountWithConcurrency{
 			Account:            accountResponse,
 			simpleMode:         h.isSimpleMode(),
-			CurrentConcurrency: concurrencyCounts[acc.ID],
+			CurrentConcurrency: count,
+			ConcurrencyUnknown: !known,
 			SchedulerScore:     schedulerScores[acc.ID],
 			SchedulerScores:    schedulerGroupScores[acc.ID],
 		}
@@ -949,6 +948,7 @@ func (h *AccountHandler) List(c *gin.Context) {
 			compact[i] = AccountListItemWithConcurrency{
 				AccountListItem:    dto.AccountListItemFromAccount(item.Account),
 				CurrentConcurrency: item.CurrentConcurrency,
+				ConcurrencyUnknown: item.ConcurrencyUnknown,
 				SchedulerScore:     item.SchedulerScore,
 				SchedulerScores:    item.SchedulerScores,
 				CurrentWindowCost:  item.CurrentWindowCost,

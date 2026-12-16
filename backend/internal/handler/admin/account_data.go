@@ -516,6 +516,7 @@ func (h *AccountHandler) listAccountsFiltered(ctx context.Context, platform, acc
 	page := 1
 	pageSize := dataPageCap
 	var out []service.Account
+	ctx = h.newAccountListMetrics().WithContext(ctx)
 	for {
 		items, total, err := h.adminService.ListAccounts(ctx, page, pageSize, platform, accountType, status, search, groupID, privacyMode, sortBy, sortOrder, proxyID)
 		if err != nil {
