@@ -76,9 +76,15 @@ func TestNotificationEmailPublicConfirmation(t *testing.T) {
 	require.Contains(t, page.Header().Get("Content-Security-Policy"), "default-src 'none'")
 	require.Equal(t, "no-referrer", page.Header().Get("Referrer-Policy"))
 	require.Contains(t, page.Body.String(), "确认通知邮箱")
-	require.Contains(t, page.Body.String(), "当对方的账户余额低于预警值时，我们会向此邮箱发送提醒。")
+	require.Contains(t, page.Body.String(), "有人邀请您通过此邮箱接收账户通知。")
 	require.Contains(t, page.Body.String(), ">确认接收</button>")
 	require.Contains(t, page.Body.String(), "通知邮箱已确认")
+	for _, raw := range []string{"", "{", `{"confirm":{"title":"broken"}}`} {
+		settings.values["notification_confirmation_page:zh"] = raw
+		fallback := call(http.MethodGet, "", "", 200)
+		require.Contains(t, fallback.Body.String(), "确认通知邮箱")
+		require.NotContains(t, fallback.Body.String(), "broken")
+	}
 	require.Contains(t, page.Body.String(), "Example &lt;App&gt;")
 	require.Contains(t, page.Body.String(), `src="/icon.png"`)
 	settings.values[service.SettingKeyConfirmationWordmark] = "data:image/png;base64,AAAA"
