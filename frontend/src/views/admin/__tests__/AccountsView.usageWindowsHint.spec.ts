@@ -174,8 +174,9 @@ describe('admin AccountsView usage windows hint', () => {
 
     const header = wrapper.find('[data-test="usage-header"]')
     expect(header.exists()).toBe(true)
-    // Column label is still shown alongside the help icon.
-    expect(header.text()).toContain('admin.accounts.columns.usageWindows')
+    expect(header.get('[role=group]').attributes('aria-label')).toBe('admin.accounts.columns.usageWindows')
+    expect(header.get('[data-sort=five_hour]').text()).toBe('5h')
+    expect(header.get('[data-sort=seven_day]').text()).toBe('7d')
 
     const hint = wrapper.find('[data-test="usage-windows-hint"]')
     expect(hint.exists()).toBe(true)
