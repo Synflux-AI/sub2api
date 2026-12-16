@@ -6,6 +6,7 @@ import re
 import subprocess
 import tarfile
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -180,6 +181,23 @@ raise SystemExit(int(os.environ["RESULT"]))
         result = self.select(0)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.output.read_text(), "hit=true\n")
+        self.assertEqual((self.dist / "index.html").read_text(), "candidate")
+
+    def test_image_workflow_hands_off_only_verified_dist(self):
+        # 执行镜像工作流中的真实 shell，模拟校验器在当前目录写出 dist。
+        workflow = (self.script.parents[2] / ".github/workflows/linky-image.yml").read_text()
+        step = workflow.split("- name: Reuse signed frontend", 1)[1].split("run: |", 1)[1]
+        command = textwrap.dedent(step.split("      - run:", 1)[0])
+        tools = self.workspace / "tools/ci"
+        tools.mkdir(parents=True)
+        (tools / "linky_candidate.py").write_bytes((self.root / "linky_candidate.py").read_bytes())
+        env = dict(os.environ, RUNNER_TEMP=str(self.root), GITHUB_WORKSPACE=str(self.workspace))
+        for status in (1, 0):
+            result = subprocess.run(["bash", "-e", "-c", command], cwd=self.workspace,
+                                    env=dict(env, RESULT=str(status)), capture_output=True, text=True)
+            self.assertEqual(result.returncode, status, result.stderr)
+            self.assertFalse((self.workspace / "dist").exists())
+            self.assertEqual(self.dist.exists(), status == 0)
         self.assertEqual((self.dist / "index.html").read_text(), "candidate")
 
     def test_failure_timeout_and_miss_leave_clean_source(self):

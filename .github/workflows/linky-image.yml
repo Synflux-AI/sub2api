@@ -49,8 +49,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         timeout-minutes: 8
         run: |
+          # 校验器将 dist 解到当前目录，完整验签、解包后才交给 Go 嵌入。
+          stage=$(mktemp -d "$RUNNER_TEMP/linky-frontend.XXXXXXXX")
+          trap 'rm -rf -- "$stage"' EXIT
+          destination=backend/internal/web/dist
+          test ! -e "$destination"
           for attempt in {1..20}; do
-            if python3 tools/ci/linky_candidate.py; then
+            if (cd "$stage" && python3 -I "$GITHUB_WORKSPACE/tools/ci/linky_candidate.py"); then
+              mv "$stage/dist" "$destination"
+              test -s "$destination/index.html"
               exit 0
             else
               status=$?
