@@ -1698,6 +1698,7 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		// 缺该键会导致排空号继续被新会话选中或排空超期后无法触发粘性清理。
 		service.AccountExtraDrainingKey,
 		service.AccountExtraDrainUntilKey,
+		service.AccountExtraDrainAfterActionKey,
 		"window_cost_limit",
 		"window_cost_sticky_reserve",
 		// RPM 门与窗口费用门一样跑在本投影上：isAccountSchedulableForRPM 读 base_rpm，

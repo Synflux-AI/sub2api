@@ -169,6 +169,7 @@ type UpdateAccountRequest struct {
 	Status                  string            `json:"status" binding:"omitempty,oneof=active inactive error"`
 	Draining                *bool             `json:"draining"`
 	DrainDurationMinutes    *int              `json:"drain_duration_minutes"`
+	DrainAfterAction        *string           `json:"drain_after_action" binding:"omitempty,oneof=resume pause"`
 	GroupIDs                *[]int64          `json:"group_ids"`
 	ExpiresAt               *int64            `json:"expires_at"`
 	AutoPauseOnExpired      *bool             `json:"auto_pause_on_expired"`
@@ -193,6 +194,7 @@ type BulkUpdateAccountsRequest struct {
 	Schedulable             *bool                     `json:"schedulable"`
 	Draining                *bool                     `json:"draining"`
 	DrainDurationMinutes    *int                      `json:"drain_duration_minutes"`
+	DrainAfterAction        *string                   `json:"drain_after_action" binding:"omitempty,oneof=resume pause"`
 	GroupIDs                *[]int64                  `json:"group_ids"`
 	Credentials             map[string]any            `json:"credentials"`
 	Extra                   map[string]any            `json:"extra"`
@@ -1329,6 +1331,7 @@ func (h *AccountHandler) Update(c *gin.Context) {
 		Status:                req.Status,
 		Draining:              req.Draining,
 		DrainDurationMinutes:  req.DrainDurationMinutes,
+		DrainAfterAction:      req.DrainAfterAction,
 		GroupIDs:              req.GroupIDs,
 		ExpiresAt:             req.ExpiresAt,
 		AutoPauseOnExpired:    req.AutoPauseOnExpired,
@@ -2550,6 +2553,7 @@ func (h *AccountHandler) BulkUpdate(c *gin.Context) {
 		Schedulable:           req.Schedulable,
 		Draining:              req.Draining,
 		DrainDurationMinutes:  req.DrainDurationMinutes,
+		DrainAfterAction:      req.DrainAfterAction,
 		GroupIDs:              req.GroupIDs,
 		Credentials:           req.Credentials,
 		Extra:                 req.Extra,
@@ -2987,8 +2991,9 @@ func (h *AccountHandler) SetSchedulable(c *gin.Context) {
 
 // SetDrainingRequest represents the request body for setting draining status
 type SetDrainingRequest struct {
-	Draining             bool `json:"draining"`
-	DrainDurationMinutes *int `json:"drain_duration_minutes"`
+	Draining             *bool   `json:"draining" binding:"required"`
+	DrainDurationMinutes *int    `json:"drain_duration_minutes"`
+	DrainAfterAction     *string `json:"drain_after_action" binding:"omitempty,oneof=resume pause"`
 }
 
 // SetDraining handles toggling account draining status (pause new sessions, keep sticky sessions)
@@ -3006,7 +3011,7 @@ func (h *AccountHandler) SetDraining(c *gin.Context) {
 		return
 	}
 
-	account, err := h.adminService.SetAccountDraining(c.Request.Context(), accountID, req.Draining, req.DrainDurationMinutes)
+	account, err := h.adminService.SetAccountDraining(c.Request.Context(), accountID, *req.Draining, req.DrainDurationMinutes, req.DrainAfterAction)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

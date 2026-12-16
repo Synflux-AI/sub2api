@@ -1,3 +1,4 @@
+import { isDrainingAt } from './accountDrain'
 import type { AccountListItem, WindowStats } from '@/types'
 import { upstreamRateState } from './upstreamRateState'
 
@@ -20,7 +21,7 @@ export function mobileStatus(row: AccountListItem, now: number) {
   const exceeded = (used?: number | null, limit?: number | null) => limit && limit > 0 && (used ?? 0) >= limit
   if (exceeded(row.quota_used, row.quota_limit) || exceeded(row.quota_daily_used, row.quota_daily_limit) ||
       exceeded(row.quota_weekly_used, row.quota_weekly_limit)) return 'quotaExceeded'
-  if (row.draining || row.extra?.draining === true) return 'draining'
+  if (isDrainingAt(row, now)) return 'draining'
   return row.schedulable ? 'active' : 'paused'
 }
 

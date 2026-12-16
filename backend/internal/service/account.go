@@ -102,14 +102,18 @@ type OpenAIEndpointCapability string
 const openAILongContextBillingEnabledKey = "openai_long_context_billing_enabled"
 
 // AccountExtraDrainingKey marks an account as draining in accounts.extra.
-// When true (and the account itself remains active, schedulable, and healthy),
+// While draining (and the account itself remains active, schedulable, and healthy),
 // new sessions and failover re-selection skip this account while already-bound
 // sticky sessions continue hitting it (without refreshing sticky TTL) until
 // their sticky TTL expires, drain_until is reached, or the account becomes
 // unschedulable (hard-stopped, rate-limited, overloaded, etc.).
+// At the deadline only explicit resume actions end the drain. Other actions block all sessions.
 const (
 	AccountExtraDrainingKey            = "draining"
 	AccountExtraDrainUntilKey          = "drain_until"
+	AccountExtraDrainAfterActionKey    = "drain_after_action"
+	DrainAfterResume                   = "resume"
+	DrainAfterPause                    = "pause"
 	DefaultAccountDrainDurationMinutes = 15
 	MaxAccountDrainDurationMinutes     = 1440
 )
@@ -268,11 +272,24 @@ func (a *Account) IsSchedulable() bool {
 // IsDraining reports whether the account is in drain mode (rejecting new
 // sessions while continuing to serve already-bound sticky sessions).
 func (a *Account) IsDraining() bool {
-	if a == nil || a.Extra == nil {
-		return false
+	draining, _, _ := a.DrainStateAt(time.Now())
+	return draining
+}
+
+// DrainStateAt projects the effective state without mutating shared scheduler snapshots.
+func (a *Account) DrainStateAt(now time.Time) (bool, *time.Time, string) {
+	if a == nil || a.Extra[AccountExtraDrainingKey] != true {
+		return false, nil, ""
 	}
-	draining, ok := a.Extra[AccountExtraDrainingKey].(bool)
-	return ok && draining
+	until := a.GetDrainUntil()
+	// Legacy and unknown actions must never bring a maintenance account back online.
+	if until != nil && a.Extra[AccountExtraDrainAfterActionKey] == DrainAfterResume {
+		if !now.Before(*until) {
+			return false, nil, ""
+		}
+		return true, until, DrainAfterResume
+	}
+	return true, until, DrainAfterPause
 }
 
 // GetDrainUntil returns the optional drain fallback deadline stored in Extra.
@@ -321,14 +338,8 @@ func (a *Account) GetDrainUntil() *time.Time {
 // IsDrainExpiredAt reports whether the account is draining and has reached or
 // passed its configured drain_until deadline at now.
 func (a *Account) IsDrainExpiredAt(now time.Time) bool {
-	if !a.IsDraining() {
-		return false
-	}
-	until := a.GetDrainUntil()
-	if until == nil {
-		return false
-	}
-	return !now.Before(*until)
+	_, until, _ := a.DrainStateAt(now)
+	return until != nil && !now.Before(*until)
 }
 
 // IsDrainExpired reports whether the account is draining and past drain_until.
@@ -360,7 +371,8 @@ func (a *Account) SetDrain(draining bool, drainUntil *time.Time) {
 	}
 	if !draining {
 		if a.Extra != nil {
-			a.Extra[AccountExtraDrainingKey] = false
+			delete(a.Extra, AccountExtraDrainingKey)
+			delete(a.Extra, AccountExtraDrainAfterActionKey)
 			delete(a.Extra, AccountExtraDrainUntilKey)
 		}
 		return
@@ -369,6 +381,7 @@ func (a *Account) SetDrain(draining bool, drainUntil *time.Time) {
 		a.Extra = make(map[string]any)
 	}
 	a.Extra[AccountExtraDrainingKey] = true
+	delete(a.Extra, AccountExtraDrainAfterActionKey)
 	if drainUntil != nil && !drainUntil.IsZero() {
 		a.Extra[AccountExtraDrainUntilKey] = drainUntil.UTC().Format(time.RFC3339)
 	} else {

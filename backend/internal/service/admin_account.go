@@ -349,6 +349,7 @@ func (s *adminServiceImpl) DuplicateAccount(ctx context.Context, id int64, actor
 	if duplicate.Extra != nil {
 		delete(duplicate.Extra, AccountExtraDrainingKey)
 		delete(duplicate.Extra, AccountExtraDrainUntilKey)
+		delete(duplicate.Extra, AccountExtraDrainAfterActionKey)
 	}
 	// 保留用户名单原样带过去，由 CreateWithAccountGroups 在同一个事务里写入。
 	duplicate.ReservedUserIDs = slices.Clone(source.ReservedUserIDs)
@@ -873,20 +874,11 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	requestedRateSyncEnabledUpdate := input.RateSyncEnabled
 	groupSyncUpdate := input.GroupSyncEnabled
 	wasDraining := account.IsDraining()
-	requestedDrainingUpdate := input.Draining
+	requestedDrainingUpdate, err := extractDrainToggle(normalizedExtra, input.Draining)
+	if err != nil {
+		return nil, err
+	}
 	if input.Extra != nil {
-		if rawDraining, hasDraining := normalizedExtra[AccountExtraDrainingKey]; hasDraining {
-			enabled, ok := rawDraining.(bool)
-			if !ok {
-				return nil, infraerrors.BadRequest("INVALID_ACCOUNT_DRAINING", "draining must be a boolean")
-			}
-			// Explicit top-level draining takes precedence over cloned extra.draining.
-			if requestedDrainingUpdate == nil {
-				requestedDrainingUpdate = &enabled
-			}
-		}
-		delete(normalizedExtra, AccountExtraDrainingKey)
-		delete(normalizedExtra, AccountExtraDrainUntilKey)
 		requestedProbeEnabled, hasRequestedProbeEnabled := normalizedExtra[UpstreamBillingProbeEnabledExtraKey]
 		if hasRequestedProbeEnabled {
 			enabled, ok := requestedProbeEnabled.(bool)
@@ -932,6 +924,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 			OpenCodeGoUsageSnapshotExtraKey,
 			AccountExtraDrainingKey,
 			AccountExtraDrainUntilKey,
+			AccountExtraDrainAfterActionKey,
 		} {
 			if v, ok := account.Extra[key]; ok {
 				normalizedExtra[key] = v
@@ -1006,24 +999,28 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if groupSyncUpdate != nil {
 		account.Extra[UpstreamBillingGroupSyncEnabledExtraKey] = *groupSyncUpdate
 	}
-	if requestedDrainingUpdate != nil {
-		if !*requestedDrainingUpdate {
-			account.SetDrain(false, nil)
-		} else if input.DrainDurationMinutes != nil || !wasDraining {
-			drainUntil, err := ResolveDrainUntil(true, input.DrainDurationMinutes, time.Now())
-			if err != nil {
-				return nil, infraerrors.BadRequest("INVALID_ACCOUNT_DRAIN_DURATION", err.Error())
-			}
-			account.SetDrain(true, drainUntil)
-		} else {
-			account.SetDraining(true)
-		}
-	} else if input.DrainDurationMinutes != nil && account.IsDraining() {
-		drainUntil, err := ResolveDrainUntil(true, input.DrainDurationMinutes, time.Now())
+	if requestedDrainingUpdate != nil && !*requestedDrainingUpdate {
+		account.SetDrain(false, nil)
+	} else if (requestedDrainingUpdate != nil && !wasDraining) || (wasDraining && input.DrainDurationMinutes != nil) {
+		until, err := ResolveDrainUntil(true, input.DrainDurationMinutes, time.Now())
 		if err != nil {
 			return nil, infraerrors.BadRequest("INVALID_ACCOUNT_DRAIN_DURATION", err.Error())
 		}
-		account.SetDrain(true, drainUntil)
+		action, err := ResolveDrainAction(until, input.DrainAfterAction)
+		if err != nil {
+			return nil, err
+		}
+		account.SetDrain(true, until)
+		account.Extra[AccountExtraDrainAfterActionKey] = action
+	} else if input.DrainAfterAction != nil {
+		if !wasDraining {
+			return nil, infraerrors.BadRequest("INVALID_ACCOUNT_DRAIN_ACTION", "drain_after_action requires draining")
+		}
+		action, err := ResolveDrainAction(account.GetDrainUntil(), input.DrainAfterAction)
+		if err != nil {
+			return nil, err
+		}
+		account.Extra[AccountExtraDrainAfterActionKey] = action
 	}
 	// 影子代理恒继承母账号(由 propagateProxyToShadows 同步),不接受独立编辑——外审 B/P1;
 	// 否则要等母账号下次改 proxy 才被覆盖,期间影子会出现"有时继承、有时独立"的漂移。
@@ -1251,6 +1248,9 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 	delete(updates, OllamaCloudUsageSnapshotExtraKey)
 	delete(updates, OpenCodeGoUsageAutoRefreshExtraKey)
 	delete(updates, OpenCodeGoUsageSnapshotExtraKey)
+	delete(updates, AccountExtraDrainAfterActionKey)
+	delete(updates, AccountExtraDrainUntilKey)
+	delete(updates, AccountExtraDrainingKey)
 	var loadedAccount *Account
 	loadAccount := func() (*Account, error) {
 		if loadedAccount != nil {
@@ -1335,6 +1335,10 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	delete(input.Extra, OllamaCloudUsageSnapshotExtraKey)
 	delete(input.Extra, OpenCodeGoUsageAutoRefreshExtraKey)
 	delete(input.Extra, OpenCodeGoUsageSnapshotExtraKey)
+	requestedDraining, err := extractDrainToggle(input.Extra, input.Draining)
+	if err != nil {
+		return nil, err
+	}
 
 	if len(input.AccountIDs) == 0 && input.Filters != nil {
 		accountIDs, err := s.resolveBulkUpdateTargetIDs(ctx, input.Filters)
@@ -1492,17 +1496,8 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	}
 
 	// Prepare bulk updates for columns and JSONB fields.
-	requestedDraining := input.Draining
-	if input.Extra != nil {
-		if rawDraining, hasDraining := input.Extra[AccountExtraDrainingKey]; hasDraining {
-			enabled, ok := rawDraining.(bool)
-			if !ok {
-				return nil, infraerrors.BadRequest("INVALID_ACCOUNT_DRAINING", "draining must be a boolean")
-			}
-			if requestedDraining == nil {
-				requestedDraining = &enabled
-			}
-		}
+	if requestedDraining == nil && input.DrainAfterAction != nil {
+		return nil, infraerrors.BadRequest("INVALID_ACCOUNT_DRAIN_ACTION", "drain_after_action requires draining")
 	}
 	var (
 		resolvedDrainUntil *time.Time
@@ -1535,6 +1530,13 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 			extraCopy[k] = v
 		}
 		extraCopy[AccountExtraDrainingKey] = *requestedDraining
+		if *requestedDraining {
+			action, err := ResolveDrainAction(resolvedDrainUntil, input.DrainAfterAction)
+			if err != nil {
+				return nil, err
+			}
+			extraCopy[AccountExtraDrainAfterActionKey] = action
+		}
 		if *requestedDraining && resolvedDrainUntil != nil {
 			extraCopy[AccountExtraDrainUntilKey] = resolvedDrainUntil.UTC().Format(time.RFC3339)
 		} else {
@@ -1869,13 +1871,53 @@ func (s *adminServiceImpl) SetAccountSchedulable(ctx context.Context, id int64, 
 	return updated, nil
 }
 
-func (s *adminServiceImpl) SetAccountDraining(ctx context.Context, id int64, draining bool, durationMinutes *int) (*Account, error) {
+// 只兼容旧客户端单独提交的 extra.draining。带期限或动作的排空字段是回传快照，
+// 必须整体移除，避免批量合并时覆盖各账号的现有排空状态。
+func extractDrainToggle(extra map[string]any, explicit *bool) (*bool, error) {
+	raw, hasToggle := extra[AccountExtraDrainingKey]
+	_, hasDeadline := extra[AccountExtraDrainUntilKey]
+	_, hasAction := extra[AccountExtraDrainAfterActionKey]
+	delete(extra, AccountExtraDrainingKey)
+	delete(extra, AccountExtraDrainUntilKey)
+	delete(extra, AccountExtraDrainAfterActionKey)
+	if explicit != nil || !hasToggle || hasDeadline || hasAction {
+		return explicit, nil
+	}
+	enabled, ok := raw.(bool)
+	if !ok {
+		return nil, infraerrors.BadRequest("INVALID_ACCOUNT_DRAINING", "draining must be a boolean")
+	}
+	return &enabled, nil
+}
+
+// ResolveDrainAction defaults new timed drains to resume and unlimited drains to manual release.
+func ResolveDrainAction(until *time.Time, action *string) (string, error) {
+	if action == nil {
+		if until == nil {
+			return DrainAfterPause, nil
+		}
+		return DrainAfterResume, nil
+	}
+	if *action == DrainAfterPause || (*action == DrainAfterResume && until != nil) {
+		return *action, nil
+	}
+	return "", infraerrors.BadRequest("INVALID_ACCOUNT_DRAIN_ACTION", "expected pause or resume (resume requires a finite duration)")
+}
+
+func (s *adminServiceImpl) SetAccountDraining(ctx context.Context, id int64, draining bool, durationMinutes *int, action *string) (*Account, error) {
 	drainUntil, err := ResolveDrainUntil(draining, durationMinutes, time.Now())
 	if err != nil {
 		return nil, infraerrors.BadRequest("INVALID_ACCOUNT_DRAIN_DURATION", err.Error())
 	}
 	patch := map[string]any{
 		AccountExtraDrainingKey: draining,
+	}
+	if draining {
+		resolved, err := ResolveDrainAction(drainUntil, action)
+		if err != nil {
+			return nil, err
+		}
+		patch[AccountExtraDrainAfterActionKey] = resolved
 	}
 	if draining && drainUntil != nil {
 		patch[AccountExtraDrainUntilKey] = drainUntil.UTC().Format(time.RFC3339)

@@ -112,7 +112,7 @@ type AdminService interface {
 	// ForceAntigravityPrivacy 强制重新设置 Antigravity OAuth 账号隐私，无论当前状态。
 	ForceAntigravityPrivacy(ctx context.Context, account *Account) string
 	SetAccountSchedulable(ctx context.Context, id int64, schedulable bool) (*Account, error)
-	SetAccountDraining(ctx context.Context, id int64, draining bool, durationMinutes *int) (*Account, error)
+	SetAccountDraining(ctx context.Context, id int64, draining bool, durationMinutes *int, action *string) (*Account, error)
 	BulkUpdateAccounts(ctx context.Context, input *BulkUpdateAccountsInput) (*BulkUpdateAccountsResult, error)
 	CheckMixedChannelRisk(ctx context.Context, currentAccountID int64, currentAccountPlatform string, groupIDs []int64) error
 	// RevertAccountProxyFallback 将账号的 proxy_id 切回 proxy_fallback_origin_id，并清空 origin 字段。
@@ -475,6 +475,7 @@ type UpdateAccountInput struct {
 	Status               string
 	Draining             *bool
 	DrainDurationMinutes *int
+	DrainAfterAction     *string
 	GroupIDs             *[]int64
 	ExpiresAt            *int64
 	AutoPauseOnExpired   *bool
@@ -500,6 +501,7 @@ type BulkUpdateAccountsInput struct {
 	Schedulable          *bool
 	Draining             *bool
 	DrainDurationMinutes *int
+	DrainAfterAction     *string
 	GroupIDs             *[]int64
 	Credentials          map[string]any
 	Extra                map[string]any

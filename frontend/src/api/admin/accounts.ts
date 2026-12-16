@@ -611,9 +611,11 @@ export async function setSchedulable(id: number, schedulable: boolean): Promise<
 export async function setDraining(
   id: number,
   draining: boolean,
-  drainDurationMinutes?: number | null
+  drainDurationMinutes?: number | null,
+  drainAfterAction?: Account['drain_after_action']
 ): Promise<Account> {
-  const payload: { draining: boolean; drain_duration_minutes?: number } = { draining }
+  const payload: Pick<Account, 'draining' | 'drain_after_action'> & { drain_duration_minutes?: number } = { draining }
+  if (draining && drainAfterAction) payload.drain_after_action = drainAfterAction
   if (draining && drainDurationMinutes !== undefined && drainDurationMinutes !== null) {
     payload.drain_duration_minutes = drainDurationMinutes
   }
