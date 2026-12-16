@@ -131,9 +131,9 @@ func TestContentModerationRepositoryCountFlaggedByUserSince_ExcludesHashBlock(t 
 	since := time.Now().Add(-time.Hour)
 	mock.ExpectQuery(regexp.QuoteMeta("AND action <> 'hash_block'")).
 		WithArgs(int64(1001), since, false, "").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(2))
+		WillReturnRows(sqlmock.NewRows([]string{"count", "seen"}).AddRow(2, false))
 
-	count, err := repo.CountFlaggedByUserSince(context.Background(), 1001, since, false, "")
+	count, _, err := repo.CountFlaggedByUserSince(context.Background(), 1001, since, false, "")
 
 	require.NoError(t, err)
 	require.Equal(t, 2, count)
@@ -149,9 +149,9 @@ func TestContentModerationRepositoryCountFlaggedByUserSince_ExcludesCyberPolicyW
 	since := time.Now().Add(-time.Hour)
 	mock.ExpectQuery(regexp.QuoteMeta("AND ($3::bool IS FALSE OR action <> 'cyber_policy')")).
 		WithArgs(int64(1001), since, true, "").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(3))
+		WillReturnRows(sqlmock.NewRows([]string{"count", "seen"}).AddRow(3, false))
 
-	count, err := repo.CountFlaggedByUserSince(context.Background(), 1001, since, true, "")
+	count, _, err := repo.CountFlaggedByUserSince(context.Background(), 1001, since, true, "")
 
 	require.NoError(t, err)
 	require.Equal(t, 3, count)
@@ -166,8 +166,8 @@ func TestContentModerationRepositoryCountFlaggedByUserSince_ExcludesCyberLogOnly
 	since := time.Now().Add(-time.Hour)
 	mock.ExpectQuery(regexp.QuoteMeta("AND mode <> 'cyber_log_only'\n  AND mode <> 'risk_control_log_only'")).
 		WithArgs(int64(12), since, false, "").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
-	count, err := repo.CountFlaggedByUserSince(context.Background(), 12, since, false, "")
+		WillReturnRows(sqlmock.NewRows([]string{"count", "seen"}).AddRow(0, false))
+	count, _, err := repo.CountFlaggedByUserSince(context.Background(), 12, since, false, "")
 	require.NoError(t, err)
 	require.Zero(t, count)
 	require.NoError(t, mock.ExpectationsWereMet())

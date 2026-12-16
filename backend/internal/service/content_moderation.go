@@ -512,9 +512,9 @@ type ContentModerationRepository interface {
 	ModerationKeyRepository
 	CreateLog(ctx context.Context, log *ContentModerationLog) error
 	ListLogs(ctx context.Context, filter ContentModerationLogFilter) ([]ContentModerationLog, *pagination.PaginationResult, error)
-	// CountFlaggedByUserSince 统计窗口内计入封号的违规次数（排除 hash_block；
-	// excludeCyberPolicy 为 true 时额外排除 cyber_policy 行），排除本次即将入库的处罚标识。
-	CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool, excludePenaltyID string) (int, error)
+	// CountFlaggedByUserSince 返回窗口内去重后的违规数，以及当前处罚标识是否已有计次记录（含封号前）。
+	// 排除 hash_block 和仅记录模式，excludeCyberPolicy 为 true 时额外排除 cyber_policy。
+	CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool, currentPenaltyID string) (int, bool, error)
 	CleanupExpiredLogs(ctx context.Context, hitBefore time.Time, nonHitBefore time.Time) (*ContentModerationCleanupResult, error)
 	// UpdateLogEmailSent 回写邮件发送结果（F7：CreateLog 先行后补 EmailSent）。
 	UpdateLogEmailSent(ctx context.Context, id int64, sent bool) error
@@ -2318,7 +2318,11 @@ func (s *ContentModerationService) applyFlaggedAccountSideEffects(ctx context.Co
 	count := 1
 	if s.repo != nil && cfg.ViolationWindowHours > 0 {
 		since := time.Now().Add(-time.Duration(cfg.ViolationWindowHours) * time.Hour)
-		if n, err := s.repo.CountFlaggedByUserSince(ctx, *log.UserID, since, cfg.CyberPolicyExcludeFromBanCount, log.PenaltyID); err == nil {
+		if n, seen, err := s.repo.CountFlaggedByUserSince(ctx, *log.UserID, since, cfg.CyberPolicyExcludeFromBanCount, log.PenaltyID); err == nil {
+			if seen {
+				log.ViolationCount = n
+				return false
+			}
 			count = n + 1
 		}
 	}

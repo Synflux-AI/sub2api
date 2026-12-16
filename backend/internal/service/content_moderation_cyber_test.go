@@ -50,8 +50,8 @@ func (r *cyberOrderingTestRepo) ListLogs(ctx context.Context, filter ContentMode
 	return nil, nil, nil
 }
 
-func (r *cyberOrderingTestRepo) CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool, excludePenaltyID string) (int, error) {
-	return 0, nil
+func (r *cyberOrderingTestRepo) CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool, currentPenaltyID string) (int, bool, error) {
+	return 0, false, nil
 }
 
 func (r *cyberOrderingTestRepo) CleanupExpiredLogs(ctx context.Context, hitBefore time.Time, nonHitBefore time.Time) (*ContentModerationCleanupResult, error) {
@@ -366,11 +366,11 @@ type banCountArgsTestRepo struct {
 	countCalls []bool
 }
 
-func (r *banCountArgsTestRepo) CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool, excludePenaltyID string) (int, error) {
+func (r *banCountArgsTestRepo) CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool, currentPenaltyID string) (int, bool, error) {
 	r.argsMu.Lock()
 	r.countCalls = append(r.countCalls, excludeCyberPolicy)
 	r.argsMu.Unlock()
-	return r.contentModerationTestRepo.CountFlaggedByUserSince(ctx, userID, since, excludeCyberPolicy, excludePenaltyID)
+	return r.contentModerationTestRepo.CountFlaggedByUserSince(ctx, userID, since, excludeCyberPolicy, currentPenaltyID)
 }
 
 func (r *banCountArgsTestRepo) snapshotCountCalls() []bool {

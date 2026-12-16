@@ -95,18 +95,26 @@ func (r *contentModerationTestRepo) ListLogs(ctx context.Context, filter Content
 	return nil, nil, nil
 }
 
-func (r *contentModerationTestRepo) CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool, excludePenaltyID string) (int, error) {
+func (r *contentModerationTestRepo) CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool, currentPenaltyID string) (int, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	count := 0
+	seen := make(map[string]bool)
 	for _, log := range r.logs {
-		if excludePenaltyID != "" && log.PenaltyID == excludePenaltyID {
-			continue
-		}
 		if log.UserID == nil || *log.UserID != userID || !log.Flagged || log.Action == ContentModerationActionHashBlock {
 			continue
 		}
 		if excludeCyberPolicy && log.Action == ContentModerationActionCyberPolicy {
+			continue
+		}
+		if log.PenaltyID != "" {
+			if seen[log.PenaltyID] {
+				continue
+			}
+			seen[log.PenaltyID] = true
+		}
+		if log.AutoBanned && log.AutoBannedScope != "api_key" {
+			count = 0
 			continue
 		}
 		if log.CreatedAt.IsZero() || log.CreatedAt.Before(since) {
@@ -114,7 +122,7 @@ func (r *contentModerationTestRepo) CountFlaggedByUserSince(ctx context.Context,
 		}
 		count++
 	}
-	return count, nil
+	return count, seen[currentPenaltyID], nil
 }
 
 func (r *contentModerationTestRepo) CleanupExpiredLogs(ctx context.Context, hitBefore time.Time, nonHitBefore time.Time) (*ContentModerationCleanupResult, error) {
@@ -1607,6 +1615,33 @@ func TestContentModerationAutoBanDisablesRegularUserAtThreshold(t *testing.T) {
 	require.Len(t, userRepo.updated, 1)
 	require.Equal(t, StatusDisabled, userRepo.user.Status)
 	require.Equal(t, []int64{userID}, invalidator.userIDs)
+}
+
+func TestContentModerationDelayedObserveAfterUserBan(t *testing.T) {
+	cfg := defaultContentModerationConfig()
+	cfg.BanScope = "user"
+	cfg.BanThreshold = 2
+	userID := int64(1001)
+	repo := &contentModerationTestRepo{}
+	users := &contentModerationTestUserRepo{user: &User{ID: userID, Role: RoleUser, Status: StatusActive}}
+	svc := NewContentModerationService(nil, repo, nil, nil, users, nil, nil, nil)
+	hit := func(id, action string) *ContentModerationLog {
+		log := newContentModerationFlaggedLog(userID)
+		log.PenaltyID, log.Action = id, action
+		svc.persistContentModerationLog(context.Background(), cfg, log, "", false, true)
+		return log
+	}
+	require.Equal(t, 1, hit("first", "block").ViolationCount)
+	require.True(t, hit("second", "upstream_block").AutoBanned)
+	require.Equal(t, StatusDisabled, users.user.Status)
+	users.user.Status = StatusActive
+	delayed := hit("second", "observe")
+	require.Zero(t, delayed.ViolationCount)
+	require.False(t, delayed.AutoBanned)
+	require.Equal(t, 1, hit("third", "block").ViolationCount)
+	require.Equal(t, StatusActive, users.user.Status)
+	require.Len(t, users.updated, 1)
+	requireContentModerationLogCount(t, repo, 4)
 }
 
 func TestContentModerationAdminBelowBanThresholdRecordsViolationOnly(t *testing.T) {

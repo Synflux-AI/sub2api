@@ -198,36 +198,40 @@ LIMIT $`+fmt.Sprint(len(queryArgs)-1)+` OFFSET $`+fmt.Sprint(len(queryArgs)),
 	return items, paginationResultFromTotal(total, params), nil
 }
 
-func (r *contentModerationRepository) CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool, excludePenaltyID string) (int, error) {
+func (r *contentModerationRepository) CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool, currentPenaltyID string) (int, bool, error) {
 	if userID <= 0 {
-		return 0, nil
+		return 0, false, nil
 	}
 	// SQL 中的 'cyber_policy' 字面量须与 service.ContentModerationActionCyberPolicy 保持一致。
 	// 'cyber_log_only' matches service.ContentModerationModeCyberLogOnly; these
 	// events remain evidence but never become penalties after allowlist removal.
 	var count int
+	var seen bool
+	// 先按请求归组，再比较窗口和封号边界。延迟落库的观察结果沿用首次命中的时间。
 	err := r.db.QueryRowContext(ctx, `
 WITH last_auto_ban AS (
     SELECT MAX(created_at) AS at
     FROM content_moderation_logs
     WHERE user_id = $1 AND auto_banned = TRUE AND auto_banned_scope <> 'api_key'
+), penalties AS (
+    SELECT penalty_id, MIN(created_at) AS first_hit
+    FROM content_moderation_logs
+    WHERE user_id = $1
+      AND flagged = TRUE
+      AND action <> 'hash_block'
+      AND mode <> 'cyber_log_only'
+      AND mode <> 'risk_control_log_only'
+      AND ($3::bool IS FALSE OR action <> 'cyber_policy')
+    GROUP BY penalty_id, CASE WHEN penalty_id = '' THEN id END
 )
-SELECT COUNT(DISTINCT COALESCE(NULLIF(penalty_id,''),id::text))
-FROM content_moderation_logs
-WHERE user_id = $1
-  AND ($4 = '' OR penalty_id <> $4)
-  AND flagged = TRUE
-  AND action <> 'hash_block'
-  AND mode <> 'cyber_log_only'
-  AND mode <> 'risk_control_log_only'
-  AND ($3::bool IS FALSE OR action <> 'cyber_policy')
-  AND created_at >= $2
-  AND created_at > COALESCE((SELECT at FROM last_auto_ban), '-infinity'::timestamptz)
-`, userID, since, excludeCyberPolicy, excludePenaltyID).Scan(&count)
+SELECT COUNT(*) FILTER (WHERE first_hit >= $2 AND first_hit > COALESCE((SELECT at FROM last_auto_ban), '-infinity'::timestamptz)),
+       COUNT(*) FILTER (WHERE $4 <> '' AND penalty_id = $4) > 0
+FROM penalties
+`, userID, since, excludeCyberPolicy, currentPenaltyID).Scan(&count, &seen)
 	if err != nil {
-		return 0, fmt.Errorf("count user content moderation flagged logs: %w", err)
+		return 0, false, fmt.Errorf("count user content moderation flagged logs: %w", err)
 	}
-	return count, nil
+	return count, seen, nil
 }
 
 func (r *contentModerationRepository) UpdateLogEmailSent(ctx context.Context, id int64, sent bool) error {

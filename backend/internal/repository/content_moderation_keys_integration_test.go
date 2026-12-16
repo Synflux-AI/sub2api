@@ -94,8 +94,34 @@ func TestModerationKeyDeduplicatesObserveAndUpstream(t *testing.T) {
 			require.Equal(t, "severe", stats[0].BanReason)
 			require.Zero(t, stats[0].ViolationCount)
 		}
-		n, err := repo.CountFlaggedByUserSince(ctx, user.ID, time.Now().Add(-time.Hour), false, "")
+		n, _, err := repo.CountFlaggedByUserSince(ctx, user.ID, time.Now().Add(-time.Hour), false, "")
 		require.NoError(t, err)
 		require.Equal(t, i+1, n)
 	}
+}
+
+func TestContentModerationUserPenaltyAcrossBan(t *testing.T) {
+	ctx := context.Background()
+	user := mustCreateUser(t, testEntClient(t), &service.User{Email: uuid.NewString() + "@example.com", PasswordHash: "hash"})
+	repo := NewContentModerationRepository(integrationDB)
+	since := time.Now().Add(-time.Hour)
+	id := uuid.NewString()
+	ban := &service.ContentModerationLog{UserID: &user.ID, PenaltyID: id, Flagged: true, Action: "upstream_block", AutoBanned: true, AutoBannedScope: "user"}
+	require.NoError(t, repo.CreateLog(ctx, ban))
+	count, seen, err := repo.CountFlaggedByUserSince(ctx, user.ID, since, false, id)
+	require.NoError(t, err)
+	require.True(t, seen)
+	require.Zero(t, count)
+	require.NoError(t, repo.CreateLog(ctx, &service.ContentModerationLog{UserID: &user.ID, PenaltyID: id, Flagged: true, Action: "observe"}))
+	count, seen, err = repo.CountFlaggedByUserSince(ctx, user.ID, since, false, uuid.NewString())
+	require.NoError(t, err)
+	require.False(t, seen)
+	require.Zero(t, count)
+	for i := 0; i < 2; i++ {
+		require.NoError(t, repo.CreateLog(ctx, &service.ContentModerationLog{UserID: &user.ID, Flagged: true, Action: "block"}))
+	}
+	count, seen, err = repo.CountFlaggedByUserSince(ctx, user.ID, since, false, "")
+	require.NoError(t, err)
+	require.False(t, seen)
+	require.Equal(t, 2, count)
 }

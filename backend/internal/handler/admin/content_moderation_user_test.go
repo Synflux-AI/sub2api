@@ -34,9 +34,9 @@ func (r *myModerationRepo) ModerationKeyStats(_ context.Context, id int64, _ *se
 	r.ids = append(r.ids, id)
 	return nil, nil
 }
-func (r *myModerationRepo) CountFlaggedByUserSince(_ context.Context, id int64, _ time.Time, _ bool, _ string) (int, error) {
+func (r *myModerationRepo) CountFlaggedByUserSince(_ context.Context, id int64, _ time.Time, _ bool, _ string) (int, bool, error) {
 	r.ids = append(r.ids, id)
-	return 3, nil
+	return 3, false, nil
 }
 
 func TestContentModerationBanConfig(t *testing.T) {
