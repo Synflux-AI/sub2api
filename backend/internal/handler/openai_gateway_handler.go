@@ -55,6 +55,23 @@ type OpenAIGatewayHandler struct {
 	cfg                        *config.Config
 }
 
+type wsModerationTurn struct {
+	body  []byte
+	model string
+}
+
+func (t wsModerationTurn) requestedModel(turn int, first string, result *service.OpenAIForwardResult) string {
+	if turn == 1 {
+		return first
+	}
+	if result != nil {
+		if model := strings.TrimSpace(result.Model); model != "" {
+			return model
+		}
+	}
+	return t.model
+}
+
 type openAIWSTurnChannelMappingSnapshot struct {
 	turn    int
 	mapping service.ChannelMappingResult
@@ -3211,19 +3228,16 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	}
 	cyberBlockedThisConn := false
 	cyberBlockPendingAfterFailover := false
-	var cyberTurnBodiesMu sync.Mutex
-	cyberTurnBodies := map[int][]byte{1: append([]byte(nil), firstMessage...)}
-	setCyberTurnBody := func(turn int, payload []byte) {
-		cyberTurnBodiesMu.Lock()
-		cyberTurnBodies[turn] = append([]byte(nil), payload...)
-		cyberTurnBodiesMu.Unlock()
-	}
-	takeCyberTurnBody := func(turn int) []byte {
-		cyberTurnBodiesMu.Lock()
-		body := cyberTurnBodies[turn]
-		delete(cyberTurnBodies, turn)
-		cyberTurnBodiesMu.Unlock()
-		return body
+	var cyberTurnsMu sync.Mutex
+	cyberTurns := map[int]wsModerationTurn{1: {body: append([]byte(nil), firstMessage...), model: reqModel}}
+	getCyberTurn := func(turn int, consume bool) wsModerationTurn {
+		cyberTurnsMu.Lock()
+		defer cyberTurnsMu.Unlock()
+		state := cyberTurns[turn]
+		if consume {
+			delete(cyberTurns, turn)
+		}
+		return state
 	}
 
 	// 解析渠道级模型映射
@@ -3634,7 +3648,6 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 			closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "billing check failed")
 			return
 		}
-		cyberTurnModel := reqModel
 		hooks := &service.OpenAIWSIngressHooks{
 			ClientLifecycleContext:      clientLifecycleCtx,
 			InitialRequestModel:         reqModel,
@@ -3647,7 +3660,6 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				service.ResetOpenAIOAuthAttemptScheduleFailure(c)
 				c.Set(securityAuditWSTurnContextKey, turn)
 				service.BeginOpsStreamTurn(c, turn)
-				setCyberTurnBody(turn, payload)
 				model := strings.TrimSpace(originalModel)
 				if model == "" {
 					model = strings.TrimSpace(gjson.GetBytes(payload, "model").String())
@@ -3655,7 +3667,9 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				if model == "" {
 					model = reqModel
 				}
-				cyberTurnModel = model
+				cyberTurnsMu.Lock()
+				cyberTurns[turn] = wsModerationTurn{body: append([]byte(nil), payload...), model: model}
+				cyberTurnsMu.Unlock()
 				// 连接级 cyber session gate 也在 BeforeRequest 先执行，使 native 与
 				// passthrough ingress 都能在 BeforeTurn 及上游写入前无副作用地拒绝。
 				// BeforeTurn 中保留同一检查作为防御式兜底。
@@ -3720,7 +3734,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 			},
 			BeforeTurn: func(turn int) error {
 				// turn==1 的会话屏蔽已由握手层检查覆盖；连接内 flag 只拦截后续 turn。
-				if cyberBlockedThisConn && !h.cyberPolicyLogOnly(c, apiKey, cyberTurnModel) {
+				if cyberBlockedThisConn && !h.cyberPolicyLogOnly(c, apiKey, getCyberTurn(turn, false).model) {
 					return service.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, cyberSessionBlockedClientMsg, nil)
 				}
 				// 长连接跨峰谷/倍率刷新防护：每个 turn 按当前时刻重装门并复核
@@ -3768,7 +3782,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 			},
 			AfterTurn: func(turn int, result *service.OpenAIForwardResult, turnErr error) {
 				turnStart := getTurnStart(turn)
-				cyberBlockBody := takeCyberTurnBody(turn)
+				cyberTurn := getCyberTurn(turn, true)
 				// 每次 attempt 都清 cyber mark；failover 链结束前保留 recorded guard，
 				// 避免同一逻辑 turn 换号后重复落风控。CyberBlocked 必须在 submit 前
 				// 同步预捕获（task 闭包由 worker 池异步执行，届时 mark 已清除）。
@@ -3776,13 +3790,8 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 					clearCyberPolicyAttemptState(c, !cyberBlockPendingAfterFailover)
 				}()
 				releaseTurnSlots()
-				turnRequestedModel := reqModel
+				turnRequestedModel := cyberTurn.requestedModel(turn, reqModel, result)
 				turnUpstreamModel := ""
-				if result != nil && turn > 1 {
-					if model := strings.TrimSpace(result.Model); model != "" {
-						turnRequestedModel = model
-					}
-				}
 				if result != nil {
 					turnUpstreamModel = strings.TrimSpace(result.UpstreamModel)
 				}
@@ -3798,7 +3807,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				turnUsageFields := turnMapping.ToUsageFields(turnRequestedModel, turnUpstreamModel)
 				mark := service.GetOpsCyberPolicy(c)
 				cyberMarked := mark != nil && mark.Code == "cyber_policy"
-				h.recordCyberPolicyIfMarked(c, apiKey, account, subscription, turnRequestedModel, turnErr != nil, cyberBlockBody, turnUsageFields, requestPayloadHash, turn)
+				h.recordCyberPolicyIfMarked(c, apiKey, account, subscription, turnRequestedModel, turnErr != nil, cyberTurn.body, turnUsageFields, requestPayloadHash, turn)
 				cyberBlockedThisConn, cyberBlockPendingAfterFailover = advanceOpenAIWSCyberBlockState(
 					cyberBlockedThisConn,
 					cyberBlockPendingAfterFailover,

@@ -1950,8 +1950,8 @@ func TestContentModerationScopeRules(t *testing.T) {
 	cfg.ExcludedAccountIDs = []int64{42}
 	require.NoError(t, json.Unmarshal([]byte(`[
  {"user_filter":{"mode":"include","user_ids":[1]}},
- {"model_filter":{"type":"include","models":["gpt-6.1-terra"]}},
- {"name":"gemini-逆向","all_groups":false,"group_ids":[7]},
+ {"model_filter":{"type":"include","models":["model-a"]}},
+ {"name":"group-a","all_groups":false,"group_ids":[7]},
  {"all_groups":false,"group_ids":[8],"user_filter":{"mode":"exclude","user_ids":[3]},"model_filter":{"type":"include","models":["other"]}}
  ]`), &cfg.ScopeRules))
 	svc, _ := newContentModerationModelFilterTestService(t, cfg)
@@ -1961,7 +1961,7 @@ func TestContentModerationScopeRules(t *testing.T) {
 		model       string
 		hit         bool
 	}{
-		{1, 9, "other", true}, {3, 9, " GPT-6.1-TERRA ", true}, {3, 7, "other", true}, {2, 7, "gpt-6.1-terra", false},
+		{1, 9, "other", true}, {3, 9, " MODEL-A ", true}, {3, 7, "other", true}, {2, 7, "model-a", false},
 		{99, 9, "other", false}, {3, 8, "other", false}, {4, 8, "other", true}, {4, 8, "x", false},
 	} {
 		in := ContentModerationCheckInput{UserID: tc.user, GroupID: &tc.group, Model: tc.model, Protocol: ContentModerationProtocolOpenAIChat, Body: []byte(`{"messages":[{"role":"user","content":"secret-token"}]}`)}

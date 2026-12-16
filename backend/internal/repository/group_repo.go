@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -967,26 +968,16 @@ func (r *groupRepository) deleteCascade(ctx context.Context, id int64, requireEm
 	if _, err := txClient.Group.Delete().Where(group.IDEQ(id)).Exec(ctx); err != nil {
 		return nil, err
 	}
-	// Lock and validate the text value before using JSONB operators. A legacy
-	// malformed setting must not prevent deletion or be silently replaced.
+	// 持有设置行锁直到删组提交，避免并发删除互相覆盖。
 	var moderationValue string
 	err = scanSingleRow(ctx, exec, `SELECT value FROM settings WHERE key = $1 FOR UPDATE`,
 		[]any{service.SettingKeyContentModerationConfig}, &moderationValue)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	// Keep the moderation scope in sync in the same transaction. Updating the
-	// setting row in SQL also serializes concurrent group deletions across nodes.
-	if err == nil && json.Valid([]byte(moderationValue)) {
-		if _, err := exec.ExecContext(ctx, `UPDATE settings
-		SET value = jsonb_set(value::jsonb, '{group_ids}',
-			(SELECT COALESCE(jsonb_agg(group_id ORDER BY ord), '[]'::jsonb)
-			 FROM jsonb_array_elements(value::jsonb->'group_ids') WITH ORDINALITY AS ids(group_id, ord)
-			 WHERE group_id <> to_jsonb($2::bigint)))::text,
-			updated_at = NOW()
-		WHERE key = $1 AND jsonb_typeof(value::jsonb->'group_ids') = 'array'
-			AND value::jsonb->'group_ids' @> jsonb_build_array($2::bigint)`,
-			service.SettingKeyContentModerationConfig, id); err != nil {
+	if updated, changed := removeModerationGroup(moderationValue, id); changed {
+		if _, err := exec.ExecContext(ctx, `UPDATE settings SET value = $2, updated_at = NOW() WHERE key = $1`,
+			service.SettingKeyContentModerationConfig, updated); err != nil {
 			return nil, err
 		}
 	}
@@ -1001,6 +992,49 @@ func (r *groupRepository) deleteCascade(ctx context.Context, id int64, requireEm
 	}
 
 	return affectedUserIDs, nil
+}
+
+// 仅修改分组引用，保留未知字段和原始数值精度。旧配置损坏时保持原值。
+func removeModerationGroup(value string, id int64) (string, bool) {
+	type object = map[string]json.RawMessage
+	var config object
+	if json.Unmarshal([]byte(value), &config) != nil {
+		return value, false
+	}
+	remove := func(scope object) bool {
+		var ids []int64
+		if json.Unmarshal(scope["group_ids"], &ids) != nil || !slices.Contains(ids, id) {
+			return false
+		}
+		ids = slices.DeleteFunc(ids, func(candidate int64) bool { return candidate == id })
+		scope["group_ids"], _ = json.Marshal(ids)
+		return true
+	}
+	changed := remove(config)
+	var rules []object
+	if json.Unmarshal(config["scope_rules"], &rules) == nil && len(rules) > 0 {
+		kept := rules[:0]
+		for _, rule := range rules {
+			if remove(rule) {
+				changed = true
+				if string(rule["all_groups"]) == "false" && string(rule["group_ids"]) == "[]" {
+					continue
+				}
+			}
+			kept = append(kept, rule)
+		}
+		if len(kept) == 0 {
+			// 空规则列表会回退旧范围，最后一条被删空时必须显式匹配零个分组。
+			config["all_groups"] = json.RawMessage("false")
+			config["group_ids"] = json.RawMessage("[]")
+		}
+		config["scope_rules"], _ = json.Marshal(kept)
+	}
+	if !changed {
+		return value, false
+	}
+	updated, err := json.Marshal(config)
+	return string(updated), err == nil
 }
 
 type groupAccountCounts struct {

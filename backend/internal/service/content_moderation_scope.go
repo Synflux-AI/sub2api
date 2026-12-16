@@ -18,6 +18,9 @@ type ContentModerationScopeRule struct {
 }
 
 func (r *ContentModerationScopeRule) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		return infraerrors.BadRequest("INVALID_CONTENT_MODERATION_SCOPE", "审计范围规则不能为 null")
+	}
 	type rule ContentModerationScopeRule
 	value := rule{AllGroups: true}
 	if err := json.Unmarshal(data, &value); err != nil {

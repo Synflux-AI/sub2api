@@ -25,6 +25,35 @@ func (r *moderationEngineSettings) Set(_ context.Context, _ string, value string
 	return nil
 }
 
+type moderationLockSettings struct {
+	moderationEngineSettings
+	locked []int64
+}
+
+func (r *moderationLockSettings) SetContentModerationConfig(_ context.Context, value string, ids []int64) error {
+	r.value, r.locked = value, ids
+	return nil
+}
+
+func TestContentModerationScopeUpdate(t *testing.T) {
+	settings := &moderationLockSettings{}
+	svc := service.NewContentModerationService(settings, nil, nil, nil, nil, nil, nil, nil)
+	t.Cleanup(svc.Stop)
+	router := gin.New()
+	router.PUT("/config", NewContentModerationHandler(svc).UpdateConfig)
+	put := func(body string) int {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodPut, `/config`, strings.NewReader(body)))
+		return w.Code
+	}
+	require.Equal(t, http.StatusBadRequest, put(`{"scope_rules":[null]}`))
+	require.Empty(t, settings.value)
+	require.Equal(t, http.StatusOK, put(`{"group_ids":[1],"scope_rules":[{"all_groups":false,"group_ids":[3,2]},{"all_groups":false,"group_ids":[2,4]}]}`))
+	require.Equal(t, []int64{1, 2, 3, 4}, settings.locked)
+	require.Equal(t, http.StatusOK, put(`{"record_non_hits":true}`))
+	require.Equal(t, []int64{1, 2, 3, 4}, settings.locked)
+}
+
 func TestContentModerationEngineHandlerRoundTrip(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	settings := &moderationEngineSettings{value: `{"api_keys":["legacy-secret"],"model":"omni-moderation-latest"}`}

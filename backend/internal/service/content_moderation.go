@@ -881,7 +881,11 @@ func (s *ContentModerationService) UpdateConfig(ctx context.Context, input Updat
 	if writer, ok := s.settingRepo.(interface {
 		SetContentModerationConfig(context.Context, string, []int64) error
 	}); ok {
-		saveErr = writer.SetContentModerationConfig(ctx, string(raw), cfg.GroupIDs)
+		groupIDs := append([]int64{}, cfg.GroupIDs...)
+		for _, rule := range cfg.ScopeRules {
+			groupIDs = append(groupIDs, rule.GroupIDs...)
+		}
+		saveErr = writer.SetContentModerationConfig(ctx, string(raw), normalizeInt64IDs(groupIDs))
 		if errors.Is(saveErr, ErrGroupNotFound) {
 			return nil, infraerrors.BadRequest("INVALID_CONTENT_MODERATION_GROUP", "审计分组不存在")
 		}

@@ -384,6 +384,10 @@ func (s *GroupRepoSuite) TestDeleteCascadeRemovesOnlySelectedModerationGroup() {
 			s.Require().NoError(s.repo.Create(s.ctx, deleted))
 			s.Require().NoError(s.repo.Create(s.ctx, kept))
 			config := map[string]any{"group_ids": []int64{kept.ID, deleted.ID}, "all_groups": false, "mode": "observe"}
+			config["scope_rules"] = []map[string]any{
+				{"all_groups": false, "group_ids": []int64{deleted.ID}},
+				{"all_groups": false, "group_ids": []int64{deleted.ID, kept.ID}},
+			}
 			raw, err := json.Marshal(config)
 			s.Require().NoError(err)
 			s.Require().NoError(NewSettingRepository(s.tx.Client()).Set(s.ctx, service.SettingKeyContentModerationConfig, string(raw)))
@@ -396,11 +400,14 @@ func (s *GroupRepoSuite) TestDeleteCascadeRemovesOnlySelectedModerationGroup() {
 			stored, err := NewSettingRepository(s.tx.Client()).GetValue(s.ctx, service.SettingKeyContentModerationConfig)
 			s.Require().NoError(err)
 			var got struct {
-				GroupIDs []int64 `json:"group_ids"`
-				Mode     string  `json:"mode"`
+				Rules    []service.ContentModerationScopeRule `json:"scope_rules"`
+				GroupIDs []int64                              `json:"group_ids"`
+				Mode     string                               `json:"mode"`
 			}
 			s.Require().NoError(json.Unmarshal([]byte(stored), &got))
 			s.Require().Equal([]int64{kept.ID}, got.GroupIDs)
+			s.Require().Len(got.Rules, 1)
+			s.Require().Equal([]int64{kept.ID}, got.Rules[0].GroupIDs)
 			s.Require().Equal("observe", got.Mode)
 		})
 	}
