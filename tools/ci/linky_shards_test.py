@@ -58,22 +58,55 @@ class ShardTest(unittest.TestCase):
         cls.command = [str(binary), "-test.count=1", "-test.paniconexit0"]
 
     def test_equivalence(self):
-        for count in (1, 2, 4, 8):
-            shards.measure(self.command, count, self.folder)
-        baseline = (self.folder / "baseline.json").read_text()
+        output = subprocess.check_output(["go", "tool", "test2json", *self.command, "-test.v=test2json"])
+        actual = shards.run_service(self.command)
+        baseline = {action: Counter() for action in ("run", "pass", "skip", "fail")}
+        for line in output.splitlines():
+            event = json.loads(line)
+            if event.get("Test") and event["Action"] in baseline:
+                baseline[event["Action"]][event["Test"]] += 1
+        self.assertEqual(actual, baseline)
+        self.assertEqual(actual["skip"], Counter(TestAB=1))
         for name in ("TestA/子测试", "Example", "FuzzSeed/seed#0"):
-            self.assertIn([name, "pass", 1], json.loads(baseline))
+            self.assertEqual(actual["pass"][name], 1)
+
+    def test_identity_and_counts(self):
+        for action in ("pass", "skip", "fail"):
+            events = {key: Counter() for key in ("run", "pass", "skip", "fail")}
+            events["run"].update(["TestA", "TestA/one"])
+            events["pass"]["TestA"] = 1
+            events[action]["TestA/two"] = 1
+            with self.assertRaisesRegex(RuntimeError, "测试结果异常"):
+                shards.validate(events, Counter(TestA=1))
+            del events[action]["TestA/two"]
+            events[action]["TestA/one"] = 2
+            with self.assertRaisesRegex(RuntimeError, "测试结果异常"):
+                shards.validate(events, Counter(TestA=1))
+
+    def test_workflow_requires_completion(self):
+        workflow = shards.SERVICE.parents[2] / ".github/workflows/linky-ci.yml"
+        unit = workflow.read_text().split("\n  unit:\n")[1].split("\n  integration:\n")[0]
+        self.assertIn("GOFLAGS: -count=1", unit)
+        self.assertIn('go test -tags=unit -exec "python3 $GITHUB_WORKSPACE/tools/ci/linky_shards.py" ./...', unit)
+        check = unit.split("- name: Verify service test completion")[1].split("- name:")[0]
+        script = check.split("run: |\n")[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            for content in (None, "", "done"):
+                if content is not None:
+                    (Path(tmp) / "linky-service-results").write_text(content)
+                result = subprocess.run(["bash", "-e", "-c", script], env={"RUNNER_TEMP": tmp}, capture_output=True)
+                self.assertEqual(result.returncode == 0, bool(content))
 
     def test_missing_and_failed(self):
         with self.assertRaisesRegex(RuntimeError, "分片不完整"):
-            shards.run_shard(self.command, 1, 0, Counter(TestMissing=1))
+            shards.run_shard(self.command, 0, Counter(TestMissing=1))
         with patch.dict(os.environ, LINKY_FORCE_FAILURE="1"), redirect_stdout(io.StringIO()):
             with self.assertRaisesRegex(RuntimeError, "异常退出"):
-                shards.measure(self.command, 2, self.folder)
+                shards.run_service(self.command)
 
     def test_interrupted_process(self):
         with self.assertRaisesRegex(RuntimeError, "异常退出"):
-            shards.run_shard(["/bin/sh", "-c", "kill -TERM $$"], 1, 0, Counter(TestA=1))
+            shards.run_shard(["/bin/sh", "-c", "kill -TERM $$"], 0, Counter(TestA=1))
 
     def test_other_packages(self):
         wrapper = [sys.executable, shards.__file__, "/bin/sh", "-c", 'exit "$1"', "sh"]
@@ -98,8 +131,8 @@ class ShardTest(unittest.TestCase):
             ["go", "test", "-tags=unit", "-exec", f'python3 "{script}"', "./..."],
             cwd=backend, env=env, text=True)
         self.assertEqual(output.count("ok  "), 2)
-        subprocess.run([sys.executable, script, "experiment"], cwd=root, env=env, check=True)
-        self.assertEqual(len((root / "measurements").read_text().splitlines()), 4)
+        summary = json.loads((root / "linky-service-results").read_text())
+        self.assertEqual(summary, {"run": 12, "pass": 11, "skip": 1, "fail": 0})
 
 
 if __name__ == "__main__":
