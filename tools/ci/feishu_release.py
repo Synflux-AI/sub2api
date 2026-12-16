@@ -90,7 +90,8 @@ def _changelog_elements(groups, limit):
     return elements
 
 
-STAGES = {"gate": "发布校验", "update-version": "更新版本", "build-frontend": "前端构建", "release": "镜像发布"}
+STAGES = {"gate": "发布校验", "update-version": "更新版本", "build-frontend": "前端构建",
+          "prepare-image": "镜像验证与构建", "release": "镜像发布"}
 
 
 def release_result(stages, cancelled=False, jobs=()):
