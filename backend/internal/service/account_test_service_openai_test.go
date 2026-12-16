@@ -748,6 +748,7 @@ func TestAccountTestService_OpenAIPelicanModeResponsesOutputTextDoneFallback(t *
 		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
 		Body: io.NopCloser(strings.NewReader(
 			"data: {\"type\":\"response.output_text.done\",\"text\":\"<svg xmlns=\\\"http://www.w3.org/2000/svg\\\"><circle r=\\\"10\\\"/></svg>\"}\n\n" +
+				"data: {\"type\":\"response.output_text.done\",\"text\":\"<svg xmlns=\\\"http://www.w3.org/2000/svg\\\"><circle r=\\\"10\\\"/></svg>\"}\n\n" +
 				"data: {\"type\":\"response.completed\"}\n\n",
 		)),
 	}}
@@ -766,6 +767,7 @@ func TestAccountTestService_OpenAIPelicanModeResponsesOutputTextDoneFallback(t *
 	err := svc.testOpenAIAccountConnection(ctx, account, "gpt-5.4", "", AccountTestModePelican)
 	require.NoError(t, err)
 	require.Equal(t, defaultOpenAIPelicanTestPrompt, gjson.GetBytes(upstream.lastBody, "input.0.content.0.text").String())
+	require.Equal(t, 1, strings.Count(recorder.Body.String(), `"type":"content"`))
 	require.Contains(t, recorder.Body.String(), "circle")
 	require.Contains(t, recorder.Body.String(), `"success":true`)
 }

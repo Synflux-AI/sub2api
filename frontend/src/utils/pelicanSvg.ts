@@ -7,11 +7,24 @@ export interface PelicanSvgResult {
 }
 
 const FENCED_BLOCK_RE = /```(?:svg|xml|html)?\s*\n?([\s\S]*?)```/gi
-const DANGEROUS_TAG_NAMES = new Set(['script', 'foreignobject', 'iframe', 'object', 'embed'])
-const URL_ATTR_NAMES = new Set(['href', 'xlink:href', 'src', 'action', 'formaction'])
+const DANGEROUS_TAG_NAMES = new Set([
+  'script',
+  'foreignobject',
+  'iframe',
+  'object',
+  'embed',
+  'animate',
+  'set',
+  'animatetransform',
+  'animatemotion',
+  'handler',
+  'listener'
+])
+const URL_ATTR_LOCAL_NAMES = new Set(['href', 'src', 'action', 'formaction'])
 
 function extractBalancedSvg(input: string): string {
   const lower = input.toLowerCase()
+  const lastClose = lower.lastIndexOf('</svg>')
   let searchFrom = 0
 
   while (searchFrom < input.length) {
@@ -24,32 +37,40 @@ function extractBalancedSvg(input: string): string {
       continue
     }
 
-    let depth = 0
-    let cursor = start
+    const firstTagEnd = input.indexOf('>', start)
+    if (firstTagEnd === -1) return ''
+    if (input[firstTagEnd - 1] === '/') {
+      return input.slice(start, firstTagEnd + 1).trim()
+    }
+    if (lastClose < firstTagEnd) {
+      searchFrom = firstTagEnd + 1
+      continue
+    }
+
+    let depth = 1
+    let cursor = firstTagEnd + 1
     while (cursor < input.length) {
       const nextOpen = lower.indexOf('<svg', cursor)
       const nextClose = lower.indexOf('</svg>', cursor)
 
-      if (nextClose === -1) {
-        return ''
-      }
-
-      if (nextOpen !== -1 && nextOpen < nextClose) {
+      if (nextOpen !== -1 && (nextClose === -1 || nextOpen < nextClose)) {
         const afterOpen = input[nextOpen + 4]
         if (!afterOpen || /[\s>/]/.test(afterOpen)) {
           const tagEnd = input.indexOf('>', nextOpen)
-          if (tagEnd === -1) return ''
+          if (tagEnd === -1) break
           const selfClosing = input[tagEnd - 1] === '/'
           if (!selfClosing) {
             depth += 1
-          } else if (depth === 0) {
-            return input.slice(start, tagEnd + 1).trim()
           }
           cursor = tagEnd + 1
           continue
         }
         cursor = nextOpen + 4
         continue
+      }
+
+      if (nextClose === -1) {
+        break
       }
 
       depth -= 1
@@ -60,7 +81,7 @@ function extractBalancedSvg(input: string): string {
       cursor = closeEnd
     }
 
-    return ''
+    searchFrom = firstTagEnd + 1
   }
 
   return ''
@@ -97,32 +118,47 @@ function ensureSvgNamespaces(svg: string): string {
 
   if (additions.length === 0) return svg
 
-  openTag = openTag.replace(/>$/, ` ${additions.join(' ')}>`)
+  openTag = openTag.replace(/(\s*\/?)>$/, ` ${additions.join(' ')}$1>`)
   return openTag + svg.slice(openTagMatch[0].length)
 }
 
-function isUnsafeUrlValue(value: string): boolean {
+function isSafeInternalUrlValue(value: string): boolean {
   const normalized = Array.from(value)
     .filter((ch) => ch.charCodeAt(0) > 0x20)
     .join('')
-    .toLowerCase()
-  if (!normalized || normalized.startsWith('#')) {
-    return false
-  }
-  return (
-    normalized.startsWith('javascript:') ||
-    normalized.startsWith('vbscript:') ||
-    normalized.startsWith('data:text/html') ||
-    normalized.startsWith('http://') ||
-    normalized.startsWith('https://') ||
-    normalized.startsWith('//')
-  )
+  return normalized.startsWith('#') && normalized.length > 1 && !normalized.includes('\\')
 }
 
 function sanitizeStyleText(cssText: string): string {
-  return cssText
-    .replace(/@import[^;]*;?/gi, '')
-    .replace(/url\(\s*(['"]?)\s*(?:https?:|\/\/|javascript:|data:text\/html)[^)]*\)/gi, 'none')
+  const withoutComments = cssText.replace(/\/\*[\s\S]*?\*\//g, '')
+  return withoutComments
+    .replace(/@[\sa-z0-9_\\-]*import[^;]*;?/gi, '')
+    .replace(/u(?:\\[0-9a-f]{1,6}\s?|\\.)*r(?:\\[0-9a-f]{1,6}\s?|\\.)*l\s*\(\s*([^)]*)\)/gi, (_match, rawInner: string) => {
+      const inner = String(rawInner || '')
+        .trim()
+        .replace(/^['"]|['"]$/g, '')
+        .trim()
+      if (isSafeInternalUrlValue(inner)) {
+        return `url(${inner})`
+      }
+      return 'none'
+    })
+}
+
+function sanitizeAttributeUrlFunctions(value: string): string {
+  if (!/url\s*\(/i.test(value)) {
+    return value
+  }
+  return value.replace(/url\s*\(\s*([^)]*)\)/gi, (_match, rawInner: string) => {
+    const inner = String(rawInner || '')
+      .trim()
+      .replace(/^['"]|['"]$/g, '')
+      .trim()
+    if (isSafeInternalUrlValue(inner)) {
+      return `url(${inner})`
+    }
+    return 'none'
+  })
 }
 
 function ensureRenderableDimensions(root: Element): void {
@@ -159,16 +195,23 @@ function sanitizeSvgTree(root: Element): void {
 
     for (const attr of Array.from(el.attributes)) {
       const attrName = attr.name.toLowerCase()
-      if (attrName.startsWith('on')) {
+      const attrLocalName = (attr.localName || attr.name.split(':').pop() || attr.name).toLowerCase()
+      if (attrName.startsWith('on') || attrLocalName.startsWith('on')) {
         el.removeAttribute(attr.name)
         continue
       }
-      if (URL_ATTR_NAMES.has(attrName) && isUnsafeUrlValue(attr.value)) {
-        el.removeAttribute(attr.name)
+      if (URL_ATTR_LOCAL_NAMES.has(attrLocalName)) {
+        if (!isSafeInternalUrlValue(attr.value)) {
+          el.removeAttribute(attr.name)
+        }
         continue
       }
       if (attrName === 'style' && attr.value) {
         el.setAttribute(attr.name, sanitizeStyleText(attr.value))
+        continue
+      }
+      if (attr.value && /url\s*\(/i.test(attr.value)) {
+        el.setAttribute(attr.name, sanitizeAttributeUrlFunctions(attr.value))
       }
     }
   }
@@ -179,8 +222,28 @@ function sanitizeSvgTree(root: Element): void {
   ensureRenderableDimensions(root)
 }
 
-export function extractAndSanitizePelicanSvg(text: string): PelicanSvgResult {
-  const rawSvg = extractRawSvgFromResponse(text)
+function extractParserErrorMessage(parserError: Element | null): string {
+  if (!parserError) return 'Invalid SVG document'
+
+  const detailDiv = parserError.querySelector('div')
+  const rawText = (detailDiv?.textContent || parserError.textContent || '').trim()
+  if (!rawText) return 'Invalid SVG document'
+
+  const lines = rawText
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(
+      (line) =>
+        line.length > 0 &&
+        !/^this page contains the following errors:?$/i.test(line) &&
+        !/^below is a rendering of the page/i.test(line)
+    )
+
+  const summary = (lines[0] || rawText.split('\n')[0] || 'Invalid SVG document').trim()
+  return summary.slice(0, 200)
+}
+
+export function sanitizePelicanSvg(rawSvg: string): PelicanSvgResult {
   if (!rawSvg) {
     return {
       status: 'missing',
@@ -197,13 +260,12 @@ export function extractAndSanitizePelicanSvg(text: string): PelicanSvgResult {
   const root = doc.documentElement
 
   if (parserError || !root || (root.localName || root.tagName || '').toLowerCase() !== 'svg') {
-    const errorText = parserError?.textContent?.trim() || 'Invalid SVG document'
     return {
       status: 'invalid',
       rawSvg,
       sanitizedSvg: '',
       dataUrl: '',
-      error: errorText.split('\n')[0].trim().slice(0, 200)
+      error: extractParserErrorMessage(parserError)
     }
   }
 
@@ -218,4 +280,9 @@ export function extractAndSanitizePelicanSvg(text: string): PelicanSvgResult {
     sanitizedSvg,
     dataUrl
   }
+}
+
+export function extractAndSanitizePelicanSvg(text: string): PelicanSvgResult {
+  const rawSvg = extractRawSvgFromResponse(text)
+  return sanitizePelicanSvg(rawSvg)
 }

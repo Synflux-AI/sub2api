@@ -3078,7 +3078,7 @@ func (s *AccountTestService) processOpenAIChatCompletionsStream(c *gin.Context, 
 func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader) error {
 	reader := bufio.NewReader(body)
 	seenCompleted := false
-	emittedDelta := false
+	emittedText := false
 
 	for {
 		line, err := reader.ReadString('\n')
@@ -3118,13 +3118,14 @@ func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader)
 		case "response.output_text.delta":
 			// OpenAI Responses API uses "delta" field for text content
 			if delta, ok := data["delta"].(string); ok && delta != "" {
-				emittedDelta = true
+				emittedText = true
 				s.sendEvent(c, TestEvent{Type: "content", Text: delta})
 			}
 		case "response.output_text.done":
 			// Some OpenAI-compatible proxies emit only output_text.done without incremental deltas.
-			if !emittedDelta {
+			if !emittedText {
 				if text, ok := data["text"].(string); ok && text != "" {
+					emittedText = true
 					s.sendEvent(c, TestEvent{Type: "content", Text: text})
 				}
 			}

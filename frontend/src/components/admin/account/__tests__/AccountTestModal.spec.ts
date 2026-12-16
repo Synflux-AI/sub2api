@@ -293,6 +293,7 @@ describe('AccountTestModal', () => {
         .find((b) => b.text().includes('admin.accounts.openai.pelicanDownloadSvg'))
       expect(downloadBtn).toBeTruthy()
       await downloadBtn!.trigger('click')
+      await new Promise((resolve) => setTimeout(resolve, 0))
       expect(createObjectURLSpy).toHaveBeenCalledTimes(1)
       expect(clickSpy).toHaveBeenCalledTimes(1)
       expect(revokeObjectURLSpy).toHaveBeenCalledWith('blob:pelican-svg')
@@ -339,6 +340,45 @@ describe('AccountTestModal', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('admin.accounts.openai.pelicanSvgMissing')
+  })
+
+  it('OpenAI 鹈鹕测试返回畸形 SVG 时展示解析失败告警且不提供复制和下载', async () => {
+    getAvailableModels.mockResolvedValue([
+      { id: 'gpt-5.4', display_name: 'GPT-5.4' }
+    ])
+    const malformedSvg = '<svg xmlns="http://www.w3.org/2000/svg"><g><script>alert(1)</script></svg>'
+    global.fetch = vi.fn().mockResolvedValue(
+      createStreamResponse([
+        'data: {"type":"test_start","model":"gpt-5.4"}\n',
+        `data: ${JSON.stringify({ type: 'content', text: malformedSvg })}\n`,
+        'data: {"type":"test_complete","success":true}\n'
+      ])
+    ) as any
+
+    const wrapper = mountModal({
+      id: 46,
+      name: 'OpenAI API Key',
+      platform: 'openai',
+      type: 'apikey',
+      status: 'active'
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+
+    ;(wrapper.vm as any).selectedModelId = 'gpt-5.4'
+    ;(wrapper.vm as any).testMode = 'pelican'
+    await (wrapper.vm as any).startTest()
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('admin.accounts.openai.pelicanSvgInvalid')
+    expect(wrapper.find('img[alt="admin.accounts.openai.pelicanPreviewAlt"]').exists()).toBe(false)
+    expect(
+      wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.openai.pelicanCopySvg'))
+    ).toBeUndefined()
+    expect(
+      wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.openai.pelicanDownloadSvg'))
+    ).toBeUndefined()
   })
 
   it('OpenAI 切换到图片模型时会隐藏鹈鹕模式并回退到默认模式', async () => {

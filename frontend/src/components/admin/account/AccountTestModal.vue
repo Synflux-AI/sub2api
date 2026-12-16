@@ -244,7 +244,7 @@
               {{ t('admin.accounts.openai.pelicanSvgValid') }}
             </span>
           </div>
-          <div v-if="pelicanSvgResult.rawSvg" class="flex items-center gap-2">
+          <div v-if="pelicanSvgResult.status === 'ok'" class="flex items-center gap-2">
             <button
               type="button"
               class="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50 dark:border-dark-500 dark:bg-dark-700 dark:text-gray-200 dark:hover:bg-dark-600"
@@ -453,7 +453,11 @@ import { useClipboard } from '@/composables/useClipboard'
 import { buildApiUrl } from '@/api/client'
 import { ADMIN_UI_REQUEST_HEADER } from '@/api/adminUIRequest'
 import { adminAPI } from '@/api/admin'
-import { extractAndSanitizePelicanSvg, type PelicanSvgResult } from '@/utils/pelicanSvg'
+import {
+  extractRawSvgFromResponse,
+  sanitizePelicanSvg,
+  type PelicanSvgResult
+} from '@/utils/pelicanSvg'
 import type { Account, ClaudeModel } from '@/types'
 
 const { t } = useI18n()
@@ -521,15 +525,24 @@ const openAITestModeOptions = computed(() => {
   return options
 })
 const isOpenAIPelicanTest = computed(() => isOpenAIAccount.value && testMode.value === 'pelican')
+const extractedPelicanRawSvg = computed(() => {
+  if (!isOpenAIAccount.value || activeTestMode.value !== 'pelican') return ''
+  if (status.value === 'connecting') {
+    if (!rawResponseText.value.toLowerCase().includes('</svg>')) return ''
+    return extractRawSvgFromResponse(rawResponseText.value)
+  }
+  if (status.value !== 'success') return ''
+  return extractRawSvgFromResponse(rawResponseText.value)
+})
 const pelicanSvgResult = computed<PelicanSvgResult | null>(() => {
   if (!isOpenAIAccount.value || activeTestMode.value !== 'pelican') return null
   if (status.value === 'connecting') {
-    if (!rawResponseText.value.toLowerCase().includes('</svg>')) return null
-    const liveResult = extractAndSanitizePelicanSvg(rawResponseText.value)
+    if (!extractedPelicanRawSvg.value) return null
+    const liveResult = sanitizePelicanSvg(extractedPelicanRawSvg.value)
     return liveResult.status === 'ok' ? liveResult : null
   }
   if (status.value !== 'success') return null
-  return extractAndSanitizePelicanSvg(rawResponseText.value)
+  return sanitizePelicanSvg(extractedPelicanRawSvg.value)
 })
 const grokTestModeOptions = computed(() => [
   { value: 'text', label: t('admin.accounts.grok.testModeText') },
@@ -1166,13 +1179,13 @@ const copyOutput = () => {
 }
 
 const copyPelicanSvg = () => {
-  const svg = pelicanSvgResult.value?.sanitizedSvg || pelicanSvgResult.value?.rawSvg
+  const svg = pelicanSvgResult.value?.status === 'ok' ? pelicanSvgResult.value.sanitizedSvg : ''
   if (!svg) return
   copyToClipboard(svg, t('admin.accounts.openai.pelicanSvgCopied'))
 }
 
 const downloadPelicanSvg = () => {
-  const svg = pelicanSvgResult.value?.sanitizedSvg || pelicanSvgResult.value?.rawSvg
+  const svg = pelicanSvgResult.value?.status === 'ok' ? pelicanSvgResult.value.sanitizedSvg : ''
   if (!svg) return
   const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' })
   const url = URL.createObjectURL(blob)
@@ -1182,7 +1195,7 @@ const downloadPelicanSvg = () => {
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)
-  URL.revokeObjectURL(url)
+  setTimeout(() => URL.revokeObjectURL(url), 0)
 }
 </script>
 
