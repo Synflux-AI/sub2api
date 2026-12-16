@@ -648,3 +648,26 @@ func TestGeminiUnrelatedPayloadStaysNil(t *testing.T) {
 	feedGemini(o, `{"totalTokens":12}`, `not json`, `[]`)
 	require.Nil(t, o.Snapshot(), "countTokens and junk must not claim an outcome")
 }
+
+func TestObserveAnthropicContentBlock(t *testing.T) {
+	onlyStart := NewObserver(ProtocolAnthropicMessages)
+	onlyStart.ObserveAnthropicPayload([]byte(`{"type":"message_start","message":{"usage":{"input_tokens":10}}}`))
+	onlyStart.ObserveAnthropicPayload([]byte(`{"type":"error","error":{"type":"api_error","message":"reset"}}`))
+	got := onlyStart.Snapshot()
+	if got == nil || got.ContentBlock {
+		t.Fatalf("message_start + error 不应标记 content_block: %+v", got)
+	}
+
+	thinking := NewObserver(ProtocolAnthropicMessages)
+	thinking.ObserveAnthropicPayload([]byte(`{"type":"message_start","message":{}}`))
+	thinking.ObserveAnthropicPayload([]byte(`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`))
+	if got := thinking.Snapshot(); !got.ContentBlock || got.HasOutput {
+		t.Fatalf("thinking 块应标记 content_block 但不算可消费输出: %+v", got)
+	}
+
+	full := NewObserver(ProtocolAnthropicMessages)
+	full.ObserveAnthropicPayload([]byte(`{"type":"message","content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn"}`))
+	if got := full.Snapshot(); !got.ContentBlock {
+		t.Fatalf("非流式带 content 的消息应标记 content_block: %+v", got)
+	}
+}

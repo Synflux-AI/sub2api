@@ -280,6 +280,45 @@ describe('admin UsageTable tooltip', () => {
     expect(wrapper.text()).not.toContain('x2')
   })
 
+  it.each([
+    ['en', 'Error · not billed'],
+    ['zh', '报错未计费'],
+  ] as const)('marks only waived stream-error rows with localized text in %s', (language, label) => {
+    locale = language
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [
+          {
+            ...baseImageRow,
+            request_id: 'req-waived',
+            actual_cost: 0,
+            billing_waived_reason: 'stream_error_before_content',
+          },
+          {
+            ...baseImageRow,
+            request_id: 'req-billed',
+            billing_waived_reason: null,
+          },
+        ],
+        loading: false,
+        columns: [],
+      },
+      global: {
+        stubs: {
+          DataTable: DataTableStub,
+          EmptyState: true,
+          Icon: true,
+          Teleport: true,
+        },
+      },
+    })
+
+    expect(wrapper.findAll('[data-testid="billing-waived-marker"]')).toHaveLength(1)
+    const marker = wrapper.get('[data-request-id="req-waived"] [data-testid="billing-waived-marker"]')
+    expect(marker.text()).toBe(label)
+    expect(marker.attributes('title')).toBeTruthy()
+  })
+
   it('keeps the request type badge and adds a separate badge only for native compaction rows', () => {
     const DataTableStreamStub = {
       props: ['data'],

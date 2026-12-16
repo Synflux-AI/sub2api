@@ -449,6 +449,14 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		}
 	}
 
+	// #409：上游是 Anthropic 原生、流在交付任何 content block 之前以错误结束时，
+	// 客户看到的是失败，不按 message_start 的 input 收费；只清零客户实付。
+	waivedReason := streamErrorBillingWaivedReason(result.Stream, result.ResponseOutcome)
+	if waivedReason != "" {
+		logStreamErrorBillingWaived("service.openai_gateway", account, result.RequestID, waivedReason, result.ResponseOutcome, cost)
+		cost = waiveCustomerCost(cost)
+	}
+
 	// Determine billing type
 	isSubscriptionBilling := subscription != nil && apiKey.Group != nil && apiKey.Group.IsSubscriptionType()
 	billingType := BillingTypeBalance
@@ -608,6 +616,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 
 	// 添加 SessionID（客户端显式会话标识；缺失/无效时保持 nil）
 	usageLog.SessionID = optionalTrimmedStringPtr(input.SessionID)
+	usageLog.BillingWaivedReason = optionalTrimmedStringPtr(waivedReason)
 
 	if apiKey.GroupID != nil {
 		usageLog.GroupID = apiKey.GroupID

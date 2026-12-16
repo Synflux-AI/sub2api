@@ -584,6 +584,8 @@ export default {
       outputCost: '输出费用',
       longContext: '长上下文',
       longContextPricingTooltip: '已应用长上下文计费。输入和输出费率取决于定价档位，并非统一倍率。',
+      billingWaived: '报错未计费',
+      billingWaivedTooltip: '上游已回报 input 用量，但流在交付任何内容前以错误结束。token 与标准价保留供对账，未向客户收费。',
       cacheCreationCost: '缓存创建费用',
       cacheReadCost: '缓存读取费用',
       inputTokens: '输入 Token',

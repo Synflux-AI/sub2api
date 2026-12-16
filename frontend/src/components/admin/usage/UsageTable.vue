@@ -258,6 +258,12 @@
                 :title="t('admin.usage.longContextPricingTooltip')"
                 class="inline-flex items-center rounded px-1 py-px text-[10px] font-semibold leading-tight bg-amber-100 text-amber-700 ring-1 ring-inset ring-amber-200 dark:bg-amber-500/20 dark:text-amber-300 dark:ring-amber-500/30"
               >{{ t('admin.usage.longContext') }}</span>
+              <span
+                v-if="row.billing_waived_reason"
+                data-testid="billing-waived-marker"
+                :title="t('admin.usage.billingWaivedTooltip')"
+                class="inline-flex items-center rounded px-1 py-px text-[10px] font-semibold leading-tight bg-red-100 text-red-700 ring-1 ring-inset ring-red-200 dark:bg-red-500/20 dark:text-red-300 dark:ring-red-500/30"
+              >{{ t('admin.usage.billingWaived') }}</span>
               <!-- Cost Detail Tooltip -->
               <div
                 class="group relative"

@@ -1,6 +1,9 @@
 package service
 
 import (
+	"log/slog"
+	"strings"
+
 	"github.com/Wei-Shaw/sub2api/internal/pkg/responseoutcome"
 	"github.com/gin-gonic/gin"
 )
@@ -42,4 +45,61 @@ func usageResponseOutcomeForStorage(outcome *responseoutcome.Outcome) *responseo
 		}
 	}
 	return outcome
+}
+
+// BillingWaivedReasonStreamErrorBeforeContent 标记「上游已在 message_start 里回报了
+// input 计量，但流在交付任何 content block 之前就以错误结束」的请求：客户端看到的是
+// 一次失败，因此该请求不向客户收费（actual_cost=0），token 与标准价仍照常落库供对账。
+const BillingWaivedReasonStreamErrorBeforeContent = "stream_error_before_content"
+
+// streamErrorBillingWaivedReason 判定一条用量是否属于「报错但已回报 input」而应免收客户
+// 费用，返回非空原因即免收。只认 Anthropic Messages 流式响应，并且同时满足：
+//   - 流以错误结束：观察到流内 error 事件，或没有观察到 message_stop 终态；
+//   - 没有交付任何 content block（含 thinking），客户端除 message_start 外一无所获；
+//   - 不是客户端先行断开——那是客户端主动放弃，不是上游报错。
+//
+// 观测缺失（outcome 为 nil）时一律不免收，保持原有计费口径。
+func streamErrorBillingWaivedReason(stream bool, outcome *responseoutcome.Outcome) string {
+	if !stream || outcome == nil || outcome.Protocol != responseoutcome.ProtocolAnthropicMessages {
+		return ""
+	}
+	if outcome.ContentBlock || outcome.ClientDisconnected {
+		return ""
+	}
+	if outcome.ErrorType == "" && outcome.Terminal {
+		return ""
+	}
+	return BillingWaivedReasonStreamErrorBeforeContent
+}
+
+// waiveCustomerCost 返回只把客户实付（ActualCost）清零的成本副本。各分项与 TotalCost
+// 保留：它们是上游标准价口径，账号成本统计（account_stats_cost）仍以此为准——上游
+// 是否向我们收费与是否向客户收费是两回事。
+func waiveCustomerCost(cost *CostBreakdown) *CostBreakdown {
+	if cost == nil {
+		return nil
+	}
+	waived := *cost
+	waived.ActualCost = 0
+	return &waived
+}
+
+// logStreamErrorBillingWaived 为每一次免收留下可审计痕迹：免收由上游流内行为驱动，
+// 必须能按账号统计，便于发现异常放大的免收量。
+func logStreamErrorBillingWaived(component string, account *Account, requestID, reason string, outcome *responseoutcome.Outcome, cost *CostBreakdown) {
+	attrs := []any{
+		"component", component,
+		"request_id", strings.TrimSpace(requestID),
+		"reason", reason,
+	}
+	if outcome != nil {
+		attrs = append(attrs, "error_type", outcome.ErrorType, "terminal", outcome.Terminal)
+	}
+	if cost != nil {
+		attrs = append(attrs, "waived_actual_cost", cost.ActualCost)
+	}
+	if account != nil {
+		attrs = append(attrs, "platform", account.Platform, "account_id", account.ID)
+	}
+	slog.Info("billing.stream_error_waived", attrs...)
 }

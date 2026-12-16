@@ -727,6 +727,9 @@ type UsageLog struct {
 	ActualCost                float64 `json:"actual_cost"`
 	RateMultiplier            float64 `json:"rate_multiplier"`
 	LongContextBillingApplied bool    `json:"long_context_billing_applied"`
+	// BillingWaivedReason 非空表示该请求以错误结束、免收客户费用（actual_cost=0），
+	// 例如 stream_error_before_content：上游回报了 input 但在交付任何内容前就报错。
+	BillingWaivedReason *string `json:"billing_waived_reason,omitempty"`
 
 	BillingType  int8   `json:"billing_type"`
 	RequestType  string `json:"request_type"`

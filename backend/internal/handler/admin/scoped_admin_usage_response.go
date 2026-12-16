@@ -44,6 +44,7 @@ func scopedAdminUsageLogResponse(record *service.UsageLog) gin.H {
 		"actual_cost":                  usage.ActualCost,
 		"rate_multiplier":              usage.RateMultiplier,
 		"long_context_billing_applied": usage.LongContextBillingApplied,
+		"billing_waived_reason":        usage.BillingWaivedReason,
 		"billing_type":                 usage.BillingType,
 		"request_type":                 usage.RequestType,
 		"stream":                       usage.Stream,
