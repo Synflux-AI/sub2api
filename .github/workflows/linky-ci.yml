@@ -114,8 +114,20 @@ jobs:
           GOFLAGS: -count=1
         working-directory: backend
         run: |
-          make test-unit | tee "$RUNNER_TEMP/linky-unit.log"
+          go test -tags=unit -exec "python3 $GITHUB_WORKSPACE/tools/ci/linky_shards.py" ./... | tee "$RUNNER_TEMP/linky-unit.log"
           exit "${PIPESTATUS[0]}"
+      - name: Compare service shard counts
+        env: *test-env
+        working-directory: backend
+        run: |
+          set -eo pipefail
+          go list -tags=unit ./... | sort > "$RUNNER_TEMP/expected-packages"
+          awk '$1 == "ok" || $1 == "?" {print $2}' "$RUNNER_TEMP/linky-unit.log" | sort > "$RUNNER_TEMP/actual-packages"
+          diff -u "$RUNNER_TEMP/expected-packages" "$RUNNER_TEMP/actual-packages"
+          wc -l "$RUNNER_TEMP/actual-packages"
+          test -s "$RUNNER_TEMP/baseline.json"
+          trap 'cat "$RUNNER_TEMP/measurements"' EXIT
+          python3 ../tools/ci/linky_shards.py experiment
       - &save-go
         name: Save Go modules and build cache
         if: steps.build-cache.outputs.cache-hit != 'true'
