@@ -200,6 +200,9 @@ jobs:
       - name: Restore annotated tags
         continue-on-error: true
         run: git fetch --tags --force --quiet
+      - name: Mark cancelled release
+        if: cancelled()
+        run: echo "CANCELLED=true" >> "$GITHUB_ENV"
       - name: Notify Feishu
         if: always()
         env:
@@ -208,6 +211,5 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag || github.ref_name }}
           STAGES: ${{ toJSON(needs) }}
-          CANCELLED: ${{ cancelled() }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 tools/ci/feishu_release.py
