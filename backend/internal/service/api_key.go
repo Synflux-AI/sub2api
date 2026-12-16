@@ -28,6 +28,9 @@ func IsWindowExpired(windowStart *time.Time, duration time.Duration) bool {
 }
 
 type APIKey struct {
+	ModerationBannedAt  *time.Time
+	ModerationBanReason string
+
 	ID          int64
 	UserID      int64
 	Key         string

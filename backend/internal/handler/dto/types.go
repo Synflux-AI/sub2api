@@ -55,6 +55,10 @@ type AdminUser struct {
 }
 
 type APIKey struct {
+	ModerationBannedAt  *time.Time `json:"moderation_banned_at"`
+	ModerationBanReason string     `json:"moderation_ban_reason"`
+	ModerationBanned    bool       `json:"moderation_banned"`
+
 	ID          int64    `json:"id"`
 	UserID      int64    `json:"user_id"`
 	Key         string   `json:"key"`

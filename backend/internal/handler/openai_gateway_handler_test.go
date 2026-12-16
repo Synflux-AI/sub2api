@@ -1343,6 +1343,7 @@ func (r *contentModerationHandlerSettingRepo) Delete(ctx context.Context, key st
 }
 
 type contentModerationHandlerTestRepo struct {
+	service.ModerationKeyRepository
 	mu   sync.Mutex
 	logs []service.ContentModerationLog
 }

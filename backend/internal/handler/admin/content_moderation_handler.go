@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +27,13 @@ type contentModerationConfigRequest struct {
 	Mode          *string                                               `json:"mode"`
 	BaseURL       *string                                               `json:"base_url"`
 	Model         *string                                               `json:"model"`
+
+	MultiKeyEscalationThreshold *int    `json:"multi_key_escalation_threshold"`
+	SevereBanThreshold          *int    `json:"severe_ban_threshold"`
+	BurstBanThreshold           *int    `json:"burst_ban_threshold"`
+	BurstWindowMinutes          *int    `json:"burst_window_minutes"`
+	BanScope                    *string `json:"ban_scope"`
+
 	// 审计请求使用的代理服务器：null 不修改；0 清除（直连）；>0 指定代理。
 	ProxyID              *int64              `json:"proxy_id"`
 	APIKey               *string             `json:"api_key"`
@@ -115,6 +123,11 @@ func (h *ContentModerationHandler) UpdateConfig(c *gin.Context) {
 		BlockStatus:                    req.BlockStatus,
 		BlockMessage:                   req.BlockMessage,
 		EmailOnHit:                     req.EmailOnHit,
+		BanScope:                       req.BanScope,
+		BurstWindowMinutes:             req.BurstWindowMinutes,
+		BurstBanThreshold:              req.BurstBanThreshold,
+		SevereBanThreshold:             req.SevereBanThreshold,
+		MultiKeyEscalationThreshold:    req.MultiKeyEscalationThreshold,
 		AutoBanEnabled:                 req.AutoBanEnabled,
 		BanThreshold:                   req.BanThreshold,
 		ViolationWindowHours:           req.ViolationWindowHours,
@@ -211,6 +224,63 @@ func (h *ContentModerationHandler) ListLogs(c *gin.Context) {
 		return
 	}
 	response.Paginated(c, items, pageResult.Total, pageResult.Page, pageResult.PageSize)
+}
+
+func (h *ContentModerationHandler) UnbanKey(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("api_key_id"), 10, 64)
+	if err != nil || id <= 0 {
+		response.BadRequest(c, "Invalid api_key_id")
+		return
+	}
+	if err := h.service.UnbanKey(c.Request.Context(), id); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, gin.H{"api_key_id": id, "status": "active"})
+}
+
+func (h *ContentModerationHandler) MySummary(c *gin.Context) {
+	subject, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok || subject.UserID <= 0 {
+		response.Unauthorized(c, "User not authenticated")
+		return
+	}
+	result, err := h.service.UserModerationSummary(c.Request.Context(), subject.UserID)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, result)
+}
+
+func (h *ContentModerationHandler) MyLogs(c *gin.Context) {
+	subject, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok || subject.UserID <= 0 {
+		response.Unauthorized(c, "User not authenticated")
+		return
+	}
+	page, size := response.ParsePagination(c)
+	filter := service.ContentModerationLogFilter{UserID: &subject.UserID, Result: "blocked", Pagination: pagination.PaginationParams{Page: page, PageSize: size}}
+	if raw := c.Query("api_key_id"); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			response.BadRequest(c, "Invalid api_key_id")
+			return
+		}
+		filter.APIKeyID = &id
+	}
+	logs, result, err := h.service.ListLogs(c.Request.Context(), filter)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	items := make([]gin.H, 0, len(logs))
+	for _, l := range logs {
+		items = append(items, gin.H{"created_at": l.CreatedAt, "api_key_id": l.APIKeyID, "api_key_name": l.APIKeyName,
+			"model": l.Model, "group_name": l.GroupName, "highest_category": l.HighestCategory, "action": l.Action,
+			"auto_banned": l.AutoBanned, "auto_banned_scope": l.AutoBannedScope})
+	}
+	response.Paginated(c, items, result.Total, result.Page, result.PageSize)
 }
 
 func (h *ContentModerationHandler) UnbanUser(c *gin.Context) {

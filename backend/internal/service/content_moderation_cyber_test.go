@@ -14,6 +14,7 @@ import (
 
 // cyberOrderingTestRepo records the sequence of repo calls to verify F7 ordering.
 type cyberOrderingTestRepo struct {
+	ModerationKeyRepository
 	mu         sync.Mutex
 	calls      []string
 	emailSents []bool // EmailSent value captured at each CreateLog call

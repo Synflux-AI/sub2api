@@ -4996,6 +4996,10 @@ func buildCyberPolicyOpsErrorEntry(meta cyberPolicyOpsErrorMeta, mark *service.C
 		DurationMs:           meta.DurationMs,
 		OpsRequestAttributes: meta.RequestAttributes,
 	}
+	if mark.Code == "content_policy" {
+		entry.ErrorType = mark.Code
+		entry.ErrorMessage = mark.Code + ": " + mark.Message
+	}
 	if meta.UserID > 0 {
 		entry.UserID = &meta.UserID
 	}
@@ -5284,7 +5288,7 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 		DurationMs:        service.OpsRequestElapsedMs(c),
 	}
 	cyberLogOnly := h.cyberPolicyLogOnly(c, apiKey)
-	if gwSvc != nil && apiKey != nil && !cyberLogOnly {
+	if gwSvc != nil && apiKey != nil && !cyberLogOnly && mark.Code != "content_policy" {
 		block := buildCyberSessionBlock(apiKey.ID, c, cyberBlockBody)
 		if len(block.Keys) > 0 {
 			blockCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
@@ -5302,6 +5306,7 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 		defer cancel()
 		if cmSvc != nil {
 			cmSvc.RecordCyberPolicyEvent(ctx, service.CyberPolicyRecordInput{
+				ContentBlocked:  mark.Code == "content_policy",
 				LogOnly:         cyberLogOnly,
 				RequestID:       requestID,
 				UserID:          userID,

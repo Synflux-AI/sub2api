@@ -77,6 +77,7 @@ func (r *contentModerationTestSettingRepo) Delete(ctx context.Context, key strin
 }
 
 type contentModerationTestRepo struct {
+	ModerationKeyRepository
 	mu   sync.Mutex
 	logs []ContentModerationLog
 }
@@ -318,10 +319,12 @@ func (r *contentModerationTestUserRepo) GetByIDIncludeDeleted(ctx context.Contex
 }
 
 type contentModerationTestAuthCacheInvalidator struct {
+	keys    []string
 	userIDs []int64
 }
 
 func (i *contentModerationTestAuthCacheInvalidator) InvalidateAuthCacheByKey(ctx context.Context, key string) {
+	i.keys = append(i.keys, key)
 }
 
 func (i *contentModerationTestAuthCacheInvalidator) InvalidateAuthCacheByUserID(ctx context.Context, userID int64) {
