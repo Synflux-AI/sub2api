@@ -1943,6 +1943,80 @@ func (r *contentModerationTestRepo) ListModerationUsersByIDs(context.Context, []
 	return []ContentModerationUser{}, nil
 }
 
+func TestContentModerationScopeRules(t *testing.T) {
+	cfg := defaultContentModerationModelFilterTestConfig()
+	cfg.UserFilter = ContentModerationUserFilter{Mode: "include", UserIDs: []int64{99}}
+	cfg.ExcludedUserIDs = []int64{2}
+	cfg.ExcludedAccountIDs = []int64{42}
+	require.NoError(t, json.Unmarshal([]byte(`[
+ {"user_filter":{"mode":"include","user_ids":[1]}},
+ {"model_filter":{"type":"include","models":["model-a"]}},
+ {"name":"group-a","all_groups":false,"group_ids":[7]},
+ {"all_groups":false,"group_ids":[8],"user_filter":{"mode":"exclude","user_ids":[3]},"model_filter":{"type":"include","models":["other"]}}
+ ]`), &cfg.ScopeRules))
+	svc, _ := newContentModerationModelFilterTestService(t, cfg)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		user, group int64
+		model       string
+		hit         bool
+	}{
+		{1, 9, "other", true}, {3, 9, " MODEL-A ", true}, {3, 7, "other", true}, {2, 7, "model-a", false},
+		{99, 9, "other", false}, {3, 8, "other", false}, {4, 8, "other", true}, {4, 8, "x", false},
+	} {
+		in := ContentModerationCheckInput{UserID: tc.user, GroupID: &tc.group, Model: tc.model, Protocol: ContentModerationProtocolOpenAIChat, Body: []byte(`{"messages":[{"role":"user","content":"secret-token"}]}`)}
+		require.Equal(t, tc.hit, svc.ShouldDeferForAccountExclusion(ctx, in))
+		in.AccountID = 43
+		decision, err := svc.Check(ctx, in)
+		require.NoError(t, err)
+		require.Equal(t, tc.hit, decision.Blocked)
+	}
+}
+
+func TestContentModerationScopeEvidence(t *testing.T) {
+	cfg := defaultContentModerationModelFilterTestConfig()
+	cfg.ScopeRules = []ContentModerationScopeRule{{AllGroups: true, ModelFilter: ContentModerationModelFilter{Type: "include", Models: []string{"gpt"}}}}
+	cfg.ExcludedUserIDs = []int64{2}
+	cfg.BanThreshold = 1
+	svc, repo := newContentModerationModelFilterTestService(t, cfg)
+	ctx := context.Background()
+	for _, in := range []CyberPolicyRecordInput{{UserID: 2, Model: "gpt"}, {UserID: 3, Model: "other"}} {
+		in.TraceID = "trace-scope"
+		in.ContentBlocked = true
+		require.True(t, svc.UpstreamLogOnly(ctx, in.UserID, nil, in.Model))
+		svc.RecordCyberPolicyEvent(ctx, in)
+	}
+	for _, log := range requireContentModerationLogCount(t, repo, 2) {
+		require.Equal(t, "trace-scope", log.TraceID)
+		require.Equal(t, ContentModerationModeRiskControlLogOnly, log.Mode)
+		require.Zero(t, log.ViolationCount)
+		require.False(t, log.AutoBanned)
+	}
+}
+
+func TestContentModerationScopeValidationAndCache(t *testing.T) {
+	cfg := defaultContentModerationConfig()
+	svc := &ContentModerationService{}
+	for _, rules := range [][]ContentModerationScopeRule{
+		make([]ContentModerationScopeRule, 51), {{AllGroups: true, UserFilter: ContentModerationUserFilter{Mode: "include"}}},
+		{{AllGroups: true, ModelFilter: ContentModerationModelFilter{Type: "include"}}}, {{AllGroups: true, ModelFilter: ContentModerationModelFilter{Type: "invalid"}}},
+		{{AllGroups: false}},
+	} {
+		cfg.ScopeRules = rules
+		require.Error(t, svc.validateConfig(context.Background(), cfg))
+	}
+	cfg.ScopeRules = nil
+	digest := computeModerationEvalDigest(cfg)
+	svc.storeCleanInputCache("same", digest)
+	require.True(t, svc.lookupCleanInputCache("same", digest))
+	cfg.ScopeRules = []ContentModerationScopeRule{{AllGroups: true}}
+	digest = computeModerationEvalDigest(cfg)
+	require.False(t, svc.lookupCleanInputCache("same", digest))
+	svc.storeCleanInputCache("same", digest)
+	cfg.ExcludedUserIDs = []int64{2}
+	require.False(t, svc.lookupCleanInputCache("same", computeModerationEvalDigest(cfg)))
+}
+
 func TestContentModerationUserScope(t *testing.T) {
 	for _, mode := range []string{"all", "include", "exclude"} {
 		t.Run(mode, func(t *testing.T) {
@@ -2004,7 +2078,7 @@ func TestContentModerationUserFilterUpdate(t *testing.T) {
 		require.Equal(t, []int64{12}, view.UserFilter.UserIDs)
 		snap, err := svc.loadRuntimeSnapshot(ctx)
 		require.NoError(t, err)
-		require.Equal(t, mode == "include", snap.includesUser(12))
+		require.Equal(t, mode == "include", snap.matchesScope(12, nil, ""))
 		require.NotEqual(t, computeModerationEvalDigest(cfg), snap.evalDigest)
 		decision, err := svc.Check(ctx, input)
 		require.NoError(t, err)

@@ -103,6 +103,15 @@ func TestClearCyberPolicyTurnState(t *testing.T) {
 	require.Equal(t, "turn2", service.GetOpsCyberPolicy(c).Message)
 }
 
+func TestCyberPolicyFailedTurnUsesCurrentModel(t *testing.T) {
+	for _, tc := range []struct{ first, current string }{{"included", "excluded"}, {"excluded", "included"}} {
+		turn := wsModerationTurn{model: tc.current}
+		for _, result := range []*service.OpenAIForwardResult{nil, {}} {
+			require.Equal(t, tc.current, turn.requestedModel(2, tc.first, result))
+		}
+	}
+}
+
 func TestAdvanceOpenAIWSCyberBlockStateDefersBlockAcrossFailover(t *testing.T) {
 	failoverErr := &service.UpstreamFailoverError{StatusCode: http.StatusTooManyRequests}
 

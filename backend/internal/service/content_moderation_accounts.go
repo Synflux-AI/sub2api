@@ -3,8 +3,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"slices"
-	"strings"
 )
 
 const maxContentModerationExcludedAccounts = 2000
@@ -157,10 +155,7 @@ func (s *ContentModerationService) ShouldDeferForAccountExclusion(ctx context.Co
 	if cfg == nil || !cfg.Enabled || cfg.Mode == ContentModerationModeOff {
 		return false
 	}
-	if !snapshot.includesGroup(input.GroupID) || !snapshot.includesModel(input.Model) || !snapshot.includesUser(input.UserID) {
-		return false
-	}
-	return true
+	return snapshot.matchesScope(input.UserID, input.GroupID, input.Model)
 }
 
 type moderationCompiledAPIKey struct {
@@ -170,12 +165,10 @@ type moderationCompiledAPIKey struct {
 }
 
 type moderationCompiledScope struct {
-	excludedAccounts map[int64]struct{}
-	userSet          map[int64]struct{}
-	groupSet         map[int64]struct{}
-	modelFilterType  string
-	modelSet         map[string]struct{}
-	apiKeys          []moderationCompiledAPIKey
+	excludedAccounts   map[int64]struct{}
+	excludedUsers      map[int64]struct{}
+	compiledScopeRules []compiledScopeRule
+	apiKeys            []moderationCompiledAPIKey
 }
 
 func buildModerationCompiledScope(cfg *ContentModerationConfig) *moderationCompiledScope {
@@ -183,38 +176,15 @@ func buildModerationCompiledScope(cfg *ContentModerationConfig) *moderationCompi
 		return &moderationCompiledScope{}
 	}
 	scope := &moderationCompiledScope{
-		modelFilterType: cfg.ModelFilter.Type,
+		excludedUsers:    moderationIDSet(cfg.ExcludedUserIDs),
+		excludedAccounts: moderationIDSet(cfg.ExcludedAccountIDs),
 	}
-	if len(cfg.UserFilter.UserIDs) > 0 {
-		scope.userSet = make(map[int64]struct{}, len(cfg.UserFilter.UserIDs))
-		for _, id := range cfg.UserFilter.UserIDs {
-			scope.userSet[id] = struct{}{}
-		}
+	rules := cfg.ScopeRules
+	if len(rules) == 0 {
+		rules = []ContentModerationScopeRule{cfg.legacyScope()}
 	}
-	if len(cfg.ExcludedAccountIDs) > 0 {
-		scope.excludedAccounts = make(map[int64]struct{}, len(cfg.ExcludedAccountIDs))
-		for _, id := range cfg.ExcludedAccountIDs {
-			if id > 0 {
-				scope.excludedAccounts[id] = struct{}{}
-			}
-		}
-	}
-	if !cfg.AllGroups && len(cfg.GroupIDs) > 0 {
-		scope.groupSet = make(map[int64]struct{}, len(cfg.GroupIDs))
-		for _, id := range cfg.GroupIDs {
-			if id > 0 {
-				scope.groupSet[id] = struct{}{}
-			}
-		}
-	}
-	if cfg.ModelFilter.Type != ContentModerationModelFilterAll && len(cfg.ModelFilter.Models) > 0 {
-		scope.modelSet = make(map[string]struct{}, len(cfg.ModelFilter.Models))
-		for _, model := range cfg.ModelFilter.Models {
-			key := strings.ToLower(strings.TrimSpace(model))
-			if key != "" {
-				scope.modelSet[key] = struct{}{}
-			}
-		}
+	for _, rule := range rules {
+		scope.compiledScopeRules = append(scope.compiledScopeRules, compileScopeRule(rule))
 	}
 	keys := cfg.apiKeys()
 	if len(keys) > 0 {
@@ -257,65 +227,4 @@ func (s *contentModerationRuntimeSnapshot) isAccountExcluded(accountID int64) bo
 		}
 	}
 	return false
-}
-
-func (s *contentModerationRuntimeSnapshot) includesUser(userID int64) bool {
-	if s == nil || s.config == nil {
-		return false
-	}
-	filter := s.config.UserFilter
-	if filter.Mode == "all" || filter.Mode == "" {
-		return true
-	}
-	var selected bool
-	if s.compiled != nil {
-		_, selected = s.compiled.userSet[userID]
-	} else {
-		selected = slices.Contains(filter.UserIDs, userID)
-	}
-	return (filter.Mode == "include" && selected) || (filter.Mode == "exclude" && !selected)
-}
-
-func (s *contentModerationRuntimeSnapshot) includesGroup(groupID *int64) bool {
-	if s == nil || s.config == nil {
-		return true
-	}
-	if s.config.AllGroups {
-		return true
-	}
-	if groupID == nil || *groupID <= 0 {
-		return false
-	}
-	if s.compiled != nil {
-		_, ok := s.compiled.groupSet[*groupID]
-		return ok
-	}
-	return s.config.includesGroup(groupID)
-}
-
-func (s *contentModerationRuntimeSnapshot) includesModel(model string) bool {
-	if s == nil || s.config == nil {
-		return true
-	}
-	if s.compiled == nil {
-		return s.config.includesModel(model)
-	}
-	switch s.compiled.modelFilterType {
-	case ContentModerationModelFilterInclude:
-		key := strings.ToLower(strings.TrimSpace(model))
-		if key == "" {
-			return false
-		}
-		_, ok := s.compiled.modelSet[key]
-		return ok
-	case ContentModerationModelFilterExclude:
-		key := strings.ToLower(strings.TrimSpace(model))
-		if key == "" {
-			return true
-		}
-		_, ok := s.compiled.modelSet[key]
-		return !ok
-	default:
-		return true
-	}
 }

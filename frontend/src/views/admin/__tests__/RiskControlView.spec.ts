@@ -365,6 +365,14 @@ describe('admin RiskControlView', () => {
   })
 
   it('saves the selected model filter mode and models', async () => {
+    getConfig.mockResolvedValueOnce({
+      ...baseConfig(),
+      user_filter: { mode: 'include', user_ids: [12] },
+      user_filter_users: [{ id: 12, email: 'audit@example.org', username: 'audit' }],
+      excluded_user_ids: [34],
+      excluded_users: [{ id: 34, email: 'skip@example.org', username: 'skip' }],
+      ban_scope: 'api_key',
+    })
     const wrapper = mount(RiskControlView, {
       global: {
         stubs: {
@@ -386,10 +394,20 @@ describe('admin RiskControlView', () => {
     await findButtonByText(wrapper, 'admin.riskControl.tabs.scope').trigger('click')
     await findButtonByText(wrapper, 'admin.riskControl.modelFilterInclude').trigger('click')
     await wrapper.get('[data-test="model-filter-input"]').setValue('gpt-5.5, gpt-5.4')
+    expect(wrapper.text()).toContain('audit@example.org')
+    expect(wrapper.text()).toContain('skip@example.org')
+    await findButtonByText(wrapper, 'admin.riskControl.addRule').trigger('click')
+    await wrapper.findAll('input[placeholder="admin.riskControl.ruleName"]')[1].setValue('second')
     await findButtonByText(wrapper, 'admin.riskControl.saveConfig').trigger('click')
     await flushPromises()
 
     expect(updateConfig).toHaveBeenCalledWith(expect.objectContaining({
+      scope_rules: [
+        expect.objectContaining({ user_filter: { mode: 'include', user_ids: [12] } }),
+        expect.objectContaining({ name: 'second', user_filter: { mode: 'all', user_ids: [] } }),
+      ],
+      excluded_user_ids: [34],
+      ban_scope: 'api_key',
       model_filter: {
         type: 'include',
         models: ['gpt-5.5', 'gpt-5.4'],
@@ -628,6 +646,7 @@ describe('admin RiskControlView', () => {
       expect.objectContaining({
         all_groups: false,
         group_ids: [1, 2],
+        scope_rules: [],
         excluded_account_ids: [101, 202],
       })
     )

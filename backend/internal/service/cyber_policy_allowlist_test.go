@@ -81,8 +81,8 @@ func TestContentModerationUpstreamEvidenceForExemptUsers(t *testing.T) {
 			}}
 			svc := NewContentModerationService(settings, repo, nil, nil, nil, nil, nil, &EmailService{})
 			t.Cleanup(svc.Stop)
-			require.True(t, svc.UpstreamLogOnly(ctx, 12))
-			require.False(t, svc.UpstreamLogOnly(ctx, 13))
+			require.True(t, svc.UpstreamLogOnly(ctx, 12, nil, ""))
+			require.False(t, svc.UpstreamLogOnly(ctx, 13, nil, ""))
 			in := CyberPolicyRecordInput{UserID: 12, UserEmail: "alice@example.com", TraceID: "trace-cyber"}
 			svc.RecordCyberPolicyEvent(ctx, in)
 			in.ContentBlocked = true

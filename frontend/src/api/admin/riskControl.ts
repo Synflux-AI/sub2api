@@ -35,7 +35,33 @@ export interface SearchContentModerationAccountsParams {
   limit?: number
 }
 
-export interface ContentModerationConfig {
+export interface ModerationUser {
+  id: number
+  email: string
+  username: string
+}
+
+export interface ModerationScopeRule {
+  name?: string
+  all_groups: boolean
+  group_ids: number[]
+  model_filter: ContentModerationModelFilter
+  user_filter: ContentModerationUserFilter
+}
+
+interface ModerationPolicy {
+  scope_rules?: ModerationScopeRule[]
+  excluded_user_ids?: number[]
+  ban_scope?: 'user' | 'api_key'
+  burst_window_minutes?: number
+  burst_ban_threshold?: number
+  severe_ban_threshold?: number
+  multi_key_escalation_threshold?: number
+}
+
+export interface ContentModerationConfig extends ModerationPolicy {
+  scope_rule_users?: ModerationUser[]
+  excluded_users?: ModerationUser[]
   engine?: ModerationEngine
   engine_configs?: Record<ModerationEngine, ContentModerationConfig>
   enabled: boolean
@@ -71,7 +97,7 @@ export interface ContentModerationConfig {
   blocked_keywords: string[]
   keyword_blocking_mode: KeywordBlockingMode
   user_filter?: ContentModerationUserFilter
-  user_filter_users?: { id: number; email: string; username: string }[]
+  user_filter_users?: ModerationUser[]
   model_filter: ContentModerationModelFilter
   cyber_policy_exclude_from_ban_count: boolean
 }
@@ -123,7 +149,7 @@ export interface ContentModerationTestAuditResult {
   thresholds: Record<string, number>
 }
 
-export interface UpdateContentModerationConfig {
+export interface UpdateContentModerationConfig extends ModerationPolicy {
   engine?: ModerationEngine
   engine_configs?: Partial<Record<ModerationEngine, UpdateModerationEngineConfig>>
   enabled?: boolean
