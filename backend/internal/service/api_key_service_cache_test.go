@@ -738,3 +738,54 @@ func TestAPIKeyService_GetByKey_SingleflightCollapses(t *testing.T) {
 	}
 	require.Equal(t, int32(1), atomic.LoadInt32(&calls))
 }
+
+func TestAPIKeyService_AuthCacheInvalidationFencesConcurrentFill(t *testing.T) {
+	for _, source := range []string{"database", "redis"} {
+		t.Run(source, func(t *testing.T) {
+			ctx := context.Background()
+			started, release := make(chan struct{}), make(chan struct{})
+			var banned atomic.Bool
+			cache := &authCacheStub{}
+			repo := &authRepoStub{getByKeyForAuth: func(context.Context, string) (*APIKey, error) {
+				status := StatusActive
+				if banned.Load() {
+					status = "inactive"
+				} else if source == "database" {
+					close(started)
+					<-release
+				}
+				return &APIKey{ID: 1, UserID: 2, Status: status, User: &User{ID: 2, Status: StatusActive}}, nil
+			}}
+			cfg := &config.Config{APIKeyAuth: config.APIKeyAuthCacheConfig{L1Size: 1000, L1TTLSeconds: 60, L2TTLSeconds: 60, Singleflight: true}}
+			svc := NewAPIKeyService(repo, nil, nil, nil, nil, cache, cfg)
+			if source == "redis" {
+				cache.getAuthCache = func(context.Context, string) (*APIKeyAuthCacheEntry, error) {
+					if banned.Load() {
+						return nil, redis.Nil
+					}
+					close(started)
+					<-release
+					return &APIKeyAuthCacheEntry{Snapshot: &APIKeyAuthSnapshot{Version: apiKeyAuthSnapshotVersion, Status: StatusActive}}, nil
+				}
+			}
+			done := make(chan *APIKey, 1)
+			go func() { k, _ := svc.GetByKey(ctx, "test-key"); done <- k }()
+			select {
+			case <-started:
+			case <-time.After(3 * time.Second):
+				t.Fatal("未进入缓存回填路径")
+			}
+			banned.Store(true)
+			svc.InvalidateAuthCacheByKey(ctx, "test-key")
+			close(release)
+			first := <-done
+			require.NotNil(t, first)
+			require.Equal(t, "inactive", first.Status)
+			svc.authCacheL1.Wait()
+			next, err := svc.GetByKey(ctx, "test-key")
+			require.NoError(t, err)
+			require.Equal(t, "inactive", next.Status)
+			require.Len(t, cache.setAuthKeys, 1)
+		})
+	}
+}

@@ -576,7 +576,7 @@ func isOpenAIAlphaSearchEndpointUnsupported(account *Account, statusCode int) bo
 // isOpenAIAlphaSearchRequestScoped400 reports 400s that blame the request rather
 // than the account/endpoint, which main passes through without rotating.
 func isOpenAIAlphaSearchRequestScoped400(upstreamMessage string, responseBody []byte) bool {
-	if hit, _, _ := detectOpenAICyberPolicy(responseBody); hit {
+	if hit, _, _ := detectOpenAIBlockingPolicy(responseBody); hit {
 		return true
 	}
 	return isOpenAIContextWindowError(upstreamMessage, responseBody)

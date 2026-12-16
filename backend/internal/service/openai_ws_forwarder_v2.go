@@ -671,8 +671,20 @@ readLoop:
 		}
 		imageCounter.AddSSEData(message)
 
+		var policyCode string
 		if eventType == "error" || eventType == "response.failed" {
-			markOpenAICyberPolicyEvent(c, message, http.StatusOK, usage)
+			policyCode = markOpenAIBlockingPolicy(c, message, http.StatusOK, usage)
+		}
+		if policyCode == "content_policy" || (policyCode == "cyber_policy" && eventType == "error") {
+			// 策略拒绝优先于 server_error、限流及续链恢复，禁止重放当前请求。
+			lease.MarkBroken()
+			if reqStream && !clientDisconnected {
+				flushBufferedStreamEvents(eventType)
+				emitStreamMessage(message, true)
+			} else if !reqStream {
+				c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "code": policyCode, "message": "Request blocked by upstream policy"}})
+			}
+			return nil, errOpenAICyberPolicyForwarded
 		}
 
 		if eventType == "error" {

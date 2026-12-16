@@ -21,7 +21,7 @@ var errOpenAICyberPolicyForwarded = errors.New("openai cyber_policy forwarded to
 
 // CyberPolicyMark 记录一次 cyber_policy 硬阻断的上游证据。
 type CyberPolicyMark struct {
-	Code           string // 固定 "cyber_policy"
+	Code           string // cyber_policy 或 content_policy
 	Message        string // 上游 error.message
 	Body           string // 上游 response.failed / 400 原始 body（已截断；未脱敏，ops_error 落库由 sanitizeErrorBodyForStorage、风控日志由 redactContentModerationSecrets 统一脱敏）
 	UpstreamStatus int    // 上游 HTTP 状态（流式=200，非流式=400）
@@ -38,7 +38,9 @@ func MarkOpsCyberPolicy(c *gin.Context, mark CyberPolicyMark) {
 	if GetOpsCyberPolicy(c) != nil {
 		return
 	}
-	mark.Code = "cyber_policy"
+	if mark.Code != "content_policy" {
+		mark.Code = "cyber_policy"
+	}
 	mark.Message = strings.TrimSpace(mark.Message)
 	mark.Body = strings.TrimSpace(mark.Body)
 	c.Set(opsCyberPolicyKey, &mark)
@@ -87,10 +89,60 @@ func detectOpenAICyberPolicy(payload []byte) (bool, string, string) {
 	return true, "cyber_policy", strings.TrimSpace(msg)
 }
 
+// 只读错误字段，避免将正常响应中的用户文本识别为策略拒绝。
+func detectOpenAIBlockingPolicy(payload []byte) (bool, string, string) {
+	if hit, code, msg := detectOpenAICyberPolicy(payload); hit {
+		return true, code, msg
+	}
+	e := gjson.GetBytes(payload, "error")
+	if !e.Exists() {
+		e = gjson.GetBytes(payload, "response.error")
+	}
+	if !e.Exists() {
+		e = gjson.ParseBytes(payload)
+	}
+	msg := strings.TrimSpace(e.Get("message").String())
+	if e.Type == gjson.String {
+		msg = e.String()
+	}
+	if msg == "" && !gjson.ValidBytes(payload) {
+		msg = strings.TrimSpace(string(payload))
+	}
+	if isOpenAIContentPolicyError(msg, e.Get("code").String(), e.Get("type").String(), e.Get("innererror.code").String()) {
+		return true, "content_policy", msg
+	}
+	return false, "", ""
+}
+
+func isOpenAIContentPolicyError(msg string, fields ...string) bool {
+	for _, field := range fields {
+		switch strings.ToLower(strings.TrimSpace(field)) {
+		case "content_policy_violation", "moderation_blocked", "content_filter", "responsibleaipolicyviolation", "content_policy", "content_policy_blocked":
+			return true
+		}
+	}
+	lower := strings.ToLower(msg)
+	for _, phrase := range []string{
+		"violates our content policy", "violates the content policy", "violates our usage policies",
+		"blocked by content policy", "blocked by the content policy", "blocked by moderation",
+		"rejected by the safety system", "rejected by our safety system", "content management policy",
+		"内容审核未通过", "内容安全策略拦截", "违反内容政策", "内容合规拦截", "内容审核拦截",
+	} {
+		if strings.Contains(lower, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
 func markOpenAICyberPolicyEvent(c *gin.Context, payload []byte, upstreamStatus int, usage *OpenAIUsage) bool {
-	hit, code, message := detectOpenAICyberPolicy(payload)
+	return markOpenAIBlockingPolicy(c, payload, upstreamStatus, usage) != ""
+}
+
+func markOpenAIBlockingPolicy(c *gin.Context, payload []byte, upstreamStatus int, usage *OpenAIUsage) string {
+	hit, code, message := detectOpenAIBlockingPolicy(payload)
 	if !hit {
-		return false
+		return ""
 	}
 	mark := CyberPolicyMark{
 		Code:           code,
@@ -103,5 +155,5 @@ func markOpenAICyberPolicyEvent(c *gin.Context, payload []byte, upstreamStatus i
 		mark.UpstreamOutTok = usage.OutputTokens
 	}
 	MarkOpsCyberPolicy(c, mark)
-	return true
+	return code
 }

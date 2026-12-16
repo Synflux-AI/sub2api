@@ -413,9 +413,19 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 					firstTokenMs = &elapsed
 				}
 				payloadBytes := []byte(payload)
-				cyberHit, _, _ := detectOpenAICyberPolicy(payloadBytes)
 				isFailurePayload := eventType == "error" || eventType == "response.failed" || gjson.Get(payload, "error").Exists()
-				if isFailurePayload && !cyberHit {
+				if isFailurePayload && account.Platform != PlatformGrok && markOpenAICyberPolicyEvent(c, payloadBytes, resp.StatusCode, &usage) {
+					if !clientOutputStarted {
+						writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", "Request blocked by upstream policy")
+					} else {
+						writeLine(line)
+						writeLine("")
+						flushPending = true
+						flushToClient()
+					}
+					return nil, errOpenAICyberPolicyForwarded
+				}
+				if isFailurePayload {
 					message := extractOpenAISSEErrorMessage(payloadBytes)
 					streamRuleErr = s.openAIStreamErrorHandlingRuleOverride(ctx, c, openAIStreamErrorHandlingRuleInput{
 						Account:                account,
@@ -615,6 +625,10 @@ func (s *OpenAIGatewayService) bufferRawChatCompletions(
 	var usage OpenAIUsage
 	if parsedUsage, ok := extractOpenAIUsageFromJSONBytes(respBody); ok {
 		usage = parsedUsage
+	}
+	if account.Platform != PlatformGrok && gjson.GetBytes(respBody, "error").Exists() && markOpenAICyberPolicyEvent(c, respBody, resp.StatusCode, &usage) {
+		writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", "Request blocked by upstream policy")
+		return nil, errOpenAICyberPolicyForwarded
 	}
 	responseModel := gjson.GetBytes(respBody, "model").String()
 	if requiresBillableGrokChatUsage(account, billingModel, upstreamModel, responseModel) && !hasBillableGrokChatUsage(usage) {

@@ -145,6 +145,13 @@ type ContentModerationConfig struct {
 	Mode     string                         `json:"mode"`
 	BaseURL  string                         `json:"base_url"`
 	Model    string                         `json:"model"`
+
+	MultiKeyEscalationThreshold int    `json:"multi_key_escalation_threshold"`
+	SevereBanThreshold          int    `json:"severe_ban_threshold"`
+	BurstBanThreshold           int    `json:"burst_ban_threshold"`
+	BurstWindowMinutes          int    `json:"burst_window_minutes"`
+	BanScope                    string `json:"ban_scope"`
+
 	// ProxyID 指定审计请求使用的代理服务器（IP管理-代理服务器），nil 表示直连。
 	ProxyID              *int64                       `json:"proxy_id,omitempty"`
 	APIKey               string                       `json:"api_key,omitempty"`
@@ -204,6 +211,11 @@ type ContentModerationConfigView struct {
 	BlockMessage                   string                                  `json:"block_message"`
 	EmailOnHit                     bool                                    `json:"email_on_hit"`
 	AutoBanEnabled                 bool                                    `json:"auto_ban_enabled"`
+	MultiKeyEscalationThreshold    int                                     `json:"multi_key_escalation_threshold"`
+	SevereBanThreshold             int                                     `json:"severe_ban_threshold"`
+	BurstBanThreshold              int                                     `json:"burst_ban_threshold"`
+	BurstWindowMinutes             int                                     `json:"burst_window_minutes"`
+	BanScope                       string                                  `json:"ban_scope"`
 	BanThreshold                   int                                     `json:"ban_threshold"`
 	ViolationWindowHours           int                                     `json:"violation_window_hours"`
 	RetryCount                     int                                     `json:"retry_count"`
@@ -302,6 +314,11 @@ type UpdateContentModerationConfigInput struct {
 	BlockMessage                   *string                       `json:"block_message"`
 	EmailOnHit                     *bool                         `json:"email_on_hit"`
 	AutoBanEnabled                 *bool                         `json:"auto_ban_enabled"`
+	MultiKeyEscalationThreshold    *int                          `json:"multi_key_escalation_threshold"`
+	SevereBanThreshold             *int                          `json:"severe_ban_threshold"`
+	BurstBanThreshold              *int                          `json:"burst_ban_threshold"`
+	BurstWindowMinutes             *int                          `json:"burst_window_minutes"`
+	BanScope                       *string                       `json:"ban_scope"`
 	BanThreshold                   *int                          `json:"ban_threshold"`
 	ViolationWindowHours           *int                          `json:"violation_window_hours"`
 	RetryCount                     *int                          `json:"retry_count"`
@@ -320,6 +337,7 @@ type ContentModerationModelFilter struct {
 }
 
 type ContentModerationCheckInput struct {
+	PenaltyID          string
 	riskControlLogOnly bool // Captured at admission and retained by asynchronous tasks.
 	RequestID          string
 	AccountID          int64
@@ -393,6 +411,8 @@ type ContentModerationDecision struct {
 }
 
 type ContentModerationLog struct {
+	PenaltyID         string                       `json:"-"`
+	AutoBannedScope   string                       `json:"auto_banned_scope"`
 	EngineMeta        *ContentModerationEngineMeta `json:"engine_meta,omitempty"`
 	ID                int64                        `json:"id"`
 	RequestID         string                       `json:"request_id"`
@@ -425,13 +445,14 @@ type ContentModerationLog struct {
 }
 
 type ContentModerationLogFilter struct {
-	Pagination pagination.PaginationParams
-	Result     string
-	GroupID    *int64
-	Endpoint   string
-	Search     string
-	From       *time.Time
-	To         *time.Time
+	UserID, APIKeyID *int64
+	Pagination       pagination.PaginationParams
+	Result           string
+	GroupID          *int64
+	Endpoint         string
+	Search           string
+	From             *time.Time
+	To               *time.Time
 }
 
 type ContentModerationCleanupResult struct {
@@ -488,11 +509,12 @@ type ContentModerationClearHashesResult struct {
 }
 
 type ContentModerationRepository interface {
+	ModerationKeyRepository
 	CreateLog(ctx context.Context, log *ContentModerationLog) error
 	ListLogs(ctx context.Context, filter ContentModerationLogFilter) ([]ContentModerationLog, *pagination.PaginationResult, error)
-	// CountFlaggedByUserSince 统计窗口内计入封号的违规次数（排除 hash_block；
-	// excludeCyberPolicy 为 true 时额外排除 cyber_policy 行）。
-	CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool) (int, error)
+	// CountFlaggedByUserSince 返回窗口内去重后的违规数，以及当前处罚标识是否已有计次记录（含封号前）。
+	// 排除 hash_block 和仅记录模式，excludeCyberPolicy 为 true 时额外排除 cyber_policy。
+	CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool, currentPenaltyID string) (int, bool, error)
 	CleanupExpiredLogs(ctx context.Context, hitBefore time.Time, nonHitBefore time.Time) (*ContentModerationCleanupResult, error)
 	// UpdateLogEmailSent 回写邮件发送结果（F7：CreateLog 先行后补 EmailSent）。
 	UpdateLogEmailSent(ctx context.Context, id int64, sent bool) error
@@ -726,6 +748,21 @@ func (s *ContentModerationService) UpdateConfig(ctx context.Context, input Updat
 	if input.EmailOnHit != nil {
 		cfg.EmailOnHit = *input.EmailOnHit
 	}
+	if input.BanScope != nil {
+		cfg.BanScope = *input.BanScope
+	}
+	if input.BurstWindowMinutes != nil {
+		cfg.BurstWindowMinutes = *input.BurstWindowMinutes
+	}
+	if input.BurstBanThreshold != nil {
+		cfg.BurstBanThreshold = *input.BurstBanThreshold
+	}
+	if input.SevereBanThreshold != nil {
+		cfg.SevereBanThreshold = *input.SevereBanThreshold
+	}
+	if input.MultiKeyEscalationThreshold != nil {
+		cfg.MultiKeyEscalationThreshold = *input.MultiKeyEscalationThreshold
+	}
 	if input.AutoBanEnabled != nil {
 		cfg.AutoBanEnabled = *input.AutoBanEnabled
 	}
@@ -780,6 +817,10 @@ func (s *ContentModerationService) UpdateConfig(ctx context.Context, input Updat
 		if err := s.updateEngineProfile(ctx, cfg, engine, profile); err != nil {
 			return nil, err
 		}
+	}
+	if (cfg.BanScope != "user" && cfg.BanScope != "api_key") || cfg.BurstWindowMinutes < 1 || cfg.BurstWindowMinutes > 10080 ||
+		cfg.BanThreshold < 1 || cfg.BurstBanThreshold < 1 || cfg.SevereBanThreshold < 1 || cfg.MultiKeyEscalationThreshold < 1 || cfg.ViolationWindowHours < 1 || cfg.ViolationWindowHours > 87600 {
+		return nil, infraerrors.BadRequest("INVALID_BAN_POLICY", "封禁范围、阈值或统计窗口无效")
 	}
 	if err := s.validateConfig(ctx, cfg); err != nil {
 		return nil, err
@@ -1797,6 +1838,7 @@ func (s *ContentModerationService) loadConfig(ctx context.Context) (*ContentMode
 func parseContentModerationConfig(raw string) (*ContentModerationConfig, error) {
 	cfg := defaultContentModerationConfig()
 	if strings.TrimSpace(raw) == "" {
+		cfg.BanScope = "api_key"
 		cfg.normalize()
 		return cfg, nil
 	}
@@ -2213,6 +2255,7 @@ func (s *ContentModerationService) buildLog(input ContentModerationCheckInput, c
 		action = ContentModerationActionAllow
 	}
 	return &ContentModerationLog{
+		PenaltyID:         input.PenaltyID,
 		RequestID:         input.RequestID,
 		UserID:            userID,
 		UserEmail:         input.UserEmail,
@@ -2255,7 +2298,7 @@ func (s *ContentModerationService) persistContentModerationLog(ctx context.Conte
 		s.sendFlaggedNotificationSideEffects(ctx, cfg, log, autoBanJustApplied)
 	}
 	if s.repo != nil {
-		if err := s.repo.CreateLog(ctx, log); err != nil {
+		if err := s.createPendingLog(ctx, log); err != nil {
 			slog.Warn("content_moderation.create_log_failed", "user_id", contentModerationEmailUserID(log), "endpoint", log.Endpoint, "action", log.Action, "error", err)
 			return
 		}
@@ -2266,16 +2309,26 @@ func (s *ContentModerationService) applyFlaggedAccountSideEffects(ctx context.Co
 	if s == nil || cfg == nil || log == nil || !log.Flagged || log.UserID == nil || *log.UserID <= 0 {
 		return false
 	}
+	if log.Action == "hash_block" {
+		return false
+	}
+	if cfg.BanScope == "api_key" && log.APIKeyID != nil && *log.APIKeyID > 0 {
+		return s.recordKeyViolation(ctx, cfg, log, false)
+	}
 	count := 1
 	if s.repo != nil && cfg.ViolationWindowHours > 0 {
 		since := time.Now().Add(-time.Duration(cfg.ViolationWindowHours) * time.Hour)
-		if n, err := s.repo.CountFlaggedByUserSince(ctx, *log.UserID, since, cfg.CyberPolicyExcludeFromBanCount); err == nil {
+		if n, seen, err := s.repo.CountFlaggedByUserSince(ctx, *log.UserID, since, cfg.CyberPolicyExcludeFromBanCount, log.PenaltyID); err == nil {
+			if seen {
+				log.ViolationCount = n
+				return false
+			}
 			count = n + 1
 		}
 	}
 	log.ViolationCount = count
 	autoBanJustApplied := false
-	if cfg.AutoBanEnabled && cfg.BanThreshold > 0 && count >= cfg.BanThreshold && s.userRepo != nil {
+	if cfg.BanScope != "api_key" && cfg.AutoBanEnabled && cfg.BanThreshold > 0 && count >= cfg.BanThreshold && s.userRepo != nil {
 		user, err := s.userRepo.GetByID(ctx, *log.UserID)
 		if err != nil {
 			slog.Warn("content_moderation.ban_get_user_failed", "user_id", *log.UserID, "error", err)
@@ -2283,8 +2336,7 @@ func (s *ContentModerationService) applyFlaggedAccountSideEffects(ctx context.Co
 		}
 		if user.IsAdmin() {
 			slog.Warn("content_moderation.autoban_skipped_admin", "user_id", *log.UserID, "role", user.Role, "count", count, "threshold", cfg.BanThreshold)
-			// TODO: Disable the triggering API key instead when API key mutation is available here.
-			return false
+			return s.recordKeyViolation(ctx, cfg, log, true)
 		}
 		if user.Status != StatusDisabled {
 			user.Status = StatusDisabled
@@ -2298,6 +2350,7 @@ func (s *ContentModerationService) applyFlaggedAccountSideEffects(ctx context.Co
 			autoBanJustApplied = true
 		}
 		log.AutoBanned = true
+		log.AutoBannedScope = "user"
 	}
 	return autoBanJustApplied
 }
@@ -2432,6 +2485,12 @@ func (s *ContentModerationService) siteName(ctx context.Context) string {
 
 func defaultContentModerationConfig() *ContentModerationConfig {
 	return &ContentModerationConfig{
+		BanScope:                    "user",
+		BurstWindowMinutes:          10,
+		BurstBanThreshold:           5,
+		SevereBanThreshold:          2,
+		MultiKeyEscalationThreshold: 3,
+
 		Enabled:              false,
 		Mode:                 ContentModerationModePreBlock,
 		BaseURL:              defaultContentModerationBaseURL,
@@ -2812,6 +2871,11 @@ func (s *ContentModerationService) configView(cfg *ContentModerationConfig) *Con
 		BlockStatus:                    cfg.BlockStatus,
 		BlockMessage:                   cfg.BlockMessage,
 		EmailOnHit:                     cfg.EmailOnHit,
+		BanScope:                       cfg.BanScope,
+		BurstWindowMinutes:             cfg.BurstWindowMinutes,
+		BurstBanThreshold:              cfg.BurstBanThreshold,
+		SevereBanThreshold:             cfg.SevereBanThreshold,
+		MultiKeyEscalationThreshold:    cfg.MultiKeyEscalationThreshold,
 		AutoBanEnabled:                 cfg.AutoBanEnabled,
 		BanThreshold:                   cfg.BanThreshold,
 		ViolationWindowHours:           cfg.ViolationWindowHours,
@@ -3356,6 +3420,8 @@ func maskSecretTail(secret string) string {
 
 // CyberPolicyRecordInput 是一次 cyber_policy 硬阻断的风控记录入参。
 type CyberPolicyRecordInput struct {
+	PenaltyID       string
+	ContentBlocked  bool
 	LogOnly         bool // Trusted platform user: retain evidence without penalties or notifications.
 	RequestID       string
 	UserID          int64
@@ -3410,6 +3476,7 @@ func (s *ContentModerationService) RecordCyberPolicyEvent(ctx context.Context, i
 		errBody = fmt.Sprintf("%s\nupstream_usage=in:%d,out:%d", errBody, in.UpstreamInTok, in.UpstreamOutTok)
 	}
 	log := &ContentModerationLog{
+		PenaltyID:       in.PenaltyID,
 		RequestID:       in.RequestID,
 		UserID:          userID,
 		UserEmail:       in.UserEmail,
@@ -3428,6 +3495,15 @@ func (s *ContentModerationService) RecordCyberPolicyEvent(ctx context.Context, i
 		Error:           trimRunes(redactContentModerationSecrets(errBody), maxModerationExcerptRunes*4),
 		CreatedAt:       time.Now(),
 	}
+	if in.ContentBlocked {
+		log.Action = "upstream_block"
+		log.HighestCategory = "content_policy"
+		if in.LogOnly {
+			log.Mode = ContentModerationModeRiskControlLogOnly
+		}
+		s.persistContentModerationLog(ctx, cfg, log, "", false, !in.LogOnly)
+		return
+	}
 	// 开关开时 cyber_policy 不参与封号计数：当次不判定（此处跳过），
 	// 历史行由 CountFlaggedByUserSince 的 excludeCyberPolicy 排除。
 	autoBanned := false
@@ -3439,7 +3515,7 @@ func (s *ContentModerationService) RecordCyberPolicyEvent(ctx context.Context, i
 	}
 	log.EmailSent = false
 	logPersisted := true
-	if err := s.repo.CreateLog(ctx, log); err != nil {
+	if err := s.createPendingLog(ctx, log); err != nil {
 		logPersisted = false
 		slog.Warn("content_moderation.cyber_create_log_failed", "user_id", in.UserID, "error", err)
 	}

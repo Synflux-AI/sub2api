@@ -35,7 +35,7 @@ const openAITransportRuleSyntheticStatus = http.StatusBadGateway
 //
 // 判据是「规则动作对这类错误是否必然错误或有害」：
 //
-//   - cyber_policy：request-scoped，换号/重试都是空耗，还误伤凭据；
+//   - cyber_policy 和内容合规拦截：request-scoped，换号/重试都是空耗，还误伤凭据；
 //
 //   - context window：确定性错误，换任何号都复现；
 //
@@ -59,7 +59,7 @@ const openAITransportRuleSyntheticStatus = http.StatusBadGateway
 //
 // 其余（通用 4xx/5xx、transient processing、传输层错误）一律允许规则覆盖。
 func openAIBuiltinOwnsError(statusCode int, upstreamMsg string, upstreamBody []byte, account *Account) bool {
-	if hit, _, _ := detectOpenAICyberPolicy(upstreamBody); hit {
+	if hit, _, _ := detectOpenAIBlockingPolicy(upstreamBody); hit {
 		return true
 	}
 	if isOpenAIContextWindowError(upstreamMsg, upstreamBody) {

@@ -13,11 +13,57 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestModerationKeyBanTransaction(t *testing.T) {
+	for _, tc := range []struct {
+		role   string
+		others int
+		scope  string
+	}{
+		{service.RoleUser, 1, "api_key"}, {service.RoleUser, 2, "user"}, {service.RoleAdmin, 2, "api_key"},
+	} {
+		db, m, err := sqlmock.New()
+		require.NoError(t, err)
+		repo := NewContentModerationRepository(db)
+		uid, kid := int64(8), int64(12)
+		l := &service.ContentModerationLog{UserID: &uid, APIKeyID: &kid, Action: "block", Flagged: true}
+		cfg := &service.ContentModerationConfig{AutoBanEnabled: true, BanThreshold: 10, BurstBanThreshold: 5, SevereBanThreshold: 2, MultiKeyEscalationThreshold: 3}
+		m.ExpectBegin()
+		m.ExpectQuery("SELECT role FROM users").WithArgs(uid).WillReturnRows(sqlmock.NewRows([]string{"role"}).AddRow(tc.role))
+		m.ExpectQuery("INSERT INTO content_moderation_logs").WillReturnRows(sqlmock.NewRows([]string{"id", "created_at"}).AddRow(1, time.Now()))
+		m.ExpectQuery("WITH hits AS").WithArgs(uid, kid, sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), false).WillReturnRows(sqlmock.NewRows([]string{"id", "name", "total", "burst", "severe", "reason", "at"}).AddRow(kid, "test", 5, 5, 0, "", nil))
+		m.ExpectQuery("UPDATE api_keys SET status='inactive'").WithArgs(kid, uid, "burst").WillReturnRows(sqlmock.NewRows([]string{"key"}).AddRow("test-key"))
+		if tc.role != service.RoleAdmin {
+			m.ExpectQuery("SELECT COUNT.*DISTINCT api_key_id").WithArgs(uid, kid, sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(tc.others))
+		}
+		if tc.scope == "user" {
+			m.ExpectExec("UPDATE users").WithArgs(uid, service.StatusDisabled).WillReturnResult(sqlmock.NewResult(0, 1))
+			m.ExpectExec("UPDATE mcp_oauth_grants").WillReturnResult(sqlmock.NewResult(0, 1))
+		}
+		m.ExpectExec("UPDATE content_moderation_logs").WithArgs(1, 5, true, tc.scope).WillReturnResult(sqlmock.NewResult(0, 1))
+		m.ExpectCommit()
+		key, err := repo.RecordKeyViolation(context.Background(), cfg, l, false)
+		require.NoError(t, err)
+		require.Equal(t, "test-key", key)
+		require.Equal(t, tc.scope, l.AutoBannedScope)
+		require.NoError(t, m.ExpectationsWereMet())
+		m.ExpectClose()
+		require.NoError(t, db.Close())
+	}
+}
+
+func TestContentModerationUserFilter(t *testing.T) {
+	uid, kid := int64(2), int64(5)
+	clauses, args := buildContentModerationLogWhere(service.ContentModerationLogFilter{UserID: &uid, APIKeyID: &kid, Result: "blocked"})
+	require.Contains(t, clauses, "l.user_id = $1")
+	require.Contains(t, clauses, "l.api_key_id = $2")
+	require.Equal(t, []any{uid, kid}, args)
+}
+
 func TestContentModerationRepositoryEngineMetaInsert(t *testing.T) {
 	for _, meta := range []*service.ContentModerationEngineMeta{nil, {Engine: "typesafe", Model: "jev-fixed", RulesVersion: "rules-v1", SkippedImages: 1}} {
 		db, mock, err := sqlmock.New()
 		require.NoError(t, err)
-		args := make([]driver.Value, 26)
+		args := make([]driver.Value, 28)
 		for i := range args {
 			args[i] = sqlmock.AnyArg()
 		}
@@ -40,8 +86,8 @@ func TestContentModerationRepositoryEngineMetaRead(t *testing.T) {
 		db, mock, err := sqlmock.New()
 		require.NoError(t, err)
 		mock.ExpectQuery("SELECT COUNT").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
-		columns := []string{"id", "request_id", "user_id", "user_email", "api_key_id", "api_key_name", "group_id", "group_name", "endpoint", "provider", "model", "mode", "action", "flagged", "highest_category", "highest_score", "category_scores", "threshold_snapshot", "input_excerpt", "upstream_latency_ms", "error", "violation_count", "auto_banned", "email_sent", "status", "queue_delay_ms", "matched_keyword", "created_at", "engine_meta"}
-		mock.ExpectQuery("SELECT[\\s\\S]*l.engine_meta").WillReturnRows(sqlmock.NewRows(columns).AddRow(1, "req", nil, "", nil, "", nil, "", "/v1/responses", "business", "gpt-model", "observe", "allow", false, "sexual", 0.1, `{"sexual":0.1}`, `{"sexual":0.8}`, "sample", 10, "", 0, false, false, "active", nil, "", time.Now(), meta))
+		columns := []string{"id", "request_id", "user_id", "user_email", "api_key_id", "api_key_name", "group_id", "group_name", "endpoint", "provider", "model", "mode", "action", "flagged", "highest_category", "highest_score", "category_scores", "threshold_snapshot", "input_excerpt", "upstream_latency_ms", "error", "violation_count", "auto_banned", "email_sent", "status", "queue_delay_ms", "matched_keyword", "created_at", "engine_meta", "auto_banned_scope"}
+		mock.ExpectQuery("SELECT[\\s\\S]*l.engine_meta").WillReturnRows(sqlmock.NewRows(columns).AddRow(1, "req", nil, "", nil, "", nil, "", "/v1/responses", "business", "gpt-model", "observe", "allow", false, "sexual", 0.1, `{"sexual":0.1}`, `{"sexual":0.8}`, "sample", 10, "", 0, false, false, "active", nil, "", time.Now(), meta, ""))
 		logs, _, err := NewContentModerationRepository(db).ListLogs(context.Background(), service.ContentModerationLogFilter{})
 		require.NoError(t, err)
 		require.Len(t, logs, 1)
@@ -63,7 +109,7 @@ func TestBuildContentModerationLogWhere_BlockedIncludesAllBlockActions(t *testin
 
 	require.Empty(t, args)
 	sql := strings.Join(where, " AND ")
-	require.Contains(t, sql, "l.action IN ('block', 'keyword_block', 'hash_block')")
+	require.Contains(t, sql, "l.action IN ('block', 'keyword_block', 'hash_block', 'upstream_block', 'cyber_policy', 'image_safety')")
 	require.NotContains(t, sql, "l.action = 'block'")
 }
 
@@ -84,10 +130,10 @@ func TestContentModerationRepositoryCountFlaggedByUserSince_ExcludesHashBlock(t 
 	repo := NewContentModerationRepository(db)
 	since := time.Now().Add(-time.Hour)
 	mock.ExpectQuery(regexp.QuoteMeta("AND action <> 'hash_block'")).
-		WithArgs(int64(1001), since, false).
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(2))
+		WithArgs(int64(1001), since, false, "").
+		WillReturnRows(sqlmock.NewRows([]string{"count", "seen"}).AddRow(2, false))
 
-	count, err := repo.CountFlaggedByUserSince(context.Background(), 1001, since, false)
+	count, _, err := repo.CountFlaggedByUserSince(context.Background(), 1001, since, false, "")
 
 	require.NoError(t, err)
 	require.Equal(t, 2, count)
@@ -102,10 +148,10 @@ func TestContentModerationRepositoryCountFlaggedByUserSince_ExcludesCyberPolicyW
 	repo := NewContentModerationRepository(db)
 	since := time.Now().Add(-time.Hour)
 	mock.ExpectQuery(regexp.QuoteMeta("AND ($3::bool IS FALSE OR action <> 'cyber_policy')")).
-		WithArgs(int64(1001), since, true).
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(3))
+		WithArgs(int64(1001), since, true, "").
+		WillReturnRows(sqlmock.NewRows([]string{"count", "seen"}).AddRow(3, false))
 
-	count, err := repo.CountFlaggedByUserSince(context.Background(), 1001, since, true)
+	count, _, err := repo.CountFlaggedByUserSince(context.Background(), 1001, since, true, "")
 
 	require.NoError(t, err)
 	require.Equal(t, 3, count)
@@ -119,9 +165,9 @@ func TestContentModerationRepositoryCountFlaggedByUserSince_ExcludesCyberLogOnly
 	repo := NewContentModerationRepository(db)
 	since := time.Now().Add(-time.Hour)
 	mock.ExpectQuery(regexp.QuoteMeta("AND mode <> 'cyber_log_only'\n  AND mode <> 'risk_control_log_only'")).
-		WithArgs(int64(12), since, false).
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
-	count, err := repo.CountFlaggedByUserSince(context.Background(), 12, since, false)
+		WithArgs(int64(12), since, false, "").
+		WillReturnRows(sqlmock.NewRows([]string{"count", "seen"}).AddRow(0, false))
+	count, _, err := repo.CountFlaggedByUserSince(context.Background(), 12, since, false, "")
 	require.NoError(t, err)
 	require.Zero(t, count)
 	require.NoError(t, mock.ExpectationsWereMet())

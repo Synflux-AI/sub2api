@@ -83,6 +83,10 @@ func APIKeyFromService(k *service.APIKey) *APIKey {
 		return nil
 	}
 	out := &APIKey{
+		ModerationBanned:    k.ModerationBannedAt != nil,
+		ModerationBannedAt:  k.ModerationBannedAt,
+		ModerationBanReason: k.ModerationBanReason,
+
 		ID:                 k.ID,
 		UserID:             k.UserID,
 		Key:                k.Key,

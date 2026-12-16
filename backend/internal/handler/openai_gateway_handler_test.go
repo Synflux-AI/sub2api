@@ -1343,8 +1343,15 @@ func (r *contentModerationHandlerSettingRepo) Delete(ctx context.Context, key st
 }
 
 type contentModerationHandlerTestRepo struct {
+	service.ModerationKeyRepository
 	mu   sync.Mutex
 	logs []service.ContentModerationLog
+}
+
+func (r *contentModerationHandlerTestRepo) RecordKeyViolation(ctx context.Context, _ *service.ContentModerationConfig, log *service.ContentModerationLog, _ bool) (string, error) {
+	log.ID = 1
+	log.ViolationCount = 1
+	return "", r.CreateLog(ctx, log)
 }
 
 func (r *contentModerationHandlerTestRepo) CreateLog(ctx context.Context, log *service.ContentModerationLog) error {
@@ -1372,8 +1379,8 @@ func (r *contentModerationHandlerTestRepo) ListLogs(ctx context.Context, filter 
 	return nil, nil, nil
 }
 
-func (r *contentModerationHandlerTestRepo) CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool) (int, error) {
-	return 0, nil
+func (r *contentModerationHandlerTestRepo) CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool, currentPenaltyID string) (int, bool, error) {
+	return 0, false, nil
 }
 
 func (r *contentModerationHandlerTestRepo) CleanupExpiredLogs(ctx context.Context, hitBefore time.Time, nonHitBefore time.Time) (*service.ContentModerationCleanupResult, error) {

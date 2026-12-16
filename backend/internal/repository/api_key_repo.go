@@ -277,6 +277,9 @@ func (r *apiKeyRepository) Update(ctx context.Context, key *service.APIKey, fiel
 		builder.SetName(key.Name)
 	}
 	if fields.Status {
+		if r.client.Driver().Dialect() == dialect.Postgres {
+			builder.Where(func(sel *entsql.Selector) { sel.Where(entsql.IsNull(sel.C("moderation_banned_at"))) })
+		}
 		builder.SetStatus(key.Status)
 	}
 	if fields.Quota {
@@ -500,6 +503,9 @@ func (r *apiKeyRepository) ListByUserID(ctx context.Context, userID int64, param
 	for i := range keys {
 		outKeys = append(outKeys, *apiKeyEntityToService(keys[i]))
 	}
+	if err := r.attachModerationBans(ctx, outKeys); err != nil {
+		return nil, nil, err
+	}
 	if err := r.attachLastUsedIPs(ctx, outKeys); err != nil {
 		return nil, nil, err
 	}
@@ -520,10 +526,46 @@ func (r *apiKeyRepository) ListAllByUserID(ctx context.Context, userID int64, fi
 	for i := range keys {
 		outKeys = append(outKeys, *apiKeyEntityToService(keys[i]))
 	}
+	if err := r.attachModerationBans(ctx, outKeys); err != nil {
+		return nil, err
+	}
 	if err := r.attachLastUsedIPs(ctx, outKeys); err != nil {
 		return nil, err
 	}
 	return outKeys, nil
+}
+
+func (r *apiKeyRepository) attachModerationBans(ctx context.Context, keys []service.APIKey) error {
+	if r.sql == nil || r.client.Driver().Dialect() != dialect.Postgres {
+		return nil
+	}
+	byID := make(map[int64]*service.APIKey)
+	ids := make([]int64, 0)
+	for i := range keys {
+		if keys[i].Status == "inactive" {
+			byID[keys[i].ID] = &keys[i]
+			ids = append(ids, keys[i].ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := r.sql.QueryContext(ctx, `SELECT id,moderation_ban_reason,moderation_banned_at FROM api_keys WHERE id=ANY($1) AND moderation_banned_at IS NOT NULL`, pq.Array(ids))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id int64
+		var reason string
+		var at time.Time
+		if err := rows.Scan(&id, &reason, &at); err != nil {
+			return err
+		}
+		byID[id].ModerationBanReason = reason
+		byID[id].ModerationBannedAt = &at
+	}
+	return rows.Err()
 }
 
 func (r *apiKeyRepository) attachLastUsedIPs(ctx context.Context, keys []service.APIKey) error {
@@ -808,7 +850,7 @@ func (r *apiKeyRepository) IncrementQuotaUsedAndGetState(ctx context.Context, id
 		SET
 			quota_used = quota_used + $1,
 			status = CASE
-				WHEN quota > 0 AND quota_used + $1 >= quota THEN $2
+				WHEN status='active' AND quota > 0 AND quota_used + $1 >= quota THEN $2
 				ELSE status
 			END,
 			updated_at = NOW()

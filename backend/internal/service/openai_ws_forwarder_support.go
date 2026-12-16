@@ -833,6 +833,9 @@ func classifyOpenAIWSErrorEventFromRaw(codeRaw, errTypeRaw, msgRaw string) (stri
 	errType := strings.ToLower(strings.TrimSpace(errTypeRaw))
 	msg := strings.ToLower(strings.TrimSpace(msgRaw))
 
+	if code == "cyber_policy" || isOpenAIContentPolicyError(msg, code, errType) {
+		return "policy_blocked", false
+	}
 	switch code {
 	case "upgrade_required":
 		return "upgrade_required", true
