@@ -145,6 +145,7 @@ class TestBuildReleaseCard(unittest.TestCase):
 
     def test_汇总前置失败与取消(self):
         stages = {
+            "gate": {"result": "success"},
             "update-version": {"result": "success"},
             "build-frontend": {"result": "failure"},
             "release": {"result": "skipped"},
@@ -162,6 +163,8 @@ class TestBuildReleaseCard(unittest.TestCase):
             job["result"] = "success"
         self.assertEqual(release_result(stages), ("success", ""))
         self.assertEqual(release_result(stages, cancelled=True), ("cancelled", ""))
+        stages["gate"]["result"] = "failure"
+        self.assertEqual(release_result(stages), ("failure", "发布校验"))
 
     def test_杂项显示短提交和摘要并截断(self):
         groups = group_commits(log(*[(f"docs: 说明{i}", f"abc{i}") for i in range(20)]))
