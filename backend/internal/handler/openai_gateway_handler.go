@@ -5224,6 +5224,7 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 		apiKeyID = apiKey.ID
 		apiKeyName = apiKey.Name
 		groupID = apiKey.GroupID
+		userID = apiKey.UserID
 		if apiKey.User != nil {
 			userID = apiKey.User.ID
 			userEmail = apiKey.User.Email

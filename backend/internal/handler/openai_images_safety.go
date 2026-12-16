@@ -42,6 +42,7 @@ func (h *OpenAIGatewayHandler) recordOpenAIImagesSafetyRefusal(c *gin.Context, a
 	if apiKey != nil {
 		in.APIKeyID = apiKey.ID
 		in.APIKeyName = apiKey.Name
+		in.UserID = apiKey.UserID
 		in.GroupID = apiKey.GroupID
 		if apiKey.User != nil {
 			in.UserID = apiKey.User.ID

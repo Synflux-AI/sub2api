@@ -3508,9 +3508,11 @@ func (s *ContentModerationService) RecordCyberPolicyEvent(ctx context.Context, i
 		return
 	}
 	cfg := runtimeSnapshot.config
-	if !runtimeSnapshot.includesGroup(in.GroupID) || !runtimeSnapshot.includesModel(in.Model) || !runtimeSnapshot.includesUser(in.UserID) {
+	if !runtimeSnapshot.includesGroup(in.GroupID) || !runtimeSnapshot.includesModel(in.Model) {
 		return
 	}
+	// 上游已拒绝请求，保留网关捕获的豁免，并按当前快照复核处罚范围。
+	in.LogOnly = in.LogOnly || runtimeSnapshot.upstreamLogOnly(in.UserID)
 	var userID *int64
 	if in.UserID > 0 {
 		userID = &in.UserID
