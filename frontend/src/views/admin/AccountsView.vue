@@ -380,9 +380,15 @@
           <template #cell-groups="{ row }">
             <AccountGroupsCell :groups="accountGroupsForRow(row)" :max-display="4" />
           </template>
-          <template #header-usage="{ column }">
-            <div class="flex items-center">
-              <span>{{ column.label }}</span>
+          <template #header-usage="{ column, sort, sortKey, sortOrder }">
+            <div class="flex items-center gap-1 whitespace-nowrap" role="group" :aria-label="column.label">
+              <button v-for="option in column.sortOptions" :key="option.key" type="button"
+                class="inline-flex items-center gap-1 rounded px-1.5 py-1 hover:bg-gray-100"
+                :class="{ 'bg-primary-50 text-primary-800': sortKey === option.key }"
+                :data-sort="option.key" :aria-pressed="sortKey === option.key" @click="sort(option.key)">
+                {{ option.label }}
+                <Icon v-if="sortKey === option.key" :name="sortOrder === 'asc' ? 'arrowUp' : 'arrowDown'" size="xs" />
+              </button>
               <HelpTooltip :content="t('admin.accounts.usageWindowsHint')" width-class="w-72" />
             </div>
           </template>
@@ -617,6 +623,7 @@
 </template>
 
 <script setup lang="ts">
+import type { Column } from '@/components/common/types'
 import { ref, reactive, computed, onMounted, onUnmounted, toRaw, watch } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
@@ -875,6 +882,7 @@ type AccountSortState = {
   sort_order: AccountSortOrder
 }
 const ACCOUNT_SORTABLE_KEYS = new Set([
+  'platform_type', 'capacity', 'groups', 'five_hour', 'seven_day', 'reset_count',
   'id',
   'name',
   'status',
@@ -1263,8 +1271,14 @@ const saveAutoRefreshToStorage = () => {
   }
 }
 
+const sortColumn = (key: string) => ['five_hour', 'seven_day', 'reset_count'].includes(key) ? 'usage' : key
+
 if (typeof window !== 'undefined') {
   loadSavedColumns()
+  if (hiddenColumns.has(sortColumn(sortState.sort_by)) || (authStore.isSimpleMode && sortState.sort_by === 'groups')) {
+    sortState.sort_by = 'name'
+    sortState.sort_order = 'asc'
+  }
   loadSavedAutoRefresh()
 }
 
@@ -1296,8 +1310,11 @@ const toggleColumn = (key: string) => {
     hiddenColumns.add(key)
   }
   saveColumnsToStorage()
-  if (!wasHidden && mobileSort.value && (mobileSort.value.key === key ||
-    (key === 'usage' && ['five_hour', 'seven_day'].includes(mobileSort.value.key)))) {
+  if (!wasHidden && isDesktopViewport.value && sortColumn(sortState.sort_by) === key) {
+    handleSort('name', 'asc')
+    return
+  }
+  if (!wasHidden && mobileSort.value && sortColumn(mobileSort.value.key) === key) {
     mobileSort.value = null
     void reload()
     return
@@ -1688,6 +1705,7 @@ const shouldReplaceAutoRefreshRow = (current: Account, next: Account) => {
   return (
     current.updated_at !== next.updated_at ||
     current.current_concurrency !== next.current_concurrency ||
+    current.concurrency_unknown !== next.concurrency_unknown ||
     current.current_window_cost !== next.current_window_cost ||
     current.active_sessions !== next.active_sessions ||
     current.schedulable !== next.schedulable ||
@@ -2091,20 +2109,27 @@ function getAntigravityTierClass(row: any): string {
 
 // All available columns
 const allColumns = computed(() => {
-  const c = [
+  const c: Column[] = [
     { key: 'select', label: '', sortable: false },
     { key: 'name', label: t('admin.accounts.columns.name'), sortable: true },
     { key: 'id', label: t('admin.accounts.columns.id'), sortable: true },
-    { key: 'platform_type', label: t('admin.accounts.columns.platformType'), sortable: false },
-    { key: 'capacity', label: t('admin.accounts.columns.capacity'), sortable: false },
+    { key: 'platform_type', label: t('admin.accounts.columns.platformType'), sortable: true },
+    { key: 'capacity', label: t('admin.accounts.columns.capacity'), sortable: true },
     { key: 'status', label: t('admin.accounts.columns.status'), sortable: true },
     { key: 'schedulable', label: t('admin.accounts.columns.schedulable'), sortable: true },
     { key: 'today_stats', label: t('admin.accounts.columns.todayStats'), sortable: false }
   ]
   if (!authStore.isSimpleMode) {
-    c.push({ key: 'groups', label: t('admin.accounts.columns.groups'), sortable: false })
+    c.push({ key: 'groups', label: t('admin.accounts.columns.groups'), sortable: true })
   }
-  c.push({ key: 'usage', label: t('admin.accounts.columns.usageWindows'), sortable: false })
+  c.push({
+    key: 'usage', label: t('admin.accounts.columns.usageWindows'),
+    sortOptions: [
+      { key: 'five_hour', label: '5h' },
+      { key: 'seven_day', label: '7d' },
+      { key: 'reset_count', label: t('admin.accounts.mobile.resetCount') }
+    ]
+  })
   c.push(
     { key: 'proxy', label: t('admin.accounts.columns.proxy'), sortable: false },
     { key: 'priority', label: t('admin.accounts.columns.priority'), sortable: true },

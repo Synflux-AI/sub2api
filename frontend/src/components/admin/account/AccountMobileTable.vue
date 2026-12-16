@@ -126,13 +126,8 @@ const leading = ['select', 'name', 'status', 'usage', 'capacity', 'schedulable',
 const fields = computed(() => {
   const columns = [...leading.flatMap(key => props.columns.filter(col => col.key === key)),
     ...props.columns.filter(col => !leading.includes(col.key))]
-  return columns.flatMap(col => col.key === 'usage'
-    ? [
-        { key: 'five_hour', label: '5h', sortable: false },
-        { key: 'seven_day', label: '7d', sortable: false },
-        { key: 'reset_count', label: t('admin.accounts.mobile.resetCount'), sortable: false }
-      ]
-    : [col]).map(({ key, label, sortable }) => ({
+  return columns.flatMap<Column>(col => col.sortOptions?.map(option => ({ ...option, sortable: true })) ?? [col])
+    .map(({ key, label, sortable }) => ({
       key, label: key === 'capacity' ? t('admin.accounts.concurrency') : key === 'today_stats' ? t('admin.accounts.mobile.cost') : label,
       sortable: props.serverSort ? sortable : !['select', 'actions', 'reset_count'].includes(key)
     }))

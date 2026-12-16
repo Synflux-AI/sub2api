@@ -1464,6 +1464,7 @@ export interface Account {
   concurrency: number
   load_factor?: number | null
   current_concurrency?: number // Real-time concurrency count from Redis
+  concurrency_unknown?: boolean
   scheduler_score?: {
     base_score: number
     sticky_score?: number

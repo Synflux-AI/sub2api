@@ -1180,6 +1180,11 @@ func (r *accountRepository) accountListFilteredQuery(platform, accountType, stat
 
 func (r *accountRepository) ListWithFilters(ctx context.Context, params pagination.PaginationParams, platform, accountType, status, search string, groupID int64, privacyMode string, proxyID ...*int64) ([]service.Account, *pagination.PaginationResult, error) {
 	q := r.accountListFilteredQuery(platform, accountType, status, search, groupID, privacyMode, proxyID...)
+	params.SortBy = strings.ToLower(strings.TrimSpace(params.SortBy))
+	switch params.SortBy {
+	case "capacity", "five_hour", "seven_day", "reset_count":
+		return r.listByMetric(ctx, q, params)
+	}
 	// Clone before Count so interceptor-appended predicates (SoftDeleteMixin's
 	// deleted_at IS NULL) don't accumulate on the shared builder and pollute the
 	// subsequent list query. Same pattern used in group_repo/promo_code_repo/user_repo
@@ -1254,7 +1259,13 @@ func (r *accountRepository) ListOpsAccountsForStats(ctx context.Context, platfor
 func accountListOrder(params pagination.PaginationParams) []func(*entsql.Selector) {
 	sortBy := strings.ToLower(strings.TrimSpace(params.SortBy))
 	sortOrder := params.NormalizedSortOrder(pagination.SortOrderAsc)
-	if sortBy == "upstream_billing_rate" {
+	if sortBy == "platform_type" {
+		if sortOrder == pagination.SortOrderDesc {
+			return []func(*entsql.Selector){dbent.Desc(dbaccount.FieldPlatform, dbaccount.FieldType, dbaccount.FieldID)}
+		}
+		return []func(*entsql.Selector){dbent.Asc(dbaccount.FieldPlatform, dbaccount.FieldType, dbaccount.FieldID)}
+	}
+	if sortBy == "upstream_billing_rate" || sortBy == "groups" {
 		direction := "ASC"
 		tieOrder := entsql.Asc
 		if sortOrder == pagination.SortOrderDesc {
@@ -1262,8 +1273,12 @@ func accountListOrder(params pagination.PaginationParams) []func(*entsql.Selecto
 			tieOrder = entsql.Desc
 		}
 		return []func(*entsql.Selector){func(s *entsql.Selector) {
-			extra := s.C(dbaccount.FieldExtra)
-			expression := upstreamBillingRateSortExpression(extra)
+			var expression string
+			if sortBy == "groups" {
+				expression = "(SELECT array_agg(g.name ORDER BY g.name) FROM account_groups ag JOIN groups g ON g.id = ag.group_id WHERE g.deleted_at IS NULL AND ag.account_id = " + s.C(dbaccount.FieldID) + ")"
+			} else {
+				expression = upstreamBillingRateSortExpression(s.C(dbaccount.FieldExtra))
+			}
 			s.OrderExpr(entsql.Expr(expression + " " + direction + " NULLS LAST"))
 			s.OrderBy(tieOrder(s.C(dbaccount.FieldID)))
 		}}
