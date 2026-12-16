@@ -777,6 +777,23 @@ func TestForwardAsRawChatCompletions_TruncationFailoverAttributesManagedProxy(t 
 	require.Equal(t, proxy.Name, events[0].ProxyName)
 }
 
+func TestOpenAIContentPolicyRawStream(t *testing.T) {
+	payload := `{"error":{"code":"moderation_blocked"}}`
+	upstream := &httpUpstreamRecorder{resp: &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader("data: " + payload + "\n\n"))}}
+	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)
+	body := []byte(`{"model":"deepseek-v4-pro","messages":[{"role":"user","content":"hi"}],"stream":true}`)
+	result, err := svc.forwardAsRawChatCompletions(context.Background(), c, rawChatCompletionsTestAccount(), body, "")
+	require.ErrorIs(t, err, errOpenAICyberPolicyForwarded)
+	require.Nil(t, result)
+	require.Len(t, upstream.requests, 1)
+	require.NotNil(t, GetOpsCyberPolicy(c))
+	require.Equal(t, "content_policy", GetOpsCyberPolicy(c).Code)
+	require.Equal(t, 400, w.Code)
+}
+
 // 上游 200 但一个 SSE 字节都没发：响应头尚未提交，应换号重试而不是回 200 空流。
 func TestForwardAsRawChatCompletions_EmptyStreamBeforeOutputTriggersFailover(t *testing.T) {
 	gin.SetMode(gin.TestMode)

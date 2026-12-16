@@ -23,15 +23,18 @@ func TestModerationKeyWindowsAndEscalation(t *testing.T) {
 		if reason == "severe" {
 			l.HighestScore = 0.95
 		}
-		_, err := repo.RecordKeyViolation(ctx, cfg, &l, false)
-		require.NoError(t, err)
-		require.False(t, l.AutoBanned)
+		priorHits := 1
 		if reason == "cumulative" {
-			_, err = integrationDB.ExecContext(ctx, "UPDATE content_moderation_logs SET created_at=NOW()-INTERVAL '2 hours' WHERE id=$1", l.ID)
-			require.NoError(t, err)
-			_, err = repo.RecordKeyViolation(ctx, cfg, &l, false)
+			priorHits = 2
+		}
+		for n := 0; n < priorHits; n++ {
+			_, err := repo.RecordKeyViolation(ctx, cfg, &l, false)
 			require.NoError(t, err)
 			require.False(t, l.AutoBanned)
+			if reason != "burst" {
+				_, err = integrationDB.ExecContext(ctx, "UPDATE content_moderation_logs SET created_at=NOW()-INTERVAL '2 hours' WHERE id=$1", l.ID)
+				require.NoError(t, err)
+			}
 		}
 		key, err := repo.RecordKeyViolation(ctx, cfg, &l, false)
 		require.NoError(t, err)
