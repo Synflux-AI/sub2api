@@ -100,6 +100,7 @@ func computeModerationEvalDigest(cfg *ContentModerationConfig) [sha256.Size]byte
 			_, _ = fmt.Fprintf(h, "=%.6f;", cfg.Thresholds[k])
 		}
 	}
+	_, _ = fmt.Fprintf(h, "\x00user_filter=%s:%v", cfg.UserFilter.Mode, cfg.UserFilter.UserIDs)
 	var sum [sha256.Size]byte
 	copy(sum[:], h.Sum(nil))
 	return sum

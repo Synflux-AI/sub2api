@@ -65,6 +65,7 @@ type contentModerationConfigRequest struct {
 	PreHashCheckEnabled            *bool                                 `json:"pre_hash_check_enabled"`
 	BlockedKeywords                *[]string                             `json:"blocked_keywords"`
 	KeywordBlockingMode            *string                               `json:"keyword_blocking_mode"`
+	UserFilter                     *service.ContentModerationUserFilter  `json:"user_filter"`
 	ModelFilter                    *service.ContentModerationModelFilter `json:"model_filter"`
 }
 
@@ -138,6 +139,7 @@ func (h *ContentModerationHandler) UpdateConfig(c *gin.Context) {
 		PreHashCheckEnabled:            req.PreHashCheckEnabled,
 		BlockedKeywords:                req.BlockedKeywords,
 		KeywordBlockingMode:            req.KeywordBlockingMode,
+		UserFilter:                     req.UserFilter,
 		ModelFilter:                    req.ModelFilter,
 	})
 	if err != nil {
@@ -187,6 +189,7 @@ func (h *ContentModerationHandler) ListLogs(c *gin.Context) {
 			PageSize:  pageSize,
 			SortOrder: pagination.SortOrderDesc,
 		},
+		TraceID:  strings.TrimSpace(c.Query("trace_id")),
 		Result:   c.Query("result"),
 		Endpoint: c.Query("endpoint"),
 		Search:   c.Query("search"),
@@ -260,7 +263,12 @@ func (h *ContentModerationHandler) MyLogs(c *gin.Context) {
 		return
 	}
 	page, size := response.ParsePagination(c)
-	filter := service.ContentModerationLogFilter{UserID: &subject.UserID, Result: "blocked", Pagination: pagination.PaginationParams{Page: page, PageSize: size}}
+	filter := service.ContentModerationLogFilter{
+		TraceID:    strings.TrimSpace(c.Query("trace_id")),
+		UserID:     &subject.UserID,
+		Result:     "blocked",
+		Pagination: pagination.PaginationParams{Page: page, PageSize: size},
+	}
 	if raw := c.Query("api_key_id"); raw != "" {
 		id, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || id <= 0 {
@@ -276,7 +284,7 @@ func (h *ContentModerationHandler) MyLogs(c *gin.Context) {
 	}
 	items := make([]gin.H, 0, len(logs))
 	for _, l := range logs {
-		items = append(items, gin.H{"created_at": l.CreatedAt, "api_key_id": l.APIKeyID, "api_key_name": l.APIKeyName,
+		items = append(items, gin.H{"trace_id": l.TraceID, "created_at": l.CreatedAt, "api_key_id": l.APIKeyID, "api_key_name": l.APIKeyName,
 			"model": l.Model, "group_name": l.GroupName, "highest_category": l.HighestCategory, "action": l.Action,
 			"auto_banned": l.AutoBanned, "auto_banned_scope": l.AutoBannedScope})
 	}

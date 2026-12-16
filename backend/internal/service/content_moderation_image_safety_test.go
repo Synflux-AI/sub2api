@@ -158,11 +158,14 @@ func TestRecordImageSafetyEvent_WritesLogOnlyEvidence(t *testing.T) {
 		SettingKeyRiskControlEnabled:      "true",
 		SettingKeyContentModerationConfig: `{"enabled":false,"mode":"off","all_groups":true,"auto_ban_enabled":true,"ban_threshold":1}`,
 	})
-	svc.RecordImageSafetyEvent(context.Background(), imageSafetyTestInput(nil))
+	input := imageSafetyTestInput(nil)
+	input.TraceID = "trace-image"
+	svc.RecordImageSafetyEvent(context.Background(), input)
 
 	logs := repo.snapshotLogs()
 	require.Len(t, logs, 1)
 	log := logs[0]
+	require.Equal(t, "trace-image", log.TraceID)
 	require.Equal(t, ContentModerationActionImageSafety, log.Action)
 	require.Equal(t, ContentModerationModeRiskControlLogOnly, log.Mode, "image safety evidence must never feed the auto-ban count")
 	require.True(t, log.Flagged)

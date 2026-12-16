@@ -163,11 +163,20 @@ func (s *ContentModerationService) engineConfigViewWithContext(ctx context.Conte
 	if err != nil {
 		return nil, err
 	}
+	users := []ContentModerationUser{}
+	if len(cfg.UserFilter.UserIDs) > 0 && s.repo != nil {
+		users, err = s.repo.ListModerationUsersByIDs(ctx, cfg.UserFilter.UserIDs)
+		if err != nil {
+			return nil, err
+		}
+	}
 	view := s.configView(cfg.effectiveEngine(cfg.Engine))
+	view.UserFilterUsers = users
 	view.ExcludedAccounts = excludedAccounts
 	view.EngineConfigs = map[string]*ContentModerationConfigView{}
 	for _, engine := range []string{ContentModerationEngineOpenAI, ContentModerationEngineTypeSafe} {
 		subView := s.configView(cfg.effectiveEngine(engine))
+		subView.UserFilterUsers = users
 		subView.ExcludedAccounts = excludedAccounts
 		view.EngineConfigs[engine] = subView
 	}

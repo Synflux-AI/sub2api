@@ -11,6 +11,11 @@ export interface ModerationEngineMeta {
 export type KeywordBlockingMode = 'keyword_only' | 'keyword_and_api' | 'api_only'
 export type ContentModerationModelFilterType = 'all' | 'include' | 'exclude'
 
+export interface ContentModerationUserFilter {
+  mode: 'all' | 'include' | 'exclude'
+  user_ids: number[]
+}
+
 export interface ContentModerationModelFilter {
   type: ContentModerationModelFilterType
   models: string[]
@@ -65,6 +70,8 @@ export interface ContentModerationConfig {
   pre_hash_check_enabled: boolean
   blocked_keywords: string[]
   keyword_blocking_mode: KeywordBlockingMode
+  user_filter?: ContentModerationUserFilter
+  user_filter_users?: { id: number; email: string; username: string }[]
   model_filter: ContentModerationModelFilter
   cyber_policy_exclude_from_ban_count: boolean
 }
@@ -151,6 +158,7 @@ export interface UpdateContentModerationConfig {
   pre_hash_check_enabled?: boolean
   blocked_keywords?: string[]
   keyword_blocking_mode?: KeywordBlockingMode
+  user_filter?: ContentModerationUserFilter
   model_filter?: ContentModerationModelFilter
   cyber_policy_exclude_from_ban_count?: boolean
 }
@@ -205,6 +213,7 @@ export interface ContentModerationAPIKeyLoad {
 export interface ContentModerationLog {
   engine_meta?: ModerationEngineMeta | null
   id: number
+  trace_id?: string
   request_id: string
   user_id: number | null
   user_email: string
@@ -239,6 +248,7 @@ export type UpdateModerationEngineConfig = Pick<UpdateContentModerationConfig,
   'clear_api_key' | 'timeout_ms' | 'retry_count' | 'thresholds'>
 
 export interface ListContentModerationLogsParams {
+  trace_id?: string
   page?: number
   page_size?: number
   result?: string

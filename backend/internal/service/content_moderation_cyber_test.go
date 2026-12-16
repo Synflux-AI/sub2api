@@ -455,3 +455,19 @@ func TestRecordCyberPolicyEvent_DefaultCountsTowardBan(t *testing.T) {
 	require.Len(t, logs, 1)
 	require.GreaterOrEqual(t, logs[0].ViolationCount, 1, "默认路径行为不变（现状回归）")
 }
+
+func (r *cyberOrderingTestRepo) ListModerationUsersByIDs(context.Context, []int64) ([]ContentModerationUser, error) {
+	return []ContentModerationUser{}, nil
+}
+
+func TestRecordCyberPolicyEventTrace(t *testing.T) {
+	svc, repo := newContentModerationModelFilterTestService(t, defaultContentModerationModelFilterTestConfig())
+	for _, action := range []string{"cyber_policy", "upstream_block"} {
+		svc.RecordCyberPolicyEvent(context.Background(), CyberPolicyRecordInput{UserID: 1, ContentBlocked: action == "upstream_block", TraceID: "trace-" + action})
+	}
+	logs := requireContentModerationLogCount(t, repo, 2)
+	for i, action := range []string{"cyber_policy", "upstream_block"} {
+		require.Equal(t, action, logs[i].Action)
+		require.Equal(t, "trace-"+action, logs[i].TraceID)
+	}
+}

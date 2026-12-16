@@ -5224,6 +5224,7 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 		apiKeyID = apiKey.ID
 		apiKeyName = apiKey.Name
 		groupID = apiKey.GroupID
+		userID = apiKey.UserID
 		if apiKey.User != nil {
 			userID = apiKey.User.ID
 			userEmail = apiKey.User.Email
@@ -5314,6 +5315,7 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 			cmSvc.RecordCyberPolicyEvent(ctx, service.CyberPolicyRecordInput{
 				PenaltyID:       penaltyID,
 				ContentBlocked:  mark.Code == "content_policy",
+				TraceID:         service.ModerationTraceID(correlationCtx, "", requestID),
 				LogOnly:         cyberLogOnly,
 				RequestID:       requestID,
 				UserID:          userID,
