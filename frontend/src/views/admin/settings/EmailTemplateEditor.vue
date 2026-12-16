@@ -120,10 +120,10 @@
             {{ selectedEventMeta.timing }}
           </p>
           <p
-            v-if="selectedEventDescription"
+            v-if="selectedEventMeta.description"
             class="mt-1 text-xs text-gray-500 dark:text-gray-400"
           >
-            {{ selectedEventDescription }}
+            {{ selectedEventMeta.description }}
           </p>
         </div>
 
@@ -332,6 +332,7 @@ const initializingSelection = ref(false);
 interface EventDisplayMeta {
   label: string;
   timing: string;
+  description?: string;
   categoryLabel: string;
 }
 
@@ -348,6 +349,12 @@ const eventDisplayMeta: Record<string, EventDisplayMeta> = {
   "auth.password_reset": {
     label: "密码重置",
     timing: "用户请求密码重置链接时发送。",
+    categoryLabel: "认证安全",
+  },
+  "notification_email.invitation": {
+    label: "通知邮箱邀请",
+    timing: "用户邀请他人接收账户通知时，系统向受邀邮箱发送确认链接。",
+    description: "请将 {{confirm_url}} 作为确认链接的完整 href 属性值。{{brand_header}} 仅可用于正文。",
     categoryLabel: "认证安全",
   },
   "notification_email.verify_code": {
@@ -411,6 +418,12 @@ const eventDisplayMetaEn: Record<string, EventDisplayMeta> = {
   "auth.password_reset": {
     label: "Password Reset",
     timing: "Sent when a user requests a password reset link.",
+    categoryLabel: "Auth",
+  },
+  "notification_email.invitation": {
+    label: "Notification Email Invitation",
+    timing: "Sent when a user invites someone to receive account notifications.",
+    description: "Use {{confirm_url}} as the entire href of the confirmation link. Use {{brand_header}} only in the email body.",
     categoryLabel: "Auth",
   },
   "notification_email.verify_code": {
@@ -486,6 +499,7 @@ function eventMetaFor(option?: EmailTemplateOption | null) {
   return {
     label,
     timing,
+    description: displayMeta?.description || option.description,
     categoryLabel,
     optional: option.optional === true,
   };
@@ -520,12 +534,6 @@ const selectedEventOption = computed(() => {
 });
 
 const selectedEventMeta = computed(() => eventMetaFor(selectedEventOption.value));
-
-const selectedEventDescription = computed(() => {
-  return (
-    selectedEventOption.value?.description || ""
-  );
-});
 
 const placeholderList = computed(() => {
   const combined = placeholders.value.length
