@@ -120,7 +120,7 @@ func (s *ContentModerationService) RecordImageSafetyEvent(ctx context.Context, i
 	if !runtimeSnapshot.riskControlEnabled {
 		return
 	}
-	if !runtimeSnapshot.includesGroup(in.GroupID) || !runtimeSnapshot.includesModel(in.Model) {
+	if !runtimeSnapshot.recordsUpstream(in.GroupID, in.Model) {
 		return
 	}
 	var userID *int64

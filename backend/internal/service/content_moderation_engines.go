@@ -163,20 +163,44 @@ func (s *ContentModerationService) engineConfigViewWithContext(ctx context.Conte
 	if err != nil {
 		return nil, err
 	}
-	users := []ContentModerationUser{}
-	if len(cfg.UserFilter.UserIDs) > 0 && s.repo != nil {
-		users, err = s.repo.ListModerationUsersByIDs(ctx, cfg.UserFilter.UserIDs)
+	ruleIDs := []int64{}
+	for _, rule := range cfg.ScopeRules {
+		ruleIDs = append(ruleIDs, rule.UserFilter.UserIDs...)
+	}
+	ruleIDs = normalizeInt64IDs(ruleIDs)
+	ids := append([]int64{}, ruleIDs...)
+	ids = append(ids, cfg.UserFilter.UserIDs...)
+	ids = append(ids, cfg.ExcludedUserIDs...)
+	byID := map[int64]ContentModerationUser{}
+	if len(ids) > 0 && s.repo != nil {
+		users, err := s.repo.ListModerationUsersByIDs(ctx, normalizeInt64IDs(ids))
 		if err != nil {
 			return nil, err
 		}
+		for _, u := range users {
+			byID[u.ID] = u
+		}
+	}
+	resolve := func(ids []int64) []ContentModerationUser {
+		users := make([]ContentModerationUser, 0, len(ids))
+		for _, id := range ids {
+			if user, ok := byID[id]; ok {
+				users = append(users, user)
+			}
+		}
+		return users
 	}
 	view := s.configView(cfg.effectiveEngine(cfg.Engine))
-	view.UserFilterUsers = users
+	view.UserFilterUsers = resolve(cfg.UserFilter.UserIDs)
+	view.ScopeRuleUsers = resolve(ruleIDs)
+	view.ExcludedUsers = resolve(cfg.ExcludedUserIDs)
 	view.ExcludedAccounts = excludedAccounts
 	view.EngineConfigs = map[string]*ContentModerationConfigView{}
 	for _, engine := range []string{ContentModerationEngineOpenAI, ContentModerationEngineTypeSafe} {
 		subView := s.configView(cfg.effectiveEngine(engine))
-		subView.UserFilterUsers = users
+		subView.UserFilterUsers = view.UserFilterUsers
+		subView.ScopeRuleUsers = view.ScopeRuleUsers
+		subView.ExcludedUsers = view.ExcludedUsers
 		subView.ExcludedAccounts = excludedAccounts
 		view.EngineConfigs[engine] = subView
 	}

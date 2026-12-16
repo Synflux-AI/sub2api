@@ -49,16 +49,16 @@ func (s *OpenAIGatewayService) CyberPolicyLogOnly(ctx context.Context, apiKey *A
 	return s != nil && apiKey != nil && s.settingService.IsCyberPolicyUserAllowlisted(ctx, apiKey.UserID)
 }
 
-func (s *contentModerationRuntimeSnapshot) upstreamLogOnly(userID int64) bool {
+func (s *contentModerationRuntimeSnapshot) upstreamLogOnly(userID int64, groupID *int64, model string) bool {
 	_, allowlisted := s.allowlistedUsers[userID]
-	return allowlisted || !s.includesUser(userID)
+	return allowlisted || !s.matchesScope(userID, groupID, model)
 }
 
 // UpstreamLogOnly 让网关会话封禁与上游拒绝事件的处罚范围一致。
-func (s *ContentModerationService) UpstreamLogOnly(ctx context.Context, userID int64) bool {
+func (s *ContentModerationService) UpstreamLogOnly(ctx context.Context, userID int64, groupID *int64, model string) bool {
 	if s == nil || userID <= 0 {
 		return false
 	}
 	snapshot, err := s.loadRuntimeSnapshot(ctx)
-	return err == nil && snapshot.riskControlEnabled && snapshot.upstreamLogOnly(userID)
+	return err == nil && snapshot.riskControlEnabled && snapshot.upstreamLogOnly(userID, groupID, model)
 }

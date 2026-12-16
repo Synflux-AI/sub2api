@@ -253,20 +253,7 @@
             <div class="flex flex-col gap-2 rounded-lg border border-gray-100 bg-gray-50 px-3 py-2 dark:border-dark-700 dark:bg-dark-900/30 sm:flex-row sm:items-center sm:justify-between">
               <div class="flex min-w-0 items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
                 <Icon name="filter" size="sm" class="flex-shrink-0 text-gray-400" />
-                <span class="font-medium">{{ t('admin.riskControl.modelFilter') }}</span>
-                <span class="truncate text-gray-500 dark:text-gray-400">{{ modelFilterSummary }}</span>
-              </div>
-              <div v-if="modelFilterPreviewModels.length > 0" class="flex flex-wrap gap-1.5">
-                <span
-                  v-for="model in modelFilterPreviewModels"
-                  :key="model"
-                  class="inline-flex max-w-[180px] items-center truncate rounded-md bg-white px-2 py-1 font-mono text-xs text-gray-600 shadow-sm dark:bg-dark-800 dark:text-gray-300"
-                >
-                  {{ model }}
-                </span>
-                <span v-if="hiddenModelFilterModelCount > 0" class="inline-flex rounded-md bg-white px-2 py-1 text-xs text-gray-500 shadow-sm dark:bg-dark-800 dark:text-gray-400">
-                  +{{ hiddenModelFilterModelCount }}
-                </span>
+                <span>{{ scopeSummary }}</span>
               </div>
             </div>
 
@@ -298,11 +285,12 @@
               </div>
             </div>
 
-            <div class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-6">
+            <div class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
               <Select v-model="filters.result" :options="resultOptions" @change="reloadLogsFromFirstPage" />
               <Select v-model="filters.group_id" :options="groupFilterOptions" @change="reloadLogsFromFirstPage" />
               <Select v-model="filters.endpoint" :options="endpointOptions" @change="reloadLogsFromFirstPage" />
               <input v-model.trim="filters.search" type="search" class="input" :placeholder="t('admin.riskControl.filters.search')" @keyup.enter="reloadLogsFromFirstPage" />
+              <input v-model.trim="filters.trace_id" type="search" class="input" placeholder="Trace ID" @keyup.enter="reloadLogsFromFirstPage" />
               <input v-model="filters.from" type="datetime-local" class="input" :title="t('admin.riskControl.filters.from')" @change="reloadLogsFromFirstPage" />
               <input v-model="filters.to" type="datetime-local" class="input" :title="t('admin.riskControl.filters.to')" @change="reloadLogsFromFirstPage" />
             </div>
@@ -343,6 +331,7 @@
                     <td class="whitespace-nowrap px-5 py-4 text-sm text-gray-700 dark:text-gray-300">
                       <div>{{ row.endpoint || '-' }}</div>
                       <div class="text-xs text-gray-400">{{ row.provider || '-' }} / {{ row.model || '-' }}</div>
+                      <div v-if="row.trace_id" class="break-all font-mono text-xs">Trace ID {{ row.trace_id }}</div>
                     </td>
                     <td class="whitespace-nowrap px-5 py-4">
                       <span class="inline-flex rounded-md px-2 py-1 text-xs font-medium" :class="resultBadgeClass(row)">
@@ -747,110 +736,49 @@
           </div>
 
           <div v-else-if="activeSettingsTab === 'scope'" class="space-y-5">
-            <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-              <div>
-                <h3 class="text-base font-semibold text-gray-900 dark:text-white">{{ t('admin.riskControl.groupScope') }}</h3>
-                <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t('admin.riskControl.groupScopeHint') }}</p>
-              </div>
-              <div class="inline-flex rounded-lg bg-gray-100 p-1 dark:bg-dark-700">
-                <button
-                  type="button"
-                  class="rounded-md px-3 py-1.5 text-sm font-medium transition-colors"
-                  :class="configForm.all_groups ? 'bg-white text-gray-900 shadow-sm dark:bg-dark-800 dark:text-white' : 'text-gray-500 dark:text-gray-400'"
-                  @click="configForm.all_groups = true"
-                >
-                  {{ t('admin.riskControl.allGroups') }}
-                </button>
-                <button
-                  type="button"
-                  class="rounded-md px-3 py-1.5 text-sm font-medium transition-colors"
-                  :class="!configForm.all_groups ? 'bg-white text-gray-900 shadow-sm dark:bg-dark-800 dark:text-white' : 'text-gray-500 dark:text-gray-400'"
-                  @click="configForm.all_groups = false"
-                >
-                  {{ t('admin.riskControl.selectedGroups') }}
-                </button>
-              </div>
+            <div class="flex items-center justify-between gap-3">
+              <h3 class="font-semibold">{{ t('admin.riskControl.scopeRules') }}</h3>
+              <button type="button" class="btn btn-secondary" :disabled="rules.length >= 50" @click="rules.push(newRule())">
+                <Icon name="plus" size="sm" /> {{ t('admin.riskControl.addRule') }}
+              </button>
             </div>
-
-            <div v-if="!configForm.all_groups" class="space-y-4">
-              <div class="relative">
-                <Icon name="search" size="sm" class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                <input v-model.trim="groupSearch" type="search" class="input pl-9" :placeholder="t('admin.riskControl.searchGroups')" />
-              </div>
-              <div class="grid max-h-[420px] grid-cols-1 gap-3 overflow-y-auto pr-1 md:grid-cols-2 xl:grid-cols-3">
-                <button
-                  v-for="group in filteredGroups"
-                  :key="group.id"
-                  type="button"
-                  class="flex min-h-20 items-center justify-between rounded-lg border p-4 text-left transition-colors"
-                  :class="isGroupSelected(group.id) ? 'border-primary-300 bg-primary-50 dark:border-primary-700 dark:bg-primary-900/20' : 'border-gray-100 hover:bg-gray-50 dark:border-dark-700 dark:hover:bg-dark-700/60'"
-                  @click="toggleGroup(group.id)"
-                >
-                  <span class="min-w-0">
-                    <span class="block truncate text-sm font-semibold text-gray-900 dark:text-white">{{ group.name }}</span>
-                    <span class="mt-1 inline-flex rounded-md bg-gray-100 px-2 py-0.5 text-xs text-gray-500 dark:bg-dark-700 dark:text-gray-400">{{ group.platform }}</span>
-                  </span>
-                  <span
-                    class="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full border"
-                    :class="isGroupSelected(group.id) ? 'border-primary-500 bg-primary-500 text-white' : 'border-gray-300 text-transparent dark:border-dark-500'"
-                  >
-                    <Icon name="check" size="xs" :stroke-width="2" />
-                  </span>
+            <div v-for="(rule, index) in rules" :key="rule.key" class="space-y-3 rounded-lg border border-gray-200 p-4 dark:border-dark-700">
+              <div class="flex items-center gap-2">
+                <input v-model.trim="rule.name" class="input" maxlength="80" :placeholder="t('admin.riskControl.ruleName')" />
+                <button v-if="rules.length > 1" type="button" class="btn btn-secondary" :title="t('common.delete')" :aria-label="t('common.delete')" @click="rules.splice(index, 1)">
+                  <Icon name="trash" size="sm" />
                 </button>
-                <p v-if="filteredGroups.length === 0" class="text-sm text-gray-500 dark:text-gray-400">{{ t('admin.riskControl.noGroups') }}</p>
               </div>
-            </div>
-
-            <div class="space-y-4 rounded-lg border border-gray-100 p-4 dark:border-dark-700">
-              <div class="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-                <div>
-                  <h3 class="text-base font-semibold text-gray-900 dark:text-white">{{ t('admin.riskControl.modelFilter') }}</h3>
-                  <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t('admin.riskControl.modelFilterHint') }}</p>
+              <label class="flex items-center gap-2 text-sm"><input v-model="rule.all_groups" type="checkbox" />{{ t('admin.riskControl.allGroups') }}</label>
+              <div v-if="!rule.all_groups">
+                <input v-model.trim="rule.groupSearch" type="search" class="input" :placeholder="t('admin.riskControl.searchGroups')" />
+                <div class="mt-2 grid max-h-40 gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+                  <label v-for="group in filteredGroups(rule.groupSearch)" :key="group.id" class="flex items-center gap-2 text-sm">
+                    <input v-model="rule.group_ids" type="checkbox" :value="group.id" />{{ group.name }} · {{ group.platform }}
+                  </label>
                 </div>
-                <span class="inline-flex w-fit rounded-md bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-600 dark:bg-dark-700 dark:text-gray-300">
-                  {{ modelFilterSummary }}
-                </span>
               </div>
-
-              <div class="grid grid-cols-1 gap-2 md:grid-cols-3">
-                <button
-                  v-for="option in modelFilterOptions"
-                  :key="option.value"
-                  type="button"
-                  class="rounded-lg border p-3 text-left transition-colors"
-                  :class="configForm.model_filter_type === option.value
-                    ? 'border-primary-300 bg-primary-50 text-primary-900 shadow-sm dark:border-primary-700 dark:bg-primary-900/20 dark:text-primary-100'
-                    : 'border-gray-100 hover:bg-gray-50 dark:border-dark-700 dark:hover:bg-dark-700/60'"
-                  @click="setModelFilterType(option.value)"
-                >
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="text-sm font-semibold">{{ option.label }}</span>
-                    <span
-                      class="flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full border"
-                      :class="configForm.model_filter_type === option.value
-                        ? 'border-primary-500 bg-primary-500 text-white'
-                        : 'border-gray-300 text-transparent dark:border-dark-500'"
-                    >
-                      <Icon name="check" size="xs" :stroke-width="2" />
-                    </span>
-                  </div>
-                  <p class="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">{{ option.description }}</p>
-                </button>
+              <div class="flex flex-wrap items-center gap-2 text-sm">
+                {{ t('admin.riskControl.modelFilter') }}
+                <button v-for="option in modelFilterOptions" :key="option.value" type="button" class="btn btn-secondary"
+                  :aria-pressed="rule.model_filter.type === option.value" :class="{ 'bg-primary-50 text-primary-700': rule.model_filter.type === option.value }"
+                  @click="rule.model_filter.type = option.value">{{ option.label }}</button>
               </div>
-
-              <div v-if="configForm.model_filter_type !== 'all'" class="space-y-2">
-                <label class="input-label">{{ t('admin.riskControl.modelFilterModels') }}</label>
-                <ModelWhitelistSelector v-model="configForm.model_filter_models" />
-                <p class="text-xs text-gray-500 dark:text-gray-400">
-                  {{ t('admin.riskControl.modelFilterModelCount', { count: modelFilterModelCount }) }}
-                </p>
-              </div>
+              <ModelWhitelistSelector v-if="rule.model_filter.type !== 'all'" v-model="rule.model_filter.models" />
+              <label class="flex items-center gap-3 text-sm">
+                {{ t('admin.riskControl.userFilter') }}
+                <select v-model="rule.user_filter.mode" class="input w-auto">
+                  <option v-for="mode in userModes" :key="mode" :value="mode">{{ t('admin.riskControl.userModes.' + mode) }}</option>
+                </select>
+              </label>
+              <UserSelector v-if="rule.user_filter.mode !== 'all'" v-model="rule.user_filter.user_ids" :user-labels="userLabels" />
             </div>
-
+            <label class="input-label">{{ t('admin.riskControl.excludedUsers') }}</label>
+            <UserSelector v-model="excludedUserIds" :user-labels="userLabels" />
             <RiskControlExcludedAccountsSelector
               v-model="configForm.excluded_accounts"
-              :all-groups="configForm.all_groups"
-              :group-ids="configForm.group_ids"
+              :all-groups="allGroups"
+              :group-ids="groupIds"
             />
           </div>
 
@@ -948,6 +876,19 @@
                 </div>
                 <Toggle v-model="configForm.cyber_policy_exclude_from_ban_count" />
               </div>
+              <label>
+                <span class="input-label">{{ t('admin.riskControl.banScope') }}</span>
+                <select v-model="configForm.ban_scope" class="input">
+                  <option value="user">{{ t('admin.riskControl.banUser') }}</option>
+                  <option value="api_key">API Key</option>
+                </select>
+              </label>
+              <template v-if="configForm.ban_scope === 'api_key'">
+                <label v-for="field in keyFields" :key="field">
+                  <span class="input-label">{{ t('admin.riskControl.' + field) }}</span>
+                  <input v-model.number="configForm[field]" class="input" type="number" min="1" />
+                </label>
+              </template>
               <div>
                 <label class="input-label">{{ t('admin.riskControl.banThreshold') }}</label>
                 <input v-model.number="configForm.ban_threshold" type="number" min="1" max="1000" class="input" />
@@ -1187,6 +1128,7 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import Select from '@/components/common/Select.vue'
+import UserSelector from './settings/OpenAIFastPolicyUserSelector.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
@@ -1197,6 +1139,7 @@ import type {
   ContentModerationAPIKeyLoad,
   ContentModerationAPIKeyStatus,
   ContentModerationConfig,
+  ModerationScopeRule,
   ContentModerationExcludedAccount,
   ContentModerationLog,
   ContentModerationModelFilter,
@@ -1274,7 +1217,6 @@ const hashActionLoading = ref(false)
 const unbanningUserID = ref<number | null>(null)
 const settingsOpen = ref(false)
 const activeSettingsTab = ref<SettingsTab>('basic')
-const groupSearch = ref('')
 const flaggedHashInput = ref('')
 const groups = ref<AdminGroup[]>([])
 const proxies = ref<Proxy[]>([])
@@ -1292,7 +1234,28 @@ const engineOptions: SelectOption[] = [{ value: 'openai', label: 'OpenAI' }, { v
 const engineLabel = (engine: ModerationEngine) => engine === 'typesafe' ? 'TypeSafe AI' : 'OpenAI'
 let statusTimer: number | null = null
 
+const userModes = ['all', 'include', 'exclude'] as const
+let ruleKey = 0
+function newRule(source: Partial<ModerationScopeRule> = {}) {
+  return {
+    key: ++ruleKey,
+    groupSearch: '',
+    name: source.name ?? '',
+    all_groups: source.all_groups ?? true,
+    group_ids: [...(source.group_ids ?? [])],
+    model_filter: normalizeModelFilter(source.model_filter),
+    user_filter: { mode: source.user_filter?.mode ?? 'all', user_ids: [...(source.user_filter?.user_ids ?? [])] },
+  }
+}
+const rules = ref([newRule()])
+let legacyScope = false
+const userLabels = ref<Record<number, string>>({})
+const excludedUserIds = ref<number[]>([])
+const keyDefaults = { burst_window_minutes: 10, burst_ban_threshold: 5, severe_ban_threshold: 2, multi_key_escalation_threshold: 3 }
+const keyFields = Object.keys(keyDefaults) as (keyof typeof keyDefaults)[]
 const configForm = reactive({
+  ...keyDefaults,
+  ban_scope: 'user' as 'user' | 'api_key',
   engine: 'openai' as ModerationEngine,
   enabled: false,
   mode: 'pre_block' as ModerationMode,
@@ -1310,8 +1273,6 @@ const configForm = reactive({
   timeout_ms: 3000,
   retry_count: 2,
   sample_rate: 100,
-  all_groups: true,
-  group_ids: [] as number[],
   excluded_accounts: [] as ContentModerationExcludedAccount[],
   record_non_hits: false,
   worker_count: 4,
@@ -1329,8 +1290,6 @@ const configForm = reactive({
   thresholds: { ...riskThresholdDefaults } as Record<string, number>,
   blocked_keywords_text: '',
   keyword_blocking_mode: 'keyword_and_api' as KeywordBlockingMode,
-  model_filter_type: 'all' as ContentModerationModelFilterType,
-  model_filter_models: [] as string[],
 })
 
 const engineFields = ['base_url', 'model', 'proxy_id', 'api_keys_text', 'api_key_configured', 'api_key_masked', 'api_key_count', 'api_key_masks', 'api_key_statuses', 'api_keys_mode', 'clear_api_key', 'timeout_ms', 'retry_count', 'thresholds'] as const
@@ -1392,6 +1351,7 @@ const filters = reactive({
   group_id: 0,
   endpoint: '',
   search: '',
+  trace_id: '',
   from: '',
   to: '',
 })
@@ -1430,21 +1390,18 @@ const keywordBlockingModeOptions = computed<Array<{ value: KeywordBlockingMode; 
   },
 ])
 
-const modelFilterOptions = computed<Array<{ value: ContentModerationModelFilterType; label: string; description: string }>>(() => [
+const modelFilterOptions = computed<Array<{ value: ContentModerationModelFilterType; label: string }>>(() => [
   {
     value: 'all',
     label: t('admin.riskControl.modelFilterAll'),
-    description: t('admin.riskControl.modelFilterAllDesc'),
   },
   {
     value: 'include',
     label: t('admin.riskControl.modelFilterInclude'),
-    description: t('admin.riskControl.modelFilterIncludeDesc'),
   },
   {
     value: 'exclude',
     label: t('admin.riskControl.modelFilterExclude'),
-    description: t('admin.riskControl.modelFilterExcludeDesc'),
   },
 ])
 
@@ -1528,23 +1485,9 @@ const groupFilterOptions = computed<SelectOption[]>(() => [
   })),
 ])
 
-const selectedGroupCount = computed(() => String(configForm.group_ids.length))
-
-const modelFilterModelCount = computed(() => configForm.model_filter_models.length)
-
-const modelFilterSummary = computed(() => {
-  if (configForm.model_filter_type === 'include') {
-    return t('admin.riskControl.modelFilterIncludeSummary', { count: modelFilterModelCount.value })
-  }
-  if (configForm.model_filter_type === 'exclude') {
-    return t('admin.riskControl.modelFilterExcludeSummary', { count: modelFilterModelCount.value })
-  }
-  return t('admin.riskControl.modelFilterAllSummary')
-})
-
-const modelFilterPreviewModels = computed(() => configForm.model_filter_models.slice(0, 6))
-
-const hiddenModelFilterModelCount = computed(() => Math.max(0, configForm.model_filter_models.length - modelFilterPreviewModels.value.length))
+const allGroups = computed(() => rules.value.some(rule => rule.all_groups))
+const groupIds = computed(() => [...new Set(rules.value.flatMap(rule => rule.group_ids))])
+const scopeSummary = computed(() => t('admin.riskControl.scopeSummary', { count: rules.value.length, excluded: excludedUserIds.value.length }))
 
 const excludedAccountsCount = computed(() => configForm.excluded_accounts.length)
 
@@ -1560,13 +1503,13 @@ const hiddenExcludedAccountCount = computed(() =>
   Math.max(0, configForm.excluded_accounts.length - excludedAccountPreviewItems.value.length)
 )
 
-const filteredGroups = computed(() => {
-  const keyword = groupSearch.value.trim().toLowerCase()
+function filteredGroups(search: string) {
+  const keyword = search.toLowerCase()
   if (!keyword) return groups.value
   return groups.value.filter((group) => {
     return group.name.toLowerCase().includes(keyword) || String(group.platform).toLowerCase().includes(keyword)
   })
-})
+}
 
 const inputApiKeyCount = computed(() => parseApiKeys(configForm.api_keys_text).length)
 
@@ -1677,8 +1620,8 @@ const overviewItems = computed<OverviewItem[]>(() => [
   {
     key: 'scope',
     label: t('admin.riskControl.overview.groupScope'),
-    value: configForm.all_groups ? t('admin.riskControl.allGroups') : selectedGroupCount.value,
-    meta: modelFilterSummary.value,
+    value: allGroups.value ? t('admin.riskControl.allGroups') : String(groupIds.value.length),
+    meta: scopeSummary.value,
     icon: 'users',
     iconClass: 'bg-violet-50 text-violet-600 dark:bg-violet-900/20 dark:text-violet-300',
   },
@@ -1852,8 +1795,6 @@ function applyConfig(config: ContentModerationConfig) {
   configForm.timeout_ms = config.timeout_ms || 3000
   configForm.retry_count = config.retry_count ?? 2
   configForm.sample_rate = config.sample_rate ?? 100
-  configForm.all_groups = config.all_groups
-  configForm.group_ids = Array.isArray(config.group_ids) ? [...config.group_ids] : []
   configForm.excluded_accounts = config.excluded_accounts.map((item) => ({ ...item }))
   configForm.record_non_hits = config.record_non_hits
   configForm.worker_count = config.worker_count || 4
@@ -1871,9 +1812,14 @@ function applyConfig(config: ContentModerationConfig) {
   configForm.thresholds = riskThresholdsFromConfig(config.thresholds)
   configForm.blocked_keywords_text = Array.isArray(config.blocked_keywords) ? config.blocked_keywords.join('\n') : ''
   configForm.keyword_blocking_mode = normalizeKeywordBlockingMode(config.keyword_blocking_mode)
-  const modelFilter = normalizeModelFilter(config.model_filter)
-  configForm.model_filter_type = modelFilter.type
-  configForm.model_filter_models = modelFilter.models
+  legacyScope = !config.scope_rules?.length
+  rules.value = config.scope_rules?.length ? config.scope_rules.map(newRule) : [newRule(config)]
+  excludedUserIds.value = [...(config.excluded_user_ids ?? [])]
+  userLabels.value = Object.fromEntries([
+    ...(config.user_filter_users ?? []), ...(config.scope_rule_users ?? []), ...(config.excluded_users ?? []),
+  ].map(user => [user.id, user.email || user.username]))
+  configForm.ban_scope = config.ban_scope ?? 'user'
+  for (const field of keyFields) configForm[field] = config[field] ?? keyDefaults[field]
   engineDrafts.value = {
     openai: engineDraftFromConfig(config.engine_configs?.openai ?? (savedEngine.value === 'openai' ? config : undefined), 'openai'),
     typesafe: engineDraftFromConfig(config.engine_configs?.typesafe ?? (savedEngine.value === 'typesafe' ? config : undefined), 'typesafe'),
@@ -1930,9 +1876,20 @@ async function loadStatus(silent = true) {
 async function saveConfig() {
   saving.value = true
   try {
-    const modelFilterPayload = buildModelFilterPayload()
-    if (modelFilterPayload.type !== 'all' && modelFilterPayload.models.length === 0) {
+    const scopeRules = rules.value.map(rule => ({
+      name: rule.name,
+      all_groups: rule.all_groups,
+      group_ids: rule.all_groups ? [] : rule.group_ids,
+      model_filter: normalizeModelFilter(rule.model_filter),
+      user_filter: { mode: rule.user_filter.mode, user_ids: rule.user_filter.mode === 'all' ? [] : rule.user_filter.user_ids },
+    }))
+    if (scopeRules.some(rule => rule.model_filter.type !== 'all' && !rule.model_filter.models.length)) {
       appStore.showError(t('admin.riskControl.modelFilterModelsRequired'))
+      return
+    }
+    const keepLegacy = legacyScope && scopeRules.length === 1 && !scopeRules[0].name
+    if (scopeRules.some(rule => (!keepLegacy && !rule.all_groups && !rule.group_ids.length) || (rule.user_filter.mode !== 'all' && !rule.user_filter.user_ids.length))) {
+      appStore.showError(t('admin.riskControl.scopeRequired'))
       return
     }
     const payload: UpdateContentModerationConfig = {
@@ -1946,8 +1903,13 @@ async function saveConfig() {
       timeout_ms: Number(configForm.timeout_ms) || 3000,
       retry_count: Number(configForm.retry_count) || 0,
       sample_rate: Number(configForm.sample_rate) || 0,
-      all_groups: configForm.all_groups,
-      group_ids: configForm.all_groups ? [] : [...configForm.group_ids],
+      scope_rules: keepLegacy ? [] : scopeRules,
+      excluded_user_ids: excludedUserIds.value,
+      all_groups: scopeRules[0].all_groups,
+      group_ids: scopeRules[0].group_ids,
+      user_filter: scopeRules[0].user_filter,
+      ban_scope: configForm.ban_scope,
+      ...Object.fromEntries(keyFields.map(field => [field, configForm[field]])),
       excluded_account_ids: configForm.excluded_accounts.map((item) => item.id),
       record_non_hits: configForm.record_non_hits,
       clear_api_key: configForm.clear_api_key,
@@ -1966,7 +1928,7 @@ async function saveConfig() {
       thresholds: buildRiskThresholdPayload(),
       blocked_keywords: blockedKeywordList.value,
       keyword_blocking_mode: configForm.keyword_blocking_mode,
-      model_filter: modelFilterPayload,
+      model_filter: scopeRules[0].model_filter,
     }
     const keys = parseApiKeys(configForm.api_keys_text)
     if (!payload.clear_api_key && configForm.api_keys_mode === 'replace' && keys.length === 0) {
@@ -2005,6 +1967,7 @@ async function loadLogs() {
       result: filters.result || undefined,
       group_id: filters.group_id || undefined,
       endpoint: filters.endpoint || undefined,
+      trace_id: filters.trace_id || undefined,
       search: filters.search || undefined,
       from: normalizeDateTimeLocal(filters.from),
       to: normalizeDateTimeLocal(filters.to),
@@ -2121,13 +2084,6 @@ function setAPIKeysMode(mode: APIKeysWriteMode) {
   configForm.api_keys_mode = mode
   if (mode === 'replace') {
     pendingDeleteApiKeyHashes.value = []
-  }
-}
-
-function setModelFilterType(type: ContentModerationModelFilterType) {
-  configForm.model_filter_type = type
-  if (type === 'all') {
-    configForm.model_filter_models = []
   }
 }
 
@@ -2255,18 +2211,6 @@ function fileToDataURL(file: File): Promise<string> {
   })
 }
 
-function toggleGroup(groupID: number) {
-  const index = configForm.group_ids.indexOf(groupID)
-  if (index >= 0) {
-    configForm.group_ids.splice(index, 1)
-  } else {
-    configForm.group_ids.push(groupID)
-  }
-}
-
-function isGroupSelected(groupID: number): boolean {
-  return configForm.group_ids.includes(groupID)
-}
 
 function modeLabel(mode: ModerationMode): string {
   const found = modeOptions.value.find((option) => option.value === mode)
@@ -2429,17 +2373,6 @@ function normalizeModelNames(models: unknown): string[] {
     out.push(model)
   }
   return out
-}
-
-function buildModelFilterPayload(): ContentModerationModelFilter {
-  const type = normalizeModelFilterType(configForm.model_filter_type)
-  if (type === 'all') {
-    return { type: 'all', models: [] }
-  }
-  return {
-    type,
-    models: normalizeModelNames(configForm.model_filter_models),
-  }
 }
 
 function riskThresholdsFromConfig(thresholds: Record<string, number> | null | undefined): Record<string, number> {

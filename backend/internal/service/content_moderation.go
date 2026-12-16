@@ -162,6 +162,8 @@ type ContentModerationConfig struct {
 	SampleRate           int                          `json:"sample_rate"`
 	AllGroups            bool                         `json:"all_groups"`
 	GroupIDs             []int64                      `json:"group_ids"`
+	ScopeRules           []ContentModerationScopeRule `json:"scope_rules"`
+	ExcludedUserIDs      []int64                      `json:"excluded_user_ids"`
 	ExcludedAccountIDs   []int64                      `json:"excluded_account_ids,omitempty"`
 	RecordNonHits        bool                         `json:"record_non_hits"`
 	Thresholds           map[string]float64           `json:"thresholds"`
@@ -204,6 +206,10 @@ type ContentModerationConfigView struct {
 	SampleRate                     int                                     `json:"sample_rate"`
 	AllGroups                      bool                                    `json:"all_groups"`
 	GroupIDs                       []int64                                 `json:"group_ids"`
+	ScopeRules                     []ContentModerationScopeRule            `json:"scope_rules"`
+	ExcludedUserIDs                []int64                                 `json:"excluded_user_ids"`
+	ExcludedUsers                  []ContentModerationUser                 `json:"excluded_users"`
+	ScopeRuleUsers                 []ContentModerationUser                 `json:"scope_rule_users"`
 	ExcludedAccountIDs             []int64                                 `json:"excluded_account_ids"`
 	ExcludedAccounts               []ContentModerationExcludedAccount      `json:"excluded_accounts"`
 	RecordNonHits                  bool                                    `json:"record_non_hits"`
@@ -310,6 +316,8 @@ type UpdateContentModerationConfigInput struct {
 	SampleRate                     *int                          `json:"sample_rate"`
 	AllGroups                      *bool                         `json:"all_groups"`
 	GroupIDs                       *[]int64                      `json:"group_ids"`
+	ScopeRules                     *[]ContentModerationScopeRule `json:"scope_rules"`
+	ExcludedUserIDs                *[]int64                      `json:"excluded_user_ids"`
 	ExcludedAccountIDs             *[]int64                      `json:"excluded_account_ids"`
 	RecordNonHits                  *bool                         `json:"record_non_hits"`
 	Thresholds                     *map[string]float64           `json:"thresholds"`
@@ -817,6 +825,12 @@ func (s *ContentModerationService) UpdateConfig(ctx context.Context, input Updat
 	if input.KeywordBlockingMode != nil {
 		cfg.KeywordBlockingMode = strings.TrimSpace(*input.KeywordBlockingMode)
 	}
+	if input.ScopeRules != nil {
+		cfg.ScopeRules = cloneScopeRules(*input.ScopeRules)
+	}
+	if input.ExcludedUserIDs != nil {
+		cfg.ExcludedUserIDs = normalizeInt64IDs(*input.ExcludedUserIDs)
+	}
 	if input.UserFilter != nil {
 		cfg.UserFilter = *input.UserFilter
 	}
@@ -1025,18 +1039,8 @@ func (s *ContentModerationService) Check(ctx context.Context, input ContentModer
 			"protocol", input.Protocol)
 		return allow, nil
 	}
-	if !runtimeSnapshot.includesGroup(input.GroupID) {
-		slog.Debug("content_moderation.skip_group_out_of_scope",
-			"user_id", input.UserID,
-			"api_key_id", input.APIKeyID,
-			"group_id", contentModerationLogGroupID(input.GroupID),
-			"group_name", input.GroupName,
-			"endpoint", input.Endpoint,
-			"protocol", input.Protocol)
-		return allow, nil
-	}
-	if !runtimeSnapshot.includesModel(input.Model) {
-		slog.Debug("content_moderation.skip_model_out_of_scope",
+	if !runtimeSnapshot.matchesScope(input.UserID, input.GroupID, input.Model) {
+		slog.Debug("content_moderation.skip_out_of_scope",
 			"user_id", input.UserID,
 			"api_key_id", input.APIKeyID,
 			"group_id", contentModerationLogGroupID(input.GroupID),
@@ -1044,9 +1048,6 @@ func (s *ContentModerationService) Check(ctx context.Context, input ContentModer
 			"endpoint", input.Endpoint,
 			"protocol", input.Protocol,
 			"model", input.Model)
-		return allow, nil
-	}
-	if !runtimeSnapshot.includesUser(input.UserID) {
 		return allow, nil
 	}
 	input.TraceID = ModerationTraceID(ctx, input.TraceID, input.RequestID)
@@ -1597,10 +1598,7 @@ func (s *ContentModerationService) worker(id int) {
 			if !cfg.Enabled || cfg.Mode == ContentModerationModeOff || len(cfg.apiKeys()) == 0 {
 				return
 			}
-			if !runtimeSnapshot.includesGroup(task.input.GroupID) {
-				return
-			}
-			if !runtimeSnapshot.includesModel(task.input.Model) || !runtimeSnapshot.includesUser(task.input.UserID) {
+			if !runtimeSnapshot.matchesScope(task.input.UserID, task.input.GroupID, task.input.Model) {
 				return
 			}
 			s.asyncActive.Add(1)
@@ -2069,6 +2067,10 @@ func (s *ContentModerationService) validateConfig(ctx context.Context, cfg *Cont
 	if cfg.BlockStatus < 400 || cfg.BlockStatus > 599 {
 		return infraerrors.BadRequest("INVALID_CONTENT_MODERATION_BLOCK_STATUS", "拦截 HTTP 状态码必须在 400-599 之间")
 	}
+	return s.validateScopes(ctx, cfg)
+}
+
+func (s *ContentModerationService) validateScope(ctx context.Context, cfg ContentModerationScopeRule) error {
 	switch cfg.UserFilter.Mode {
 	case "all":
 	case "include", "exclude":
@@ -2583,6 +2585,8 @@ func cloneContentModerationConfig(cfg *ContentModerationConfig) *ContentModerati
 	clone.ProxyID = cloneInt64Ptr(cfg.ProxyID)
 	clone.APIKeys = append([]string(nil), cfg.APIKeys...)
 	clone.GroupIDs = append([]int64(nil), cfg.GroupIDs...)
+	clone.ScopeRules = cloneScopeRules(cfg.ScopeRules)
+	clone.ExcludedUserIDs = append([]int64{}, cfg.ExcludedUserIDs...)
 	clone.ExcludedAccountIDs = append([]int64(nil), cfg.ExcludedAccountIDs...)
 	clone.BlockedKeywords = append([]string(nil), cfg.BlockedKeywords...)
 	clone.Thresholds = cloneFloatMap(cfg.Thresholds)
@@ -2672,6 +2676,7 @@ func (cfg *ContentModerationConfig) normalize() {
 		cfg.NonHitRetentionDays = maxContentModerationNonHitRetentionDays
 	}
 	cfg.GroupIDs = normalizeInt64IDs(cfg.GroupIDs)
+	cfg.normalizeScopeRules()
 	cfg.ExcludedAccountIDs = normalizeExcludedAccountIDs(cfg.ExcludedAccountIDs)
 	cfg.Thresholds = mergeContentModerationThresholds(ContentModerationDefaultThresholds(), cfg.Thresholds)
 	cfg.BlockedKeywords = normalizeBlockedKeywords(cfg.BlockedKeywords)
@@ -2910,6 +2915,8 @@ func (s *ContentModerationService) configView(cfg *ContentModerationConfig) *Con
 		APIKeyStatuses:                 s.apiKeyStatuses(keys, cfg.Engine),
 		TimeoutMS:                      cfg.TimeoutMS,
 		SampleRate:                     cfg.SampleRate,
+		ScopeRules:                     cloneScopeRules(cfg.ScopeRules),
+		ExcludedUserIDs:                append([]int64{}, cfg.ExcludedUserIDs...),
 		AllGroups:                      cfg.AllGroups,
 		GroupIDs:                       append([]int64(nil), cfg.GroupIDs...),
 		ExcludedAccountIDs:             append([]int64(nil), cfg.ExcludedAccountIDs...),
@@ -3508,11 +3515,11 @@ func (s *ContentModerationService) RecordCyberPolicyEvent(ctx context.Context, i
 		return
 	}
 	cfg := runtimeSnapshot.config
-	if !runtimeSnapshot.includesGroup(in.GroupID) || !runtimeSnapshot.includesModel(in.Model) {
+	if !runtimeSnapshot.recordsUpstream(in.GroupID, in.Model) {
 		return
 	}
 	// 上游已拒绝请求，保留网关捕获的豁免，并按当前快照复核处罚范围。
-	in.LogOnly = in.LogOnly || runtimeSnapshot.upstreamLogOnly(in.UserID)
+	in.LogOnly = in.LogOnly || runtimeSnapshot.upstreamLogOnly(in.UserID, in.GroupID, in.Model)
 	var userID *int64
 	if in.UserID > 0 {
 		userID = &in.UserID

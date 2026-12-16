@@ -88,6 +88,7 @@ import Icon from "@/components/icons/Icon.vue";
 
 const props = defineProps<{
   modelValue: number[];
+  userLabels?: Record<number, string>;
 }>();
 
 const emit = defineEmits<{
@@ -116,7 +117,7 @@ const availableResults = computed(() => {
 });
 
 function selectedUserLabel(userId: number): string {
-  return selectedUsers.value[userId]?.email ||
+  return props.userLabels?.[userId] || selectedUsers.value[userId]?.email ||
     t("admin.settings.openaiFastPolicy.userIdFallback", { id: userId });
 }
 
@@ -213,7 +214,7 @@ function handleDocumentClick(event: MouseEvent): void {
 watch(
   selectedUserIds,
   (userIds) => {
-    void hydrateSelectedUsers(userIds);
+    if (!props.userLabels) void hydrateSelectedUsers(userIds);
   },
   { immediate: true },
 );
