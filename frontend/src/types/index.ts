@@ -1951,6 +1951,7 @@ export interface CodexSessionImportRequest {
   skip_default_group_bind?: boolean
   confirm_mixed_channel_risk?: boolean
   sync_upstream_models?: boolean
+  schedulable?: boolean
   item_overrides?: CodexSessionImportItemOverride[]
 }
 

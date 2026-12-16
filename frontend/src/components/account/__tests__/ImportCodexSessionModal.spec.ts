@@ -507,5 +507,61 @@ describe('ImportCodexSessionModal', () => {
     expect(importCodexSessionMock).not.toHaveBeenCalled()
     expect(showErrorMock).toHaveBeenCalledWith('admin.accounts.codexJsonImport.priorityInvalid')
   })
+
+  it('defaults schedulable to false, persists last choice, and restores it on reopen', async () => {
+    // 旧缓存不含 schedulable 时默认关闭（不立即调度）
+    localStorage.setItem(
+      'codex-json-import-prefs',
+      JSON.stringify({ priority: 1, concurrency: 60, codex_fingerprint_mode: 'device', sync_upstream_models: true })
+    )
+    importCodexSessionMock.mockResolvedValue({
+      total: 1, created: 1, updated: 0, skipped: 0, failed: 0,
+      items: [{ index: 1, name: 'a@x.com', action: 'created', account_id: 11 }]
+    })
+    const wrapper = mountModal()
+    await wrapper.setProps({ show: true })
+
+    const toggle = wrapper.get('[data-testid="codex-import-schedulable"]')
+    expect(toggle.attributes('aria-checked')).toBe('false')
+
+    await wrapper.find('button.btn-secondary.btn-sm').trigger('click')
+    await wrapper.find('textarea').setValue(JSON.stringify({ accessToken: 't1', email: 'a@x.com' }))
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(importCodexSessionMock).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ schedulable: false }),
+      { itemCount: 1 }
+    )
+    expect(JSON.parse(localStorage.getItem('codex-json-import-prefs') || '{}').schedulable).toBe(false)
+
+    // 关闭再打开，开启调度后导入，应记住开启状态
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+
+    const reopenedToggle = wrapper.get('[data-testid="codex-import-schedulable"]')
+    expect(reopenedToggle.attributes('aria-checked')).toBe('false')
+    await reopenedToggle.trigger('click')
+    expect(reopenedToggle.attributes('aria-checked')).toBe('true')
+
+    await wrapper.find('textarea').setValue(JSON.stringify({ accessToken: 't2', email: 'b@x.com' }))
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(importCodexSessionMock).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ schedulable: true }),
+      { itemCount: 1 }
+    )
+    expect(JSON.parse(localStorage.getItem('codex-json-import-prefs') || '{}').schedulable).toBe(true)
+
+    // 再次打开弹窗应恢复上次的开启状态
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="codex-import-schedulable"]').attributes('aria-checked')).toBe('true')
+  })
 })
 

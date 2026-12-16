@@ -425,12 +425,14 @@ type CreateAccountInput struct {
 	// CustomHeadersEnabled 高级模式开关；nil 表示不在请求中提供（默认关闭）。
 	CustomHeadersEnabled *bool
 	// CustomHeaders 自定义出站请求头键值对；nil/空表示不配置。
-	CustomHeaders      map[string]string
-	ProxyID            *int64
-	Concurrency        int
-	Priority           int
-	RateMultiplier     *float64 // 账号计费倍率（>=0，允许 0）
-	LoadFactor         *int
+	CustomHeaders  map[string]string
+	ProxyID        *int64
+	Concurrency    int
+	Priority       int
+	RateMultiplier *float64 // 账号计费倍率（>=0，允许 0）
+	LoadFactor     *int
+	// Schedulable 是否参与调度；nil 表示保持默认（true）。
+	Schedulable        *bool
 	GroupIDs           []int64
 	ExpiresAt          *int64
 	AutoPauseOnExpired *bool

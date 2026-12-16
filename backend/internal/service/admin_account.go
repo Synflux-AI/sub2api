@@ -546,6 +546,10 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 	delete(accountExtra, OpenCodeGoUsageAutoRefreshExtraKey)
 	delete(accountExtra, OpenCodeGoUsageSnapshotExtraKey)
 	accountExtra = prepareCodexFingerprintExtraForCreate(input.Platform, input.Type, accountExtra)
+	schedulable := true
+	if input.Schedulable != nil {
+		schedulable = *input.Schedulable
+	}
 	account := &Account{
 		Name:          input.Name,
 		Notes:         normalizeAccountNotes(input.Notes),
@@ -558,7 +562,7 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 		Concurrency:   normalizeAccountConcurrency(input.Platform, input.Type, input.Concurrency),
 		Priority:      input.Priority,
 		Status:        StatusActive,
-		Schedulable:   true,
+		Schedulable:   schedulable,
 	}
 	if input.CustomHeadersEnabled != nil {
 		account.CustomHeadersEnabled = *input.CustomHeadersEnabled

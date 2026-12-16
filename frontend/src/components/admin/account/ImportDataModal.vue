@@ -51,6 +51,16 @@
         />
       </div>
 
+      <div class="flex items-center justify-between gap-3">
+        <div class="text-sm text-gray-700 dark:text-dark-200">
+          {{ t('admin.accounts.dataImportStartScheduling') }}
+          <p class="text-xs text-gray-500 dark:text-dark-400">
+            {{ t('admin.accounts.dataImportStartSchedulingHint') }}
+          </p>
+        </div>
+        <Toggle v-model="schedulable" data-testid="data-import-schedulable" />
+      </div>
+
       <div
         v-if="result"
         class="space-y-2 rounded-xl border border-gray-200 p-4 dark:border-dark-700"
@@ -99,6 +109,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import Toggle from '@/components/common/Toggle.vue'
 import { adminAPI } from '@/api/admin'
 import { useAppStore } from '@/stores/app'
 import type { AdminDataImportResult, AdminDataPayload } from '@/types'
@@ -118,12 +129,40 @@ const emit = defineEmits<Emits>()
 const { t } = useI18n()
 const appStore = useAppStore()
 
+const PREFS_KEY = 'account-data-import-prefs'
+
+const loadSchedulablePref = (): boolean => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}')
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      typeof parsed.schedulable === 'boolean'
+    ) {
+      return parsed.schedulable
+    }
+  } catch {
+    // 损坏的缓存回退到默认值
+  }
+  return false
+}
+
+const saveSchedulablePref = (value: boolean) => {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ schedulable: value }))
+  } catch {
+    // 忽略存储不可用
+  }
+}
+
 const importing = ref(false)
 const files = ref<File[]>([])
 const dragDepth = ref(0)
 const dragActive = computed(() => dragDepth.value > 0)
 const hasCreatedData = ref(false)
 const result = ref<AdminDataImportResult | null>(null)
+const schedulable = ref(loadSchedulablePref())
 
 const fileInput = ref<HTMLInputElement | null>(null)
 const selectedFilesLabel = computed(() => {
@@ -143,6 +182,7 @@ watch(
       dragDepth.value = 0
       hasCreatedData.value = false
       result.value = null
+      schedulable.value = loadSchedulablePref()
       if (fileInput.value) {
         fileInput.value.value = ''
       }
@@ -293,9 +333,11 @@ const handleImport = async () => {
     }
     const dataPayload = mergeDataPayloads(dataPayloads)
 
+    saveSchedulablePref(schedulable.value)
     const res = await adminAPI.accounts.importData({
       data: dataPayload,
-      skip_default_group_bind: true
+      skip_default_group_bind: true,
+      schedulable: schedulable.value
     })
 
     result.value = res
