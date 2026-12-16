@@ -53,6 +53,7 @@ jobs:
           python3 feishu_notify_test.py
           python3 feishu_release_test.py
           python3 linky_ci_test.py
+          python3 linky_candidate_test.py
       - name: Record CI baseline
         if: always()
         continue-on-error: true
