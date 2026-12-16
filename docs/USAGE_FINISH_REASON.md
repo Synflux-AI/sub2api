@@ -22,7 +22,7 @@ Anthropic 上游先回 HTTP 200 并下发 `message_start`（其中已带 `input_
 判定条件（全部满足才免收，`streamErrorBillingWaivedReason`）：
 
 - 协议为 Anthropic Messages，且是流式请求；
-- 流以错误结束：观察到流内 `error` 事件，或没有观察到 `message_stop` 终态；
+- 流以错误结束，且有正面证据：观察到流内 `error` 事件；或既没有 `message_stop` 终态，也没有在 `message_delta` 里拿到 `stop_reason`（上游已回报 `stop_reason`、只是缺 `message_stop` 时照常计费）；
 - 没有交付任何 content block（`response_outcome.content_block=false`，thinking 块也算已交付）；
 - 不是客户端先行断开（`client_disconnected=false`）。
 

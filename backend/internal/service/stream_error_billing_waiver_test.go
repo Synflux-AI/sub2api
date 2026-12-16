@@ -45,6 +45,8 @@ func TestStreamErrorBillingWaivedReason(t *testing.T) {
 		{"message_start 后无终态断流", true, observeAnthropicStream(waiverMessageStart), BillingWaivedReasonStreamErrorBeforeContent},
 		{"已交付 thinking 块后报错照常计费", true, observeAnthropicStream(waiverMessageStart, waiverThinkStart, waiverAPIError), ""},
 		{"已交付正文后报错照常计费", true, observeAnthropicStream(waiverMessageStart, waiverTextStart, waiverTextDelta, waiverAPIError), ""},
+		{"有 stop_reason 但缺 message_stop 照常计费", true, observeAnthropicStream(waiverMessageStart, waiverMessageDelta), ""},
+		{"有 stop_reason 但随后报错仍免收", true, observeAnthropicStream(waiverMessageStart, waiverMessageDelta, waiverAPIError), BillingWaivedReasonStreamErrorBeforeContent},
 		{"正常结束照常计费", true, observeAnthropicStream(waiverMessageStart, waiverTextStart, waiverTextDelta, waiverMessageDelta, waiverMessageStop), ""},
 		{"客户端先行断开不免收", true, disconnected, ""},
 		{"非流式不免收", false, observeAnthropicStream(waiverMessageStart, waiverAPIError), ""},

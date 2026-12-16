@@ -54,7 +54,9 @@ const BillingWaivedReasonStreamErrorBeforeContent = "stream_error_before_content
 
 // streamErrorBillingWaivedReason 判定一条用量是否属于「报错但已回报 input」而应免收客户
 // 费用，返回非空原因即免收。只认 Anthropic Messages 流式响应，并且同时满足：
-//   - 流以错误结束：观察到流内 error 事件，或没有观察到 message_stop 终态；
+//   - 流以错误结束，且有正面证据：观察到流内 error 事件；或既没有 message_stop 终态、
+//     也没有在 message_delta 里拿到 stop_reason。上游已回报 stop_reason 说明它认为
+//     这次正常结束了（例如只省略了 message_stop 的中转），此时照常计费；
 //   - 没有交付任何 content block（含 thinking），客户端除 message_start 外一无所获；
 //   - 不是客户端先行断开——那是客户端主动放弃，不是上游报错。
 //
@@ -66,7 +68,7 @@ func streamErrorBillingWaivedReason(stream bool, outcome *responseoutcome.Outcom
 	if outcome.ContentBlock || outcome.ClientDisconnected {
 		return ""
 	}
-	if outcome.ErrorType == "" && outcome.Terminal {
+	if outcome.ErrorType == "" && (outcome.Terminal || strings.TrimSpace(outcome.StopReason) != "") {
 		return ""
 	}
 	return BillingWaivedReasonStreamErrorBeforeContent
