@@ -25,6 +25,10 @@ permissions:
 
 jobs:
   gate:
+    if: >-
+      github.repository == 'Synflux-AI/sub2api' &&
+      (github.ref == 'refs/heads/release' ||
+       (github.ref_type == 'tag' && (github.event_name == 'push' || github.ref_name == inputs.tag)))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -68,18 +72,40 @@ jobs:
   build-frontend:
     needs: gate
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
         with:
           ref: ${{ needs.gate.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify signed frontend candidate
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ needs.gate.outputs.sha }}
+          POLICY: ${{ needs.gate.outputs.policy }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          git show "$POLICY:tools/ci/linky_candidate.py" > "$RUNNER_TEMP/linky_candidate.py"
+          git show "$POLICY:tools/ci/linky_candidate.sh" > "$RUNNER_TEMP/linky_candidate.sh"
+          bash "$RUNNER_TEMP/linky_candidate.sh"
 
       - name: Setup pnpm
+        if: steps.candidate.outputs.hit != 'true'
         uses: pnpm/action-setup@v6
         with:
           version: 9
 
       - name: Setup Node.js
+        if: steps.candidate.outputs.hit != 'true'
         uses: actions/setup-node@v6
         with:
           node-version: '20'
@@ -87,18 +113,24 @@ jobs:
           cache-dependency-path: frontend/pnpm-lock.yaml
 
       - name: Install dependencies
+        if: steps.candidate.outputs.hit != 'true'
         run: pnpm install --frozen-lockfile
         working-directory: frontend
 
       - name: Build frontend
+        if: steps.candidate.outputs.hit != 'true'
         run: pnpm run build
         working-directory: frontend
 
+      - run: test -s backend/internal/web/dist/index.html
+
       - name: Upload frontend artifact
+        id: upload
         uses: actions/upload-artifact@v7
         with:
           name: frontend-dist-${{ needs.gate.outputs.sha }}
           path: backend/internal/web/dist/
+          if-no-files-found: error
           overwrite: true
           retention-days: 1
 
@@ -122,11 +154,23 @@ jobs:
           name: version-file-${{ needs.gate.outputs.sha }}
           path: backend/cmd/server/
 
+      - name: Verify embedded version and pinned frontend artifact ID
+        env:
+          TAG: ${{ needs.gate.outputs.tag }}
+          ARTIFACT: ${{ needs.build-frontend.outputs.artifact }}
+        run: |
+          printf '%s\n' "${TAG#v}" | cmp - backend/cmd/server/VERSION
+          [[ "$ARTIFACT" =~ ^[0-9]+$ ]]
+
       - name: Download frontend artifact
         uses: actions/download-artifact@v8
         with:
-          name: frontend-dist-${{ needs.gate.outputs.sha }}
+          artifact-ids: ${{ needs.build-frontend.outputs.artifact }}
+          merge-multiple: true
+          digest-mismatch: error
           path: backend/internal/web/dist/
+
+      - run: test -s backend/internal/web/dist/index.html
 
       - name: Setup Go
         uses: actions/setup-go@v6
