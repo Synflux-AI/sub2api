@@ -2991,7 +2991,7 @@ func (h *AccountHandler) SetSchedulable(c *gin.Context) {
 
 // SetDrainingRequest represents the request body for setting draining status
 type SetDrainingRequest struct {
-	Draining             bool    `json:"draining"`
+	Draining             *bool   `json:"draining" binding:"required"`
 	DrainDurationMinutes *int    `json:"drain_duration_minutes"`
 	DrainAfterAction     *string `json:"drain_after_action" binding:"omitempty,oneof=resume pause"`
 }
@@ -3011,7 +3011,7 @@ func (h *AccountHandler) SetDraining(c *gin.Context) {
 		return
 	}
 
-	account, err := h.adminService.SetAccountDraining(c.Request.Context(), accountID, req.Draining, req.DrainDurationMinutes, req.DrainAfterAction)
+	account, err := h.adminService.SetAccountDraining(c.Request.Context(), accountID, *req.Draining, req.DrainDurationMinutes, req.DrainAfterAction)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

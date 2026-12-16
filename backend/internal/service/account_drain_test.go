@@ -628,6 +628,59 @@ func TestGeminiMessagesCompatService_DrainBehavior(t *testing.T) {
 	require.Equal(t, int64(2), gotAfterLimit.ID)
 }
 
+func TestAccountDrain_IgnoresReturnedSnapshots(t *testing.T) {
+	ctx := context.Background()
+	past := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	for _, tc := range []struct {
+		name, key string
+		value     any
+	}{
+		{"deadline", AccountExtraDrainUntilKey, past},
+		{"action", AccountExtraDrainAfterActionKey, DrainAfterPause},
+		{"null deadline", AccountExtraDrainUntilKey, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			maintenance := &Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+				Extra: map[string]any{AccountExtraDrainingKey: true, AccountExtraDrainUntilKey: past, AccountExtraDrainAfterActionKey: DrainAfterPause}}
+			active := &Account{ID: 2, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true}
+			repo := &drainTestAccountRepo{accounts: map[int64]*Account{1: maintenance, 2: active}}
+			svc := &adminServiceImpl{accountRepo: repo}
+			snapshot := func() map[string]any {
+				return map[string]any{AccountExtraDrainingKey: true, tc.key: tc.value, "custom_key": "updated"}
+			}
+			_, err := svc.BulkUpdateAccounts(ctx, &BulkUpdateAccountsInput{AccountIDs: []int64{1, 2}, Extra: snapshot()})
+			require.NoError(t, err)
+			require.Nil(t, repo.lastBulkUpdate.Draining)
+			require.Equal(t, map[string]any{"custom_key": "updated"}, repo.lastBulkUpdate.Extra)
+			require.True(t, maintenance.IsDrainExpired())
+			require.False(t, maintenance.IsSchedulable())
+			require.True(t, active.CanAcceptNewSessions())
+
+			edited, err := svc.UpdateAccount(ctx, 2, &UpdateAccountInput{Extra: snapshot()})
+			require.NoError(t, err)
+			require.True(t, edited.CanAcceptNewSessions())
+			_, err = svc.BulkUpdateAccounts(ctx, &BulkUpdateAccountsInput{AccountIDs: []int64{1}, Draining: boolPtr(true), Extra: snapshot()})
+			require.NoError(t, err)
+			require.Equal(t, DrainAfterResume, maintenance.Extra[AccountExtraDrainAfterActionKey])
+			require.True(t, maintenance.GetDrainUntil().After(time.Now()))
+			cleared, err := svc.UpdateAccount(ctx, 1, &UpdateAccountInput{Draining: boolPtr(false), Extra: snapshot()})
+			require.NoError(t, err)
+			require.False(t, cleared.IsDraining())
+		})
+	}
+}
+
+func TestAccountDrain_WhitespaceDeadline(t *testing.T) {
+	past := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	account := &Account{Extra: map[string]any{
+		AccountExtraDrainingKey:         true,
+		AccountExtraDrainUntilKey:       " \t\u3000" + past.Format(time.RFC3339) + "\r\n ",
+		AccountExtraDrainAfterActionKey: DrainAfterResume,
+	}}
+	require.Equal(t, &past, account.GetDrainUntil())
+	require.False(t, account.IsDraining())
+}
+
 func TestAdminService_AccountDrainPassThrough(t *testing.T) {
 	ctx := context.Background()
 	repo := &drainTestAccountRepo{

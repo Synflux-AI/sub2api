@@ -1135,11 +1135,13 @@ func (r *accountRepository) accountListFilteredQuery(platform, accountType, stat
 				}),
 				dbpredicate.Account(func(s *entsql.Selector) {
 					s.Where(sqljson.ValueEQ(dbaccount.FieldExtra, true, sqljson.Path(service.AccountExtraDrainingKey)))
+					// 与 Go strings.TrimSpace 使用相同的 Unicode 空白字符集。
+					const trimmedDrainUntil = `btrim(extra->>'drain_until', E' \t\n\r\f\013\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000')`
 					// Parse RFC3339 defensively. Missing or malformed deadlines keep the drain active.
 					s.Where(entsql.ExprP(`(extra->>'drain_after_action' IS DISTINCT FROM 'resume'
-                        OR COALESCE(extra->>'drain_until','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$'
+                        OR COALESCE(` + trimmedDrainUntil + `,'') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$'
                         OR COALESCE((jsonb_path_query_first_tz(
-                            to_jsonb(replace(regexp_replace(regexp_replace(extra->>'drain_until',
+                            to_jsonb(replace(regexp_replace(regexp_replace(` + trimmedDrainUntil + `,
                                 '(\.[0-9]{6})[0-9]+(Z|[+-][0-9]{2}:[0-9]{2})$', '\1\2'), 'Z$', '+00:00'), 'T', ' ')),
                             '$.datetime()', '{}'::jsonb, true
                         ) #>> '{}')::timestamptz > statement_timestamp(), TRUE))`))

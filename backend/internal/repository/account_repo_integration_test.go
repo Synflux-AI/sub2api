@@ -1809,7 +1809,13 @@ func (s *AccountRepoSuite) TestDrainExpiryFilterAndCleanup() {
 	past := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)
 	future := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
 	for _, tc := range []struct{ name, deadline, action string }{
-		{"legacy", past, ""}, {"paused", past, "pause"}, {"resumed", past, "resume"}, {"pending", future, "resume"}, {"unlimited", "", "pause"}, {"invalid", "2026-02-30T12:00:00Z", "resume"},
+		{"legacy", past, ""},
+		{"paused", past, "pause"},
+		{"resumed", past, "resume"},
+		{"padded", " \t\u3000" + past + "\r\n ", "resume"},
+		{"pending", future, "resume"},
+		{"unlimited", "", "pause"},
+		{"invalid", "2026-02-30T12:00:00Z", "resume"},
 	} {
 		extra := map[string]any{"draining": true}
 		if tc.deadline != "" {

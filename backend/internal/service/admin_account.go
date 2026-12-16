@@ -874,22 +874,11 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	requestedRateSyncEnabledUpdate := input.RateSyncEnabled
 	groupSyncUpdate := input.GroupSyncEnabled
 	wasDraining := account.IsDraining()
-	requestedDrainingUpdate := input.Draining
+	requestedDrainingUpdate, err := extractDrainToggle(normalizedExtra, input.Draining)
+	if err != nil {
+		return nil, err
+	}
 	if input.Extra != nil {
-		if rawDraining, hasDraining := normalizedExtra[AccountExtraDrainingKey]; hasDraining {
-			enabled, ok := rawDraining.(bool)
-			if !ok {
-				return nil, infraerrors.BadRequest("INVALID_ACCOUNT_DRAINING", "draining must be a boolean")
-			}
-			// A cloned extra from before automatic recovery must not restart the timer.
-			hasDeadline := normalizedExtra[AccountExtraDrainUntilKey] != nil
-			if requestedDrainingUpdate == nil && (!enabled || !hasDeadline || wasDraining) {
-				requestedDrainingUpdate = &enabled
-			}
-		}
-		delete(normalizedExtra, AccountExtraDrainingKey)
-		delete(normalizedExtra, AccountExtraDrainUntilKey)
-		delete(normalizedExtra, AccountExtraDrainAfterActionKey)
 		requestedProbeEnabled, hasRequestedProbeEnabled := normalizedExtra[UpstreamBillingProbeEnabledExtraKey]
 		if hasRequestedProbeEnabled {
 			enabled, ok := requestedProbeEnabled.(bool)
@@ -1346,8 +1335,10 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	delete(input.Extra, OllamaCloudUsageSnapshotExtraKey)
 	delete(input.Extra, OpenCodeGoUsageAutoRefreshExtraKey)
 	delete(input.Extra, OpenCodeGoUsageSnapshotExtraKey)
-	delete(input.Extra, AccountExtraDrainAfterActionKey)
-	delete(input.Extra, AccountExtraDrainUntilKey)
+	requestedDraining, err := extractDrainToggle(input.Extra, input.Draining)
+	if err != nil {
+		return nil, err
+	}
 
 	if len(input.AccountIDs) == 0 && input.Filters != nil {
 		accountIDs, err := s.resolveBulkUpdateTargetIDs(ctx, input.Filters)
@@ -1505,18 +1496,6 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	}
 
 	// Prepare bulk updates for columns and JSONB fields.
-	requestedDraining := input.Draining
-	if input.Extra != nil {
-		if rawDraining, hasDraining := input.Extra[AccountExtraDrainingKey]; hasDraining {
-			enabled, ok := rawDraining.(bool)
-			if !ok {
-				return nil, infraerrors.BadRequest("INVALID_ACCOUNT_DRAINING", "draining must be a boolean")
-			}
-			if requestedDraining == nil {
-				requestedDraining = &enabled
-			}
-		}
-	}
 	if requestedDraining == nil && input.DrainAfterAction != nil {
 		return nil, infraerrors.BadRequest("INVALID_ACCOUNT_DRAIN_ACTION", "drain_after_action requires draining")
 	}
@@ -1890,6 +1869,25 @@ func (s *adminServiceImpl) SetAccountSchedulable(ctx context.Context, id int64, 
 		})
 	}
 	return updated, nil
+}
+
+// 只兼容旧客户端单独提交的 extra.draining。带期限或动作的排空字段是回传快照，
+// 必须整体移除，避免批量合并时覆盖各账号的现有排空状态。
+func extractDrainToggle(extra map[string]any, explicit *bool) (*bool, error) {
+	raw, hasToggle := extra[AccountExtraDrainingKey]
+	_, hasDeadline := extra[AccountExtraDrainUntilKey]
+	_, hasAction := extra[AccountExtraDrainAfterActionKey]
+	delete(extra, AccountExtraDrainingKey)
+	delete(extra, AccountExtraDrainUntilKey)
+	delete(extra, AccountExtraDrainAfterActionKey)
+	if explicit != nil || !hasToggle || hasDeadline || hasAction {
+		return explicit, nil
+	}
+	enabled, ok := raw.(bool)
+	if !ok {
+		return nil, infraerrors.BadRequest("INVALID_ACCOUNT_DRAINING", "draining must be a boolean")
+	}
+	return &enabled, nil
 }
 
 // ResolveDrainAction defaults new timed drains to resume and unlimited drains to manual release.

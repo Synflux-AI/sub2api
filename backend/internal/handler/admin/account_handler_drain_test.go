@@ -26,6 +26,23 @@ func TestAccountHandler_SetDrainingAndBulkUpdatePassThrough(t *testing.T) {
 	router.POST("/api/v1/admin/accounts/:id/draining", handler.SetDraining)
 	router.POST("/api/v1/admin/accounts/bulk-update", handler.BulkUpdate)
 
+	for _, tc := range []struct {
+		name, body string
+		status     int
+	}{
+		{"missing toggle", `{"drain_after_action":"pause"}`, http.StatusBadRequest},
+		{"null toggle", `{"draining":null,"drain_after_action":"pause"}`, http.StatusBadRequest},
+		{"explicit disable", `{"draining":false}`, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/42/draining", bytes.NewBufferString(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			require.Equal(t, tc.status, rec.Code)
+		})
+	}
+
 	for _, path := range []string{"42/draining", "bulk-update"} {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/"+path, bytes.NewBufferString(`{"account_ids":[1],"draining":true,"drain_after_action":"invalid"}`))
 		req.Header.Set("Content-Type", "application/json")
