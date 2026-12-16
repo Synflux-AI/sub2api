@@ -7,10 +7,12 @@ import (
 	"log/slog"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	xhtml "golang.org/x/net/html"
 )
 
 type notificationLinkStore interface {
@@ -44,14 +46,22 @@ func reserveNotificationSend(ctx context.Context, userID int64, email string, ca
 	return nil
 }
 
+func notificationConfirmationURL(base string) (*url.URL, error) {
+	target, err := url.Parse(strings.TrimSpace(base))
+	if err != nil || target.Scheme != "https" || target.Hostname() == "" || target.User != nil || target.RawQuery != "" || target.Fragment != "" {
+		return nil, ErrServiceUnavailable
+	}
+	return target.JoinPath("api/v1/notification-emails/confirm"), nil
+}
+
 func (s *UserService) RequestNotificationEmail(ctx context.Context, userID int64, address, base string, sender notificationLinkSender, cache EmailCache) error {
 	store, ok := s.userRepo.(notificationLinkStore)
 	if !ok || sender == nil || cache == nil {
 		return ErrServiceUnavailable
 	}
-	target, err := url.Parse(strings.TrimSpace(base))
-	if err != nil || target.Scheme != "https" || target.Hostname() == "" || target.User != nil || target.RawQuery != "" || target.Fragment != "" {
-		return ErrServiceUnavailable
+	target, err := notificationConfirmationURL(base)
+	if err != nil {
+		return err
 	}
 	email := strings.ToLower(strings.TrimSpace(address))
 	if err := reserveNotificationSend(ctx, userID, email, cache); err != nil {
@@ -62,11 +72,13 @@ func (s *UserService) RequestNotificationEmail(ctx context.Context, userID int64
 		_ = cache.ReleaseVerifyCodeCooldownLock(ctx, NotifyVerifyCodeCooldownKey(email))
 		return err
 	}
-	target = target.JoinPath("api/v1/notification-emails/confirm")
 	target.Fragment = url.Values{"request_id": {requestID.String()}, "token": {token}}.Encode()
-	brand := s.NotificationEmailBrand(ctx)
-	subject := "[" + brand.Name + "] " + invitationTitle
-	if err := sender.sendEmail(ctx, email, subject, brand.invitation(target)); err != nil {
+	invitation, err := s.notificationInvitation(ctx, email, target)
+	if err == nil {
+		body := emailBody{HTML: invitation.HTML, Text: htmlToPlainText(invitation.HTML, invitation.Subject) + "\n\n" + target.String()}
+		err = sender.sendEmail(ctx, email, invitation.Subject, body)
+	}
+	if err != nil {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
 		_ = store.CancelNotificationCode(cleanup, userID, requestID.String())
@@ -137,12 +149,6 @@ func loadNotificationEmailBrand(ctx context.Context, repo SettingRepository) Not
 	return brand
 }
 
-const (
-	invitationTitle   = "邀请您确认通知邮箱"
-	invitationMessage = "有人邀请您将此邮箱设为其账户的通知邮箱。请在 24 小时内查看并确认邀请。"
-	invitationFooter  = "如果您不希望接收通知，请忽略此邮件。"
-)
-
 func (brand NotificationEmailBrand) invitationHeader(target *url.URL) string {
 	name := html.EscapeString(brand.Name)
 	logo := brand.Logo
@@ -155,24 +161,110 @@ func (brand NotificationEmailBrand) invitationHeader(target *url.URL) string {
 	return fmt.Sprintf(`<img src="%s" width="28" height="28" alt="" style="vertical-align:middle;margin-right:8px;object-fit:contain">%s`, html.EscapeString(logo), name)
 }
 
-// 表格和内联样式兼容会移除 style 标签的邮件客户端。
-func (brand NotificationEmailBrand) invitation(target *url.URL) emailBody {
-	link := target.String()
-	// 纯文本必须保留完整片段，通用 HTML 转换只会提取按钮文字。
-	text := strings.Join([]string{brand.Name, invitationTitle, "您好！", invitationMessage, "查看邀请", link, invitationFooter}, "\n\n")
-	body := fmt.Sprintf(`<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head>
+// NotificationInvitationTTL 同时用于保存邀请和渲染邮件。
+const NotificationInvitationTTL = 24 * time.Hour
+
+func (s *UserService) notificationInvitation(ctx context.Context, email string, target *url.URL) (NotificationEmailPreview, error) {
+	brand := s.NotificationEmailBrand(ctx)
+	templates := NewNotificationEmailService(s.settingRepo, nil)
+	// 邀请发送给新收件人，不能沿用发起人的语言。
+	locale := templates.recipientLocale(ctx, 0, email, notificationEmailLocaleChinese)
+	if s.settingRepo != nil {
+		tmpl, err := templates.GetTemplate(ctx, NotificationEmailEventInvitation, locale)
+		if err == nil {
+			return brand.renderInvitation(tmpl.Subject, tmpl.HTML, target)
+		}
+	}
+	official := notificationEmailOfficialTemplates[NotificationEmailEventInvitation][locale]
+	return brand.renderInvitation(official.Subject, official.HTML, target)
+}
+
+func (brand NotificationEmailBrand) renderInvitation(subject, body string, target *url.URL) (NotificationEmailPreview, error) {
+	variables := map[string]string{
+		"site_name":        brand.Name,
+		"confirm_url":      target.String(),
+		"expires_in_hours": strconv.Itoa(int(NotificationInvitationTTL / time.Hour)),
+	}
+	return renderNotificationEmail(NotificationEmailEventInvitation, subject, body, variables, map[string]string{"brand_header": brand.invitationHeader(target)})
+}
+
+// 按浏览器解析后的节点校验，禁止把确认令牌拼入其他地址、图片、注释或主题。
+func validateInvitation(subject, body string) error {
+	for _, key := range notificationEmailPlaceholdersIn(subject) {
+		if key == "confirm_url" || key == "brand_header" {
+			return fmt.Errorf("{{%s}} is only allowed in the invitation body", key)
+		}
+	}
+	marker := uuid.NewString()
+	links, headers := 0, 0
+	marked := notificationEmailPlaceholderPattern.ReplaceAllStringFunc(body, func(match string) string {
+		switch notificationEmailPlaceholderPattern.FindStringSubmatch(match)[1] {
+		case "confirm_url":
+			links++
+			return marker
+		case "brand_header":
+			headers++
+			return "header-" + marker
+		}
+		return match
+	})
+	if links == 0 {
+		return fmt.Errorf("invitation requires <a href=\"{{confirm_url}}\">")
+	}
+	doc, err := xhtml.Parse(strings.NewReader(marked))
+	if err != nil {
+		return err
+	}
+	for node := range doc.Descendants() {
+		if node.Type == xhtml.TextNode {
+			headers -= strings.Count(node.Data, "header-"+marker)
+		}
+		if node.Type != xhtml.ElementNode || node.Data != "a" {
+			continue
+		}
+		for _, attr := range node.Attr {
+			if attr.Key == "href" {
+				if attr.Val == marker && !inInvitationTemplate(node) {
+					links--
+				}
+				break
+			}
+		}
+	}
+	if links != 0 {
+		return fmt.Errorf("{{confirm_url}} must be the complete href of an invitation link")
+	}
+	if headers != 0 {
+		return fmt.Errorf("{{brand_header}} must appear in the invitation body text")
+	}
+	return nil
+}
+
+func inInvitationTemplate(node *xhtml.Node) bool {
+	for ancestor := range node.Ancestors() {
+		if ancestor.Data == "template" {
+			return true
+		}
+	}
+	return false
+}
+
+func invitationTemplate(lang, title, greeting, message, button, footer string) notificationEmailOfficialTemplate {
+	return notificationEmailOfficialTemplate{
+		Subject: "[{{site_name}}] " + title,
+		HTML: fmt.Sprintf(`<!doctype html>
+<html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head>
 <body style="margin:0;background:#f8fafc">
 <table role="presentation" width="100%%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f8fafc"><tr><td align="center" style="padding:32px 16px">
 <table role="presentation" width="100%%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;font:15px/1.7 -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;color:#475569;overflow-wrap:anywhere">
-<tr><td style="padding:0 4px 16px;font-size:20px;font-weight:650;color:#1e293b">%s</td></tr>
+<tr><td style="padding:0 4px 16px;font-size:20px;font-weight:650;color:#1e293b">{{brand_header}}</td></tr>
 <tr><td bgcolor="#ffffff" style="padding:24px;border:1px solid #e2e8f0;border-radius:12px">
-<h1 style="margin:0 0 16px;font-size:22px;line-height:1.4;color:#334155">`+invitationTitle+`</h1>
-<p style="margin:0 0 8px">您好！</p>
-<p style="margin:0;text-wrap:balance">`+invitationMessage+`</p>
-<p style="margin:20px 0 0"><a href="%s" style="display:inline-block;padding:10px 20px;border-radius:8px;background:#0f766e;color:#fff;text-decoration:none;font-weight:600">查看邀请</a></p>
+<h1 style="margin:0 0 16px;font-size:22px;line-height:1.4;color:#334155">%s</h1>
+<p style="margin:0 0 8px">%s</p>
+<p style="margin:0;text-wrap:balance">%s</p>
+<p style="margin:20px 0 0"><a href="{{confirm_url}}" style="display:inline-block;padding:10px 20px;border-radius:8px;background:#0f766e;color:#fff;text-decoration:none;font-weight:600">%s</a></p>
 </td></tr>
-<tr><td style="padding:14px 4px 0;font-size:13px;color:#64748b">`+invitationFooter+`</td></tr>
-</table></td></tr></table></body></html>`, brand.invitationHeader(target), html.EscapeString(link))
-	return emailBody{HTML: body, Text: text}
+<tr><td style="padding:14px 4px 0;font-size:13px;color:#64748b">%s</td></tr>
+</table></td></tr></table></body></html>`, lang, title, greeting, message, button, footer),
+	}
 }

@@ -198,3 +198,117 @@ func TestNotificationEmailHTTPPayload(t *testing.T) {
 	require.NotContains(t, err.Error(), store.token)
 	require.Equal(t, store.request.String(), store.canceled)
 }
+
+func TestNotificationEmailInvitationEditsApplyOnNextSend(t *testing.T) {
+	ctx := t.Context()
+	settings := newNotificationEmailMemorySettingRepo()
+	settings.values[SettingKeySiteName] = "A <B> & C\r\n"
+	templates := NewNotificationEmailService(settings, nil)
+	store := &notificationLinkStub{}
+	users := NewUserService(store, settings, nil, nil)
+	const event = NotificationEmailEventInvitation
+	const recipient = "alice@example.com"
+	send := func() {
+		t.Helper()
+		require.NoError(t, users.RequestNotificationEmail(ctx, 42, recipient, "https://example.com/app", store, &emailCacheStub{}))
+		link := "https://example.com/app/api/v1/notification-emails/confirm#request_id=" + store.request.String() + "&token=" + store.token
+		require.Contains(t, store.body.HTML, html.EscapeString(link))
+		require.Contains(t, strings.Split(store.body.Text, "\n"), link)
+		require.Equal(t, 1, strings.Count(store.body.Text, store.token))
+		require.NotContains(t, store.subject, store.token)
+	}
+	send()
+	require.Contains(t, store.subject, "邀请您确认通知邮箱")
+	firstID := store.request.String()
+	const subject = "{{site_name}} 邀请（{{expires_in_hours}} 小时）"
+	const body = `<p>{{site_name}} 新通知</p><a style="color:purple" href="{{ confirm_url }}">查看新邀请</a>`
+	preview, err := templates.PreviewTemplate(ctx, NotificationEmailPreviewInput{
+		Event: event, Locale: "zh", Subject: subject, HTML: body,
+		Variables: map[string]string{"confirm_url": "https://other.example/", "expires_in_hours": "7"},
+	})
+	require.NoError(t, err)
+	require.Contains(t, preview.HTML, "request_id=preview&amp;token=preview")
+	require.NotContains(t, preview.HTML, "other.example")
+	_, err = templates.UpdateTemplate(ctx, event, "zh", subject, body)
+	require.NoError(t, err)
+	send()
+	require.Equal(t, "A <B> & C 邀请（24 小时）", store.subject)
+	require.Equal(t, preview.Subject, store.subject)
+	require.Contains(t, store.body.HTML, "A &lt;B&gt; &amp; C 新通知")
+	require.Contains(t, store.body.HTML, "color:purple")
+	require.Contains(t, store.body.Text, "查看新邀请")
+	require.NotContains(t, store.body.HTML, firstID)
+	require.NotContains(t, store.body.Text, firstID)
+	_, err = templates.RestoreOfficialTemplate(ctx, event, "zh")
+	require.NoError(t, err)
+	send()
+	require.Contains(t, store.subject, "邀请您确认通知邮箱")
+	for _, raw := range []string{"{", `{"subject":"broken","html":"<p>missing</p>"}`} {
+		settings.values[notificationEmailTemplateKey(event, "zh")] = raw
+		send()
+		require.Contains(t, store.body.HTML, "查看邀请")
+		_, err = templates.ListTemplates(ctx)
+		require.NoError(t, err)
+	}
+	templates.RememberRecipientLocale(ctx, 0, recipient, "en-US")
+	send()
+	require.Contains(t, store.subject, "Confirm your notification email")
+	require.Contains(t, store.body.Text, "24 hours")
+}
+
+func TestNotificationEmailInvitationPreviewMatchesDeliveryAcrossDomains(t *testing.T) {
+	ctx := t.Context()
+	const frontend = "https://app.example.com:8443/console/"
+	const event = NotificationEmailEventInvitation
+	settings := newNotificationEmailMemorySettingRepo()
+	settings.values[SettingKeyAPIBaseURL] = "https://api.example.com"
+	settings.values[SettingKeyFrontendURL] = frontend
+	settings.values[SettingKeySiteLogo] = "/images/icon.png"
+	settings.values[SettingKeySiteName] = "Example & Co"
+	templates := NewNotificationEmailService(settings, nil)
+	store := &notificationLinkStub{}
+	users := NewUserService(store, settings, nil, nil)
+	check := func(previewBase, button string) {
+		t.Helper()
+		preview, err := templates.PreviewTemplate(ctx, NotificationEmailPreviewInput{Event: event, Locale: "zh", FrontendURL: previewBase})
+		require.NoError(t, err)
+		require.Contains(t, preview.HTML, `src="https://app.example.com:8443/images/icon.png"`)
+		require.Contains(t, preview.HTML, frontend+"api/v1/notification-emails/confirm#request_id=preview&amp;token=preview")
+		require.NotContains(t, preview.HTML, "api.example.com")
+		require.Contains(t, preview.HTML, button)
+		require.NoError(t, users.RequestNotificationEmail(ctx, 42, "alice@example.com", frontend, store, &emailCacheStub{}))
+		require.Equal(t, preview.Subject, store.subject)
+		actual := "request_id=" + store.request.String() + "&amp;token=" + store.token
+		require.Equal(t, strings.Replace(preview.HTML, "request_id=preview&amp;token=preview", actual, 1), store.body.HTML)
+		require.Contains(t, store.body.Text, button)
+	}
+	check("", "查看邀请")
+	_, err := templates.UpdateTemplate(ctx, event, "zh", "{{site_name}} 邀请", `<header>{{brand_header}}</header><a href="{{confirm_url}}">接受邀请</a>`)
+	require.NoError(t, err)
+	check(frontend, "接受邀请")
+	_, err = templates.RestoreOfficialTemplate(ctx, event, "zh")
+	require.NoError(t, err)
+	// 管理端通过 GetFrontendURL 传入配置文件中的回退地址。
+	delete(settings.values, SettingKeyFrontendURL)
+	check(frontend, "查看邀请")
+}
+
+func TestNotificationEmailInvitationValidation(t *testing.T) {
+	ctx := t.Context()
+	templates := NewNotificationEmailService(newNotificationEmailMemorySettingRepo(), nil)
+	const link = `<a href="{{confirm_url}}">查看</a>`
+	for _, tc := range []struct{ subject, body string }{
+		{"{{confirm_url}}", link}, {"{{brand_header}}", link},
+		{"Test", "<p>查看</p>"}, {"Test", "<!--" + link + "-->"},
+		{"Test", "<template>" + link + "</template>"},
+		{"Test", `<a href="https://other.example/?url={{confirm_url}}">查看</a>`},
+		{"Test", link + `<img src="{{confirm_url}}">`},
+		{"Test", link + `<img alt="{{brand_header}}">`},
+		{"Test", link + "{{verification_code}}"},
+	} {
+		_, err := templates.UpdateTemplate(ctx, NotificationEmailEventInvitation, "zh", tc.subject, tc.body)
+		require.Error(t, err, tc.body)
+		_, err = templates.PreviewTemplate(ctx, NotificationEmailPreviewInput{Event: NotificationEmailEventInvitation, Locale: "zh", Subject: tc.subject, HTML: tc.body})
+		require.Error(t, err, tc.body)
+	}
+}
