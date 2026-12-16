@@ -50,6 +50,8 @@ type CodexSessionImportRequest struct {
 	ConfirmMixedChannelRisk *bool          `json:"confirm_mixed_channel_risk"`
 	// SyncUpstreamModels 为 true 时忽略传入的 model_mapping，入库后经账号代理拉取上游模型写回 model_mapping。
 	SyncUpstreamModels *bool `json:"sync_upstream_models"`
+	// Schedulable 控制本次新建账号是否立即参与调度；nil 保持默认 true，不影响已存在账号的更新。
+	Schedulable *bool `json:"schedulable"`
 	// ItemOverrides 按 1-based 条目索引覆盖单条账号的名称、代理或优先级（未覆盖字段继承顶层设置）。
 	ItemOverrides []CodexSessionImportItemOverride `json:"item_overrides,omitempty"`
 }
@@ -462,6 +464,7 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 			Priority:              createPriority,
 			RateMultiplier:        req.RateMultiplier,
 			LoadFactor:            req.LoadFactor,
+			Schedulable:           req.Schedulable,
 			GroupIDs:              req.GroupIDs,
 			ExpiresAt:             effectiveExpiresAt,
 			AutoPauseOnExpired:    autoPauseOnExpired,

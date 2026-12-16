@@ -77,6 +77,8 @@ type DataAccount struct {
 type DataImportRequest struct {
 	Data                 DataPayload `json:"data"`
 	SkipDefaultGroupBind *bool       `json:"skip_default_group_bind"`
+	// Schedulable 控制本次导入新建账号是否立即参与调度；nil 保持默认 true。
+	Schedulable *bool `json:"schedulable"`
 }
 
 type DataImportResult struct {
@@ -447,6 +449,7 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 			Concurrency:          item.Concurrency,
 			Priority:             item.Priority,
 			RateMultiplier:       item.RateMultiplier,
+			Schedulable:          req.Schedulable,
 			GroupIDs:             nil,
 			ExpiresAt:            item.ExpiresAt,
 			AutoPauseOnExpired:   item.AutoPauseOnExpired,
