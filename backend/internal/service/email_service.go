@@ -263,8 +263,17 @@ func (s *EmailService) GetSMTPConfig(ctx context.Context) (*SMTPConfig, error) {
 	return cfg, nil
 }
 
+type emailBody struct {
+	HTML string
+	Text string
+}
+
 // SendEmail 发送邮件（使用数据库中保存的配置）
 func (s *EmailService) SendEmail(ctx context.Context, to, subject, body string) error {
+	return s.sendEmail(ctx, to, subject, emailBody{HTML: body})
+}
+
+func (s *EmailService) sendEmail(ctx context.Context, to, subject string, body emailBody) error {
 	config, err := s.GetSMTPConfig(ctx)
 	if err != nil {
 		return err
@@ -277,10 +286,10 @@ const smtpIOTimeout = 20 * time.Second
 
 // SendEmailWithConfig 使用指定配置发送邮件
 func (s *EmailService) SendEmailWithConfig(config *SMTPConfig, to, subject, body string) error {
-	return s.sendEmailWithConfig(context.Background(), config, to, subject, body)
+	return s.sendEmailWithConfig(context.Background(), config, to, subject, emailBody{HTML: body})
 }
 
-func (s *EmailService) sendEmailWithConfig(ctx context.Context, config *SMTPConfig, to, subject, body string) error {
+func (s *EmailService) sendEmailWithConfig(ctx context.Context, config *SMTPConfig, to, subject string, body emailBody) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -288,7 +297,7 @@ func (s *EmailService) sendEmailWithConfig(ctx context.Context, config *SMTPConf
 		return s.sendEmailViaHTTP(ctx, config, to, subject, body)
 	}
 
-	message, err := buildSMTPMessage(config, to, subject, body)
+	message, err := buildSMTPMessage(config, to, subject, body.HTML)
 	if err != nil {
 		return err
 	}

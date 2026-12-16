@@ -24,7 +24,7 @@ func RegisterAuthRoutes(
 ) {
 	// 创建速率限制器
 	rateLimiter := middleware.NewRateLimiter(redisClient)
-	v1.GET("/notification-emails/confirm", handler.NotificationEmailConfirmationPage)
+	v1.GET("/notification-emails/confirm", h.User.NotificationEmailConfirmationPage)
 	v1.POST("/notification-emails/confirm", rateLimiter.LimitWithOptions("notification-email-confirm", 20, time.Minute, middleware.RateLimitOptions{
 		FailureMode: middleware.RateLimitFailClose,
 	}), h.User.ConfirmNotificationEmail)
