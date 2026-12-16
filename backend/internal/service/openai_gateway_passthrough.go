@@ -2929,6 +2929,9 @@ func (s *OpenAIGatewayService) handlePassthroughSSEToJSON(resp *http.Response, c
 		if msg == "" {
 			msg = "Upstream compact response failed"
 		}
+		if markOpenAICyberPolicyEvent(c, terminalPayload, http.StatusOK, nil) {
+			return nil, s.writeOpenAINonStreamingProtocolError(resp, c, msg)
+		}
 		if compactErr := newOpenAICompactFallbackSignal(c, terminalPayload, msg); compactErr != nil {
 			return nil, compactErr
 		}

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
@@ -184,12 +186,39 @@ func (s *APIKeyService) StartAuthCacheInvalidationSubscriber(ctx context.Context
 	})
 }
 
+// 用固定数量的分片跟踪回填，避免为每个无效凭据分配状态。失效与本机写入互斥。
+type authFillGuard struct {
+	mu         sync.Mutex
+	generation atomic.Uint64
+}
+
+func (s *APIKeyService) authFill(cacheKey string) *authFillGuard {
+	var bucket byte
+	if len(cacheKey) >= 2 {
+		bucket = cacheKey[0]*31 + cacheKey[1]
+	}
+	return &s.authFills[bucket]
+}
+
+// Redis 在同一个脚本中比较失效版本并写入，防止其他实例的旧查询回填。
+type versionedAuthCache interface {
+	AuthCacheGeneration(context.Context, string) (int64, error)
+	SetAuthCacheIfCurrent(context.Context, string, *APIKeyAuthCacheEntry, time.Duration, int64) (bool, error)
+}
+
 func (s *APIKeyService) invalidateLocalAuthCache(cacheKey string) {
 	if s == nil {
 		return
 	}
+	guard := s.authFill(cacheKey)
+	guard.mu.Lock()
+	defer guard.mu.Unlock()
+	guard.generation.Add(1)
+	s.authGroup.Forget(cacheKey)
 	if s.authCacheL1 != nil {
 		s.authCacheL1.Del(cacheKey)
+		// Ristretto 异步处理已入队的写入和删除，返回前等删除生效。
+		s.authCacheL1.Wait()
 	}
 	if s.authNegativeCacheL1 != nil {
 		s.authNegativeCacheL1.Del(cacheKey)
@@ -246,8 +275,15 @@ func (s *APIKeyService) getAuthCacheEntry(ctx context.Context, cacheKey string) 
 	if s.cache == nil || !s.authCfg.l2Enabled() {
 		return nil, false
 	}
+	guard := s.authFill(cacheKey)
+	generation := guard.generation.Load()
 	entry, err := s.cache.GetAuthCache(ctx, cacheKey)
 	if err != nil {
+		return nil, false
+	}
+	guard.mu.Lock()
+	defer guard.mu.Unlock()
+	if generation != guard.generation.Load() {
 		return nil, false
 	}
 	s.setAuthCacheL1(cacheKey, entry)
@@ -272,45 +308,50 @@ func (s *APIKeyService) setAuthCacheL1(cacheKey string, entry *APIKeyAuthCacheEn
 	_ = s.authCacheL1.SetWithTTL(cacheKey, entry, 1, ttl)
 }
 
-func (s *APIKeyService) setAuthCacheEntry(ctx context.Context, cacheKey string, entry *APIKeyAuthCacheEntry, ttl time.Duration) {
-	if entry == nil {
-		return
-	}
-	s.setAuthCacheL1(cacheKey, entry)
-	if s.cache == nil || !s.authCfg.l2Enabled() {
-		return
-	}
-	_ = s.cache.SetAuthCache(ctx, cacheKey, entry, s.authCfg.jitterTTL(ttl))
-}
-
 func (s *APIKeyService) deleteAuthCache(ctx context.Context, cacheKey string) {
-	if s.authCacheL1 != nil {
-		s.authCacheL1.Del(cacheKey)
+	if s.cache != nil {
+		if _, versioned := s.cache.(versionedAuthCache); !versioned {
+			// 兼容仅实现基本接口的缓存，删除与回填使用同一把锁。
+			guard := s.authFill(cacheKey)
+			guard.mu.Lock()
+			guard.generation.Add(1)
+			_ = s.cache.DeleteAuthCache(ctx, cacheKey)
+			guard.mu.Unlock()
+		} else {
+			_ = s.cache.DeleteAuthCache(ctx, cacheKey)
+		}
 	}
-	if s.authNegativeCacheL1 != nil {
-		s.authNegativeCacheL1.Del(cacheKey)
+	s.invalidateLocalAuthCache(cacheKey)
+	if s.cache != nil {
+		_ = s.cache.PublishAuthCacheInvalidation(ctx, cacheKey)
 	}
-	if s.cache == nil {
-		return
-	}
-	_ = s.cache.DeleteAuthCache(ctx, cacheKey)
-	// Publish invalidation message to other instances
-	_ = s.cache.PublishAuthCacheInvalidation(ctx, cacheKey)
 }
 
 func (s *APIKeyService) loadAuthCacheEntry(ctx context.Context, key, cacheKey string) (*APIKeyAuthCacheEntry, error) {
+	guard := s.authFill(cacheKey)
+	generation := guard.generation.Load()
+	shared, versioned := s.cache.(versionedAuthCache)
+	useL2 := s.cache != nil && s.authCfg.l2Enabled()
+	var revision int64
+	var revisionErr error
+	if useL2 && versioned {
+		revision, revisionErr = shared.AuthCacheGeneration(ctx, cacheKey)
+	}
 	apiKey, err := s.lookupAPIKeyForAuth(ctx, key)
-	if err != nil {
-		if errors.Is(err, ErrAPIKeyNotFound) {
-			entry := &APIKeyAuthCacheEntry{NotFound: true}
-			if s.authCfg.negativeEnabled() {
-				// Invalid keys are attacker-controlled and high-cardinality. Keep their
-				// negative entries in the bounded process-local cache; do not amplify
-				// random-key scans into Redis writes on every instance.
-				s.setAuthCacheL1(cacheKey, entry)
-			}
-			return entry, nil
+	if errors.Is(err, ErrAPIKeyNotFound) {
+		entry := &APIKeyAuthCacheEntry{NotFound: true}
+		guard.mu.Lock()
+		defer guard.mu.Unlock()
+		if generation != guard.generation.Load() {
+			return nil, nil
 		}
+		// 无效凭据的负缓存只保存在本机。
+		if s.authCfg.negativeEnabled() {
+			s.setAuthCacheL1(cacheKey, entry)
+		}
+		return entry, nil
+	}
+	if err != nil {
 		return nil, fmt.Errorf("get api key: %w", err)
 	}
 	apiKey.Key = key
@@ -319,7 +360,27 @@ func (s *APIKeyService) loadAuthCacheEntry(ctx context.Context, key, cacheKey st
 		return nil, fmt.Errorf("get api key: %w", ErrAPIKeyNotFound)
 	}
 	entry := &APIKeyAuthCacheEntry{Snapshot: snapshot}
-	s.setAuthCacheEntry(ctx, cacheKey, entry, s.authCfg.l2TTL)
+	ttl := s.authCfg.jitterTTL(s.authCfg.l2TTL)
+	if useL2 && versioned && revisionErr == nil {
+		var current bool
+		current, revisionErr = shared.SetAuthCacheIfCurrent(ctx, cacheKey, entry, ttl, revision)
+		if revisionErr == nil && !current {
+			return nil, nil
+		}
+	}
+	guard.mu.Lock()
+	defer guard.mu.Unlock()
+	// 返回空快照使 GetByKey 重新查库，包括共用 singleflight 的等待方。
+	if generation != guard.generation.Load() {
+		return nil, nil
+	}
+	if revisionErr != nil {
+		return entry, nil
+	}
+	if useL2 && !versioned {
+		_ = s.cache.SetAuthCache(ctx, cacheKey, entry, ttl)
+	}
+	s.setAuthCacheL1(cacheKey, entry)
 	return entry, nil
 }
 

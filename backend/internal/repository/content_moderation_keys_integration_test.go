@@ -5,6 +5,7 @@ package repository
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/google/uuid"
@@ -59,4 +60,42 @@ func TestModerationKeyWindowsAndEscalation(t *testing.T) {
 	updated, err := client.User.Get(ctx, user.ID)
 	require.NoError(t, err)
 	require.Equal(t, service.StatusDisabled, updated.Status)
+}
+
+func TestModerationKeyDeduplicatesObserveAndUpstream(t *testing.T) {
+	ctx := context.Background()
+	client := testEntClient(t)
+	user := mustCreateUser(t, client, &service.User{Email: uuid.NewString() + "@example.com", PasswordHash: "hash"})
+	k := mustCreateApiKey(t, client, &service.APIKey{UserID: user.ID, Key: uuid.NewString()})
+	repo := NewContentModerationRepository(integrationDB)
+	cfg := &service.ContentModerationConfig{AutoBanEnabled: true, BanThreshold: 3, ViolationWindowHours: 48, BurstWindowMinutes: 10, BurstBanThreshold: 3, SevereBanThreshold: 2, MultiKeyEscalationThreshold: 3}
+	for i, actions := range [][]string{{"upstream_block", "observe"}, {"observe", "upstream_block"}} {
+		id := uuid.NewString()
+		for _, action := range actions {
+			l := &service.ContentModerationLog{PenaltyID: id, RequestID: "same-client-id", UserID: &user.ID, APIKeyID: &k.ID, Flagged: true, Action: action}
+			if action == "observe" {
+				l.HighestCategory = "sexual/minors"
+				l.HighestScore = 0.97
+			}
+			_, err := repo.RecordKeyViolation(ctx, cfg, l, false)
+			require.NoError(t, err)
+			if i == 0 {
+				require.False(t, l.AutoBanned)
+				require.Equal(t, 1, l.ViolationCount)
+			}
+		}
+		stats, err := repo.ModerationKeyStats(ctx, user.ID, cfg)
+		require.NoError(t, err)
+		require.Len(t, stats, 1)
+		if i == 0 {
+			require.Equal(t, 1, stats[0].BurstCount)
+			require.Equal(t, 1, stats[0].SevereCount)
+		} else {
+			require.Equal(t, "severe", stats[0].BanReason)
+			require.Zero(t, stats[0].ViolationCount)
+		}
+		n, err := repo.CountFlaggedByUserSince(ctx, user.ID, time.Now().Add(-time.Hour), false, "")
+		require.NoError(t, err)
+		require.Equal(t, i+1, n)
+	}
 }

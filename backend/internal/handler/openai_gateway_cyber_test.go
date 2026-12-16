@@ -237,3 +237,16 @@ func TestBuildCyberPolicyOpsErrorEntry_StatusCode(t *testing.T) {
 		})
 	}
 }
+
+func TestModerationEventIDUsesServerNonceAndTurn(t *testing.T) {
+	c := newTestGinContext()
+	c.Request = httptest.NewRequest("POST", "/v1/responses", nil)
+	c.Request.Header.Set("X-Request-ID", "client-supplied")
+	first := moderationPenaltyID(c, 0)
+	c.Writer.Header().Set("X-Request-ID", "upstream-id")
+	require.Equal(t, first, moderationPenaltyID(c, 1))
+	require.NotEqual(t, first, moderationPenaltyID(c, 2))
+	other := newTestGinContext()
+	other.Request = c.Request
+	require.NotEqual(t, first, moderationPenaltyID(other, 1))
+}

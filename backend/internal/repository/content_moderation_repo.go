@@ -67,17 +67,17 @@ INSERT INTO content_moderation_logs (
     request_id, user_id, user_email, api_key_id, api_key_name, group_id, group_name,
     endpoint, provider, model, mode, action, flagged, highest_category, highest_score,
     category_scores, threshold_snapshot, input_excerpt, upstream_latency_ms, error,
-    violation_count, auto_banned, email_sent, queue_delay_ms, matched_keyword, engine_meta, auto_banned_scope
+    violation_count, auto_banned, email_sent, queue_delay_ms, matched_keyword, engine_meta, auto_banned_scope, penalty_id
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7,
     $8, $9, $10, $11, $12, $13, $14, $15,
     $16::jsonb, $17::jsonb, $18, $19, $20,
-    $21, $22, $23, $24, $25, $26::jsonb, $27
+    $21, $22, $23, $24, $25, $26::jsonb, $27, $28
 ) RETURNING id, created_at`,
 		log.RequestID, userID, log.UserEmail, apiKeyID, log.APIKeyName, groupID, log.GroupName,
 		log.Endpoint, log.Provider, log.Model, log.Mode, log.Action, log.Flagged, log.HighestCategory, log.HighestScore,
 		string(categoryScores), string(thresholdSnapshot), log.InputExcerpt, latency, log.Error,
-		log.ViolationCount, log.AutoBanned, log.EmailSent, nullableIntPtr(log.QueueDelayMS), log.MatchedKeyword, engineMeta, log.AutoBannedScope,
+		log.ViolationCount, log.AutoBanned, log.EmailSent, nullableIntPtr(log.QueueDelayMS), log.MatchedKeyword, engineMeta, log.AutoBannedScope, log.PenaltyID,
 	).Scan(&log.ID, &log.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("insert content moderation log: %w", err)
@@ -198,7 +198,7 @@ LIMIT $`+fmt.Sprint(len(queryArgs)-1)+` OFFSET $`+fmt.Sprint(len(queryArgs)),
 	return items, paginationResultFromTotal(total, params), nil
 }
 
-func (r *contentModerationRepository) CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool) (int, error) {
+func (r *contentModerationRepository) CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool, excludePenaltyID string) (int, error) {
 	if userID <= 0 {
 		return 0, nil
 	}
@@ -212,9 +212,10 @@ WITH last_auto_ban AS (
     FROM content_moderation_logs
     WHERE user_id = $1 AND auto_banned = TRUE AND auto_banned_scope <> 'api_key'
 )
-SELECT COUNT(*)
+SELECT COUNT(DISTINCT COALESCE(NULLIF(penalty_id,''),id::text))
 FROM content_moderation_logs
 WHERE user_id = $1
+  AND ($4 = '' OR penalty_id <> $4)
   AND flagged = TRUE
   AND action <> 'hash_block'
   AND mode <> 'cyber_log_only'
@@ -222,7 +223,7 @@ WHERE user_id = $1
   AND ($3::bool IS FALSE OR action <> 'cyber_policy')
   AND created_at >= $2
   AND created_at > COALESCE((SELECT at FROM last_auto_ban), '-infinity'::timestamptz)
-`, userID, since, excludeCyberPolicy).Scan(&count)
+`, userID, since, excludeCyberPolicy, excludePenaltyID).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count user content moderation flagged logs: %w", err)
 	}

@@ -67,6 +67,7 @@ const (
 )
 
 type Request struct {
+	PenaltyID  string `json:"-"`
 	RequestID  string
 	AccountID  int64
 	SkipLegacy bool

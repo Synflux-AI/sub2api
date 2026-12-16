@@ -9,26 +9,31 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
-// 单次封禁判定和客户摘要共用同一套计数规则。解封后从该 Key 上次封禁之后重新累计。
+// 同一请求的异步审核与上游拒绝按首次命中计时，任一高危证据均有效。
+// 旧记录没有处罚标识，逐行计次。整组按最早 ID 判断是否已被上次封禁消费。
 func moderationKeyStats(ctx context.Context, db sqlExecutor, userID int64, keyID *int64, cfg *service.ContentModerationConfig) ([]service.ModerationKeyStat, error) {
 	now := time.Now()
 	rows, err := db.QueryContext(ctx, `
  WITH hits AS (
-   SELECT api_key_id,created_at,highest_category,highest_score,category_scores,id,
+   SELECT api_key_id,created_at,highest_category,highest_score,category_scores,id,penalty_id,
           MAX(id) FILTER (WHERE auto_banned) OVER (PARTITION BY api_key_id) AS last_ban
    FROM content_moderation_logs
    WHERE user_id=$1 AND ($2::bigint IS NULL OR api_key_id=$2) AND flagged
      AND created_at >= LEAST($3::timestamptz,$4::timestamptz,$5::timestamptz)
      AND action <> 'hash_block' AND mode NOT IN ('cyber_log_only','risk_control_log_only')
      AND (NOT $6::boolean OR action <> 'cyber_policy' OR auto_banned)
- ), counts AS (
-   SELECT api_key_id,COUNT(*) FILTER (WHERE created_at >= $3) AS total,
-     COUNT(*) FILTER (WHERE created_at >= $4) AS burst,
-     COUNT(*) FILTER (WHERE created_at >= $5 AND (
+ ), penalties AS (
+   SELECT api_key_id,MIN(created_at) AS occurred_at,BOOL_OR(
        (highest_category IN ('sexual/minors','illicit/violent') AND highest_score >= 0.9)
        OR (category_scores->>'sexual/minors')::numeric >= 0.9
-       OR (category_scores->>'illicit/violent')::numeric >= 0.9)) AS severe
-   FROM hits WHERE id > COALESCE(last_ban,0) GROUP BY api_key_id
+       OR (category_scores->>'illicit/violent')::numeric >= 0.9) AS severe
+   FROM hits GROUP BY api_key_id,COALESCE(NULLIF(penalty_id,''),id::text)
+   HAVING MIN(id) > COALESCE(MAX(last_ban),0)
+ ), counts AS (
+   SELECT api_key_id,COUNT(*) FILTER (WHERE occurred_at >= $3) AS total,
+     COUNT(*) FILTER (WHERE occurred_at >= $4) AS burst,
+     COUNT(*) FILTER (WHERE occurred_at >= $5 AND severe) AS severe
+   FROM penalties GROUP BY api_key_id
  )
  SELECT k.id,k.name,COALESCE(c.total,0),COALESCE(c.burst,0),COALESCE(c.severe,0),
         k.moderation_ban_reason,k.moderation_banned_at

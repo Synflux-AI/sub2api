@@ -105,14 +105,21 @@ func detectOpenAIBlockingPolicy(payload []byte) (bool, string, string) {
 	if e.Type == gjson.String {
 		msg = e.String()
 	}
-	for _, field := range []string{"code", "type", "innererror.code"} {
-		switch strings.ToLower(strings.TrimSpace(e.Get(field).String())) {
-		case "content_policy_violation", "moderation_blocked", "content_filter", "responsibleaipolicyviolation", "content_policy", "content_policy_blocked":
-			return true, "content_policy", msg
-		}
-	}
 	if msg == "" && !gjson.ValidBytes(payload) {
 		msg = strings.TrimSpace(string(payload))
+	}
+	if isOpenAIContentPolicyError(msg, e.Get("code").String(), e.Get("type").String(), e.Get("innererror.code").String()) {
+		return true, "content_policy", msg
+	}
+	return false, "", ""
+}
+
+func isOpenAIContentPolicyError(msg string, fields ...string) bool {
+	for _, field := range fields {
+		switch strings.ToLower(strings.TrimSpace(field)) {
+		case "content_policy_violation", "moderation_blocked", "content_filter", "responsibleaipolicyviolation", "content_policy", "content_policy_blocked":
+			return true
+		}
 	}
 	lower := strings.ToLower(msg)
 	for _, phrase := range []string{
@@ -122,16 +129,20 @@ func detectOpenAIBlockingPolicy(payload []byte) (bool, string, string) {
 		"内容审核未通过", "内容安全策略拦截", "违反内容政策", "内容合规拦截", "内容审核拦截",
 	} {
 		if strings.Contains(lower, phrase) {
-			return true, "content_policy", msg
+			return true
 		}
 	}
-	return false, "", ""
+	return false
 }
 
 func markOpenAICyberPolicyEvent(c *gin.Context, payload []byte, upstreamStatus int, usage *OpenAIUsage) bool {
+	return markOpenAIBlockingPolicy(c, payload, upstreamStatus, usage) != ""
+}
+
+func markOpenAIBlockingPolicy(c *gin.Context, payload []byte, upstreamStatus int, usage *OpenAIUsage) string {
 	hit, code, message := detectOpenAIBlockingPolicy(payload)
 	if !hit {
-		return false
+		return ""
 	}
 	mark := CyberPolicyMark{
 		Code:           code,
@@ -144,5 +155,5 @@ func markOpenAICyberPolicyEvent(c *gin.Context, payload []byte, upstreamStatus i
 		mark.UpstreamOutTok = usage.OutputTokens
 	}
 	MarkOpsCyberPolicy(c, mark)
-	return true
+	return code
 }

@@ -102,11 +102,16 @@ func TestForwardOpenAIWSV2_MarksCyberPolicyForFailureEventShapes(t *testing.T) {
 	tests := []struct {
 		name          string
 		upstreamEvent []byte
+		wantCode      string
 		wantError     bool
 		wantInput     int
 		wantOutput    int
 	}{
 		{
+			name:          "content_policy_overrides_server_error",
+			upstreamEvent: []byte(`{"type":"error","error":{"type":"server_error","code":"content_policy_violation","message":"blocked"}}`),
+			wantError:     true, wantCode: "content_policy",
+		}, {
 			name:          "error_before_return",
 			upstreamEvent: []byte(`{"type":"error","error":{"type":"rate_limit_error","code":"cyber_policy","message":"rate limit exceeded by cyber policy"},"usage":{"input_tokens":5,"output_tokens":1}}`),
 			wantError:     true,
@@ -162,7 +167,14 @@ func TestForwardOpenAIWSV2_MarksCyberPolicyForFailureEventShapes(t *testing.T) {
 
 			mark := GetOpsCyberPolicy(c)
 			require.NotNil(t, mark)
-			require.Equal(t, "cyber_policy", mark.Code)
+			require.Equal(t, firstNonEmpty(tt.wantCode, "cyber_policy"), mark.Code)
+			if tt.wantCode == "content_policy" {
+				require.ErrorIs(t, err, errOpenAICyberPolicyForwarded)
+				require.Equal(t, http.StatusBadRequest, recorder.Code)
+				require.Len(t, captureConn.writes, 1)
+				_, retry := classifyOpenAIWSErrorEvent(tt.upstreamEvent)
+				require.False(t, retry)
+			}
 			require.Equal(t, tt.wantInput, mark.UpstreamInTok)
 			require.Equal(t, tt.wantOutput, mark.UpstreamOutTok)
 		})

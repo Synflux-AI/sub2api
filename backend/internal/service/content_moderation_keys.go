@@ -95,7 +95,7 @@ func (s *ContentModerationService) UserModerationSummary(ctx context.Context, us
 	if err != nil {
 		return nil, err
 	}
-	count, err := s.repo.CountFlaggedByUserSince(ctx, userID, time.Now().Add(-time.Duration(cfg.ViolationWindowHours)*time.Hour), cfg.CyberPolicyExcludeFromBanCount)
+	count, err := s.repo.CountFlaggedByUserSince(ctx, userID, time.Now().Add(-time.Duration(cfg.ViolationWindowHours)*time.Hour), cfg.CyberPolicyExcludeFromBanCount, "")
 	if err != nil {
 		return nil, err
 	}

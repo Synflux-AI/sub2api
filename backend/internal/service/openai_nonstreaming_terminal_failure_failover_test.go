@@ -256,3 +256,31 @@ func TestNonStreamingTerminalFailureFailover_NilAccountProposesNothing(t *testin
 		c, newNonStreamingSSEResponse(), nil, false, "response.failed", payload,
 		"Selected model is at capacity. Please try a different model."))
 }
+
+func TestNonStreamingSSEToJSONMarksPolicyBeforeCompactFallback(t *testing.T) {
+	for _, passthrough := range []bool{false, true} {
+		for _, kind := range []string{"response.failed", "error"} {
+			c, w := newNonStreamingFailoverContext(t)
+			c.Request = httptest.NewRequest("POST", "/v1/responses/compact", nil)
+			svc := newNonStreamingFailoverService()
+			data := `{"type":"` + kind + `","error":{"code":"moderation_blocked","type":"server_error","message":"model not found"}}`
+			require.NotNil(t, newOpenAICompactFallbackSignal(c, []byte(data), "model not found"))
+			body := sseTerminalBody(kind, data)
+			var err error
+			if passthrough {
+				_, err = svc.handlePassthroughSSEToJSON(newNonStreamingSSEResponse(), c, newNonStreamingFailoverAccount(), body, "model", "model")
+			} else {
+				_, err = svc.handleSSEToJSON(newNonStreamingSSEResponse(), c, newNonStreamingFailoverAccount(), body, "model", "model")
+			}
+			require.Error(t, err)
+			require.True(t, w.Body.Len() > 0)
+			var failover *UpstreamFailoverError
+			require.NotErrorAs(t, err, &failover)
+			_, compact := asOpenAICompactFallbackSignal(err)
+			require.False(t, compact)
+			mark := GetOpsCyberPolicy(c)
+			require.NotNil(t, mark)
+			require.Equal(t, "content_policy", mark.Code)
+		}
+	}
+}

@@ -1068,6 +1068,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				wsLastFailureReason,
 				&agentTaskRecoveryTried,
 			)
+			if errors.Is(wsErr, errOpenAICyberPolicyForwarded) {
+				return nil, wsErr
+			}
 			if wsErr == nil {
 				break
 			}

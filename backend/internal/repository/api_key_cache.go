@@ -105,8 +105,38 @@ func (c *apiKeyCache) SetAuthCache(ctx context.Context, key string, entry *servi
 	return c.rdb.Set(ctx, apiKeyAuthCacheKey(key), payload, ttl).Err()
 }
 
+// 认证缓存键为 SHA-256 的十六进制串。版本按前两位分桶，最多保留 256 个计数器。
+func authCacheGenerationKey(key string) string {
+	return "apikey:auth-generation:" + key[:min(2, len(key))]
+}
+
+func (c *apiKeyCache) AuthCacheGeneration(ctx context.Context, key string) (int64, error) {
+	revision, err := c.rdb.Get(ctx, authCacheGenerationKey(key)).Int64()
+	if errors.Is(err, redis.Nil) {
+		return 0, nil
+	}
+	return revision, err
+}
+
+var setCurrentAuthCache = redis.NewScript(`
+if (redis.call('GET', KEYS[1]) or '0') ~= ARGV[1] then return 0 end
+redis.call('SET', KEYS[2], ARGV[2], 'PX', ARGV[3])
+return 1`)
+
+func (c *apiKeyCache) SetAuthCacheIfCurrent(ctx context.Context, key string, entry *service.APIKeyAuthCacheEntry, ttl time.Duration, revision int64) (bool, error) {
+	payload, err := json.Marshal(entry)
+	if err != nil {
+		return false, err
+	}
+	return setCurrentAuthCache.Run(ctx, c.rdb, []string{authCacheGenerationKey(key), apiKeyAuthCacheKey(key)}, revision, payload, max(1, ttl.Milliseconds())).Bool()
+}
+
 func (c *apiKeyCache) DeleteAuthCache(ctx context.Context, key string) error {
-	return c.rdb.Del(ctx, apiKeyAuthCacheKey(key)).Err()
+	pipe := c.rdb.TxPipeline()
+	pipe.Incr(ctx, authCacheGenerationKey(key))
+	pipe.Del(ctx, apiKeyAuthCacheKey(key))
+	_, err := pipe.Exec(ctx)
+	return err
 }
 
 // PublishAuthCacheInvalidation publishes a cache invalidation message to all instances
