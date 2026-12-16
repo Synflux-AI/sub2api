@@ -40,7 +40,10 @@ const openAITransportRuleSyntheticStatus = http.StatusBadGateway
 //   - context window：确定性错误，换任何号都复现；
 //
 //   - OAuth 账号的 429：ShouldStopOpenAIOAuth429Failover 是跨 switch 的计数状态机，
-//     规则插进去会把计数算乱；
+//     规则插进去会把计数算乱。例外（#420）：同一请求内同一账号第 2 次及以后的
+//     **瞬时** 429（非配额类）说明内置的原地重试已经用过一次，此时
+//     oauth429ReleasedToRules 为 true（由 observeOpenAIOAuth429ForRules 算出），
+//     放行给规则；第 1 次与配额类 429 仍归内置；
 //
 //   - body-too-large / access-state / request-scoped 容量削峰：这三类由
 //     newOpenAIUpstreamFailoverError 算出 Reason / Scope / Stage / ClientStatusCode /
@@ -58,14 +61,14 @@ const openAITransportRuleSyntheticStatus = http.StatusBadGateway
 //     grokContentPolicyClientMessage 这条专用文案换成规则版的通用耗尽错误。
 //
 // 其余（通用 4xx/5xx、transient processing、传输层错误）一律允许规则覆盖。
-func openAIBuiltinOwnsError(statusCode int, upstreamMsg string, upstreamBody []byte, account *Account) bool {
+func openAIBuiltinOwnsError(statusCode int, upstreamMsg string, upstreamBody []byte, account *Account, oauth429ReleasedToRules bool) bool {
 	if hit, _, _ := detectOpenAICyberPolicy(upstreamBody); hit {
 		return true
 	}
 	if isOpenAIContextWindowError(upstreamMsg, upstreamBody) {
 		return true
 	}
-	if statusCode == http.StatusTooManyRequests && account != nil && account.IsOpenAIOAuthLike() {
+	if statusCode == http.StatusTooManyRequests && account != nil && account.IsOpenAIOAuthLike() && !oauth429ReleasedToRules {
 		return true
 	}
 	if isOpenAIRequestBodyTooLargeError(statusCode, upstreamMsg, upstreamBody) {
@@ -177,13 +180,19 @@ func (s *OpenAIGatewayService) openAIErrorHandlingRuleOverride(
 		return nil, false
 	}
 
+	// 计数放在 active 之后：规则未启用时行为本来就不变，不需要计数。
+	released := observeOpenAIOAuth429ForRules(c, account, statusCode, respHeader, respBody)
+	if released {
+		openaiGatewayLog(ctx).Warn("openai.oauth429_released_to_rules", zap.Int64("account_id", account.ID))
+	}
+
 	return executeErrorHandlingRule(c, errorHandlingRuleExecInput{
 		Settings:               settings,
 		Account:                account,
 		StatusCode:             statusCode,
 		Header:                 respHeader,
 		Body:                   respBody,
-		BuiltinOwns:            openAIBuiltinOwnsError(statusCode, sanitizeUpstreamErrorMessage(strings.TrimSpace(extractUpstreamErrorMessage(respBody))), respBody, account),
+		BuiltinOwns:            openAIBuiltinOwnsError(statusCode, sanitizeUpstreamErrorMessage(strings.TrimSpace(extractUpstreamErrorMessage(respBody))), respBody, account, released),
 		BuiltinWillFailover:    in.BuiltinWillFailover,
 		SyntheticStatus:        in.SyntheticStatus,
 		SemanticEventForwarded: in.SemanticEventForwarded,

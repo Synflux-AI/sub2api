@@ -473,6 +473,8 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	if account == nil {
 		return nil, errors.New("account is nil")
 	}
+	// WS 升级后的 gin.Context 跨轮复用，OAuth 429 计数必须按轮重置（#420）。
+	resetOpenAIOAuth429SeenCount(c)
 	if writeClientMessage == nil {
 		return nil, errors.New("client websocket writer is nil")
 	}

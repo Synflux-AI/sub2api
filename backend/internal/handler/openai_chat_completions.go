@@ -178,6 +178,10 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 	attemptBudget := newRequestAttemptBudget(h.maxUpstreamAttempts)
 	var lastFailoverErr *service.UpstreamFailoverError
 	var oauth429FailoverState service.OpenAIOAuth429FailoverState
+	// 同号重试标记：上一轮决定在 pendingRetryAccountID 上原地重试时记下触发错误，
+	// 下一轮选回同一账号且抢槽遇到并发/等待队列满时据此换号（#420）。
+	var pendingRetryAccountID int64
+	var pendingRetryErr *service.UpstreamFailoverError
 
 	// 分组利润控制：chat completions 文本入口请求级装门并固定 pricingAt。
 	ccPricingCtx, pricingAt := h.gatewayService.WithOpenAIRequestPricingContext(c.Request.Context(), apiKey.GroupID)
@@ -248,6 +252,9 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 			return
 		}
 		account := selection.Account
+		// 取出并清空同号重试标记：只有选回同一账号才算重试延续；选到别的账号、
+		// 或在抢槽前早退（composite 池策略、continuation 不支持等）都不再携带。
+		retryPendingErr := consumeOpenAIPendingSameAccountRetry(&pendingRetryAccountID, &pendingRetryErr, account.ID)
 		if rejectSelectedAccountIfModerated(c, account.ID, selectionReleaseFunc(selection), h.openAISecurityAuditError) {
 			return
 		}
@@ -306,11 +313,20 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 			}
 		}
 
-		accountReleaseFunc, slotResult := h.acquireResponsesAccountSlot(c, apiKey.GroupID, sessionHash, selection, reqStream, &streamStarted, reqLog)
+		accountReleaseFunc, slotResult := h.acquireResponsesAccountSlotWithRetryPending(c, apiKey.GroupID, sessionHash, selection, reqStream, &streamStarted, reqLog, retryPendingErr != nil)
 		if slotResult == openAISlotAcquireProfitVetoed {
 			// 利润终检否决：排除该账号重新选号；否决次数达上限则按无可用账号终止。
 			if !recordOpenAIProfitVeto(failedAccountIDs, account.ID, &profitVetoCount) {
 				h.handleOpenAIProfitVetoExhausted(c, streamStarted, reqLog, profitVetoCount)
+				return
+			}
+			continue
+		}
+		if slotResult == openAISlotAcquireBusy {
+			// 同号重试抢槽失败：这次重试没打到上游，按上一轮的上游错误换号，
+			// 不把 429 gateway_queue_full 甩给客户端（#420）。
+			lastFailoverErr = retryPendingErr
+			if !h.switchAccountAfterRetrySlotBusy(c, reqLog, "openai_chat_completions", account, retryPendingErr, failedAccountIDs, &switchCount, maxAccountSwitches, &oauth429FailoverState, streamStarted, nil) {
 				return
 			}
 			continue
@@ -464,6 +480,7 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 								return
 							case <-time.After(retryDelay):
 							}
+							pendingRetryAccountID, pendingRetryErr = account.ID, failoverErr
 							continue
 						}
 					}
