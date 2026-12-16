@@ -141,6 +141,9 @@ func TestDuplicateAccountCopiesConfigurationAndResetsRuntimeState(t *testing.T) 
 		SessionWindowEnd:        &sessionWindowEnd,
 		SessionWindowStatus:     "active",
 	}
+	source.Extra[AccountExtraDrainingKey] = true
+	source.Extra[AccountExtraDrainAfterActionKey] = DrainAfterResume
+	source.Extra[AccountExtraDrainUntilKey] = "2026-01-01T00:00:00Z"
 	source.Extra[UpstreamBillingProbeEnabledExtraKey] = true
 	source.Extra[UpstreamBillingRateSyncEnabledExtraKey] = true
 	source.Extra[UpstreamBillingProbeExtraKey] = map[string]any{"status": "ok"}

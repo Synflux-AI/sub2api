@@ -171,6 +171,7 @@
 </template>
 
 <script setup lang="ts">
+import { getAccountDrainUntil, getDrainAction, isDrainingAt, useDrainClock } from '@/utils/accountDrain'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
@@ -308,25 +309,12 @@ const isQuotaExceeded = computed(() => {
   )
 })
 
-const isDraining = computed(() => {
-  const extra = props.account.extra as Record<string, unknown> | undefined
-  return Boolean(props.account.draining || extra?.draining === true)
-})
-
-const drainUntil = computed<string | null>(() => {
-  if (props.account.drain_until) return props.account.drain_until
-  const extra = props.account.extra as Record<string, unknown> | undefined
-  return typeof extra?.drain_until === 'string' && extra.drain_until.trim() ? extra.drain_until : null
-})
-
-const isDrainExpired = computed(() => {
-  if (!isDraining.value || !drainUntil.value) return false
-  const ts = new Date(drainUntil.value).getTime()
-  return Number.isFinite(ts) && ts <= Date.now()
-})
-
+const drainClock = useDrainClock()
+const drainUntil = computed(() => getAccountDrainUntil(props.account))
+const isDraining = computed(() => isDrainingAt(props.account, drainUntil.value ? drainClock.value : Date.now()))
+const isDrainExpired = computed(() => Boolean(isDraining.value && drainUntil.value && Date.parse(drainUntil.value) <= drainClock.value))
 const drainCountdown = computed(() => {
-  if (!drainUntil.value || isDrainExpired.value) return ''
+  if (!drainUntil.value || Date.parse(drainUntil.value) <= drainClock.value) return ''
   return formatCountdown(drainUntil.value)
 })
 
@@ -351,7 +339,9 @@ const drainSubtext = computed(() => {
     return t('admin.accounts.status.drainExpiredHint')
   }
   if (drainCountdown.value) {
-    return t('admin.accounts.status.drainingRemaining', { time: drainCountdown.value })
+    const remaining = t('admin.accounts.status.drainingRemaining', { time: drainCountdown.value })
+    const action = getDrainAction(props.account) === 'resume' ? t('admin.accounts.status.drainResume') : t('admin.accounts.status.drainPause')
+    return `${remaining} · ${action}`
   }
   if (drainUntil.value) {
     return drainUntilExactText.value

@@ -1488,6 +1488,7 @@ export interface Account {
   // Rate limit & scheduling fields
   schedulable: boolean
   draining?: boolean
+  drain_after_action?: DrainAfterAction
   drain_until?: string | null
   rate_limited_at: string | null
   rate_limit_reset_at: string | null
@@ -1574,6 +1575,8 @@ export interface Account {
 
 // The admin account list may return this compact shape when lite=1. Detail
 // operations still use Account from /admin/accounts/:id.
+export type DrainAfterAction = 'resume' | 'pause'
+
 export type AccountListItem = Omit<Account, 'groups'>
 
 export interface AccountSchedulerGroupScore {
@@ -1802,6 +1805,7 @@ export interface UpdateAccountRequest {
   rate_multiplier?: number // Account billing multiplier (>=0, 0 means free)
   schedulable?: boolean
   draining?: boolean
+  drain_after_action?: DrainAfterAction
   drain_duration_minutes?: number | null
   status?: 'active' | 'inactive' | 'error'
   group_ids?: number[]

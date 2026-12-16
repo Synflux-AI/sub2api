@@ -3071,6 +3071,7 @@
             {{ opt.label }}
           </button>
         </div>
+        <DrainActionSelect v-if="draining" v-model="drainAfterAction" :unlimited="unlimitedDrain" />
       </div>
 
       <div
@@ -3726,6 +3727,9 @@
 </template>
 
 <script setup lang="ts">
+import { getAccountDrainUntil, getDrainAction, isDrainingAt } from '@/utils/accountDrain'
+import DrainActionSelect from '@/components/account/DrainActionSelect.vue'
+import type { DrainAfterAction } from '@/types'
 import { ref, reactive, computed, watch, nextTick, onBeforeUnmount, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -4483,7 +4487,11 @@ const interceptWarmupRequests = ref(false)
 const autoPauseOnExpired = ref(false)
 const draining = ref(false)
 const initialDraining = ref(false)
+const drainAfterAction = ref<DrainAfterAction>('resume')
 const drainDurationMinutes = ref<number | null>(15)
+const initialDrainAction = ref<DrainAfterAction>('resume')
+const unlimitedDrain = computed(() => drainDurationMinutes.value === 0 ||
+  (drainDurationMinutes.value === null && !!props.account && !getAccountDrainUntil(props.account)))
 const editDrainDurationOptions = computed<Array<{ value: number | null; label: string }>>(() => {
   const base: Array<{ value: number | null; label: string }> = [
     { value: 10, label: t('admin.accounts.drainDuration10m') },
@@ -5103,8 +5111,9 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   const credentials = newAccount.credentials as Record<string, unknown> | undefined
   interceptWarmupRequests.value = credentials?.intercept_warmup_requests === true
   autoPauseOnExpired.value = newAccount.auto_pause_on_expired === true
-  const accountExtraForDrain = newAccount.extra as Record<string, unknown> | undefined
-  draining.value = Boolean(newAccount.draining || accountExtraForDrain?.draining === true)
+  draining.value = isDrainingAt(newAccount, Date.now())
+  initialDrainAction.value = draining.value && getAccountDrainUntil(newAccount) ? getDrainAction(newAccount) : 'resume'
+  drainAfterAction.value = initialDrainAction.value
   initialDraining.value = draining.value
   drainDurationMinutes.value = draining.value ? null : 15
   editVertexProjectId.value = ''
@@ -6256,7 +6265,12 @@ const handleSubmit = async () => {
       updatePayload.load_factor = 0
     }
     updatePayload.auto_pause_on_expired = autoPauseOnExpired.value
-    updatePayload.draining = draining.value
+    if (draining.value !== initialDraining.value || (draining.value && drainDurationMinutes.value !== null)) {
+      updatePayload.draining = draining.value
+    }
+    if (draining.value && (drainDurationMinutes.value !== null || drainAfterAction.value !== initialDrainAction.value)) {
+      updatePayload.drain_after_action = unlimitedDrain.value ? 'pause' : drainAfterAction.value
+    }
     if (draining.value && drainDurationMinutes.value !== null) {
       updatePayload.drain_duration_minutes = drainDurationMinutes.value
     }
@@ -7154,6 +7168,7 @@ const handleSubmit = async () => {
     if (updatePayload.extra && typeof updatePayload.extra === 'object') {
       delete (updatePayload.extra as Record<string, unknown>).draining
       delete (updatePayload.extra as Record<string, unknown>).drain_until
+      delete (updatePayload.extra as Record<string, unknown>).drain_after_action
     }
     if (
       updatePayload.extra &&

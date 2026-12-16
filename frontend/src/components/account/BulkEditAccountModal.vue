@@ -1142,6 +1142,7 @@
               {{ opt.label }}
             </button>
           </div>
+          <DrainActionSelect v-if="drainingEnabled" v-model="drainAfterAction" :unlimited="drainingDurationMinutes === 0" />
         </div>
       </div>
 
@@ -1821,6 +1822,8 @@
 </template>
 
 <script setup lang="ts">
+import DrainActionSelect from '@/components/account/DrainActionSelect.vue'
+import type { DrainAfterAction } from '@/types'
 import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -2040,6 +2043,7 @@ const enableRateMultiplier = ref(false)
 const enableStatus = ref(false)
 const enableDraining = ref(false)
 const drainingEnabled = ref(false)
+const drainAfterAction = ref<DrainAfterAction>('resume')
 const drainingDurationMinutes = ref(15)
 const bulkDrainDurationOptions = computed(() => [
   { value: 10, label: t('admin.accounts.drainDuration10m') },
@@ -2376,6 +2380,7 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     updates.draining = drainingEnabled.value
     if (drainingEnabled.value) {
       updates.drain_duration_minutes = drainingDurationMinutes.value
+      updates.drain_after_action = drainingDurationMinutes.value === 0 ? 'pause' : drainAfterAction.value
     }
   }
 
@@ -2843,6 +2848,7 @@ watch(
       enableDraining.value = false
       drainingEnabled.value = false
       drainingDurationMinutes.value = 15
+      drainAfterAction.value = 'resume'
       enableGroups.value = false
       enableOpenAIPassthrough.value = false
       enableOpenAIPassthroughModelFilter.value = false

@@ -339,6 +339,27 @@ describe('EditAccountModal', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  it.each([15, 0])('排空 %i 分钟时提交对应的到期动作', async (minutes) => {
+    const account = buildAccount()
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    await wrapper.get('[data-testid="edit-account-draining-toggle"]').trigger('click')
+    const selector = wrapper.getComponent({ name: 'DrainActionSelect' })
+    expect(selector.get('button').attributes('aria-pressed')).toBe('true')
+    if (minutes === 0) {
+      const options = selector.element.previousElementSibling!.querySelectorAll('button')
+      options[options.length - 1].click()
+      await flushPromises()
+      expect(selector.find('button').exists()).toBe(false)
+    }
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    expect(updateAccountMock.mock.calls[0]?.[1]).toMatchObject({
+      draining: true, drain_duration_minutes: minutes, drain_after_action: minutes === 0 ? 'pause' : 'resume'
+    })
+    wrapper.unmount()
+  })
+
   it('uses the saved connection until the administrator changes the upstream', async () => {
     const account = buildAccount()
     account.notes = 'local notes'

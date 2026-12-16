@@ -1804,3 +1804,38 @@ func idsOfAccounts(accounts []service.Account) []int64 {
 	}
 	return out
 }
+
+func (s *AccountRepoSuite) TestDrainExpiryFilterAndCleanup() {
+	past := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)
+	future := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	for _, tc := range []struct{ name, deadline, action string }{
+		{"legacy", past, ""}, {"paused", past, "pause"}, {"resumed", past, "resume"}, {"pending", future, "resume"}, {"unlimited", "", "pause"}, {"invalid", "2026-02-30T12:00:00Z", "resume"},
+	} {
+		extra := map[string]any{"draining": true}
+		if tc.deadline != "" {
+			extra["drain_until"] = tc.deadline
+		}
+		if tc.action != "" {
+			extra["drain_after_action"] = tc.action
+		}
+		mustCreateAccount(s.T(), s.client, &service.Account{Name: tc.name, Extra: extra})
+	}
+	rows, _, err := s.repo.ListWithFilters(s.ctx, pagination.PaginationParams{Page: 1, PageSize: 10}, "", "", "draining", "", 0, "")
+	s.Require().NoError(err)
+	var names []string
+	for _, row := range rows {
+		names = append(names, row.Name)
+	}
+	s.Require().ElementsMatch([]string{"legacy", "paused", "pending", "unlimited", "invalid"}, names)
+	off := false
+	s.Require().NoError(s.repo.UpdateExtra(s.ctx, rows[0].ID, map[string]any{"draining": false}))
+	_, err = s.repo.BulkUpdate(s.ctx, []int64{rows[1].ID}, service.AccountBulkUpdate{Draining: &off})
+	s.Require().NoError(err)
+	for _, row := range rows[:2] {
+		updated, err := s.repo.GetByID(s.ctx, row.ID)
+		s.Require().NoError(err)
+		for _, key := range []string{"draining", "drain_until", "drain_after_action"} {
+			s.Require().NotContains(updated.Extra, key)
+		}
+	}
+}

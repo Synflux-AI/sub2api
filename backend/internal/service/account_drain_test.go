@@ -659,9 +659,10 @@ func TestAdminService_AccountDrainPassThrough(t *testing.T) {
 
 	// SetAccountDraining toggles extra["draining"] via UpdateExtra and applies default 15m deadline.
 	before := time.Now().UTC()
-	updated, err := svc.SetAccountDraining(ctx, 1, true, nil)
+	updated, err := svc.SetAccountDraining(ctx, 1, true, nil, nil)
 	require.NoError(t, err)
 	require.True(t, updated.IsDraining())
+	require.Equal(t, DrainAfterResume, updated.Extra[AccountExtraDrainAfterActionKey])
 	require.True(t, updated.Schedulable, "enabling drain must not alter schedulable")
 	require.Equal(t, int64(1), repo.lastExtraID)
 	require.Equal(t, true, repo.lastExtraPatch[AccountExtraDrainingKey])
@@ -688,16 +689,29 @@ func TestAdminService_AccountDrainPassThrough(t *testing.T) {
 	require.NotNil(t, stayDraining.GetDrainUntil())
 	require.Equal(t, originalUntil, *stayDraining.GetDrainUntil())
 
+	pause, resume := DrainAfterPause, DrainAfterResume
+	changed, err := svc.UpdateAccount(ctx, 1, &UpdateAccountInput{DrainAfterAction: &pause})
+	require.NoError(t, err)
+	require.Equal(t, originalUntil, *changed.GetDrainUntil())
+	require.Equal(t, pause, changed.Extra[AccountExtraDrainAfterActionKey])
+
 	// SetAccountDraining with duration=0 means unlimited (clears drain_until).
 	zero := 0
-	unlimited, err := svc.SetAccountDraining(ctx, 1, true, &zero)
+	unlimited, err := svc.SetAccountDraining(ctx, 1, true, &zero, nil)
 	require.NoError(t, err)
 	require.True(t, unlimited.IsDraining())
 	require.Nil(t, unlimited.GetDrainUntil())
+	require.Equal(t, pause, unlimited.Extra[AccountExtraDrainAfterActionKey])
+	_, err = svc.SetAccountDraining(ctx, 1, true, &zero, &resume)
+	require.Error(t, err)
+	_, err = svc.UpdateAccount(ctx, 1, &UpdateAccountInput{DrainAfterAction: &resume})
+	require.Error(t, err)
+	_, err = svc.BulkUpdateAccounts(ctx, &BulkUpdateAccountsInput{AccountIDs: []int64{1}, Draining: boolPtr(true), DrainDurationMinutes: &zero, DrainAfterAction: &resume})
+	require.Error(t, err)
 
 	// Invalid negative duration is rejected.
 	neg := -5
-	_, err = svc.SetAccountDraining(ctx, 1, true, &neg)
+	_, err = svc.SetAccountDraining(ctx, 1, true, &neg, nil)
 	require.Error(t, err)
 
 	// Explicit top-level Draining=false overrides stale cloned extra["draining"]=true and clears drain_until.
@@ -708,7 +722,17 @@ func TestAdminService_AccountDrainPassThrough(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, cleared.IsDraining())
 	require.Nil(t, cleared.GetDrainUntil())
+	require.NotContains(t, cleared.Extra, AccountExtraDrainingKey)
+	require.NotContains(t, cleared.Extra, AccountExtraDrainAfterActionKey)
 	require.Equal(t, "final", cleared.Extra["custom_key"])
+
+	// An edit opened before expiry may echo the old extra after automatic recovery.
+	past := time.Now().Add(-time.Minute)
+	repo.accounts[1].SetDrain(true, &past)
+	repo.accounts[1].Extra[AccountExtraDrainAfterActionKey] = resume
+	edited, err := svc.UpdateAccount(ctx, 1, &UpdateAccountInput{Extra: repo.accounts[1].Extra})
+	require.NoError(t, err)
+	require.False(t, edited.IsDraining())
 
 	// BulkUpdateAccounts defaults to 15m drain_until when draining=true and duration omitted.
 	bulkRes, err := svc.BulkUpdateAccounts(ctx, &BulkUpdateAccountsInput{
@@ -719,6 +743,7 @@ func TestAdminService_AccountDrainPassThrough(t *testing.T) {
 	require.Equal(t, 2, bulkRes.Success)
 	require.NotNil(t, repo.lastBulkUpdate.Draining)
 	require.True(t, *repo.lastBulkUpdate.Draining)
+	require.Equal(t, resume, repo.lastBulkUpdate.Extra[AccountExtraDrainAfterActionKey])
 	require.NotNil(t, repo.lastBulkUpdate.DrainUntil)
 	require.False(t, repo.lastBulkUpdate.ClearDrainUntil)
 	require.Equal(t, true, repo.lastBulkUpdate.Extra[AccountExtraDrainingKey])
@@ -747,6 +772,25 @@ func TestAdminService_AccountDrainPassThrough(t *testing.T) {
 	require.True(t, repo.lastBulkUpdate.ClearDrainUntil)
 	require.False(t, repo.accounts[1].IsDraining())
 	require.Nil(t, repo.accounts[1].GetDrainUntil())
+}
+
+func TestAccount_DrainResumeBoundary(t *testing.T) {
+	until := time.Now().UTC().Truncate(time.Second)
+	account := Account{Status: StatusActive, Schedulable: true}
+	account.SetDrain(true, &until)
+	for _, action := range []string{"", DrainAfterPause, "unknown", DrainAfterResume} {
+		if action != "" {
+			account.Extra[AccountExtraDrainAfterActionKey] = action
+		}
+		before, _, _ := account.DrainStateAt(until.Add(-time.Nanosecond))
+		require.True(t, before)
+		resume := action == DrainAfterResume
+		require.Equal(t, !resume, account.IsDrainExpiredAt(until))
+		require.Equal(t, !resume, account.IsDraining())
+		require.Equal(t, resume, account.CanAcceptNewSessions())
+	}
+	account.Schedulable = false
+	require.False(t, account.IsSchedulable())
 }
 
 func TestAccount_DrainDeadlineAndExpiry(t *testing.T) {
@@ -941,6 +985,10 @@ func TestAccountDrain_NoStickyTTLRefreshWhileDraining_NormalRefreshWhenNotDraini
 			ID: 2, Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
 			Status: StatusActive, Schedulable: true, Priority: 1, Concurrency: 5, GroupIDs: []int64{groupID},
 		}
+
+		past := time.Now().Add(-time.Minute)
+		normalAcc.SetDrain(true, &past)
+		normalAcc.Extra[AccountExtraDrainAfterActionKey] = DrainAfterResume
 
 		cache := newDrainTrackingGatewayCache(map[string]int64{
 			"openai:sess-drain":  1,

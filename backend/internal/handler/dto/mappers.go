@@ -243,6 +243,12 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 	}
 	redactedCreds, credsStatus := RedactCredentials(a.Credentials)
 	extra := redactAccountManagedExtra(a.Extra)
+	draining, until, action := a.DrainStateAt(time.Now())
+	if !draining {
+		delete(extra, service.AccountExtraDrainingKey)
+		delete(extra, service.AccountExtraDrainUntilKey)
+		delete(extra, service.AccountExtraDrainAfterActionKey)
+	}
 	var ollamaCloudUsage *service.OllamaCloudUsageState
 	// platform=ollama_cloud 一律下发 state：不合格账号（反代 base_url、oauth
 	// 类型）也要把 EligibleReason 送到前端用量格做可解释提示。legacy 宿主
@@ -283,8 +289,9 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 		CreatedAt:               a.CreatedAt,
 		UpdatedAt:               a.UpdatedAt,
 		Schedulable:             a.Schedulable,
-		Draining:                a.IsDraining(),
-		DrainUntil:              a.GetDrainUntil(),
+		Draining:                draining,
+		DrainUntil:              until,
+		DrainAfterAction:        action,
 		RateLimitedAt:           a.RateLimitedAt,
 		RateLimitResetAt:        a.RateLimitResetAt,
 		OverloadUntil:           a.OverloadUntil,
@@ -491,7 +498,7 @@ func AccountListItemFromAccount(a *Account) *AccountListItem {
 		Concurrency: a.Concurrency, LoadFactor: a.LoadFactor, Priority: a.Priority, RateMultiplier: a.RateMultiplier,
 		Status: a.Status, ErrorMessage: a.ErrorMessage, LastUsedAt: a.LastUsedAt, ExpiresAt: a.ExpiresAt,
 		AutoPauseOnExpired: a.AutoPauseOnExpired, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
-		Schedulable: a.Schedulable, Draining: a.Draining, DrainUntil: a.DrainUntil, RateLimitedAt: a.RateLimitedAt, RateLimitResetAt: a.RateLimitResetAt,
+		Schedulable: a.Schedulable, Draining: a.Draining, DrainUntil: a.DrainUntil, DrainAfterAction: a.DrainAfterAction, RateLimitedAt: a.RateLimitedAt, RateLimitResetAt: a.RateLimitResetAt,
 		OverloadUntil: a.OverloadUntil, TempUnschedulableUntil: a.TempUnschedulableUntil,
 		TempUnschedulableReason: a.TempUnschedulableReason, SessionWindowStart: a.SessionWindowStart,
 		SessionWindowEnd: a.SessionWindowEnd, SessionWindowStatus: a.SessionWindowStatus,

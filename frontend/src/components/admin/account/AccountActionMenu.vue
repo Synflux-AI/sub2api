@@ -82,6 +82,7 @@
 </template>
 
 <script setup lang="ts">
+import { isDrainingAt, useDrainClock } from '@/utils/accountDrain'
 import { computed, ref, watch, onUnmounted } from 'vue'
 import { useResizeObserver, useWindowSize } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
@@ -144,10 +145,8 @@ const isRateLimited = computed(() => {
 })
 const isOverloaded = computed(() => props.account?.overload_until && new Date(props.account.overload_until) > new Date())
 const isTempUnschedulable = computed(() => props.account?.temp_unschedulable_until && new Date(props.account.temp_unschedulable_until) > new Date())
-const isDraining = computed(() => {
-  const extra = props.account?.extra as Record<string, unknown> | undefined
-  return Boolean(props.account?.draining || extra?.draining === true)
-})
+const drainClock = useDrainClock()
+const isDraining = computed(() => props.account && isDrainingAt(props.account, drainClock.value))
 const hasRecoverableState = computed(() => {
   return props.account?.status === 'error' || Boolean(isRateLimited.value) || Boolean(isOverloaded.value) || Boolean(isTempUnschedulable.value)
 })
