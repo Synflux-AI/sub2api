@@ -114,8 +114,14 @@ jobs:
           GOFLAGS: -count=1
         working-directory: backend
         run: |
-          make test-unit | tee "$RUNNER_TEMP/linky-unit.log"
+          go test -tags=unit -exec "python3 $GITHUB_WORKSPACE/tools/ci/linky_shards.py" ./... | tee "$RUNNER_TEMP/linky-unit.log"
           exit "${PIPESTATUS[0]}"
+      - name: Verify service test completion
+        run: |
+          test -s "$RUNNER_TEMP/linky-service-results"
+          cat "$RUNNER_TEMP/linky-service-results"
+      - name: Check service test runner
+        run: python3 -B tools/ci/linky_shards_test.py
       - &save-go
         name: Save Go modules and build cache
         if: steps.build-cache.outputs.cache-hit != 'true'
