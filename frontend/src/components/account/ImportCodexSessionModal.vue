@@ -600,7 +600,11 @@ const handleImport = async () => {
   prefs.concurrency = validConcurrency
   prefs.priority = validPriority
   priorityInput.value = String(validPriority)
-  localStorage.setItem(PREFS_KEY, JSON.stringify({ ...prefs, prefs_version: PREFS_VERSION }))
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ ...prefs, prefs_version: PREFS_VERSION }))
+  } catch {
+    // 忽略存储不可用
+  }
   const modelMapping = Object.fromEntries(manualModels.value.map((model) => [model, model]))
   importing.value = true
   try {

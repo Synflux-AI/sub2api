@@ -258,4 +258,16 @@ describe('ImportDataModal', () => {
     await flushPromises()
     expect(wrapper.get('[data-testid="data-import-schedulable"]').attributes('aria-checked')).toBe('true')
   })
+
+  it('缓存损坏或缺少 schedulable 字段时回退为默认关闭', async () => {
+    localStorage.setItem('account-data-import-prefs', '{broken json')
+    const wrapper = mountModal()
+    expect(wrapper.get('[data-testid="data-import-schedulable"]').attributes('aria-checked')).toBe('false')
+
+    localStorage.setItem('account-data-import-prefs', JSON.stringify({ other: true }))
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="data-import-schedulable"]').attributes('aria-checked')).toBe('false')
+  })
 })

@@ -1,15 +1,19 @@
 package admin
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/gin-gonic/gin"
 )
 
 func TestParseCodexSessionImportEntriesSupportsRawTokenJSONAndArray(t *testing.T) {
@@ -1799,7 +1803,10 @@ func TestImportCodexSessionsSchedulableOnlyAppliesToCreatedAccounts(t *testing.T
 		if result.Created != 1 || result.Updated != 1 || result.Failed != 0 {
 			t.Fatalf("result = %+v, want 1 created + 1 updated", result)
 		}
-		if len(svc.createdAccounts) != 1 || svc.createdAccounts[0].Schedulable == nil || *svc.createdAccounts[0].Schedulable {
+		if len(svc.createdAccounts) != 1 {
+			t.Fatalf("len(createdAccounts) = %d, want 1", len(svc.createdAccounts))
+		}
+		if svc.createdAccounts[0].Schedulable == nil || *svc.createdAccounts[0].Schedulable {
 			t.Fatalf("created Schedulable = %v, want &false", svc.createdAccounts[0].Schedulable)
 		}
 		// 已有账号的 Schedulable 状态保持不变
@@ -1827,6 +1834,9 @@ func TestImportCodexSessionsSchedulableOnlyAppliesToCreatedAccounts(t *testing.T
 		if result.Created != 1 {
 			t.Fatalf("result = %+v, want 1 created", result)
 		}
+		if len(svc.createdAccounts) != 1 {
+			t.Fatalf("len(createdAccounts) = %d, want 1", len(svc.createdAccounts))
+		}
 		if svc.createdAccounts[0].Schedulable != nil {
 			t.Fatalf("created Schedulable = %v, want nil", *svc.createdAccounts[0].Schedulable)
 		}
@@ -1852,8 +1862,41 @@ func TestImportCodexSessionsSchedulableOnlyAppliesToCreatedAccounts(t *testing.T
 		if result.Created != 1 {
 			t.Fatalf("result = %+v, want 1 created", result)
 		}
+		if len(svc.createdAccounts) != 1 {
+			t.Fatalf("len(createdAccounts) = %d, want 1", len(svc.createdAccounts))
+		}
 		if svc.createdAccounts[0].Schedulable == nil || !*svc.createdAccounts[0].Schedulable {
 			t.Fatalf("created Schedulable = %v, want &true", svc.createdAccounts[0].Schedulable)
+		}
+	})
+
+	t.Run("http json binding forwards schedulable=false", func(t *testing.T) {
+		gin.SetMode(gin.TestMode)
+		svc := newCodexImportMemoryAdminService(nil)
+		handler := NewAccountHandler(svc, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+
+		router := gin.New()
+		router.POST("/api/v1/admin/accounts/import/codex-session", handler.ImportCodexSession)
+
+		body, err := json.Marshal(map[string]any{
+			"content":     fmt.Sprintf(`{"access_token":%q,"email":"http-bind@example.com"}`, newToken),
+			"schedulable": false,
+		})
+		if err != nil {
+			t.Fatalf("marshal payload: %v", err)
+		}
+		rec := httptest.NewRecorder()
+		httpReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/import/codex-session", bytes.NewReader(body))
+		httpReq.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(rec, httpReq)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		if len(svc.createdAccounts) != 1 {
+			t.Fatalf("len(createdAccounts) = %d, want 1", len(svc.createdAccounts))
+		}
+		if svc.createdAccounts[0].Schedulable == nil || *svc.createdAccounts[0].Schedulable {
+			t.Fatalf("created Schedulable = %v, want &false", svc.createdAccounts[0].Schedulable)
 		}
 	})
 }
