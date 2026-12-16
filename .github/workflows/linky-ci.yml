@@ -25,6 +25,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   shell:
@@ -32,6 +33,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6
+      - name: Check Linky workflow syntax and expressions
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes= .github/workflows/linky-*.yml
       - name: Check deployment scripts
         run: |
           /bin/bash -n deploy/apple-container.sh
@@ -49,6 +52,13 @@ jobs:
         run: |
           python3 feishu_notify_test.py
           python3 feishu_release_test.py
+          python3 linky_ci_test.py
+      - name: Record CI baseline
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/linky_metrics.py
 
   test:
     runs-on: ubuntu-latest
@@ -94,7 +104,9 @@ jobs:
           [ "$(go env GOVERSION)" = "$want" ] || { echo "Go 版本不符：期望 $want，实际 $(go env GOVERSION)"; exit 1; }
       - name: Unit tests
         working-directory: backend
-        run: make test-unit
+        run: |
+          make test-unit | tee "$RUNNER_TEMP/linky-unit.log"
+          exit "${PIPESTATUS[0]}"
       # 只编译带 integration 构建标签的包：上游 Makefile 的 go test -tags=integration ./...
       # 会把全仓所有包都编译一遍，绝大多数包里没有集成测试。
       - name: Integration tests
@@ -103,13 +115,22 @@ jobs:
           pkgs="$(grep -rlE '^//(go:build|\+build)[[:space:]].*\bintegration\b' . --include='*_test.go' | xargs -r -n1 dirname | sort -u)"
           if [ -z "$pkgs" ]; then echo "未找到集成测试包"; exit 1; fi
           echo "集成测试包：" $pkgs
-          go test -tags=integration $pkgs
+          go test -tags=integration $pkgs | tee "$RUNNER_TEMP/linky-integration.log"
+          exit "${PIPESTATUS[0]}"
       - name: Save Go build cache
         if: steps.build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: *test-path
           key: *test-key
+      - name: Record CI baseline
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_HIT: ${{ steps.build-cache.outputs.cache-hit }}
+          CACHE_OUTCOME: ${{ steps.build-cache.outcome }}
+        run: python3 tools/ci/linky_metrics.py
 
   frontend:
     runs-on: ubuntu-latest
@@ -131,6 +152,12 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Frontend typecheck and critical vitest
         run: make test-frontend
+      - name: Record CI baseline
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/linky_metrics.py
 
   golangci-lint:
     runs-on: ubuntu-latest
@@ -179,6 +206,14 @@ jobs:
         with:
           path: *lint-path
           key: *lint-key
+      - name: Record CI baseline
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_HIT: ${{ steps.build-cache.outputs.cache-hit }}
+          CACHE_OUTCOME: ${{ steps.build-cache.outcome }}
+        run: python3 tools/ci/linky_metrics.py
 
   # 整体 CI 结果的飞书通知。必需检查分散在本 workflow 与 Security Scan 两处，脚本
   # 直接读 head SHA 上的 check-runs 做聚合，凑齐六项后才发——任一 workflow 单独发卡
