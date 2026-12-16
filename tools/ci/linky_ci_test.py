@@ -13,6 +13,7 @@ SHA = "a" * 40
 TAG = "v1.2.3.4"
 TARGET = (SHA, "b" * 40)
 CI = "linky-ci.yml"
+WORKFLOW = (Path(__file__).resolve().parents[2] / ".github/workflows" / CI).read_text()
 
 
 def run_record(workflow=CI, **changes):
@@ -31,20 +32,66 @@ def jobs_for(workflow):
             GITHUB_REF=f"refs/tags/{TAG}", GITHUB_SHA=SHA)
 class GateTest(unittest.TestCase):
     def test_parallel_go_suites(self):
-        workflow = Path(__file__).resolve().parents[2] / ".github/workflows/linky-ci.yml"
-        job = workflow.read_text().split("\n  test:\n", 1)[1].split("\n  frontend:", 1)[0]
-        self.assertIn("needs: [unit, integration]", job)
-        self.assertIn("if: always()", job)
+        job = WORKFLOW.split("\n  test:\n", 1)[1].split("\n  frontend:", 1)[0]
+        header, unit, integration = job.split("      - name: ")
+        self.assertIn("needs: [unit, integration]", header)
+        self.assertIn("if: always()", header)
+        for suite, step in (("unit", unit), ("integration", integration)):
+            self.assertTrue(step.startswith(f"{suite.title()} tests\n"))
+            self.assertIn("if: always()", step)
+            script = step.split("run: |\n", 1)[1]
+            env = {f"{suite.upper()}_JOB": "success", f"{suite.upper()}_TESTS": "success"}
+            subprocess.run(["bash", "-e", "-c", script], env=env, check=True)
+            for field in env:
+                for result in ("failure", "cancelled", "skipped", ""):
+                    with self.subTest(field=field, result=result):
+                        process = subprocess.run(["bash", "-e", "-c", script],
+                                                 env={**env, field: result}, stdout=subprocess.PIPE)
+                        self.assertNotEqual(process.returncode, 0)
+
+    def test_integration_discovery(self):
+        job = WORKFLOW.split("\n  integration:\n", 1)[1].split("      - *save-go", 1)[0]
         script = job.split("run: |\n", 1)[1]
-        env = dict(UNIT_JOB="success", UNIT_TESTS="success",
-                   INTEGRATION_JOB="success", INTEGRATION_TESTS="success")
-        subprocess.run(["bash", "-e", "-c", script], env=env, check=True)
-        for field in env:
-            for result in ("failure", "cancelled", "skipped", ""):
-                with self.subTest(field=field, result=result):
-                    process = subprocess.run(["bash", "-e", "-c", script],
-                                             env={**env, field: result}, stdout=subprocess.PIPE)
-                    self.assertNotEqual(process.returncode, 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            def run(stub=""):
+                return subprocess.run(["bash", "-e", "-c", 'go() { echo "$@"; }\n' + stub + script],
+                                      cwd=tmp, env=dict(os.environ, RUNNER_TEMP=tmp),
+                                      text=True, capture_output=True)
+
+            subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
+            self.assertEqual(run().returncode, 1)
+            self.assertEqual(run('git() { echo partial; return 17; }\n').returncode, 17)
+            for filename, tag in (("a/x", "go:build integration && linux"),
+                                  ("a/y", "go:build (integration || unit)"),
+                                  ("b/z", "+build integration"), ("c/q", "go:build integration_extra")):
+                path = Path(tmp, filename + "_test.go")
+                path.parent.mkdir(exist_ok=True)
+                path.write_text(f"//{tag}\n\npackage fixture\n")
+            subprocess.run(["git", "add", "a", "b", "c"], cwd=tmp, check=True)
+            result = run()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines()[-1], "test -tags=integration ./a ./b")
+            self.assertNotEqual(run('sort() { return 19; }\n').returncode, 0)
+
+    def test_cache_scope(self):
+        inputs = WORKFLOW.split("id: inputs", 1)[1].split("- &restore-go", 1)[0]
+        script = inputs[inputs.index("platform="):inputs.index('echo "tree=')]
+        script = script.replace("${{ hashFiles('backend/go.mod', 'backend/go.sum') }}", "deps")
+
+        def keys(event, suite, base=""):
+            env = dict(RUNNER_OS="Linux", RUNNER_ARCH="X64", GITHUB_EVENT_NAME=event,
+                       GITHUB_JOB=suite, GITHUB_BASE_REF=base, GITHUB_OUTPUT="/dev/stdout", want="go1")
+            output = subprocess.check_output(["bash", "-e", "-c", script], env=env, text=True)
+            return dict(line.split("=", 1) for line in output.splitlines())
+
+        for suite in ("unit", "integration"):
+            push = keys("push", suite)
+            pr = keys("pull_request", suite, "release")
+            self.assertNotIn("base", push)
+            self.assertNotIn("base", keys("pull_request", suite, "other"))
+            self.assertEqual(pr["base"], push["prefix"])
+            self.assertNotEqual(pr["prefix"], push["prefix"])
+        self.assertNotEqual(keys("push", "unit"), keys("push", "integration"))
 
     @patch.object(gate, "git")
     def test_tag_resolution(self, git):
@@ -128,8 +175,7 @@ class GateTest(unittest.TestCase):
 
 class MetricsTest(unittest.TestCase):
     def test_pipeline_exit_status(self):
-        workflow = Path(__file__).resolve().parents[2] / ".github/workflows/linky-ci.yml"
-        lines = workflow.read_text().splitlines()
+        lines = WORKFLOW.splitlines()
         pipelines = ["\n".join(lines[i:i + 2]) for i, line in enumerate(lines)
                      if '| tee "$RUNNER_TEMP/linky-' in line]
         self.assertEqual(len(pipelines), 2)

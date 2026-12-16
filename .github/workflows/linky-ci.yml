@@ -81,9 +81,14 @@ jobs:
         run: |
           want="go$(awk '$1 == "go" {print $2}' backend/go.mod)"
           [ "$(go env GOVERSION)" = "$want" ] || { echo "Go 版本不符：期望 $want，实际 $(go env GOVERSION)"; exit 1; }
-          echo "prefix=linky-go-v2-$RUNNER_OS-$RUNNER_ARCH-$GITHUB_EVENT_NAME-$GITHUB_JOB-$want-${{ hashFiles('backend/go.mod', 'backend/go.sum') }}-" >> "$GITHUB_OUTPUT"
+          platform="linky-go-v2-$RUNNER_OS-$RUNNER_ARCH"
+          suite="$GITHUB_JOB-$want-${{ hashFiles('backend/go.mod', 'backend/go.sum') }}-"
+          echo "prefix=$platform-$GITHUB_EVENT_NAME-$suite" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$GITHUB_BASE_REF" == release ]]; then
+            echo "base=$platform-push-$suite" >> "$GITHUB_OUTPUT"
+          fi
           echo "tree=$(git rev-parse HEAD:backend)" >> "$GITHUB_OUTPUT"
-      # GitHub 按合并引用隔离 PR。前缀限定事件、套件、工具链和依赖。
+      # PR 先读自身，再回退到 release 推送缓存。写入只用当前事件的键，GitHub 按合并引用隔离 PR。
       - &restore-go
         name: Restore Go modules and build cache
         id: build-cache
@@ -95,7 +100,9 @@ jobs:
             ~/go/pkg/mod
             ~/.cache/go-build
           key: &test-key ${{ steps.inputs.outputs.prefix }}${{ steps.inputs.outputs.tree }}
-          restore-keys: ${{ steps.inputs.outputs.prefix }}
+          restore-keys: |
+            ${{ steps.inputs.outputs.prefix }}
+            ${{ steps.inputs.outputs.base }}
       - &clean-go
         name: Discard incomplete Go caches
         if: steps.build-cache.outcome == 'failure' || steps.build-cache.outputs.cache-hit == ''
@@ -141,8 +148,19 @@ jobs:
         working-directory: backend
         env: *test-env
         run: |
-          git grep -qE '^//(go:build|[+]build)[[:space:]].*integration([^[:alnum:]_]|$)' -- '*_test.go' || { echo "未找到集成测试文件"; exit 1; }
-          make test-integration | tee "$RUNNER_TEMP/linky-integration.log"
+          set -o pipefail
+          pattern='^//(go:build|[+]build)[[:space:]]+(.*[^[:alnum:]_])?integration([^[:alnum:]_]|$)'
+          git grep -zlE "$pattern" -- '*_test.go' > "$RUNNER_TEMP/integration-files" || {
+            status=$?
+            if [[ $status == 1 ]]; then echo "未找到集成测试文件"; fi
+            exit "$status"
+          }
+          xargs -0 -r -n1 dirname < "$RUNNER_TEMP/integration-files" | sort -u > "$RUNNER_TEMP/integration-packages"
+          packages=()
+          while IFS= read -r dir; do packages+=("./$dir"); done < "$RUNNER_TEMP/integration-packages"
+          (( ${#packages[@]} > 0 )) || { echo "未找到集成测试包"; exit 1; }
+          echo "集成测试包：" "${packages[@]}"
+          go test -tags=integration "${packages[@]}" | tee "$RUNNER_TEMP/linky-integration.log"
           exit "${PIPESTATUS[0]}"
       - *save-go
       - *go-metrics
@@ -154,16 +172,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require both Go suites
+      # 飞书从 test 的失败步骤名称提取套件，两项失败时都要展示。
+      - name: Unit tests
+        if: always()
         env:
           UNIT_JOB: ${{ needs.unit.result }}
           UNIT_TESTS: ${{ needs.unit.outputs.tests }}
+        run: |
+          echo "unit=$UNIT_JOB ($UNIT_TESTS)"
+          [[ "$UNIT_JOB" == success && "$UNIT_TESTS" == success ]]
+      - name: Integration tests
+        if: always()
+        env:
           INTEGRATION_JOB: ${{ needs.integration.result }}
           INTEGRATION_TESTS: ${{ needs.integration.outputs.tests }}
         run: |
-          echo "unit=$UNIT_JOB ($UNIT_TESTS), integration=$INTEGRATION_JOB ($INTEGRATION_TESTS)"
-          [[ "$UNIT_JOB" == success && "$UNIT_TESTS" == success &&
-             "$INTEGRATION_JOB" == success && "$INTEGRATION_TESTS" == success ]]
+          echo "integration=$INTEGRATION_JOB ($INTEGRATION_TESTS)"
+          [[ "$INTEGRATION_JOB" == success && "$INTEGRATION_TESTS" == success ]]
 
   frontend:
     runs-on: ubuntu-latest
