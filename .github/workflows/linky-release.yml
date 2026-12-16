@@ -182,56 +182,32 @@ jobs:
           GITHUB_REPO_OWNER_LOWER: ${{ steps.lowercase.outputs.owner }}
           GITHUB_REPO_NAME: ${{ github.event.repository.name }}
 
-  # 发版飞书通知。独立 job + if: always()，这样 release 失败/中断也会推卡片——
-  # 发版失败比 CI 失败更需要立刻有人知道。
-  # 取代了原先的 Telegram 通知步骤：那一步从未真正发出过，它在 TELEGRAM_BOT_TOKEN
-  # 为空时 exit 0，而仓库里从来没配过这个 secret。
+  # 直接收集所有阶段，避免前置失败被下游的 skipped 掩盖。
   notify:
-    needs: [release]
-    if: always() && !cancelled()
+    needs: [update-version, build-frontend, release]
+    if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: read
+      contents: read
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
         with:
-          # changelog 回退需要完整历史与 tag（lightweight tag 拿不到人工发版说明时用）
+          # 手动重发历史版本时使用本次工作流对应的通知脚本。
           fetch-depth: 0
-          ref: ${{ github.event.inputs.tag || github.ref }}
-
-      - name: Collect release info
-        id: info
-        env:
-          INPUT_TAG: ${{ github.event.inputs.tag }}
-        run: |
-          set -eu
-          git fetch --tags --force --quiet
-          TAG="${INPUT_TAG:-${GITHUB_REF#refs/tags/}}"
-          PREV="$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)"
-          echo "tag=$TAG"   >> "$GITHUB_OUTPUT"
-          echo "prev=$PREV" >> "$GITHUB_OUTPUT"
-          # GHCR 仓库名必须小写，GitHub 表达式没有 lowercase 函数，与 release job 一样用 tr
-          echo "ghcr=ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/sub2api" >> "$GITHUB_OUTPUT"
-          # annotated tag 才有人工写的发版说明；lightweight tag 这里拿到的是它所指
-          # 提交的消息体，脚本会识别出来并回退到分组 changelog。
-          {
-            echo "body<<__EOF__"
-            git tag -l --format='%(contents:body)' "$TAG"
-            echo "__EOF__"
-            echo "changelog<<__EOF__"
-            git log --no-merges --pretty=format:'%s%x1f%h' ${PREV:+"$PREV..$TAG"} ${PREV:-"$TAG"}
-            echo ""
-            echo "__EOF__"
-          } >> "$GITHUB_OUTPUT"
-
+      - name: Restore annotated tags
+        continue-on-error: true
+        run: git fetch --tags --force --quiet
       - name: Notify Feishu
+        if: always()
         env:
           FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          RESULT: ${{ needs.release.result }}
-          TAG: ${{ steps.info.outputs.tag }}
-          PREV_TAG: ${{ steps.info.outputs.prev }}
-          TAG_BODY: ${{ steps.info.outputs.body }}
-          CHANGELOG_RAW: ${{ steps.info.outputs.changelog }}
-          GHCR_IMAGE: ${{ steps.info.outputs.ghcr }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+          STAGES: ${{ toJSON(needs) }}
+          CANCELLED: ${{ cancelled() }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 tools/ci/feishu_release.py
