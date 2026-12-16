@@ -7599,6 +7599,30 @@
                 />
               </div>
 
+              <div>
+                <p class="mb-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+                  {{ t("admin.settings.site.confirmationWordmark") }}
+                </p>
+                <ImageUpload
+                  v-model="form.confirmation_wordmark"
+                  :hint="t('admin.settings.site.confirmationWordmarkHint')"
+                />
+              </div>
+
+              <div>
+                <label for="confirmation-color" class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                  {{ t("admin.settings.site.confirmationColor") }}
+                </label>
+                <input
+                  id="confirmation-color"
+                  v-model.trim="form.confirmation_color"
+                  class="input font-mono"
+                  placeholder="#0f766e"
+                  maxlength="7"
+                  pattern="#[0-9a-fA-F]{6}"
+                />
+              </div>
+
               <!-- Home Content -->
               <div>
                 <label
@@ -10889,6 +10913,8 @@ const form = reactive<SettingsForm>({
   default_user_rpm_limit: 0,
   site_name: "Sub2API",
   site_logo: "",
+  confirmation_wordmark: "",
+  confirmation_color: "",
   site_subtitle: "Subscription to API Conversion Platform",
   api_base_url: "",
   contact_info: "",
@@ -12666,6 +12692,8 @@ async function saveSettings() {
       default_user_rpm_limit: form.default_user_rpm_limit,
       site_name: form.site_name,
       site_logo: form.site_logo,
+      confirmation_wordmark: form.confirmation_wordmark,
+      confirmation_color: form.confirmation_color,
       site_subtitle: form.site_subtitle,
       api_base_url: form.api_base_url,
       contact_info: form.contact_info,

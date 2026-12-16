@@ -335,6 +335,12 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	if before.SiteLogo != after.SiteLogo {
 		changed = append(changed, "site_logo")
 	}
+	if before.ConfirmationWordmark != after.ConfirmationWordmark {
+		changed = append(changed, "confirmation_wordmark")
+	}
+	if before.ConfirmationColor != after.ConfirmationColor {
+		changed = append(changed, "confirmation_color")
+	}
 	if before.SiteSubtitle != after.SiteSubtitle {
 		changed = append(changed, "site_subtitle")
 	}

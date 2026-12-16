@@ -156,6 +156,8 @@ type SystemSettings struct {
 
 	SiteName                    string
 	SiteLogo                    string
+	ConfirmationWordmark        string
+	ConfirmationColor           string
 	SiteSubtitle                string
 	APIBaseURL                  string
 	ContactInfo                 string

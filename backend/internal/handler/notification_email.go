@@ -107,37 +107,52 @@ func (h *UserHandler) NotificationEmailConfirmationPage(c *gin.Context) {
 	c.Header("Referrer-Policy", "no-referrer")
 	c.Header("Content-Security-Policy", fmt.Sprintf("default-src 'none'; script-src 'nonce-%s'; style-src 'nonce-%s'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'", nonce, nonce))
 	brand := h.userService.NotificationEmailBrand(c.Request.Context())
-	var logo string
-	if brand.Logo != "" {
-		logo = fmt.Sprintf(`<img width="28" height="28" alt="" src="%s">`, html.EscapeString(brand.Logo))
+	name := html.EscapeString(brand.Name)
+	header := name
+	if brand.Wordmark != "" {
+		header = fmt.Sprintf(`<img class="wordmark" alt="%s" src="%s">`, name, html.EscapeString(brand.Wordmark))
+	} else if brand.Logo != "" {
+		header = fmt.Sprintf(`<img width="28" height="28" alt="" src="%s">%s`, html.EscapeString(brand.Logo), name)
 	}
-	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(fmt.Sprintf(confirmationPage, nonce, logo, html.EscapeString(brand.Name))))
+	color := brand.Color
+	if color == "" {
+		color = "#0f766e"
+	}
+	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(fmt.Sprintf(confirmationPage, nonce, header, name, color)))
 }
 
 const confirmationPage = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>确认通知邮箱 · %[3]s</title>
 <style nonce="%[1]s">
+:root{--accent:%[4]s}
 body{margin:0;padding:32px 16px;background:#f8fafc;color:#334155;font:15px/1.7 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
-main{max-width:460px;margin:clamp(0px,12vh,120px) auto;overflow-wrap:anywhere}
+main{max-width:560px;margin:clamp(0px,12vh,120px) auto;overflow-wrap:anywhere}
 header{display:flex;align-items:center;gap:8px;margin:0 4px 16px;font-size:20px;font-weight:650;color:#1e293b}
-img{object-fit:contain}
-section{padding:clamp(20px,5vw,28px);background:white;border:1px solid #e2e8f0;border-radius:12px}
+img{object-fit:contain}.wordmark{width:auto;height:28px;max-width:min(148px,100%%);object-position:left}
+section{padding:clamp(20px,5vw,24px);background:white;border:1px solid #e2e8f0;border-radius:12px}
 h1{font-size:22px;line-height:1.4;margin:0 0 12px}
-p{color:#475569;margin:0}
-button{margin-top:20px;padding:11px 20px;background:#0f766e;color:white;border:0;border-radius:8px;font:inherit;font-weight:600;cursor:pointer}
-button:hover{background:#115e59}button:disabled{opacity:.65;cursor:wait}
-footer{margin:14px 4px;color:#64748b;font-size:13px}
-.success{color:#15803d}.expired{color:#92400e}
+p{color:#475569;margin:0;text-wrap:pretty}
+button{margin-top:20px;padding:9px 22px;background:var(--accent);color:white;border:0;border-radius:8px;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+button:enabled:hover{filter:brightness(.9)}button:enabled:active{filter:brightness(.8)}
+button:focus-visible{outline:3px solid var(--accent);outline-offset:3px}button:disabled{opacity:.65;cursor:wait}
+footer{margin:14px 4px;color:#64748b;font-size:13px;text-wrap:pretty}
+.success{color:var(--accent)}.expired{color:#92400e}
 @media(max-width:480px){button{width:100%%}main{margin-top:5vh}}
 </style></head><body><main>
-<header>%[2]s%[3]s</header>
+<header>%[2]s</header>
 <section><div role="status"><h1>确认通知邮箱</h1>
 <p>当对方的账户余额低于预警值时，我们会向此邮箱发送提醒。</p></div>
 <button type="button" hidden>确认接收</button>
 <noscript>请启用 JavaScript 后重新打开邮件链接。</noscript></section>
 <footer>邀请链接有效期为 24 小时。如不想接收提醒，请关闭此页。</footer></main>
 <script nonce="%[1]s">
+const logo = document.querySelector('header img');
+if (logo) {
+  const fallback = () => logo.replaceWith(logo.alt);
+  logo.addEventListener('error', fallback, {once: true});
+  if (logo.complete && !logo.naturalWidth) fallback();
+}
 const params = new URLSearchParams(location.hash.slice(1));
 history.replaceState(null, '', location.pathname);
 const request_id = params.get('request_id');
