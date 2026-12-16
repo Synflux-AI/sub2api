@@ -148,6 +148,7 @@ class TestBuildReleaseCard(unittest.TestCase):
             "gate": {"result": "success"},
             "update-version": {"result": "success"},
             "build-frontend": {"result": "failure"},
+            "prepare-image": {"result": "skipped"},
             "release": {"result": "skipped"},
         }
         result, stage = release_result(stages)
@@ -163,6 +164,9 @@ class TestBuildReleaseCard(unittest.TestCase):
             job["result"] = "success"
         self.assertEqual(release_result(stages), ("success", ""))
         self.assertEqual(release_result(stages, cancelled=True), ("cancelled", ""))
+        stages["prepare-image"]["result"] = "failure"
+        self.assertEqual(release_result(stages), ("failure", "镜像验证与构建"))
+        stages["prepare-image"]["result"] = "success"
         stages["gate"]["result"] = "failure"
         self.assertEqual(release_result(stages), ("failure", "发布校验"))
 

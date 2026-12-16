@@ -1,0 +1,94 @@
+name: Linky Image Candidate
+
+on:
+  push:
+    branches: [release]
+
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+
+jobs:
+  predict:
+    if: github.repository == 'Synflux-AI/sub2api' && github.ref == 'refs/heads/release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.predict.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: predict
+        run: python3 tools/ci/linky_predict.py
+
+  build:
+    needs: predict
+    if: needs.predict.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    env:
+      TARGET_SHA: ${{ github.sha }}
+      VERSION: ${{ needs.predict.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: docker/setup-buildx-action@v3
+      - run: bash tools/ci/linky_regctl.sh
+      - name: Reuse signed frontend from the same push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        timeout-minutes: 8
+        run: |
+          for attempt in {1..20}; do
+            if python3 tools/ci/linky_candidate.py; then
+              exit 0
+            else
+              status=$?
+              if [[ $status != 3 ]]; then exit "$status"; fi
+            fi
+            sleep 15
+          done
+          exit 1
+      - run: bash tools/ci/linky_build_image.sh
+      - run: python3 tools/ci/linky_image.py verify
+      - uses: actions/upload-artifact@v7
+        id: upload
+        with:
+          name: linky-image-${{ github.sha }}
+          path: ${{ runner.temp }}/image.tar
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 3
+
+  sign:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      - env:
+          ARTIFACT: ${{ needs.build.outputs.artifact }}
+        run: '[[ "$ARTIFACT" =~ ^[0-9]+$ ]]'
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          digest-mismatch: error
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: image.tar

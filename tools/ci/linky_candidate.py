@@ -26,12 +26,12 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def candidate(sha):
+def candidate(sha, workflow=WORKFLOW, prefix="linky-frontend"):
     # 历史提交可能没有这个工作流。从仓库运行列表区分缺席与 API 错误。
     result = metadata(f"actions/runs?branch=release&event=push&head_sha={sha}&per_page=100")
     if len(result["workflow_runs"]) != result["total_count"]:
         raise ValueError("候选运行记录不完整")
-    runs = [run for run in result["workflow_runs"] if run["path"] == WORKFLOW]
+    runs = [run for run in result["workflow_runs"] if run["path"] == workflow]
     if not runs:
         return None
     run = max(runs, key=lambda item: item["run_number"])
@@ -42,7 +42,7 @@ def candidate(sha):
         return None
     if run["status"] != "completed" or run["conclusion"] != "success":
         raise ValueError("候选构建或签名未成功")
-    name = f"linky-frontend-{sha}"
+    name = f"{prefix}-{sha}"
     result = metadata(f"actions/runs/{run['id']}/artifacts?name={name}")
     if result["total_count"] == 0 and not result["artifacts"]:
         return None  # 保留期结束后 GitHub 会清理制品记录。
@@ -58,8 +58,8 @@ def candidate(sha):
     return artifact
 
 
-def restore(sha, archive):
-    artifact = candidate(sha)
+def restore(sha, archive, workflow=WORKFLOW, prefix="linky-frontend"):
+    artifact = candidate(sha, workflow, prefix)
     if artifact is None:
         return False
     package = archive.with_suffix(".zip")
@@ -69,13 +69,13 @@ def restore(sha, archive):
     if artifact["digest"] != "sha256:" + digest(package):
         raise ValueError("候选 ZIP 摘要不符")
     with zipfile.ZipFile(package) as bundle:
-        if bundle.namelist() != [ARCHIVE]:
+        if bundle.namelist() != [archive.name]:
             raise ValueError("候选文件清单不符")
-        with bundle.open(ARCHIVE) as source, archive.open("wb") as target:
+        with bundle.open(archive.name) as source, archive.open("wb") as target:
             shutil.copyfileobj(source, target)
     subprocess.run([
         "gh", "attestation", "verify", str(archive), "--repo", REPO,
-        "--cert-identity", f"https://github.com/{REPO}/{WORKFLOW}@refs/heads/release",
+        "--cert-identity", f"https://github.com/{REPO}/{workflow}@refs/heads/release",
         "--source-ref", "refs/heads/release", "--source-digest", sha,
         "--deny-self-hosted-runners",
     ], check=True, timeout=120)
