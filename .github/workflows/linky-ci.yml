@@ -60,70 +60,64 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 tools/ci/linky_metrics.py
 
-  test:
+  unit:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs: &suite-outputs
+      tests: ${{ steps.suite.outcome }}
     steps:
       - uses: actions/checkout@v6
       - name: Check Docker Compose simple mode environment
         run: /bin/sh deploy/tests/docker-compose-simple-mode-env-test.sh
-      - uses: actions/setup-go@v6
+      - &setup-go
+        uses: actions/setup-go@v6
         with:
           go-version-file: backend/go.mod
           check-latest: false
-          cache: true
-          cache-dependency-path: backend/go.sum
-      # test 与 golangci-lint 各用一个 key 前缀：共用同一个 key 时先结束的 job 抢先保存，
-      # 另一个报 "Unable to reserve cache" 永远存不进去，单测编译产物和测试结果从未入缓存。
-      - name: Restore Go build cache
+          cache: false
+      - &go-key
+        name: Verify Go version and identify build inputs
+        id: inputs
+        run: |
+          want="go$(awk '$1 == "go" {print $2}' backend/go.mod)"
+          [ "$(go env GOVERSION)" = "$want" ] || { echo "Go 版本不符：期望 $want，实际 $(go env GOVERSION)"; exit 1; }
+          echo "prefix=linky-go-v2-$RUNNER_OS-$RUNNER_ARCH-$GITHUB_EVENT_NAME-$GITHUB_JOB-$want-${{ hashFiles('backend/go.mod', 'backend/go.sum') }}-" >> "$GITHUB_OUTPUT"
+          echo "tree=$(git rev-parse HEAD:backend)" >> "$GITHUB_OUTPUT"
+      # GitHub 按合并引用隔离 PR。前缀限定事件、套件、工具链和依赖。
+      - &restore-go
+        name: Restore Go modules and build cache
         id: build-cache
         uses: actions/cache/restore@v4
         timeout-minutes: 3
         continue-on-error: true
         with:
-          path: &test-path ~/.cache/go-build
-          key: &test-key go-build-test-${{ runner.os }}-${{ hashFiles('backend/go.sum') }}-${{ github.sha }}
-          restore-keys: |
-            go-build-test-${{ runner.os }}-${{ hashFiles('backend/go.sum') }}-
-            go-build-test-${{ runner.os }}-
-      - name: Discard incomplete Go build cache
+          path: &test-path |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: &test-key ${{ steps.inputs.outputs.prefix }}${{ steps.inputs.outputs.tree }}
+          restore-keys: ${{ steps.inputs.outputs.prefix }}
+      - &clean-go
+        name: Discard incomplete Go caches
         if: steps.build-cache.outcome == 'failure' || steps.build-cache.outputs.cache-hit == ''
-        run: rm -rf -- ~/.cache/go-build
-      # go test 的结果缓存会比对测试读到的非 Go 文件（testdata 等）的 mtime 和大小，
-      # checkout 把 mtime 都设成当前时间，跨 run 必然失效。统一钉到 HEAD 的提交时间：
-      # 同一提交重跑时一致；换了提交 mtime 必然变，不会因同尺寸改动而误用旧结果。
-      # 秒以下取提交 SHA 的前 7 位：两个提交落在同一秒时 mtime 依然不同（Go 按纳秒比对）。
-      - name: Pin file mtimes to commit time
-        run: |
-          ts="$(git log -1 --format=%ct).$(printf '%09d' "$((16#$(git rev-parse --short=7 HEAD)))")"
-          find . -path ./.git -prune -o -exec touch -h -d "@$ts" {} +
-      # 版本以 backend/go.mod 的 go 指令为准，升级 Go 时不用再改这里。
-      - name: Verify Go version
-        run: |
-          want="go$(awk '$1 == "go" {print $2}' backend/go.mod)"
-          [ "$(go env GOVERSION)" = "$want" ] || { echo "Go 版本不符：期望 $want，实际 $(go env GOVERSION)"; exit 1; }
+        run: rm -rf -- ~/go/pkg/mod ~/.cache/go-build
+      # 每次执行测试，避免复用依赖外部文件、环境变量或容器状态的测试结果。
       - name: Unit tests
+        id: suite
+        env: &test-env
+          GOFLAGS: -count=1
         working-directory: backend
         run: |
           make test-unit | tee "$RUNNER_TEMP/linky-unit.log"
           exit "${PIPESTATUS[0]}"
-      # 只编译带 integration 构建标签的包：上游 Makefile 的 go test -tags=integration ./...
-      # 会把全仓所有包都编译一遍，绝大多数包里没有集成测试。
-      - name: Integration tests
-        working-directory: backend
-        run: |
-          pkgs="$(grep -rlE '^//(go:build|\+build)[[:space:]].*\bintegration\b' . --include='*_test.go' | xargs -r -n1 dirname | sort -u)"
-          if [ -z "$pkgs" ]; then echo "未找到集成测试包"; exit 1; fi
-          echo "集成测试包：" $pkgs
-          go test -tags=integration $pkgs | tee "$RUNNER_TEMP/linky-integration.log"
-          exit "${PIPESTATUS[0]}"
-      - name: Save Go build cache
+      - &save-go
+        name: Save Go modules and build cache
         if: steps.build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: *test-path
           key: *test-key
-      - name: Record CI baseline
+      - &go-metrics
+        name: Record CI baseline
         if: always()
         continue-on-error: true
         env:
@@ -131,6 +125,45 @@ jobs:
           CACHE_HIT: ${{ steps.build-cache.outputs.cache-hit }}
           CACHE_OUTCOME: ${{ steps.build-cache.outcome }}
         run: python3 tools/ci/linky_metrics.py
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs: *suite-outputs
+    steps:
+      - uses: actions/checkout@v6
+      - *setup-go
+      - *go-key
+      - *restore-go
+      - *clean-go
+      - name: Integration tests
+        id: suite
+        working-directory: backend
+        env: *test-env
+        run: |
+          git grep -qE '^//(go:build|[+]build)[[:space:]].*integration([^[:alnum:]_]|$)' -- '*_test.go' || { echo "未找到集成测试文件"; exit 1; }
+          make test-integration | tee "$RUNNER_TEMP/linky-integration.log"
+          exit "${PIPESTATUS[0]}"
+      - *save-go
+      - *go-metrics
+
+  # 分支保护、飞书通知和发布门禁都以 test 为准。跳过或缺失的步骤也必须阻断。
+  test:
+    needs: [unit, integration]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require both Go suites
+        env:
+          UNIT_JOB: ${{ needs.unit.result }}
+          UNIT_TESTS: ${{ needs.unit.outputs.tests }}
+          INTEGRATION_JOB: ${{ needs.integration.result }}
+          INTEGRATION_TESTS: ${{ needs.integration.outputs.tests }}
+        run: |
+          echo "unit=$UNIT_JOB ($UNIT_TESTS), integration=$INTEGRATION_JOB ($INTEGRATION_TESTS)"
+          [[ "$UNIT_JOB" == success && "$UNIT_TESTS" == success &&
+             "$INTEGRATION_JOB" == success && "$INTEGRATION_TESTS" == success ]]
 
   frontend:
     runs-on: ubuntu-latest

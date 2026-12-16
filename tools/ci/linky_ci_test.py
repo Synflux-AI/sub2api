@@ -30,6 +30,22 @@ def jobs_for(workflow):
 @patch.dict(os.environ, GITHUB_REPOSITORY="org/repo", GITHUB_EVENT_NAME="push",
             GITHUB_REF=f"refs/tags/{TAG}", GITHUB_SHA=SHA)
 class GateTest(unittest.TestCase):
+    def test_parallel_go_suites(self):
+        workflow = Path(__file__).resolve().parents[2] / ".github/workflows/linky-ci.yml"
+        job = workflow.read_text().split("\n  test:\n", 1)[1].split("\n  frontend:", 1)[0]
+        self.assertIn("needs: [unit, integration]", job)
+        self.assertIn("if: always()", job)
+        script = job.split("run: |\n", 1)[1]
+        env = dict(UNIT_JOB="success", UNIT_TESTS="success",
+                   INTEGRATION_JOB="success", INTEGRATION_TESTS="success")
+        subprocess.run(["bash", "-e", "-c", script], env=env, check=True)
+        for field in env:
+            for result in ("failure", "cancelled", "skipped", ""):
+                with self.subTest(field=field, result=result):
+                    process = subprocess.run(["bash", "-e", "-c", script],
+                                             env={**env, field: result}, stdout=subprocess.PIPE)
+                    self.assertNotEqual(process.returncode, 0)
+
     @patch.object(gate, "git")
     def test_tag_resolution(self, git):
         for event in ("push", "workflow_dispatch"):
