@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -156,7 +157,7 @@ func (s *ContentModerationService) ShouldDeferForAccountExclusion(ctx context.Co
 	if cfg == nil || !cfg.Enabled || cfg.Mode == ContentModerationModeOff {
 		return false
 	}
-	if !snapshot.includesGroup(input.GroupID) || !snapshot.includesModel(input.Model) {
+	if !snapshot.includesGroup(input.GroupID) || !snapshot.includesModel(input.Model) || !snapshot.includesUser(input.UserID) {
 		return false
 	}
 	return true
@@ -170,6 +171,7 @@ type moderationCompiledAPIKey struct {
 
 type moderationCompiledScope struct {
 	excludedAccounts map[int64]struct{}
+	userSet          map[int64]struct{}
 	groupSet         map[int64]struct{}
 	modelFilterType  string
 	modelSet         map[string]struct{}
@@ -182,6 +184,12 @@ func buildModerationCompiledScope(cfg *ContentModerationConfig) *moderationCompi
 	}
 	scope := &moderationCompiledScope{
 		modelFilterType: cfg.ModelFilter.Type,
+	}
+	if len(cfg.UserFilter.UserIDs) > 0 {
+		scope.userSet = make(map[int64]struct{}, len(cfg.UserFilter.UserIDs))
+		for _, id := range cfg.UserFilter.UserIDs {
+			scope.userSet[id] = struct{}{}
+		}
 	}
 	if len(cfg.ExcludedAccountIDs) > 0 {
 		scope.excludedAccounts = make(map[int64]struct{}, len(cfg.ExcludedAccountIDs))
@@ -249,6 +257,23 @@ func (s *contentModerationRuntimeSnapshot) isAccountExcluded(accountID int64) bo
 		}
 	}
 	return false
+}
+
+func (s *contentModerationRuntimeSnapshot) includesUser(userID int64) bool {
+	if s == nil || s.config == nil {
+		return false
+	}
+	filter := s.config.UserFilter
+	if filter.Mode == "all" || filter.Mode == "" {
+		return true
+	}
+	var selected bool
+	if s.compiled != nil {
+		_, selected = s.compiled.userSet[userID]
+	} else {
+		selected = slices.Contains(filter.UserIDs, userID)
+	}
+	return (filter.Mode == "include" && selected) || (filter.Mode == "exclude" && !selected)
 }
 
 func (s *contentModerationRuntimeSnapshot) includesGroup(groupID *int64) bool {

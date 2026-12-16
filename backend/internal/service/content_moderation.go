@@ -20,8 +20,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/traceid"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -177,6 +179,7 @@ type ContentModerationConfig struct {
 	PreHashCheckEnabled  bool                         `json:"pre_hash_check_enabled"`
 	BlockedKeywords      []string                     `json:"blocked_keywords"`
 	KeywordBlockingMode  string                       `json:"keyword_blocking_mode"`
+	UserFilter           ContentModerationUserFilter  `json:"user_filter"`
 	ModelFilter          ContentModerationModelFilter `json:"model_filter"`
 	// CyberPolicyExcludeFromBanCount 为 true 时，cyber_policy 命中不参与自动封号计数：
 	// 当次不判定封号，且历史 cyber 行在 CountFlaggedByUserSince 中被排除。
@@ -224,6 +227,8 @@ type ContentModerationConfigView struct {
 	PreHashCheckEnabled            bool                                    `json:"pre_hash_check_enabled"`
 	BlockedKeywords                []string                                `json:"blocked_keywords"`
 	KeywordBlockingMode            string                                  `json:"keyword_blocking_mode"`
+	UserFilter                     ContentModerationUserFilter             `json:"user_filter"`
+	UserFilterUsers                []ContentModerationUser                 `json:"user_filter_users"`
 	ModelFilter                    ContentModerationModelFilter            `json:"model_filter"`
 	CyberPolicyExcludeFromBanCount bool                                    `json:"cyber_policy_exclude_from_ban_count"`
 }
@@ -327,8 +332,29 @@ type UpdateContentModerationConfigInput struct {
 	PreHashCheckEnabled            *bool                         `json:"pre_hash_check_enabled"`
 	BlockedKeywords                *[]string                     `json:"blocked_keywords"`
 	KeywordBlockingMode            *string                       `json:"keyword_blocking_mode"`
+	UserFilter                     *ContentModerationUserFilter  `json:"user_filter"`
 	ModelFilter                    *ContentModerationModelFilter `json:"model_filter"`
 	CyberPolicyExcludeFromBanCount *bool                         `json:"cyber_policy_exclude_from_ban_count"`
+}
+
+type ContentModerationUserFilter struct {
+	Mode    string  `json:"mode"`
+	UserIDs []int64 `json:"user_ids"`
+}
+
+type ContentModerationUser struct {
+	ID       int64  `json:"id"`
+	Email    string `json:"email"`
+	Username string `json:"username"`
+}
+
+func (f ContentModerationUserFilter) normalized() ContentModerationUserFilter {
+	f.Mode = strings.ToLower(strings.TrimSpace(f.Mode))
+	if f.Mode == "" || f.Mode == "all" {
+		return ContentModerationUserFilter{Mode: "all", UserIDs: []int64{}}
+	}
+	f.UserIDs = normalizeInt64IDs(f.UserIDs)
+	return f
 }
 
 type ContentModerationModelFilter struct {
@@ -339,6 +365,7 @@ type ContentModerationModelFilter struct {
 type ContentModerationCheckInput struct {
 	PenaltyID          string
 	riskControlLogOnly bool // Captured at admission and retained by asynchronous tasks.
+	TraceID            string
 	RequestID          string
 	AccountID          int64
 	UserID             int64
@@ -415,6 +442,7 @@ type ContentModerationLog struct {
 	AutoBannedScope   string                       `json:"auto_banned_scope"`
 	EngineMeta        *ContentModerationEngineMeta `json:"engine_meta,omitempty"`
 	ID                int64                        `json:"id"`
+	TraceID           string                       `json:"trace_id"`
 	RequestID         string                       `json:"request_id"`
 	UserID            *int64                       `json:"user_id,omitempty"`
 	UserEmail         string                       `json:"user_email"`
@@ -445,6 +473,7 @@ type ContentModerationLog struct {
 }
 
 type ContentModerationLogFilter struct {
+	TraceID          string
 	UserID, APIKeyID *int64
 	Pagination       pagination.PaginationParams
 	Result           string
@@ -520,6 +549,7 @@ type ContentModerationRepository interface {
 	UpdateLogEmailSent(ctx context.Context, id int64, sent bool) error
 	// SearchModerationAccounts 按审计分组范围模糊搜索排除账户候选。
 	SearchModerationAccounts(ctx context.Context, filter ContentModerationAccountSearchFilter) ([]ContentModerationExcludedAccount, error)
+	ListModerationUsersByIDs(context.Context, []int64) ([]ContentModerationUser, error)
 	// ListModerationAccountsByIDs 回填排除账户简要信息（已删除账户不返回）。
 	ListModerationAccountsByIDs(ctx context.Context, ids []int64) ([]ContentModerationExcludedAccount, error)
 }
@@ -787,6 +817,9 @@ func (s *ContentModerationService) UpdateConfig(ctx context.Context, input Updat
 	if input.KeywordBlockingMode != nil {
 		cfg.KeywordBlockingMode = strings.TrimSpace(*input.KeywordBlockingMode)
 	}
+	if input.UserFilter != nil {
+		cfg.UserFilter = *input.UserFilter
+	}
 	if input.ModelFilter != nil {
 		cfg.ModelFilter = *input.ModelFilter
 	}
@@ -1013,6 +1046,10 @@ func (s *ContentModerationService) Check(ctx context.Context, input ContentModer
 			"model", input.Model)
 		return allow, nil
 	}
+	if !runtimeSnapshot.includesUser(input.UserID) {
+		return allow, nil
+	}
+	input.TraceID = ModerationTraceID(ctx, input.TraceID, input.RequestID)
 	_, input.riskControlLogOnly = runtimeSnapshot.allowlistedUsers[input.UserID]
 	// Keep audit evidence while ensuring all local rejection paths allow trusted users.
 	defer func() {
@@ -1563,7 +1600,7 @@ func (s *ContentModerationService) worker(id int) {
 			if !runtimeSnapshot.includesGroup(task.input.GroupID) {
 				return
 			}
-			if !runtimeSnapshot.includesModel(task.input.Model) {
+			if !runtimeSnapshot.includesModel(task.input.Model) || !runtimeSnapshot.includesUser(task.input.UserID) {
 				return
 			}
 			s.asyncActive.Add(1)
@@ -2032,6 +2069,15 @@ func (s *ContentModerationService) validateConfig(ctx context.Context, cfg *Cont
 	if cfg.BlockStatus < 400 || cfg.BlockStatus > 599 {
 		return infraerrors.BadRequest("INVALID_CONTENT_MODERATION_BLOCK_STATUS", "拦截 HTTP 状态码必须在 400-599 之间")
 	}
+	switch cfg.UserFilter.Mode {
+	case "all":
+	case "include", "exclude":
+		if len(cfg.UserFilter.UserIDs) == 0 {
+			return infraerrors.BadRequest("INVALID_CONTENT_MODERATION_USER_FILTER", "指定或排除用户时至少需要配置 1 个用户")
+		}
+	default:
+		return infraerrors.BadRequest("INVALID_CONTENT_MODERATION_USER_FILTER", "用户筛选模式无效")
+	}
 	if cfg.ModelFilter.Type != ContentModerationModelFilterAll && len(cfg.ModelFilter.Models) == 0 {
 		return infraerrors.BadRequest("INVALID_CONTENT_MODERATION_MODEL_FILTER", "指定或排除模型时至少需要配置 1 个模型")
 	}
@@ -2256,6 +2302,7 @@ func (s *ContentModerationService) buildLog(input ContentModerationCheckInput, c
 	}
 	return &ContentModerationLog{
 		PenaltyID:         input.PenaltyID,
+		TraceID:           input.TraceID,
 		RequestID:         input.RequestID,
 		UserID:            userID,
 		UserEmail:         input.UserEmail,
@@ -2516,6 +2563,7 @@ func defaultContentModerationConfig() *ContentModerationConfig {
 		PreHashCheckEnabled:  false,
 		BlockedKeywords:      []string{},
 		KeywordBlockingMode:  ContentModerationKeywordModeKeywordAndAPI,
+		UserFilter:           ContentModerationUserFilter{Mode: "all", UserIDs: []int64{}},
 		ModelFilter: ContentModerationModelFilter{
 			Type:   ContentModerationModelFilterAll,
 			Models: []string{},
@@ -2538,6 +2586,7 @@ func cloneContentModerationConfig(cfg *ContentModerationConfig) *ContentModerati
 	clone.ExcludedAccountIDs = append([]int64(nil), cfg.ExcludedAccountIDs...)
 	clone.BlockedKeywords = append([]string(nil), cfg.BlockedKeywords...)
 	clone.Thresholds = cloneFloatMap(cfg.Thresholds)
+	clone.UserFilter.UserIDs = append([]int64{}, cfg.UserFilter.UserIDs...)
 	clone.ModelFilter = ContentModerationModelFilter{
 		Type:   cfg.ModelFilter.Type,
 		Models: append([]string(nil), cfg.ModelFilter.Models...),
@@ -2627,6 +2676,7 @@ func (cfg *ContentModerationConfig) normalize() {
 	cfg.Thresholds = mergeContentModerationThresholds(ContentModerationDefaultThresholds(), cfg.Thresholds)
 	cfg.BlockedKeywords = normalizeBlockedKeywords(cfg.BlockedKeywords)
 	cfg.KeywordBlockingMode = normalizeKeywordBlockingMode(cfg.KeywordBlockingMode)
+	cfg.UserFilter = cfg.UserFilter.normalized()
 	cfg.ModelFilter = normalizeContentModerationModelFilter(cfg.ModelFilter)
 }
 
@@ -2885,6 +2935,7 @@ func (s *ContentModerationService) configView(cfg *ContentModerationConfig) *Con
 		PreHashCheckEnabled:            cfg.PreHashCheckEnabled,
 		BlockedKeywords:                append([]string(nil), cfg.BlockedKeywords...),
 		KeywordBlockingMode:            cfg.KeywordBlockingMode,
+		UserFilter:                     cfg.UserFilter.normalized(),
 		ModelFilter:                    cloneContentModerationModelFilter(cfg.ModelFilter),
 		CyberPolicyExcludeFromBanCount: cfg.CyberPolicyExcludeFromBanCount,
 	}
@@ -3423,6 +3474,7 @@ type CyberPolicyRecordInput struct {
 	PenaltyID       string
 	ContentBlocked  bool
 	LogOnly         bool // Trusted platform user: retain evidence without penalties or notifications.
+	TraceID         string
 	RequestID       string
 	UserID          int64
 	UserEmail       string
@@ -3456,7 +3508,7 @@ func (s *ContentModerationService) RecordCyberPolicyEvent(ctx context.Context, i
 		return
 	}
 	cfg := runtimeSnapshot.config
-	if !runtimeSnapshot.includesGroup(in.GroupID) || !runtimeSnapshot.includesModel(in.Model) {
+	if !runtimeSnapshot.includesGroup(in.GroupID) || !runtimeSnapshot.includesModel(in.Model) || !runtimeSnapshot.includesUser(in.UserID) {
 		return
 	}
 	var userID *int64
@@ -3477,6 +3529,7 @@ func (s *ContentModerationService) RecordCyberPolicyEvent(ctx context.Context, i
 	}
 	log := &ContentModerationLog{
 		PenaltyID:       in.PenaltyID,
+		TraceID:         ModerationTraceID(ctx, in.TraceID, in.RequestID),
 		RequestID:       in.RequestID,
 		UserID:          userID,
 		UserEmail:       in.UserEmail,
@@ -3569,4 +3622,20 @@ func (s *ContentModerationService) sendCyberPolicyEmail(ctx context.Context, log
 	}
 	subject := fmt.Sprintf("[%s] 网络安全策略拦截 / Cyber Policy Notice", sanitizeEmailHeader(siteName))
 	return s.emailService.SendEmail(ctx, log.UserEmail, subject, buildCyberPolicyNoticeEmailBody(siteName, log))
+}
+
+// ModerationTraceID 优先使用入口中间件的链路标识，异步任务可传入入队前保存的值。
+func ModerationTraceID(ctx context.Context, saved, requestID string) string {
+	var trace, request, client string
+	if ctx != nil {
+		trace, _ = ctx.Value(ctxkey.TraceID).(string)
+		request, _ = ctx.Value(ctxkey.RequestID).(string)
+		client, _ = ctx.Value(ctxkey.ClientRequestID).(string)
+	}
+	for _, value := range []string{trace, saved, request, requestID, client} {
+		if id, ok := traceid.Normalize(value); ok {
+			return id
+		}
+	}
+	return ""
 }

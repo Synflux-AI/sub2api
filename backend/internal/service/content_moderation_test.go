@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/stretchr/testify/require"
 )
@@ -772,6 +773,7 @@ func TestContentModerationLoadConfig_LegacyConfigDefaultsModelFilterToAll(t *tes
 	require.NoError(t, err)
 	require.Equal(t, ContentModerationModelFilterAll, cfg.ModelFilter.Type)
 	require.Empty(t, cfg.ModelFilter.Models)
+	require.Equal(t, ContentModerationUserFilter{Mode: "all", UserIDs: []int64{}}, cfg.UserFilter)
 	require.True(t, cfg.includesModel("gpt-5.5"))
 	require.True(t, cfg.includesModel("gpt-5.4"))
 }
@@ -1717,7 +1719,7 @@ func TestContentModerationCheck_PreBlockFlaggedWritesRedisHashCache(t *testing.T
 	t.Cleanup(svc.Stop)
 
 	body := []byte(`{"messages":[{"role":"user","content":"repeat blocked prompt"}]}`)
-	decision, err := svc.Check(context.Background(), ContentModerationCheckInput{
+	decision, err := svc.Check(context.WithValue(context.Background(), ctxkey.TraceID, "trace-block"), ContentModerationCheckInput{
 		Protocol: ContentModerationProtocolOpenAIChat,
 		Body:     body,
 	})
@@ -1728,7 +1730,7 @@ func TestContentModerationCheck_PreBlockFlaggedWritesRedisHashCache(t *testing.T
 	recorded := requireRecordedHashCount(t, hashCache, 1)
 	requireContentModerationLogCount(t, repo, 1)
 
-	decision, err = svc.Check(context.Background(), ContentModerationCheckInput{
+	decision, err = svc.Check(context.WithValue(context.Background(), ctxkey.TraceID, "trace-hash"), ContentModerationCheckInput{
 		Protocol: ContentModerationProtocolOpenAIChat,
 		Body:     body,
 	})
@@ -1738,6 +1740,8 @@ func TestContentModerationCheck_PreBlockFlaggedWritesRedisHashCache(t *testing.T
 	require.Equal(t, recorded[0], decision.InputHash)
 	require.Equal(t, 1, requestCount)
 	logs := requireContentModerationLogCount(t, repo, 2)
+	require.Equal(t, "trace-block", logs[0].TraceID)
+	require.Equal(t, "trace-hash", logs[1].TraceID)
 	require.Equal(t, ContentModerationActionBlock, logs[0].Action)
 	require.Equal(t, ContentModerationActionHashBlock, logs[1].Action)
 }
@@ -1831,14 +1835,16 @@ func TestContentModerationCheck_AsyncFlaggedWritesRedisHashCache(t *testing.T) {
 	)
 	t.Cleanup(svc.Stop)
 
-	decision := svc.checkSync(context.Background(), ContentModerationCheckInput{
+	decision, err := svc.Check(context.WithValue(context.Background(), ctxkey.TraceID, "trace-observe"), ContentModerationCheckInput{
 		Protocol: ContentModerationProtocolOpenAIChat,
 		Body:     []byte(`{"messages":[{"role":"user","content":"bad prompt"}]}`),
-	}, cfg, ContentModerationInput{Text: "bad prompt"}, strings.Repeat("b", 64), contentModerationIntPtr(25), false)
+	})
+	require.NoError(t, err)
 
 	require.False(t, decision.Blocked)
 	requireRecordedHashCount(t, hashCache, 1)
-	requireContentModerationLogCount(t, repo, 1)
+	logs := requireContentModerationLogCount(t, repo, 1)
+	require.Equal(t, "trace-observe", logs[0].TraceID)
 }
 
 func TestBuildContentModerationAccountDisabledEmailBody_ContainsBanDetails(t *testing.T) {
@@ -1935,4 +1941,90 @@ func TestContentModerationUpdateConfig_CyberPolicyExcludeFromBanCount(t *testing
 	})
 	require.NoError(t, err)
 	require.False(t, view.CyberPolicyExcludeFromBanCount)
+}
+
+func (r *contentModerationTestRepo) ListModerationUsersByIDs(context.Context, []int64) ([]ContentModerationUser, error) {
+	return []ContentModerationUser{}, nil
+}
+
+func TestContentModerationUserScope(t *testing.T) {
+	for _, mode := range []string{"all", "include", "exclude"} {
+		t.Run(mode, func(t *testing.T) {
+			cfg := defaultContentModerationModelFilterTestConfig()
+			cfg.AllGroups = false
+			cfg.GroupIDs = []int64{7}
+			cfg.ModelFilter = ContentModerationModelFilter{Type: "include", Models: []string{"gpt"}}
+			cfg.UserFilter = ContentModerationUserFilter{Mode: mode, UserIDs: []int64{12}}
+			svc, repo := newContentModerationModelFilterTestService(t, cfg)
+			ctx := context.WithValue(context.Background(), ctxkey.TraceID, "trace-keyword")
+			for _, tc := range []struct {
+				user, group int64
+				model       string
+				blocked     bool
+			}{
+				{12, 7, "gpt", mode != "exclude"}, {13, 7, "gpt", mode != "include"},
+				{12, 9, "gpt", false}, {13, 9, "gpt", false}, {12, 7, "other", false}, {13, 7, "other", false},
+			} {
+				decision, err := svc.Check(ctx, ContentModerationCheckInput{
+					UserID: tc.user, GroupID: &tc.group, Model: tc.model, RequestID: "request",
+					Protocol: ContentModerationProtocolOpenAIChat,
+					Body:     []byte(`{"messages":[{"role":"user","content":"secret-token"}]}`),
+				})
+				require.NoError(t, err)
+				require.Equal(t, tc.blocked, decision.Blocked)
+			}
+			count := 1
+			if mode == "all" {
+				count = 2
+			}
+			for _, log := range requireContentModerationLogCount(t, repo, count) {
+				require.Equal(t, "trace-keyword", log.TraceID)
+			}
+		})
+	}
+}
+
+func TestContentModerationUserFilterUpdate(t *testing.T) {
+	cfg := defaultContentModerationModelFilterTestConfig()
+	raw, err := json.Marshal(cfg)
+	require.NoError(t, err)
+	settings := &contentModerationRuntimeSettingRepo{values: map[string]string{
+		SettingKeyContentModerationConfig: string(raw), SettingKeyRiskControlEnabled: "true", SettingKeyCyberPolicyUserAllowlist: "12",
+	}}
+	repo := &contentModerationTestRepo{}
+	svc := NewContentModerationService(settings, repo, nil, nil, nil, nil, nil, nil)
+	t.Cleanup(svc.Stop)
+	ctx := context.Background()
+	_, err = svc.loadRuntimeSnapshot(ctx)
+	require.NoError(t, err)
+	for _, mode := range []string{"include", "exclude", "bad"} {
+		_, err := svc.UpdateConfig(ctx, UpdateContentModerationConfigInput{UserFilter: &ContentModerationUserFilter{Mode: mode, UserIDs: []int64{0, -1}}})
+		require.Error(t, err)
+	}
+	input := ContentModerationCheckInput{UserID: 12, Protocol: ContentModerationProtocolOpenAIChat, Body: []byte(`{"messages":[{"role":"user","content":"secret-token"}]}`)}
+	for _, mode := range []string{"include", "exclude"} {
+		view, err := svc.UpdateConfig(ctx, UpdateContentModerationConfigInput{UserFilter: &ContentModerationUserFilter{Mode: mode, UserIDs: []int64{12, 12, -1, 0}}})
+		require.NoError(t, err)
+		require.Equal(t, []int64{12}, view.UserFilter.UserIDs)
+		snap, err := svc.loadRuntimeSnapshot(ctx)
+		require.NoError(t, err)
+		require.Equal(t, mode == "include", snap.includesUser(12))
+		require.NotEqual(t, computeModerationEvalDigest(cfg), snap.evalDigest)
+		decision, err := svc.Check(ctx, input)
+		require.NoError(t, err)
+		require.True(t, decision.Allowed)
+		require.False(t, decision.Blocked)
+		require.Equal(t, mode == "include", decision.Flagged)
+	}
+	logs := requireContentModerationLogCount(t, repo, 1)
+	require.Equal(t, ContentModerationModeRiskControlLogOnly, logs[0].Mode)
+}
+
+func TestModerationTraceFallback(t *testing.T) {
+	ctx := context.WithValue(context.Background(), ctxkey.ClientRequestID, "client")
+	require.Equal(t, "client", ModerationTraceID(ctx, "", ""))
+	ctx = context.WithValue(ctx, ctxkey.RequestID, "request")
+	require.Equal(t, "request", ModerationTraceID(ctx, "", ""))
+	ctx = context.WithValue(ctx, ctxkey.TraceID, strings.Repeat("a", 65))
+	require.Equal(t, "request", ModerationTraceID(ctx, "", ""))
 }

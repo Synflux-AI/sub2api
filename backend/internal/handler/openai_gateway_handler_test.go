@@ -18,7 +18,9 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/traceid"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
+	"github.com/Wei-Shaw/sub2api/internal/securityaudit"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	coderws "github.com/coder/websocket"
@@ -3457,6 +3459,74 @@ func TestOpenAIResponsesWebSocketSimpleModeRechecksKeyWindows(t *testing.T) {
 				secondPayload: `{"type":"response.create","model":"gpt-5.1"}`,
 				ingressMode:   mode, simpleModeRejectAtRead: 3, secondTurnCloseExpected: true, closeReason: "billing check failed",
 			})
+		})
+	}
+}
+
+func (r *contentModerationHandlerTestRepo) ListModerationUsersByIDs(context.Context, []int64) ([]service.ContentModerationUser, error) {
+	return []service.ContentModerationUser{}, nil
+}
+
+func TestContentModerationTraceResponse(t *testing.T) {
+	for name, writeError := range map[string]func(*gin.Context, *securityaudit.Decision){
+		"openai":    (&OpenAIGatewayHandler{}).openAISecurityAuditError,
+		"anthropic": (&GatewayHandler{}).anthropicSecurityAuditError,
+		"gemini":    googleSecurityAuditError,
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := &contentModerationHandlerTestRepo{}
+			settings := &contentModerationHandlerSettingRepo{values: map[string]string{
+				service.SettingKeyRiskControlEnabled:      "true",
+				service.SettingKeyContentModerationConfig: `{"enabled":true,"mode":"pre_block","all_groups":true,"blocked_keywords":["blocked"]}`,
+			}}
+			svc := service.NewContentModerationService(settings, repo, nil, nil, nil, nil, nil, nil)
+			t.Cleanup(svc.Stop)
+			router := gin.New()
+			router.Use(middleware.RequestLogger(), middleware.ClientRequestID())
+			router.POST("/audit", func(c *gin.Context) {
+				decision := runSecurityAudit(c, nil, nil, svc, nil, middleware.AuthSubject{UserID: 8}, service.ContentModerationProtocolOpenAIChat, "gpt", []byte(`{"messages":[{"role":"user","content":"blocked"}]}`), "http")
+				require.NotNil(t, decision)
+				require.Equal(t, securityaudit.DecisionBlock, decision.Kind)
+				writeError(c, decision)
+			})
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/audit", nil)
+			req.Header.Set("X-Request-ID", "request-1")
+			req.Header.Set(traceid.Header, "trace-1")
+			router.ServeHTTP(w, req)
+			require.GreaterOrEqual(t, w.Code, 400)
+			require.Equal(t, "trace-1", w.Result().Header.Get(traceid.Header))
+			require.Eventually(t, func() bool { return len(repo.logSnapshot()) == 1 }, time.Second, time.Millisecond)
+			log := repo.logSnapshot()[0]
+			require.Equal(t, "trace-1", log.TraceID)
+			require.Equal(t, "request-1", log.RequestID)
+		})
+	}
+}
+
+func TestContentModerationUpstreamTrace(t *testing.T) {
+	for _, code := range []string{"cyber_policy", "content_policy"} {
+		t.Run(code, func(t *testing.T) {
+			repo := &contentModerationHandlerTestRepo{}
+			settings := &contentModerationHandlerSettingRepo{values: map[string]string{service.SettingKeyRiskControlEnabled: "true"}}
+			svc := service.NewContentModerationService(settings, repo, nil, nil, nil, nil, nil, nil)
+			t.Cleanup(svc.Stop)
+			handler := &OpenAIGatewayHandler{contentModerationService: svc}
+			router := gin.New()
+			router.Use(middleware.RequestLogger())
+			router.POST("/audit", func(c *gin.Context) {
+				service.MarkOpsCyberPolicy(c, service.CyberPolicyMark{Code: code, UpstreamStatus: 400})
+				c.Header("X-Request-Id", "upstream-id")
+				c.AbortWithStatus(http.StatusBadRequest)
+				handler.recordCyberPolicyIfMarked(c, nil, nil, nil, "gpt", true, nil, service.ChannelUsageFields{}, "")
+			})
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/audit", nil)
+			req.Header.Set("X-Request-ID", "gateway-id")
+			router.ServeHTTP(w, req)
+			require.Equal(t, "gateway-id", w.Result().Header.Get(traceid.Header))
+			require.Eventually(t, func() bool { return len(repo.logSnapshot()) == 1 }, time.Second, time.Millisecond)
+			require.Equal(t, "gateway-id", repo.logSnapshot()[0].TraceID)
 		})
 	}
 }
