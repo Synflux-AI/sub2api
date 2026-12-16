@@ -83,6 +83,14 @@ func (s *accountRepoStub) ListAllWithFilters(context.Context, string, string, st
 	return nil, nil
 }
 
+func (s *accountRepoStub) ListIDsWithFilters(context.Context, string, string, string, string, int64, string, ...*int64) ([]int64, error) {
+	return nil, nil
+}
+
+func (s *accountRepoStub) ListByIDs(context.Context, []int64) ([]Account, error) {
+	return nil, nil
+}
+
 func (s *accountRepoStub) ListWithFilters(ctx context.Context, params pagination.PaginationParams, platform, accountType, status, search string, groupID int64, privacyMode string, proxyID ...*int64) ([]Account, *pagination.PaginationResult, error) {
 	panic("unexpected ListWithFilters call")
 }

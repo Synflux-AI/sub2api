@@ -30,6 +30,14 @@ func (s *accountRepoStubForAdminList) ListAllWithFilters(context.Context, string
 	return nil, nil
 }
 
+func (s *accountRepoStubForAdminList) ListIDsWithFilters(context.Context, string, string, string, string, int64, string, ...*int64) ([]int64, error) {
+	return nil, nil
+}
+
+func (s *accountRepoStubForAdminList) ListByIDs(context.Context, []int64) ([]Account, error) {
+	return nil, nil
+}
+
 func (s *accountRepoStubForAdminList) ListWithFilters(_ context.Context, params pagination.PaginationParams, platform, accountType, status, search string, groupID int64, privacyMode string, proxyID ...*int64) ([]Account, *pagination.PaginationResult, error) {
 	s.listWithFiltersCalls++
 	s.listWithFiltersParams = params

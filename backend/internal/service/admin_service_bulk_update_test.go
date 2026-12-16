@@ -128,6 +128,14 @@ func (s *accountRepoStubForBulkUpdate) ListAllWithFilters(context.Context, strin
 	return nil, nil
 }
 
+func (s *accountRepoStubForBulkUpdate) ListIDsWithFilters(context.Context, string, string, string, string, int64, string, ...*int64) ([]int64, error) {
+	return nil, nil
+}
+
+func (s *accountRepoStubForBulkUpdate) ListByIDs(context.Context, []int64) ([]Account, error) {
+	return nil, nil
+}
+
 func (s *accountRepoStubForBulkUpdate) ListWithFilters(_ context.Context, params pagination.PaginationParams, platform, accountType, status, search string, groupID int64, privacyMode string, proxyID ...*int64) ([]Account, *pagination.PaginationResult, error) {
 	s.listCalled = true
 	s.lastListParams = params
