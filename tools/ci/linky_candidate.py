@@ -41,7 +41,7 @@ def candidate(sha):
     if run["status"] in {"queued", "in_progress", "waiting", "pending", "requested"}:
         return None
     if run["status"] != "completed" or run["conclusion"] != "success":
-        raise ValueError("候选构建或签名失败，请重跑候选或手动选择重新构建")
+        raise ValueError("候选构建或签名未成功")
     name = f"linky-frontend-{sha}"
     result = metadata(f"actions/runs/{run['id']}/artifacts?name={name}")
     if result["total_count"] == 0 and not result["artifacts"]:
@@ -91,17 +91,17 @@ def unpack(archive, destination):
             if not (member.isfile() or member.isdir()):
                 raise ValueError("前端包包含特殊文件")
             bundle.extract(member, destination, filter="data")
-    if not (destination / "index.html").stat().st_size:
-        raise ValueError("前端入口为空")
+    index = destination / "index.html"
+    if not index.is_file() or not index.stat().st_size:
+        raise ValueError("前端入口缺失或为空")
 
 
 if __name__ == "__main__":
-    archive = Path(os.environ["RUNNER_TEMP"]) / ARCHIVE
+    # 调用方提供独立临时目录，候选校验和解包均在此完成。
+    archive = Path(ARCHIVE)
     sha = os.environ["TARGET_SHA"]
     if os.environ["GITHUB_REPOSITORY"] != REPO or not re.fullmatch("[a-f0-9]{40}", sha):
         raise ValueError("发布目标错误")
-    hit = restore(sha, archive)
-    if hit:
-        unpack(archive, Path("backend/internal/web/dist"))
-    with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-        print(f"hit={str(hit).lower()}", file=output)
+    if not restore(sha, archive):
+        raise SystemExit(3)
+    unpack(archive, Path("dist"))
