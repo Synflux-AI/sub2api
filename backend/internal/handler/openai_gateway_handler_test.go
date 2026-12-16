@@ -1348,6 +1348,12 @@ type contentModerationHandlerTestRepo struct {
 	logs []service.ContentModerationLog
 }
 
+func (r *contentModerationHandlerTestRepo) RecordKeyViolation(ctx context.Context, _ *service.ContentModerationConfig, log *service.ContentModerationLog, _ bool) (string, error) {
+	log.ID = 1
+	log.ViolationCount = 1
+	return "", r.CreateLog(ctx, log)
+}
+
 func (r *contentModerationHandlerTestRepo) CreateLog(ctx context.Context, log *service.ContentModerationLog) error {
 	if log != nil {
 		r.mu.Lock()
