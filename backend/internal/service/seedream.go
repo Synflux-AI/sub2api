@@ -119,8 +119,8 @@ func (r SeedreamRequestInfo) GrokMediaInfo() GrokMediaRequestInfo {
 	}
 }
 
-// SeedreamRequestedPixels 把请求 size 换算成像素总数：预设 1K/1.5K/2K 为对应边长的正方形，
-// 宽x高 按乘积。未传、4K（上游不支持）或无法解析时返回 false。
+// SeedreamRequestedPixels 把请求 size 换算成像素总数：预设 1K/1.5K/2K/3K/4K 为对应边长的正方形，
+// 宽x高 按乘积。未传或无法解析时返回 false。
 func SeedreamRequestedPixels(size string) (int64, bool) {
 	switch strings.ToLower(strings.TrimSpace(size)) {
 	case "1k":
@@ -129,6 +129,10 @@ func SeedreamRequestedPixels(size string) (int64, bool) {
 		return 1536 * 1536, true
 	case "2k":
 		return 2048 * 2048, true
+	case "3k":
+		return 3072 * 3072, true
+	case "4k":
+		return 4096 * 4096, true
 	}
 	w, h, ok := parseSeedreamDimensions(size)
 	if !ok {
