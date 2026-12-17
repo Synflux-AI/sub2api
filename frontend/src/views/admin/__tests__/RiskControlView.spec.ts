@@ -307,6 +307,22 @@ describe('admin RiskControlView', () => {
     expect(updateConfig).toHaveBeenCalledWith(expect.objectContaining({ auto_ban_enabled: enabled ?? false, ban_scope: 'api_key' }))
   })
 
+  it('allows disabling multi-key escalation with zero', async () => {
+    const wrapper = mount(RiskControlView, { global: { stubs: { AppLayout: AppLayoutStub, BaseDialog: BaseDialogStub, Icon: true, Select: true, Toggle: true, Pagination: true, ModelWhitelistSelector: ModelWhitelistSelectorStub, ProxySelector: true } } })
+    await flushPromises()
+    await findButtonByText(wrapper, 'admin.riskControl.openSettings').trigger('click')
+    await findButtonByText(wrapper, 'admin.riskControl.tabs.response').trigger('click')
+    const escalationInput = wrapper.findAll('input[type="number"]').find(input => input.element.parentElement?.textContent?.includes('multi_key_escalation_threshold'))
+    expect(escalationInput).toBeDefined()
+    expect(escalationInput!.attributes('min')).toBe('0')
+    expect(wrapper.text()).toContain('admin.riskControl.multiKeyEscalationDisabledHint')
+    await escalationInput!.setValue('0')
+    await findButtonByText(wrapper, 'admin.riskControl.saveConfig').trigger('click')
+    await flushPromises()
+    expect(updateConfig).toHaveBeenCalledWith(expect.objectContaining({ multi_key_escalation_threshold: 0 }))
+    wrapper.unmount()
+  })
+
   it('preserves both engine drafts and saves thresholds independently', async () => {
     const wrapper = mount(RiskControlView, { global: { stubs: { AppLayout: AppLayoutStub, BaseDialog: BaseDialogStub, Icon: true, Select: true, Toggle: true, Pagination: true, ModelWhitelistSelector: ModelWhitelistSelectorStub, ProxySelector: true } } })
     await flushPromises()

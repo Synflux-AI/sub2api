@@ -886,7 +886,8 @@
               <template v-if="configForm.ban_scope === 'api_key'">
                 <label v-for="field in keyFields" :key="field">
                   <span class="input-label">{{ t('admin.riskControl.' + field) }}</span>
-                  <input v-model.number="configForm[field]" class="input" type="number" min="1" />
+                  <input v-model.number="configForm[field]" class="input" type="number" :min="field === 'multi_key_escalation_threshold' ? 0 : 1" />
+                  <p v-if="field === 'multi_key_escalation_threshold'" class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.riskControl.multiKeyEscalationDisabledHint') }}</p>
                 </label>
               </template>
               <div>

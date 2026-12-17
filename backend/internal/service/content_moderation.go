@@ -447,7 +447,6 @@ type ContentModerationDecision struct {
 
 type ContentModerationLog struct {
 	PenaltyID         string                       `json:"-"`
-	AutoBanReason     string                       `json:"-"`
 	AutoBannedScope   string                       `json:"auto_banned_scope"`
 	EngineMeta        *ContentModerationEngineMeta `json:"engine_meta,omitempty"`
 	ID                int64                        `json:"id"`
@@ -579,7 +578,6 @@ type ContentModerationService struct {
 	userRepo                 UserRepository
 	proxyRepo                ProxyRepository
 	authCacheInvalidator     APIKeyAuthCacheInvalidator
-	larkService              *LarkService
 	emailService             *EmailService
 	httpClient               *http.Client
 	moderationProxyCache     atomic.Pointer[moderationProxyURLCacheEntry]
@@ -678,7 +676,6 @@ func NewContentModerationService(
 		proxyRepo:            proxyRepo,
 		authCacheInvalidator: authCacheInvalidator,
 		emailService:         emailService,
-		larkService:          NewLarkService(),
 		httpClient:           sharedModerationDirectHTTPClient(),
 		workerCount:          maxContentModerationWorkerCount,
 		asyncQueueLazy:       true,
@@ -869,7 +866,7 @@ func (s *ContentModerationService) UpdateConfig(ctx context.Context, input Updat
 		}
 	}
 	if (cfg.BanScope != "user" && cfg.BanScope != "api_key") || cfg.BurstWindowMinutes < 1 || cfg.BurstWindowMinutes > 10080 ||
-		cfg.BanThreshold < 1 || cfg.BurstBanThreshold < 1 || cfg.SevereBanThreshold < 1 || cfg.MultiKeyEscalationThreshold < 1 || cfg.ViolationWindowHours < 1 || cfg.ViolationWindowHours > 87600 {
+		cfg.BanThreshold < 1 || cfg.BurstBanThreshold < 1 || cfg.SevereBanThreshold < 1 || cfg.MultiKeyEscalationThreshold < 0 || cfg.ViolationWindowHours < 1 || cfg.ViolationWindowHours > 87600 {
 		return nil, infraerrors.BadRequest("INVALID_BAN_POLICY", "封禁范围、阈值或统计窗口无效")
 	}
 	if err := s.validateConfig(ctx, cfg); err != nil {
@@ -2407,9 +2404,6 @@ func (s *ContentModerationService) applyFlaggedAccountSideEffects(ctx context.Co
 		}
 		log.AutoBanned = true
 		log.AutoBannedScope = "user"
-		if autoBanJustApplied {
-			s.notifyModerationBan(log, "cumulative")
-		}
 	}
 	return autoBanJustApplied
 }

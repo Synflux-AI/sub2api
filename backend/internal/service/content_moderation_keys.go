@@ -56,13 +56,6 @@ func (s *ContentModerationService) recordKeyViolation(ctx context.Context, cfg *
 		slog.Error("content_moderation.key_violation_failed", "api_key_id", *log.APIKeyID, "error", err)
 		return false
 	}
-	if log.AutoBanned {
-		reason := log.AutoBanReason
-		if log.AutoBannedScope == "user" {
-			reason = "多 Key 升级（" + reason + "）"
-		}
-		s.notifyModerationBan(log, reason)
-	}
 	if key != "" && s.authCacheInvalidator != nil {
 		s.authCacheInvalidator.InvalidateAuthCacheByKey(ctx, key)
 		if log.AutoBannedScope == "user" {

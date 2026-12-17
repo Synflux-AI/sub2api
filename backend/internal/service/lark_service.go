@@ -133,10 +133,6 @@ func (s *LarkService) SendTestMessage(ctx context.Context, cfg *OpsLarkNotificat
 	if strings.TrimSpace(text) == "" {
 		text = "This is a test message from sub2api."
 	}
-	return s.sendText(ctx, cfg, text)
-}
-
-func (s *LarkService) sendText(ctx context.Context, cfg *OpsLarkNotificationConfig, text string) error {
 	payload := map[string]any{
 		"msg_type": string(LarkMsgTypeText),
 		"content":  map[string]string{"text": text},

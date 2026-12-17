@@ -36,6 +36,24 @@ func TestModerationKeyPolicy(t *testing.T) {
 	require.Empty(t, (ModerationKeyStat{SevereCount: 3}).BanReasonFor(cfg))
 }
 
+func TestContentModerationConfigMultiKeyEscalationThreshold(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want int
+	}{
+		{name: "missing uses default", raw: `{"auto_ban_enabled":true}`, want: 3},
+		{name: "explicit zero disables", raw: `{"auto_ban_enabled":true,"multi_key_escalation_threshold":0}`, want: 0},
+		{name: "positive value preserved", raw: `{"auto_ban_enabled":true,"multi_key_escalation_threshold":5}`, want: 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := parseContentModerationConfig(tc.raw)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, cfg.MultiKeyEscalationThreshold)
+		})
+	}
+}
+
 func TestOpenAIContentPolicyNoFailover(t *testing.T) {
 	for _, tt := range []struct {
 		status  int
