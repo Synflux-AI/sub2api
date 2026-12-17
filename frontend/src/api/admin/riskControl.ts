@@ -88,6 +88,8 @@ export interface ContentModerationConfig extends ModerationPolicy {
   block_message: string
   email_on_hit: boolean
   auto_ban_enabled: boolean
+  session_cooldown_enabled?: boolean
+  session_cooldown_ttl_seconds?: number
   ban_threshold: number
   violation_window_hours: number
   retry_count: number
@@ -176,6 +178,8 @@ export interface UpdateContentModerationConfig extends ModerationPolicy {
   block_message?: string
   email_on_hit?: boolean
   auto_ban_enabled?: boolean
+  session_cooldown_enabled?: boolean
+  session_cooldown_ttl_seconds?: number
   ban_threshold?: number
   violation_window_hours?: number
   retry_count?: number

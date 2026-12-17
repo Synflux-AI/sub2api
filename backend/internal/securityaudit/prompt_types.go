@@ -67,23 +67,24 @@ const (
 )
 
 type Request struct {
-	PenaltyID  string `json:"-"`
-	RequestID  string
-	AccountID  int64
-	SkipLegacy bool
-	UserID     int64
-	Username   string
-	UserEmail  string
-	APIKeyID   int64
-	APIKeyName string
-	GroupID    *int64
-	GroupName  string
-	Provider   string
-	Endpoint   string
-	Protocol   string
-	Model      string
-	Body       []byte
-	Stage      string
+	ClientSessionID string `json:"-"`
+	PenaltyID       string `json:"-"`
+	RequestID       string
+	AccountID       int64
+	SkipLegacy      bool
+	UserID          int64
+	Username        string
+	UserEmail       string
+	APIKeyID        int64
+	APIKeyName      string
+	GroupID         *int64
+	GroupName       string
+	Provider        string
+	Endpoint        string
+	Protocol        string
+	Model           string
+	Body            []byte
+	Stage           string
 }
 
 func (r Request) Clone() Request {

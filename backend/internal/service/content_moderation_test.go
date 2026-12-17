@@ -102,7 +102,7 @@ func (r *contentModerationTestRepo) CountFlaggedByUserSince(ctx context.Context,
 	count := 0
 	seen := make(map[string]bool)
 	for _, log := range r.logs {
-		if log.UserID == nil || *log.UserID != userID || !log.Flagged || log.Action == ContentModerationActionHashBlock {
+		if log.UserID == nil || *log.UserID != userID || !log.Flagged || log.Action == ContentModerationActionHashBlock || log.Action == ContentModerationActionSessionBlock {
 			continue
 		}
 		if excludeCyberPolicy && log.Action == ContentModerationActionCyberPolicy {
@@ -171,6 +171,7 @@ func requireRecordedHashCount(t *testing.T, cache *contentModerationTestHashCach
 }
 
 type contentModerationTestHashCache struct {
+	cooldowns     map[string]time.Duration
 	mu            sync.Mutex
 	hashes        map[string]struct{}
 	recorded      []string

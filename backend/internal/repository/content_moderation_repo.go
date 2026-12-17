@@ -218,7 +218,7 @@ WITH last_auto_ban AS (
     FROM content_moderation_logs
     WHERE user_id = $1
       AND flagged = TRUE
-      AND action <> 'hash_block'
+      AND action NOT IN ('hash_block', 'session_block')
       AND mode <> 'cyber_log_only'
       AND mode <> 'risk_control_log_only'
       AND ($3::bool IS FALSE OR action <> 'cyber_policy')
@@ -296,7 +296,7 @@ func buildContentModerationLogWhere(filter service.ContentModerationLogFilter) (
 	case "hit", "flagged":
 		where = append(where, "l.flagged = TRUE")
 	case "blocked", "block":
-		where = append(where, "l.action IN ('block', 'keyword_block', 'hash_block', 'upstream_block', 'cyber_policy', 'image_safety')")
+		where = append(where, "l.action IN ('block', 'keyword_block', 'hash_block', 'session_block', 'upstream_block', 'cyber_policy', 'image_safety')")
 	case "pass", "allow":
 		where = append(where, "l.flagged = FALSE AND l.error = ''")
 	case "error":

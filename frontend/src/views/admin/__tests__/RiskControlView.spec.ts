@@ -323,6 +323,28 @@ describe('admin RiskControlView', () => {
     wrapper.unmount()
   })
 
+  it('defaults cooldown off and validates seconds before saving', async () => {
+    const wrapper = mount(RiskControlView, { global: { stubs: { AppLayout: AppLayoutStub, BaseDialog: BaseDialogStub, Icon: true, Select: true, Toggle: true, Pagination: true, ModelWhitelistSelector: ModelWhitelistSelectorStub, ProxySelector: true } } })
+    await flushPromises()
+    await findButtonByText(wrapper, 'admin.riskControl.openSettings').trigger('click')
+    await findButtonByText(wrapper, 'admin.riskControl.tabs.response').trigger('click')
+    expect(wrapper.find('[data-test="cooldown-ttl"]').exists()).toBe(false)
+    wrapper.findComponent('[data-test="cooldown-toggle"]').vm.$emit('update:modelValue', true)
+    await flushPromises()
+    const ttl = wrapper.get<HTMLInputElement>('[data-test="cooldown-ttl"]')
+    expect(ttl.element.value).toBe('3600')
+    for (const value of ['0', '86401', '1.5', '']) {
+      await ttl.setValue(value)
+      await findButtonByText(wrapper, 'admin.riskControl.saveConfig').trigger('click')
+      expect(updateConfig).not.toHaveBeenCalled()
+    }
+    await ttl.setValue('600')
+    await findButtonByText(wrapper, 'admin.riskControl.saveConfig').trigger('click')
+    await flushPromises()
+    expect(updateConfig).toHaveBeenCalledWith(expect.objectContaining({ session_cooldown_enabled: true, session_cooldown_ttl_seconds: 600 }))
+    wrapper.unmount()
+  })
+
   it('preserves both engine drafts and saves thresholds independently', async () => {
     const wrapper = mount(RiskControlView, { global: { stubs: { AppLayout: AppLayoutStub, BaseDialog: BaseDialogStub, Icon: true, Select: true, Toggle: true, Pagination: true, ModelWhitelistSelector: ModelWhitelistSelectorStub, ProxySelector: true } } })
     await flushPromises()

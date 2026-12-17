@@ -38,6 +38,7 @@ const (
 	ContentModerationActionAllow        = "allow"
 	ContentModerationActionBlock        = "block"
 	ContentModerationActionHashBlock    = "hash_block"
+	ContentModerationActionSessionBlock = "session_block"
 	ContentModerationActionKeywordBlock = "keyword_block"
 	ContentModerationActionError        = "error"
 	ContentModerationActionCyberPolicy  = "cyber_policy" // cyber_policy 硬阻断的风控日志 action（封号计数排除按此值过滤）
@@ -155,34 +156,36 @@ type ContentModerationConfig struct {
 	BanScope                    string `json:"ban_scope"`
 
 	// ProxyID 指定审计请求使用的代理服务器（IP管理-代理服务器），nil 表示直连。
-	ProxyID              *int64                       `json:"proxy_id,omitempty"`
-	APIKey               string                       `json:"api_key,omitempty"`
-	APIKeys              []string                     `json:"api_keys,omitempty"`
-	TimeoutMS            int                          `json:"timeout_ms"`
-	SampleRate           int                          `json:"sample_rate"`
-	AllGroups            bool                         `json:"all_groups"`
-	GroupIDs             []int64                      `json:"group_ids"`
-	ScopeRules           []ContentModerationScopeRule `json:"scope_rules"`
-	ExcludedUserIDs      []int64                      `json:"excluded_user_ids"`
-	ExcludedAccountIDs   []int64                      `json:"excluded_account_ids,omitempty"`
-	RecordNonHits        bool                         `json:"record_non_hits"`
-	Thresholds           map[string]float64           `json:"thresholds"`
-	WorkerCount          int                          `json:"worker_count"`
-	QueueSize            int                          `json:"queue_size"`
-	BlockStatus          int                          `json:"block_status"`
-	BlockMessage         string                       `json:"block_message"`
-	EmailOnHit           bool                         `json:"email_on_hit"`
-	AutoBanEnabled       bool                         `json:"auto_ban_enabled"`
-	BanThreshold         int                          `json:"ban_threshold"`
-	ViolationWindowHours int                          `json:"violation_window_hours"`
-	RetryCount           int                          `json:"retry_count"`
-	HitRetentionDays     int                          `json:"hit_retention_days"`
-	NonHitRetentionDays  int                          `json:"non_hit_retention_days"`
-	PreHashCheckEnabled  bool                         `json:"pre_hash_check_enabled"`
-	BlockedKeywords      []string                     `json:"blocked_keywords"`
-	KeywordBlockingMode  string                       `json:"keyword_blocking_mode"`
-	UserFilter           ContentModerationUserFilter  `json:"user_filter"`
-	ModelFilter          ContentModerationModelFilter `json:"model_filter"`
+	ProxyID                   *int64                       `json:"proxy_id,omitempty"`
+	APIKey                    string                       `json:"api_key,omitempty"`
+	APIKeys                   []string                     `json:"api_keys,omitempty"`
+	TimeoutMS                 int                          `json:"timeout_ms"`
+	SampleRate                int                          `json:"sample_rate"`
+	AllGroups                 bool                         `json:"all_groups"`
+	GroupIDs                  []int64                      `json:"group_ids"`
+	ScopeRules                []ContentModerationScopeRule `json:"scope_rules"`
+	ExcludedUserIDs           []int64                      `json:"excluded_user_ids"`
+	ExcludedAccountIDs        []int64                      `json:"excluded_account_ids,omitempty"`
+	RecordNonHits             bool                         `json:"record_non_hits"`
+	Thresholds                map[string]float64           `json:"thresholds"`
+	WorkerCount               int                          `json:"worker_count"`
+	QueueSize                 int                          `json:"queue_size"`
+	BlockStatus               int                          `json:"block_status"`
+	BlockMessage              string                       `json:"block_message"`
+	EmailOnHit                bool                         `json:"email_on_hit"`
+	AutoBanEnabled            bool                         `json:"auto_ban_enabled"`
+	SessionCooldownEnabled    bool                         `json:"session_cooldown_enabled"`
+	SessionCooldownTTLSeconds int                          `json:"session_cooldown_ttl_seconds"`
+	BanThreshold              int                          `json:"ban_threshold"`
+	ViolationWindowHours      int                          `json:"violation_window_hours"`
+	RetryCount                int                          `json:"retry_count"`
+	HitRetentionDays          int                          `json:"hit_retention_days"`
+	NonHitRetentionDays       int                          `json:"non_hit_retention_days"`
+	PreHashCheckEnabled       bool                         `json:"pre_hash_check_enabled"`
+	BlockedKeywords           []string                     `json:"blocked_keywords"`
+	KeywordBlockingMode       string                       `json:"keyword_blocking_mode"`
+	UserFilter                ContentModerationUserFilter  `json:"user_filter"`
+	ModelFilter               ContentModerationModelFilter `json:"model_filter"`
 	// CyberPolicyExcludeFromBanCount 为 true 时，cyber_policy 命中不参与自动封号计数：
 	// 当次不判定封号，且历史 cyber 行在 CountFlaggedByUserSince 中被排除。
 	// 默认 false（计入，与历史行为一致；旧配置 JSON 无此字段时反序列化为 false）。
@@ -220,6 +223,8 @@ type ContentModerationConfigView struct {
 	BlockMessage                   string                                  `json:"block_message"`
 	EmailOnHit                     bool                                    `json:"email_on_hit"`
 	AutoBanEnabled                 bool                                    `json:"auto_ban_enabled"`
+	SessionCooldownEnabled         bool                                    `json:"session_cooldown_enabled"`
+	SessionCooldownTTLSeconds      int                                     `json:"session_cooldown_ttl_seconds"`
 	MultiKeyEscalationThreshold    int                                     `json:"multi_key_escalation_threshold"`
 	SevereBanThreshold             int                                     `json:"severe_ban_threshold"`
 	BurstBanThreshold              int                                     `json:"burst_ban_threshold"`
@@ -327,6 +332,8 @@ type UpdateContentModerationConfigInput struct {
 	BlockMessage                   *string                       `json:"block_message"`
 	EmailOnHit                     *bool                         `json:"email_on_hit"`
 	AutoBanEnabled                 *bool                         `json:"auto_ban_enabled"`
+	SessionCooldownEnabled         *bool                         `json:"session_cooldown_enabled"`
+	SessionCooldownTTLSeconds      *int                          `json:"session_cooldown_ttl_seconds"`
 	MultiKeyEscalationThreshold    *int                          `json:"multi_key_escalation_threshold"`
 	SevereBanThreshold             *int                          `json:"severe_ban_threshold"`
 	BurstBanThreshold              *int                          `json:"burst_ban_threshold"`
@@ -371,6 +378,7 @@ type ContentModerationModelFilter struct {
 }
 
 type ContentModerationCheckInput struct {
+	ClientSessionID    string
 	PenaltyID          string
 	riskControlLogOnly bool // Captured at admission and retained by asynchronous tasks.
 	TraceID            string
@@ -550,7 +558,7 @@ type ContentModerationRepository interface {
 	CreateLog(ctx context.Context, log *ContentModerationLog) error
 	ListLogs(ctx context.Context, filter ContentModerationLogFilter) ([]ContentModerationLog, *pagination.PaginationResult, error)
 	// CountFlaggedByUserSince 返回窗口内去重后的违规数，以及当前处罚标识是否已有计次记录（含封号前）。
-	// 排除 hash_block 和仅记录模式，excludeCyberPolicy 为 true 时额外排除 cyber_policy。
+	// 排除 hash_block、session_block 和仅记录模式，excludeCyberPolicy 为 true 时额外排除 cyber_policy。
 	CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool, currentPenaltyID string) (int, bool, error)
 	CleanupExpiredLogs(ctx context.Context, hitBefore time.Time, nonHitBefore time.Time) (*ContentModerationCleanupResult, error)
 	// UpdateLogEmailSent 回写邮件发送结果（F7：CreateLog 先行后补 EmailSent）。
@@ -563,6 +571,8 @@ type ContentModerationRepository interface {
 }
 
 type ContentModerationHashCache interface {
+	StartSessionCooldown(ctx context.Context, key string, ttl time.Duration) error
+	SessionCoolingDown(ctx context.Context, key string) (bool, error)
 	RecordFlaggedInputHash(ctx context.Context, inputHash string) error
 	HasFlaggedInputHash(ctx context.Context, inputHash string) (bool, error)
 	DeleteFlaggedInputHash(ctx context.Context, inputHash string) (bool, error)
@@ -801,6 +811,15 @@ func (s *ContentModerationService) UpdateConfig(ctx context.Context, input Updat
 	if input.MultiKeyEscalationThreshold != nil {
 		cfg.MultiKeyEscalationThreshold = *input.MultiKeyEscalationThreshold
 	}
+	if input.SessionCooldownEnabled != nil {
+		cfg.SessionCooldownEnabled = *input.SessionCooldownEnabled
+	}
+	if input.SessionCooldownTTLSeconds != nil {
+		cfg.SessionCooldownTTLSeconds = *input.SessionCooldownTTLSeconds
+		if !cfg.validSessionCooldownTTL() {
+			return nil, infraerrors.BadRequest("INVALID_SESSION_COOLDOWN_TTL", "会话冷却时长须为 1 至 86400 秒")
+		}
+	}
 	if input.AutoBanEnabled != nil {
 		cfg.AutoBanEnabled = *input.AutoBanEnabled
 	}
@@ -1025,6 +1044,19 @@ func (s *ContentModerationService) Check(ctx context.Context, input ContentModer
 		return allow, nil
 	}
 	cfg := runtimeSnapshot.config
+	if cfg.SessionCooldownEnabled && s.hashCache != nil && !runtimeSnapshot.upstreamLogOnly(input.UserID, input.GroupID, input.Model) {
+		key := moderationSessionKey(input.APIKeyID, input.ClientSessionID, input.Body)
+		if key != "" {
+			if hit := s.checkSessionCooldown(ctx, input, cfg, key); hit != nil {
+				return hit, nil
+			}
+			defer func() {
+				if decision != nil && decision.Blocked && cfg.Mode == ContentModerationModePreBlock {
+					s.startSessionCooldown(ctx, cfg, key)
+				}
+			}()
+		}
+	}
 	if !cfg.Enabled {
 		slog.Debug("content_moderation.skip_config_disabled",
 			"user_id", input.UserID,
@@ -1383,7 +1415,7 @@ func (s *ContentModerationService) recordPreBlockSyncMetric(latencyMS int, actio
 	}
 	s.preBlockLatencyTotalMS.Add(int64(latencyMS))
 	switch action {
-	case ContentModerationActionBlock, ContentModerationActionHashBlock, ContentModerationActionKeywordBlock:
+	case ContentModerationActionBlock, ContentModerationActionHashBlock, ContentModerationActionKeywordBlock, ContentModerationActionSessionBlock:
 		s.preBlockBlocked.Add(1)
 	case ContentModerationActionError:
 		s.preBlockErrors.Add(1)
@@ -2362,7 +2394,7 @@ func (s *ContentModerationService) applyFlaggedAccountSideEffects(ctx context.Co
 	if s == nil || cfg == nil || log == nil || !log.Flagged || log.UserID == nil || *log.UserID <= 0 {
 		return false
 	}
-	if log.Action == "hash_block" {
+	if log.Action == ContentModerationActionHashBlock || log.Action == ContentModerationActionSessionBlock {
 		return false
 	}
 	if cfg.BanScope == "api_key" && log.APIKeyID != nil && *log.APIKeyID > 0 {
@@ -2544,32 +2576,33 @@ func defaultContentModerationConfig() *ContentModerationConfig {
 		SevereBanThreshold:          2,
 		MultiKeyEscalationThreshold: 3,
 
-		Enabled:              false,
-		Mode:                 ContentModerationModePreBlock,
-		BaseURL:              defaultContentModerationBaseURL,
-		Model:                defaultContentModerationModel,
-		TimeoutMS:            defaultContentModerationTimeoutMS,
-		SampleRate:           100,
-		AllGroups:            true,
-		GroupIDs:             []int64{},
-		ExcludedAccountIDs:   []int64{},
-		RecordNonHits:        false,
-		Thresholds:           ContentModerationDefaultThresholds(),
-		WorkerCount:          defaultContentModerationWorkerCount,
-		QueueSize:            defaultContentModerationQueueSize,
-		BlockStatus:          defaultContentModerationBlockHTTPStatus,
-		BlockMessage:         defaultContentModerationBlockMessage,
-		EmailOnHit:           true,
-		AutoBanEnabled:       false,
-		BanThreshold:         defaultContentModerationBanThreshold,
-		ViolationWindowHours: defaultContentModerationViolationWindowHours,
-		RetryCount:           defaultContentModerationRetryCount,
-		HitRetentionDays:     defaultContentModerationHitRetentionDays,
-		NonHitRetentionDays:  defaultContentModerationNonHitRetentionDays,
-		PreHashCheckEnabled:  false,
-		BlockedKeywords:      []string{},
-		KeywordBlockingMode:  ContentModerationKeywordModeKeywordAndAPI,
-		UserFilter:           ContentModerationUserFilter{Mode: "all", UserIDs: []int64{}},
+		Enabled:                   false,
+		Mode:                      ContentModerationModePreBlock,
+		BaseURL:                   defaultContentModerationBaseURL,
+		Model:                     defaultContentModerationModel,
+		TimeoutMS:                 defaultContentModerationTimeoutMS,
+		SampleRate:                100,
+		AllGroups:                 true,
+		GroupIDs:                  []int64{},
+		ExcludedAccountIDs:        []int64{},
+		RecordNonHits:             false,
+		Thresholds:                ContentModerationDefaultThresholds(),
+		WorkerCount:               defaultContentModerationWorkerCount,
+		QueueSize:                 defaultContentModerationQueueSize,
+		BlockStatus:               defaultContentModerationBlockHTTPStatus,
+		BlockMessage:              defaultContentModerationBlockMessage,
+		EmailOnHit:                true,
+		AutoBanEnabled:            false,
+		SessionCooldownTTLSeconds: defaultSessionCooldownTTL,
+		BanThreshold:              defaultContentModerationBanThreshold,
+		ViolationWindowHours:      defaultContentModerationViolationWindowHours,
+		RetryCount:                defaultContentModerationRetryCount,
+		HitRetentionDays:          defaultContentModerationHitRetentionDays,
+		NonHitRetentionDays:       defaultContentModerationNonHitRetentionDays,
+		PreHashCheckEnabled:       false,
+		BlockedKeywords:           []string{},
+		KeywordBlockingMode:       ContentModerationKeywordModeKeywordAndAPI,
+		UserFilter:                ContentModerationUserFilter{Mode: "all", UserIDs: []int64{}},
 		ModelFilter: ContentModerationModelFilter{
 			Type:   ContentModerationModelFilterAll,
 			Models: []string{},
@@ -2654,6 +2687,9 @@ func (cfg *ContentModerationConfig) normalize() {
 	cfg.BlockMessage = strings.TrimSpace(cfg.BlockMessage)
 	if cfg.BlockStatus <= 0 {
 		cfg.BlockStatus = defaultContentModerationBlockHTTPStatus
+	}
+	if !cfg.validSessionCooldownTTL() {
+		cfg.SessionCooldownTTLSeconds = defaultSessionCooldownTTL
 	}
 	if cfg.BanThreshold <= 0 {
 		cfg.BanThreshold = defaultContentModerationBanThreshold
@@ -2938,6 +2974,8 @@ func (s *ContentModerationService) configView(cfg *ContentModerationConfig) *Con
 		SevereBanThreshold:             cfg.SevereBanThreshold,
 		MultiKeyEscalationThreshold:    cfg.MultiKeyEscalationThreshold,
 		AutoBanEnabled:                 cfg.AutoBanEnabled,
+		SessionCooldownEnabled:         cfg.SessionCooldownEnabled,
+		SessionCooldownTTLSeconds:      cfg.SessionCooldownTTLSeconds,
 		BanThreshold:                   cfg.BanThreshold,
 		ViolationWindowHours:           cfg.ViolationWindowHours,
 		RetryCount:                     cfg.RetryCount,
