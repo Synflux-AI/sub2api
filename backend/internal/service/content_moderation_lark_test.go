@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"sync"
 	"testing"
@@ -164,4 +165,46 @@ func TestModerationBanLarkDisabled(t *testing.T) {
 		settings.values[SettingKeyOpsLarkNotificationConfig] = raw
 		svc.sendModerationBan(context.Background(), "test")
 	}
+}
+
+type panicModerationSettingRepo struct {
+	contentModerationTestSettingRepo
+	panicked chan struct{}
+}
+
+func (r *panicModerationSettingRepo) GetValue(context.Context, string) (string, error) {
+	close(r.panicked)
+	panic("sensitive webhook panic value")
+}
+
+func TestModerationBanLarkRecoversFromDependencyPanic(t *testing.T) {
+	previousLogger := slog.Default()
+	logged := make(chan []byte, 1)
+	slog.SetDefault(slog.New(slog.NewTextHandler(moderationLogWriter{logged}, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+	repo := &panicModerationSettingRepo{panicked: make(chan struct{})}
+	svc := &ContentModerationService{settingRepo: repo, larkService: NewLarkService()}
+	event := newContentModerationFlaggedLog(1)
+	svc.notifyModerationBan(event, "burst")
+	select {
+	case <-repo.panicked:
+	case <-time.After(2 * time.Second):
+		t.Fatal("飞书依赖未被调用")
+	}
+	select {
+	case message := <-logged:
+		require.Contains(t, string(message), "content_moderation.lark_notification_panicked")
+		require.NotContains(t, string(message), "sensitive webhook panic value")
+	case <-time.After(2 * time.Second):
+		t.Fatal("panic 恢复日志未产生")
+	}
+}
+
+type moderationLogWriter struct {
+	logged chan []byte
+}
+
+func (w moderationLogWriter) Write(message []byte) (int, error) {
+	w.logged <- append([]byte(nil), message...)
+	return len(message), nil
 }

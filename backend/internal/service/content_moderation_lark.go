@@ -15,6 +15,12 @@ func (s *ContentModerationService) notifyModerationBan(log *ContentModerationLog
 	}
 	message := moderationBanMessage(log, reason, time.Now())
 	go func() {
+		defer func() {
+			if recover() != nil {
+				// 不记录 panic 值，避免下游错误携带 Webhook 或用户数据。
+				slog.Warn("content_moderation.lark_notification_panicked")
+			}
+		}()
 		ctx, cancel := context.WithTimeout(context.Background(), larkHTTPTimeout)
 		defer cancel()
 		s.sendModerationBan(ctx, message)

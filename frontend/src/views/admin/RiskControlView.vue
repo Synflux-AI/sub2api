@@ -1255,7 +1255,7 @@ const keyDefaults = { burst_window_minutes: 10, burst_ban_threshold: 5, severe_b
 const keyFields = Object.keys(keyDefaults) as (keyof typeof keyDefaults)[]
 const configForm = reactive({
   ...keyDefaults,
-  ban_scope: 'user' as 'user' | 'api_key',
+  ban_scope: 'api_key' as 'user' | 'api_key',
   engine: 'openai' as ModerationEngine,
   enabled: false,
   mode: 'pre_block' as ModerationMode,
@@ -1818,7 +1818,7 @@ function applyConfig(config: ContentModerationConfig) {
   userLabels.value = Object.fromEntries([
     ...(config.user_filter_users ?? []), ...(config.scope_rule_users ?? []), ...(config.excluded_users ?? []),
   ].map(user => [user.id, user.email || user.username]))
-  configForm.ban_scope = config.ban_scope ?? 'user'
+  configForm.ban_scope = config.ban_scope ?? 'api_key'
   for (const field of keyFields) configForm[field] = config[field] ?? keyDefaults[field]
   engineDrafts.value = {
     openai: engineDraftFromConfig(config.engine_configs?.openai ?? (savedEngine.value === 'openai' ? config : undefined), 'openai'),
