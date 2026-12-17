@@ -2,6 +2,8 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -56,6 +58,40 @@ func TestContentModerationBanConfig(t *testing.T) {
 		if tc.status == 200 {
 			require.Contains(t, w.Body.String(), `"burst_ban_threshold":8`)
 			require.Contains(t, w.Body.String(), `"multi_key_escalation_threshold":4`)
+		}
+	}
+}
+
+func TestContentModerationSessionCooldownConfig(t *testing.T) {
+	settings := &moderationEngineSettings{}
+	h := NewContentModerationHandler(service.NewContentModerationService(settings, nil, nil, nil, nil, nil, nil, nil))
+	const path = "/api/v1/admin/risk-control/config"
+	router := gin.New()
+	router.PUT(path, h.UpdateConfig)
+
+	for _, tc := range []struct {
+		body    string
+		enabled bool
+	}{
+		{`{"session_cooldown_enabled":true,"session_cooldown_ttl_seconds":900,"multi_key_escalation_threshold":0}`, true},
+		{`{"session_cooldown_enabled":false}`, false},
+	} {
+		req := httptest.NewRequest(http.MethodPut, path, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+		var stored map[string]any
+		var response struct {
+			Data map[string]any `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(settings.value), &stored))
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+		for _, config := range []map[string]any{stored, response.Data} {
+			require.Equal(t, tc.enabled, config["session_cooldown_enabled"])
+			require.Equal(t, float64(900), config["session_cooldown_ttl_seconds"])
+			require.Equal(t, float64(0), config["multi_key_escalation_threshold"])
 		}
 	}
 }
