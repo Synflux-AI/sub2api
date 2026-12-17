@@ -28,6 +28,8 @@ type contentModerationConfigRequest struct {
 	BaseURL       *string                                               `json:"base_url"`
 	Model         *string                                               `json:"model"`
 
+	SessionCooldownEnabled      *bool   `json:"session_cooldown_enabled"`
+	SessionCooldownTTLSeconds   *int    `json:"session_cooldown_ttl_seconds"`
 	MultiKeyEscalationThreshold *int    `json:"multi_key_escalation_threshold"`
 	SevereBanThreshold          *int    `json:"severe_ban_threshold"`
 	BurstBanThreshold           *int    `json:"burst_ban_threshold"`
@@ -132,6 +134,8 @@ func (h *ContentModerationHandler) UpdateConfig(c *gin.Context) {
 		BurstWindowMinutes:             req.BurstWindowMinutes,
 		BurstBanThreshold:              req.BurstBanThreshold,
 		SevereBanThreshold:             req.SevereBanThreshold,
+		SessionCooldownEnabled:         req.SessionCooldownEnabled,
+		SessionCooldownTTLSeconds:      req.SessionCooldownTTLSeconds,
 		MultiKeyEscalationThreshold:    req.MultiKeyEscalationThreshold,
 		AutoBanEnabled:                 req.AutoBanEnabled,
 		BanThreshold:                   req.BanThreshold,
