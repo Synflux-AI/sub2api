@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/redis/go-redis/v9"
@@ -16,6 +17,23 @@ type contentModerationHashCache struct {
 
 func NewContentModerationHashCache(rdb *redis.Client) service.ContentModerationHashCache {
 	return &contentModerationHashCache{rdb: rdb}
+}
+
+const cooldownPrefix = "content_moderation:session:v1:"
+
+func (c *contentModerationHashCache) StartSessionCooldown(ctx context.Context, key string, ttl time.Duration) error {
+	if c == nil || c.rdb == nil || key == "" || ttl <= 0 {
+		return nil
+	}
+	return c.rdb.SetNX(ctx, cooldownPrefix+key, "1", ttl).Err()
+}
+
+func (c *contentModerationHashCache) SessionCoolingDown(ctx context.Context, key string) (bool, error) {
+	if c == nil || c.rdb == nil || key == "" {
+		return false, nil
+	}
+	n, err := c.rdb.Exists(ctx, cooldownPrefix+key).Result()
+	return n > 0, err
 }
 
 func (c *contentModerationHashCache) RecordFlaggedInputHash(ctx context.Context, inputHash string) error {

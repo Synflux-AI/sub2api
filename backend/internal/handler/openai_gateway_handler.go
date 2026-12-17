@@ -5306,6 +5306,12 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 		DurationMs:        service.OpsRequestElapsedMs(c),
 	}
 	cyberLogOnly := h.cyberPolicyLogOnly(c, apiKey, model)
+	if mark.Code == "content_policy" && !cyberLogOnly {
+		cmSvc.CooldownUpstreamSession(requestCtx, service.ContentModerationCheckInput{
+			APIKeyID: apiKeyID, UserID: userID, GroupID: groupID, AccountID: accountID,
+			Model: model, ClientSessionID: sessionID, Body: cyberBlockBody,
+		})
+	}
 	if gwSvc != nil && apiKey != nil && !cyberLogOnly && mark.Code != "content_policy" {
 		block := buildCyberSessionBlock(apiKey.ID, c, cyberBlockBody)
 		if len(block.Keys) > 0 {

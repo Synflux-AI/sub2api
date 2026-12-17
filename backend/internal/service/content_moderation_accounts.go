@@ -152,7 +152,7 @@ func (s *ContentModerationService) ShouldDeferForAccountExclusion(ctx context.Co
 		return false
 	}
 	cfg := snapshot.config
-	if cfg == nil || !cfg.Enabled || cfg.Mode == ContentModerationModeOff {
+	if cfg == nil || (!cfg.SessionCooldownEnabled && (!cfg.Enabled || cfg.Mode == ContentModerationModeOff)) {
 		return false
 	}
 	return snapshot.matchesScope(input.UserID, input.GroupID, input.Model)

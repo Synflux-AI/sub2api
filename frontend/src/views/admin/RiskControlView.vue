@@ -869,6 +869,17 @@
                 </div>
                 <Toggle v-model="configForm.auto_ban_enabled" />
               </div>
+              <div class="flex items-center gap-4 rounded-lg border border-gray-100 p-4 dark:border-dark-700 lg:col-span-2">
+                <div class="flex-1">
+                  <p class="text-sm font-medium text-gray-900 dark:text-white">{{ t('admin.riskControl.sessionCooldown') }}</p>
+                  <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.riskControl.sessionCooldownHint') }}</p>
+                </div>
+                <label v-if="configForm.session_cooldown_enabled" class="w-28">
+                  <span class="input-label">{{ t('admin.riskControl.cooldownSeconds') }}</span>
+                  <input v-model.number="configForm.session_cooldown_ttl_seconds" data-test="cooldown-ttl" type="number" min="1" max="86400" class="input" />
+                </label>
+                <Toggle v-model="configForm.session_cooldown_enabled" data-test="cooldown-toggle" :aria-label="t('admin.riskControl.sessionCooldown')" />
+              </div>
               <div class="flex items-center justify-between rounded-lg border border-gray-100 p-4 dark:border-dark-700 lg:col-span-2">
                 <div>
                   <p class="text-sm font-medium text-gray-900 dark:text-white">{{ t('admin.riskControl.cyberPolicyExcludeBan') }}</p>
@@ -1067,7 +1078,7 @@
               {{ engineLabel(inputDetailRow.engine_meta.engine) }} · {{ inputDetailRow.engine_meta.model || '-' }} · {{ inputDetailRow.engine_meta.rules_version || '-' }}
               <span v-if="inputDetailRow.engine_meta.skipped_images"> · {{ t('admin.riskControl.skippedImages', { count: inputDetailRow.engine_meta.skipped_images }) }}</span>
             </template>
-            <template v-else>{{ ['cyber_policy', 'image_safety', 'keyword_block', 'hash_block'].includes(inputDetailRow.action) ? '-' : t('admin.riskControl.legacyAuditSource') }}</template>
+            <template v-else>{{ ['cyber_policy', 'image_safety', 'keyword_block', 'hash_block', 'session_block'].includes(inputDetailRow.action) ? '-' : t('admin.riskControl.legacyAuditSource') }}</template>
           </div>
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div class="rounded-lg border border-gray-100 bg-gray-50 p-4 dark:border-dark-700 dark:bg-dark-800/70">
@@ -1282,6 +1293,8 @@ const configForm = reactive({
   block_message: defaultBlockMessage(),
   email_on_hit: true,
   auto_ban_enabled: false,
+  session_cooldown_enabled: false,
+  session_cooldown_ttl_seconds: 3600,
   cyber_policy_exclude_from_ban_count: false,
   ban_threshold: 10,
   violation_window_hours: 720,
@@ -1804,6 +1817,8 @@ function applyConfig(config: ContentModerationConfig) {
   configForm.block_message = config.block_message || defaultBlockMessage()
   configForm.email_on_hit = config.email_on_hit ?? true
   configForm.auto_ban_enabled = config.auto_ban_enabled ?? false
+  configForm.session_cooldown_enabled = config.session_cooldown_enabled ?? false
+  configForm.session_cooldown_ttl_seconds = config.session_cooldown_ttl_seconds ?? 3600
   configForm.cyber_policy_exclude_from_ban_count = config.cyber_policy_exclude_from_ban_count ?? false
   configForm.ban_threshold = config.ban_threshold || 10
   configForm.violation_window_hours = config.violation_window_hours || 720
@@ -1893,6 +1908,11 @@ async function saveConfig() {
       appStore.showError(t('admin.riskControl.scopeRequired'))
       return
     }
+    const ttl = configForm.session_cooldown_ttl_seconds
+    if (configForm.session_cooldown_enabled && (!Number.isInteger(ttl) || ttl < 1 || ttl > 86400)) {
+      appStore.showError(t('admin.riskControl.cooldownRange'))
+      return
+    }
     const payload: UpdateContentModerationConfig = {
       engine: configForm.engine,
       enabled: configForm.enabled,
@@ -1920,6 +1940,8 @@ async function saveConfig() {
       block_message: configForm.block_message || defaultBlockMessage(),
       email_on_hit: configForm.email_on_hit,
       auto_ban_enabled: configForm.auto_ban_enabled,
+      session_cooldown_enabled: configForm.session_cooldown_enabled,
+      session_cooldown_ttl_seconds: configForm.session_cooldown_enabled ? ttl : undefined,
       cyber_policy_exclude_from_ban_count: configForm.cyber_policy_exclude_from_ban_count,
       ban_threshold: Number(configForm.ban_threshold) || 10,
       violation_window_hours: Number(configForm.violation_window_hours) || 720,
@@ -2228,6 +2250,7 @@ function modeDescription(mode: ModerationMode): string {
 }
 
 function resultLabel(row: ContentModerationLog): string {
+  if (row.action === 'session_block') return t('admin.riskControl.action.sessionBlock')
   if (row.action === 'cyber_policy') return t('admin.riskControl.action.cyberPolicy')
   if (row.action === 'image_safety') return t('admin.riskControl.action.imageSafety')
   if (row.action === 'keyword_block') return t('admin.riskControl.action.keywordBlock')
@@ -2238,7 +2261,7 @@ function resultLabel(row: ContentModerationLog): string {
 }
 
 function resultBadgeClass(row: ContentModerationLog): string {
-  if (row.action === 'block' || row.action === 'keyword_block' || row.action === 'cyber_policy') return 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
+  if (['block', 'keyword_block', 'session_block', 'cyber_policy'].includes(row.action)) return 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
   // image_safety stores the upstream rejection in `error`; it is a log-only hit, not an audit failure.
   if (row.action === 'image_safety') return 'bg-pink-100 text-pink-700 dark:bg-pink-900/30 dark:text-pink-300'
   if (row.action === 'error' || row.error) return 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'

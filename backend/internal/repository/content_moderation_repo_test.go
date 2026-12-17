@@ -10,8 +10,28 @@ import (
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 )
+
+func TestModerationSessionCooldownExpires(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	cache := NewContentModerationHashCache(client)
+	ctx := context.Background()
+	require.NoError(t, cache.StartSessionCooldown(ctx, "a", time.Hour))
+	server.FastForward(59 * time.Minute)
+	require.NoError(t, cache.StartSessionCooldown(ctx, "a", time.Hour))
+	hit, err := cache.SessionCoolingDown(ctx, "a")
+	require.NoError(t, err)
+	require.True(t, hit)
+	server.FastForward(time.Minute)
+	hit, err = cache.SessionCoolingDown(ctx, "a")
+	require.NoError(t, err)
+	require.False(t, hit)
+}
 
 func TestModerationKeyBanTransaction(t *testing.T) {
 	for _, tc := range []struct {
@@ -31,7 +51,7 @@ func TestModerationKeyBanTransaction(t *testing.T) {
 		m.ExpectBegin()
 		m.ExpectQuery("SELECT role FROM users").WithArgs(uid).WillReturnRows(sqlmock.NewRows([]string{"role"}).AddRow(tc.role))
 		m.ExpectQuery("INSERT INTO content_moderation_logs").WillReturnRows(sqlmock.NewRows([]string{"id", "created_at"}).AddRow(1, time.Now()))
-		m.ExpectQuery("WITH hits AS").WithArgs(uid, kid, sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), false).WillReturnRows(sqlmock.NewRows([]string{"id", "name", "total", "burst", "severe", "reason", "at"}).AddRow(kid, "test", 5, 5, 0, "", nil))
+		m.ExpectQuery(regexp.QuoteMeta("action NOT IN ('hash_block', 'session_block')")).WithArgs(uid, kid, sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), false).WillReturnRows(sqlmock.NewRows([]string{"id", "name", "total", "burst", "severe", "reason", "at"}).AddRow(kid, "test", 5, 5, 0, "", nil))
 		m.ExpectQuery("UPDATE api_keys SET status='inactive'").WithArgs(kid, uid, "burst").WillReturnRows(sqlmock.NewRows([]string{"key"}).AddRow("test-key"))
 		if tc.role != service.RoleAdmin && tc.threshold > 0 {
 			m.ExpectQuery("SELECT COUNT.*DISTINCT api_key_id").WithArgs(uid, kid, sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(tc.others))
@@ -113,7 +133,7 @@ func TestBuildContentModerationLogWhere_BlockedIncludesAllBlockActions(t *testin
 
 	require.Empty(t, args)
 	sql := strings.Join(where, " AND ")
-	require.Contains(t, sql, "l.action IN ('block', 'keyword_block', 'hash_block', 'upstream_block', 'cyber_policy', 'image_safety')")
+	require.Contains(t, sql, "l.action IN ('block', 'keyword_block', 'hash_block', 'session_block', 'upstream_block', 'cyber_policy', 'image_safety')")
 	require.NotContains(t, sql, "l.action = 'block'")
 }
 
@@ -133,7 +153,7 @@ func TestContentModerationRepositoryCountFlaggedByUserSince_ExcludesHashBlock(t 
 
 	repo := NewContentModerationRepository(db)
 	since := time.Now().Add(-time.Hour)
-	mock.ExpectQuery(regexp.QuoteMeta("AND action <> 'hash_block'")).
+	mock.ExpectQuery(regexp.QuoteMeta("AND action NOT IN ('hash_block', 'session_block')")).
 		WithArgs(int64(1001), since, false, "").
 		WillReturnRows(sqlmock.NewRows([]string{"count", "seen"}).AddRow(2, false))
 

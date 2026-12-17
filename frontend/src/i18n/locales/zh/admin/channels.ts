@@ -397,6 +397,10 @@ export default {
       defaultBlockMessage: '内容审计命中风险规则，请调整输入后重试',
       emailOnHit: '命中后发送邮件',
       emailOnHitHint: '开启后每次达到阈值都会向用户发送风控提醒邮件；自动封禁通知始终发送。',
+      sessionCooldown: '违规会话冷却',
+      sessionCooldownHint: '本地或上游拦截后，暂停同一密钥下的违规会话。无会话标识时按首条用户文本匹配。冷却期内重试不计次。',
+      cooldownSeconds: '冷却时长（秒）',
+      cooldownRange: '请输入 1 至 86400 之间的整数秒数。',
       autoBan: '自动封禁用户',
       autoBanHint: '达到阈值后按所选范围封禁。',
       scopeRules: '审计范围（命中任一规则即生效）',
@@ -576,6 +580,7 @@ export default {
       },
       action: {
         block: '拦截',
+        sessionBlock: '会话冷却拦截',
         keywordBlock: '关键词拦截',
         cyberPolicy: '网络安全策略',
         imageSafety: '生图安全拒绝',

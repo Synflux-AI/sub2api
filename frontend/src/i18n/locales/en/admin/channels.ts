@@ -397,6 +397,10 @@ export default {
       defaultBlockMessage: 'Content audit matched a risk rule. Please adjust your input and try again.',
       emailOnHit: 'Email on Hit',
       emailOnHitHint: 'When enabled, send a risk-control email on every hit; auto-ban notices are always sent.',
+      sessionCooldown: 'Session cooldown',
+      sessionCooldownHint: 'After a local or upstream block, pause the session on this API key. Without a session ID, match the first user text. Retries during cooldown do not count toward bans.',
+      cooldownSeconds: 'Duration (s)',
+      cooldownRange: 'Enter a whole number of seconds from 1 to 86400.',
       autoBan: 'Auto Ban User',
       autoBanHint: 'Apply the selected ban scope when a threshold is reached.',
       scopeRules: 'Audit scope (match any rule)',
@@ -576,6 +580,7 @@ export default {
       },
       action: {
         block: 'Blocked',
+        sessionBlock: 'Session cooldown',
         keywordBlock: 'Keyword Blocked',
         cyberPolicy: 'Cyber policy',
         imageSafety: 'Image safety rejection',
