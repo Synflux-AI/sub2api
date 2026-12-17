@@ -447,6 +447,7 @@ type ContentModerationDecision struct {
 
 type ContentModerationLog struct {
 	PenaltyID         string                       `json:"-"`
+	AutoBanReason     string                       `json:"-"`
 	AutoBannedScope   string                       `json:"auto_banned_scope"`
 	EngineMeta        *ContentModerationEngineMeta `json:"engine_meta,omitempty"`
 	ID                int64                        `json:"id"`
@@ -578,6 +579,7 @@ type ContentModerationService struct {
 	userRepo                 UserRepository
 	proxyRepo                ProxyRepository
 	authCacheInvalidator     APIKeyAuthCacheInvalidator
+	larkService              *LarkService
 	emailService             *EmailService
 	httpClient               *http.Client
 	moderationProxyCache     atomic.Pointer[moderationProxyURLCacheEntry]
@@ -676,6 +678,7 @@ func NewContentModerationService(
 		proxyRepo:            proxyRepo,
 		authCacheInvalidator: authCacheInvalidator,
 		emailService:         emailService,
+		larkService:          NewLarkService(),
 		httpClient:           sharedModerationDirectHTTPClient(),
 		workerCount:          maxContentModerationWorkerCount,
 		asyncQueueLazy:       true,
@@ -2404,6 +2407,9 @@ func (s *ContentModerationService) applyFlaggedAccountSideEffects(ctx context.Co
 		}
 		log.AutoBanned = true
 		log.AutoBannedScope = "user"
+		if autoBanJustApplied {
+			s.notifyModerationBan(log, "cumulative")
+		}
 	}
 	return autoBanJustApplied
 }
@@ -2560,7 +2566,7 @@ func defaultContentModerationConfig() *ContentModerationConfig {
 		BlockStatus:          defaultContentModerationBlockHTTPStatus,
 		BlockMessage:         defaultContentModerationBlockMessage,
 		EmailOnHit:           true,
-		AutoBanEnabled:       true,
+		AutoBanEnabled:       false,
 		BanThreshold:         defaultContentModerationBanThreshold,
 		ViolationWindowHours: defaultContentModerationViolationWindowHours,
 		RetryCount:           defaultContentModerationRetryCount,

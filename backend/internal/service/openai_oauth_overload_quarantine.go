@@ -428,14 +428,21 @@ func (s *SettingService) GetOpenAIOAuthOverloadQuarantineSettingsCached(ctx cont
 // GetOpsLarkNotificationConfig reads the global ops_lark_notification_config setting
 // for reuse when a feature does not specify a dedicated custom webhook URL.
 func (s *SettingService) GetOpsLarkNotificationConfig(ctx context.Context) (*OpsLarkNotificationConfig, error) {
+	if s == nil {
+		return defaultOpsLarkNotificationConfig(), nil
+	}
+	return readOpsLarkNotificationConfig(ctx, s.settingRepo)
+}
+
+func readOpsLarkNotificationConfig(ctx context.Context, repo SettingRepository) (*OpsLarkNotificationConfig, error) {
 	defaultCfg := defaultOpsLarkNotificationConfig()
-	if s == nil || s.settingRepo == nil {
+	if repo == nil {
 		return defaultCfg, nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	raw, err := s.settingRepo.GetValue(ctx, SettingKeyOpsLarkNotificationConfig)
+	raw, err := repo.GetValue(ctx, SettingKeyOpsLarkNotificationConfig)
 	if err != nil {
 		if errors.Is(err, ErrSettingNotFound) {
 			return defaultCfg, nil

@@ -97,6 +97,7 @@ func (r *contentModerationRepository) RecordKeyViolation(ctx context.Context, cf
 	}
 	if key != "" {
 		event.AutoBanned = true
+		event.AutoBanReason = reason
 		event.AutoBannedScope = "api_key"
 		if role != service.RoleAdmin && !adminFallback {
 			var distinctOthers int

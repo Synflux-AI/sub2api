@@ -45,6 +45,7 @@ func TestModerationKeyBanTransaction(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "test-key", key)
 		require.Equal(t, tc.scope, l.AutoBannedScope)
+		require.Equal(t, "burst", l.AutoBanReason)
 		require.NoError(t, m.ExpectationsWereMet())
 		m.ExpectClose()
 		require.NoError(t, db.Close())

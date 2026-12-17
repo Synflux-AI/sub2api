@@ -1572,6 +1572,7 @@ func TestContentModerationAutoBanSkipsAdminAccount(t *testing.T) {
 	})
 
 	cfg := defaultContentModerationConfig()
+	cfg.AutoBanEnabled = true
 	cfg.BanThreshold = 2
 	cfg.ViolationWindowHours = 24
 
@@ -1599,6 +1600,7 @@ func TestContentModerationAutoBanSkipsAdminAccount(t *testing.T) {
 
 func TestContentModerationAutoBanDisablesRegularUserAtThreshold(t *testing.T) {
 	cfg := defaultContentModerationConfig()
+	cfg.AutoBanEnabled = true
 	cfg.BanThreshold = 2
 	cfg.ViolationWindowHours = 24
 
@@ -1622,6 +1624,7 @@ func TestContentModerationAutoBanDisablesRegularUserAtThreshold(t *testing.T) {
 func TestContentModerationDelayedObserveAfterUserBan(t *testing.T) {
 	cfg := defaultContentModerationConfig()
 	cfg.BanScope = "user"
+	cfg.AutoBanEnabled = true
 	cfg.BanThreshold = 2
 	userID := int64(1001)
 	repo := &contentModerationTestRepo{}
@@ -1648,6 +1651,7 @@ func TestContentModerationDelayedObserveAfterUserBan(t *testing.T) {
 
 func TestContentModerationAdminBelowBanThresholdRecordsViolationOnly(t *testing.T) {
 	cfg := defaultContentModerationConfig()
+	cfg.AutoBanEnabled = true
 	cfg.BanThreshold = 2
 	cfg.ViolationWindowHours = 24
 
@@ -1977,6 +1981,7 @@ func TestContentModerationScopeEvidence(t *testing.T) {
 	cfg := defaultContentModerationModelFilterTestConfig()
 	cfg.ScopeRules = []ContentModerationScopeRule{{AllGroups: true, ModelFilter: ContentModerationModelFilter{Type: "include", Models: []string{"gpt"}}}}
 	cfg.ExcludedUserIDs = []int64{2}
+	cfg.AutoBanEnabled = true
 	cfg.BanThreshold = 1
 	svc, repo := newContentModerationModelFilterTestService(t, cfg)
 	ctx := context.Background()

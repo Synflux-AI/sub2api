@@ -16,6 +16,8 @@ func TestModerationKeyPolicy(t *testing.T) {
 	cfg, err := parseContentModerationConfig("")
 	require.NoError(t, err)
 	require.Equal(t, "api_key", cfg.BanScope)
+	require.False(t, cfg.AutoBanEnabled)
+	cfg.AutoBanEnabled = true
 	legacy, err := parseContentModerationConfig(`{"ban_threshold":7}`)
 	require.NoError(t, err)
 	require.Equal(t, "user", legacy.BanScope)
@@ -86,7 +88,7 @@ func TestModerationKeyInvalidationAndEscalation(t *testing.T) {
 	repo := &keyBanTestRepo{}
 	cache := &contentModerationTestAuthCacheInvalidator{}
 	users := &contentModerationTestUserRepo{user: &User{ID: 1, Role: RoleAdmin, Status: StatusActive}}
-	settings := &contentModerationTestSettingRepo{values: map[string]string{SettingKeyRiskControlEnabled: "true"}}
+	settings := &contentModerationTestSettingRepo{values: map[string]string{SettingKeyRiskControlEnabled: "true", SettingKeyContentModerationConfig: `{"ban_scope":"api_key","auto_ban_enabled":true}`}}
 	svc := NewContentModerationService(settings, repo, nil, nil, users, nil, cache, nil)
 	t.Cleanup(svc.Stop)
 	ctx := context.Background()
@@ -98,6 +100,7 @@ func TestModerationKeyInvalidationAndEscalation(t *testing.T) {
 	require.NoError(t, svc.UnbanKey(ctx, 2))
 	require.Len(t, cache.keys, 2)
 	cfg := defaultContentModerationConfig()
+	cfg.AutoBanEnabled = true
 	cfg.BanThreshold = 1
 	l := newContentModerationFlaggedLog(1)
 	id := int64(2)
