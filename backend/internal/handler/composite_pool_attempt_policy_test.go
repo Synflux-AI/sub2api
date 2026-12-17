@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/responseoutcome"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -319,4 +320,22 @@ func TestCompositePoolAttemptChannelPolicyIsPureAndLazy(t *testing.T) {
 	require.False(t, mapping.Mapped)
 	require.LessOrEqual(t, repo.listAllCnt, 1,
 		"channel cache must be built lazily once; repeat checks must read the in-process snapshot")
+}
+
+// 池委派 OpenAI 网关链的计费也要补齐结束原因观测（#409 免收依赖它）。即使缺少计费
+// 依赖提前返回，stamp 也必须先执行；用 ClientDisconnect 回填作为执行的可见证据。
+func TestSubmitDelegatedOpenAIUsageStampsResponseOutcome(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	res := &service.OpenAIForwardResult{
+		ClientDisconnect: true,
+		ResponseOutcome:  &responseoutcome.Outcome{Protocol: responseoutcome.ProtocolAnthropicMessages},
+	}
+	h := &GatewayHandler{}
+	h.submitDelegatedOpenAIUsage(c, delegatedOpenAIUsage{Result: res})
+
+	require.True(t, res.ResponseOutcome.ClientDisconnected)
+	require.NotPanics(t, func() { h.submitDelegatedOpenAIUsage(c, delegatedOpenAIUsage{}) })
 }

@@ -22,7 +22,7 @@ Anthropic 上游先回 HTTP 200 并下发 `message_start`（其中已带 `input_
 判定条件（全部满足才免收，`streamErrorBillingWaivedReason`）：
 
 - 协议为 Anthropic Messages，且是流式请求；
-- 流以错误结束，且有正面证据：观察到流内 `error` 事件；或既没有 `message_stop` 终态，也没有在 `message_delta` 里拿到 `stop_reason`（上游已回报 `stop_reason`、只是缺 `message_stop` 时照常计费）；
+- 流以错误结束，且有正面证据：观察到流内 `error` 事件；或既没有终态（`message_stop` 或 `data: [DONE]`，与网关判定流正常结束的口径一致），也没有在 `message_delta` 里拿到 `stop_reason`（上游已回报 `stop_reason`、只是缺 `message_stop` 时照常计费）；
 - 没有交付任何 content block（`response_outcome.content_block=false`，thinking 块也算已交付）；
 - 不是客户端先行断开（`client_disconnected=false`）。
 
@@ -31,6 +31,8 @@ Anthropic 上游先回 HTTP 200 并下发 `message_start`（其中已带 `input_
 - `actual_cost` 置 0，不扣余额 / 订阅用量 / API Key 配额与限速；
 - token、各分项成本与 `total_cost` 照常落库，账号成本统计（`account_stats_cost`）与账号配额照常计算——上游是否向我们收费与是否向客户收费是两回事；
 - `billing_waived_reason` 写 `stream_error_before_content`，管理端用量明细在费用旁显示「报错未计费」标记；同时打一条 `billing.stream_error_waived` 结构化日志，便于按账号统计免收量。
+
+`billing_waived_reason` 只是免收原因枚举，管理端与用户侧用量接口都会返回，用于解释 `actual_cost=0`；`response_outcome` 仍仅管理端可见。池委派到 OpenAI 网关计费链（如 Anthropic 原生上游）的请求同样适用本判定。
 
 已交付任何 content block 后再报错的请求仍按已观测的 usage 计费；观测缺失（`response_outcome` 为空）的路径保持原有计费口径。
 

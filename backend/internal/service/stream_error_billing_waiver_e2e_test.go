@@ -48,6 +48,7 @@ var (
 	waiverE2EError        = waiverE2EEvent{"error", waiverAPIError}
 	// 不带 stop_reason 的 message_delta：只有 usage，上游并未宣告正常结束。
 	waiverE2EUsageOnlyDelta = waiverE2EEvent{"message_delta", `{"type":"message_delta","delta":{},"usage":{"output_tokens":0}}`}
+	waiverE2EDone           = waiverE2EEvent{"", "[DONE]"}
 )
 
 func newWaiverE2EContext(t *testing.T, userAgent string) (*gin.Context, *httptest.ResponseRecorder) {
@@ -231,4 +232,26 @@ func TestStreamErrorBillingWaiverE2E_PassthroughErrorBeforeContentIsWaived(t *te
 
 	log, deducts := recordStreamUsage(t, "e2e_pt_err", outcome, true)
 	requireWaived(t, log, deducts)
+}
+
+func TestStreamErrorBillingWaiverE2E_NonPassthroughDoneSentinelIsBilled(t *testing.T) {
+	// 中转以 [DONE] 收尾、没有 message_stop 也没有 stop_reason：网关按正常结束返回，
+	// 观测必须与之同口径，不能把它当成「交付内容前报错」免收。
+	body := waiverE2ESSE(waiverE2EStart, waiverE2EUsageOnlyDelta, waiverE2EDone)
+	outcome, _, err := runNonPassthroughStream(t, waiverE2ENonClaudeCodeUA, body)
+	require.NoError(t, err)
+	require.True(t, outcome.Terminal)
+
+	log, deducts := recordStreamUsage(t, "e2e_nonpt_done", outcome, false)
+	requireBilled(t, log, deducts)
+}
+
+func TestStreamErrorBillingWaiverE2E_PassthroughDoneSentinelIsBilled(t *testing.T) {
+	body := waiverE2ESSE(waiverE2EStart, waiverE2EUsageOnlyDelta, waiverE2EDone)
+	outcome, err := runPassthroughStream(t, body)
+	require.NoError(t, err)
+	require.True(t, outcome.Terminal)
+
+	log, deducts := recordStreamUsage(t, "e2e_pt_done", outcome, false)
+	requireBilled(t, log, deducts)
 }

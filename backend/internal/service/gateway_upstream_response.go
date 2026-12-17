@@ -953,6 +953,9 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 
 		if dataLine == "[DONE]" {
 			sawTerminalEvent = true
+			// 与 sawTerminalEvent 同口径告知结束原因观测器，否则 #409 免收会把网关判定为
+			// 正常结束的流当成「交付内容前报错」。
+			observer.outcomeObserver().ObserveAnthropicDone()
 			block := ""
 			if eventName != "" {
 				block = "event: " + eventName + "\n"

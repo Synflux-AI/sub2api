@@ -671,3 +671,17 @@ func TestObserveAnthropicContentBlock(t *testing.T) {
 		t.Fatalf("非流式带 content 的消息应标记 content_block: %+v", got)
 	}
 }
+
+func TestObserveAnthropicDoneSentinel(t *testing.T) {
+	o := NewObserver("")
+	o.ObserveAnthropicPayload([]byte("[DONE]"))
+	require.Nil(t, o.Snapshot(), "只收到 [DONE] 不应产生观测")
+
+	o.ObserveAnthropicPayload([]byte(`{"type":"message_start","message":{"usage":{"input_tokens":10}}}`))
+	o.ObserveAnthropicPayload([]byte(" [DONE] "))
+	got := o.Snapshot()
+	require.NotNil(t, got)
+	require.Equal(t, ProtocolAnthropicMessages, got.Protocol)
+	require.True(t, got.Terminal, "[DONE] 与网关 anthropicStreamEventIsTerminal 同口径视为终态")
+	require.False(t, got.ContentBlock)
+}
