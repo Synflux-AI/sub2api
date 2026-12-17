@@ -1,78 +1,38 @@
 # Sub2API repository workflow
 
-## Repository topology
+## Non-negotiable rules
 
-- `origin` is the project fork at `https://github.com/Synflux-AI/sub2api.git`.
-- `upstream` is the source repository at `https://github.com/Wei-Shaw/sub2api.git`.
-- `upstream` is read-only for this project. Never push branches, tags, or commits to it.
-- `main` mirrors `upstream/main`. Do not develop, release, or deploy directly from `main`.
-- `release` is this project's integration and release branch. Import upstream changes into it one way through local `main`.
-- Do not create or use a local `dev` branch unless explicitly requested.
+- Always redact secrets, private and production IPs, and customer data from code, logs, responses, commits, Issues, PRs, reviews, and releases. Before publishing, verify live repository visibility with `gh repo view --json visibility Synflux-AI/sub2api`. Redaction applies at every visibility level.
+- Use synthetic fixtures and neutral placeholders. Remove supplier and channel details, internal hostnames, private links, and identifying timestamps. Sanitize upstream payloads before logging.
+- If data leaks, notify maintainers and remove exposed posts or revisions. Edits can leave history and notifications intact. Leave Git history rewrites to maintainers.
+- Push only to `origin` (`Synflux-AI/sub2api`). Target its `release` branch for PRs. Never push or open PRs to `upstream` (`Wei-Shaw/sub2api`).
+- Keep `main` an exact mirror of `upstream/main`. Never release or deploy from it. Never edit or commit directly on `main` or `release`, including automated version updates.
 
-## Synchronizing upstream
+## Synchronization and development
 
-- Before syncing, inspect `git status` and preserve unrelated local changes.
-- Fetch from `upstream`, fast-forward local `main` to `upstream/main`, then merge local `main` into `release`.
-- If either branch has diverged unexpectedly, stop and resolve the branch history deliberately; do not reset or discard commits.
-- Push only to `origin` when the project workflow requires updating the project fork. Never push back to `upstream`.
-
-## Development workflow
-
-- Formal feature, bug, configuration, migration, deployment, and product-behavior changes use an existing Issue when one exists.
-- Read-only investigation, review, diagnosis, and purely mechanical changes may skip Issue and branch ceremony.
-- Start implementation from an up-to-date `release` in a working branch. Never edit or commit directly on `main` or `release`.
-- Use `<type>/<short-description>` or `<type>/<issue-number>-<short-description>` with one of `feat`, `fix`, `docs`, `refactor`, `test`, `ci`, or `chore`. Use lowercase ASCII kebab-case and no username/tool prefix.
-- PRs for project changes target the project's `release`; do not open reverse-contribution PRs to `Wei-Shaw/sub2api`.
-- After merge, delete the remote branch and remove its local worktree after confirming it is clean.
-
-## Documentation and design
-
-- `AGENTS.md` is the repository workflow source of truth. `CLAUDE.md` is a symlink to this file.
-- `README.md` documents user-facing setup and usage. `DEV_GUIDE.md` documents environment setup and troubleshooting.
-- Do not create new `openspec/changes` artifacts. Existing files there are historical design records; use ordinary Markdown in `docs/` or the Issue/PR for new work.
-- Update API, migration, deployment, or behavior documentation in the same change when it becomes stale.
+- Check `git status` and preserve local changes. Fetch `upstream`, fast-forward local `main` to `upstream/main`, then merge local `main` into `release`. Stop on unexpected divergence. Never use `git reset --hard` or discard commits to force a sync.
+- Use an existing Issue when applicable. Branch from up-to-date `release`. Create or use a local `dev` branch only on explicit request.
+- Name branches `<type>/<short-description>` or `<type>/<issue-number>-<short-description>` in lowercase ASCII kebab-case. Use `feat`, `fix`, `docs`, `refactor`, `test`, `ci`, or `chore` without username or tool prefixes.
+- Write commit titles and bodies in Chinese. English technical identifiers are fine. Exclude generated frontend output, test databases, caches, local overrides, and secrets.
+- After merge, delete the remote branch and verify the local worktree is clean before removing it.
 
 ## Validation
 
-- Backend uses Go modules; frontend uses pnpm. Do not add npm, yarn, or Bun lockfiles or change the package manager without an explicit migration request.
-- Format changed Go files with `gofmt`.
-- Before a backend PR, run `cd backend && make test-unit`, `make test-integration`, `golangci-lint run ./...`, and `govulncheck ./...`.
-- For frontend changes, run `cd frontend && pnpm install --frozen-lockfile`, the relevant lint/typecheck/tests, and `pnpm run build` when the bundle or embedded assets are affected.
-- After Ent schema changes, run `go generate ./ent` and commit the generated files. Migration changes require a disposable-database smoke test.
-- Deployment changes require the relevant Compose or shell validation and a focused local smoke test. GitHub Actions is authoritative for CI gates; Jenkins is not a second CI system.
+- Use Go modules in `backend/` and pnpm with `frontend/pnpm-lock.yaml` in `frontend/`. Changing package managers or adding other lockfiles requires an explicit migration request.
+- Format changed Go files with `gofmt`. From `backend/`, lint changed packages with `golangci-lint run <package-paths>`. Before a backend PR, run `make test-unit`, `make test-integration`, `golangci-lint run ./...`, and `govulncheck ./...`.
+- After Ent schema changes, run `go generate ./ent` from `backend/` and commit generated files. Smoke-test migrations on a disposable database.
+- From `frontend/`, run `pnpm install --frozen-lockfile` and relevant lint, type checks, and tests. Run `pnpm run build` for bundle or embedded asset changes.
+- Validate affected Compose files or shell scripts and smoke-test deployment changes locally.
+- Require focused regression tests and review for client protocol, streaming, provider compatibility, authorization, data access, migration, release, and deployment changes.
 
-## CI, release, and deployment
+## Releases and deployment
 
-- GitHub Actions owns pull-request CI, security scanning, and production image publication. Do not duplicate those jobs in Jenkins.
-- Production releases originate only from a protected version tag (`vX.Y.Z` or `vX.Y.Z.N`) whose commit belongs to `origin/release` and has passed the required GitHub Actions checks.
-- Tag naming encodes which upstream version `release` is synced to:
-  - A release that syncs upstream reuses the upstream version tag exactly, e.g. `v0.2.27` after merging upstream `v0.2.27`.
-  - A release of project-only changes appends a fourth segment to the last synced upstream version, incrementing it for each release: `v0.2.27.1`, `v0.2.27.2`, ... The next upstream sync resets to the upstream tag (e.g. `v0.2.28`).
-  - Before tagging, determine the last synced upstream version from the latest three-part tag on `origin/release` (`git tag --merged origin/release --sort=-v:refname`); never invent a three-part version that does not exist upstream.
-- Publish only the Linux `amd64` image to `ghcr.io/synflux-ai/sub2api`, using the immutable version tag. Do not publish binary archives, multi-architecture images, Docker Hub images, or a second copy of the image unless explicitly requested.
-- Release automation must not commit generated version changes to `main`; `main` remains an exact mirror of `Wei-Shaw/sub2api`.
-- Backend production deployment is a separate, manually triggered Jenkins job. It pulls an already-published immutable GHCR version or digest, updates the Docker Swarm service, and verifies rollout health.
-- Jenkins must not rebuild or republish the backend image, rerun CI, deploy from source, or deploy automatically on branch pushes or tags. Do not deploy `latest` to production.
+- GitHub Actions owns CI, security scans, and image publication. Release only from a protected version tag on a commit reachable from `origin/release` that passed required checks.
+- Find the latest synced three-part tag with `git tag --merged origin/release --sort=-v:refname`. Reuse the exact upstream `vX.Y.Z` tag for each sync. For project-only releases, append an incrementing fourth segment starting at `.1` until the next sync.
+- Publish only the immutable Linux `amd64` image to the project's GHCR repository unless explicitly requested otherwise. Never publish production artifacts manually.
+- Deploy only through the manual Jenkins gate using a published immutable version or digest. Verify rollout health. Never rerun CI, rebuild, republish, deploy from source or `latest`, or trigger deployment automatically on pushes or tags.
 
-## Security
+## Documentation
 
-- Never commit or expose secrets in source, responses, logs, fixtures, environment files, or audit metadata. Sanitize sensitive upstream payloads before logging.
-- Changes to client wire behavior, streaming, provider compatibility, authorization, data access, migrations, or release/deployment require focused regression coverage and review.
-- Do not manually publish production artifacts or bypass the Jenkins deployment gate.
-
-## Public repository: no customer, supplier, or infrastructure data
-
-`Synflux-AI/sub2api` is a **public** repository. Everything written here (source, tests, fixtures, docs, commit messages, Issues, PRs, review comments, release notes) is world-readable and gets indexed and cached.
-
-- Never write real customer data: company or person names, emails, account notes, user / API key / group IDs taken from production, or per-customer amounts, request counts, or traffic.
-- Never write supplier or channel details: upstream vendor names, account names, domains, prices, or "reverse" / resale channel descriptions.
-- Never write production infrastructure: public or private IPs, hostnames and host labels, internal service domains (log ingestion, Jenkins, admin consoles), exact incident timestamps tied to a customer, or links to private repositories.
-- Use neutral placeholders instead: `alice@example.com`, `张三@示例科技`, `upstream.example.com`, `<HOST_A>`, "a high-volume user", "the application node / the database node". Put real values in each host's `.env`, in the private ops repository, or in a private Issue, and keep only the mechanism and code locations here.
-- Test fixtures must be synthetic. Do not copy production rows, log lines, or error strings without replacing identifiers and domains.
-- Editing an Issue, PR, or comment does not remove the original: GitHub keeps the edit history publicly visible, and notification emails have already gone out. If sensitive data was posted, delete the item and recreate it sanitized (or delete the revision from the edit history in the web UI), then tell the maintainers.
-- Removing data from source does not remove it from Git history. Rewriting history on this shared repository is a maintainer decision; do not force-push on your own.
-
-## Git conventions
-
-- Commit titles and bodies use Chinese. Technical identifiers may remain in English.
-- Do not commit generated frontend output, local secrets, test databases, build caches, or local deployment overrides.
+- Keep `AGENTS.md` authoritative and `CLAUDE.md` symlinked to it. Update affected API, migration, deployment, and behavior docs in the same change.
+- Use `README.md` for user setup and usage, `DEV_GUIDE.md` for development setup and troubleshooting, and `docs/` or the Issue or PR for designs. Keep `openspec/changes/` historical only.
