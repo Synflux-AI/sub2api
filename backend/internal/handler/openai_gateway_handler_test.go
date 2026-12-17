@@ -1968,6 +1968,7 @@ func newOpenAIWSHandlerTestServer(t *testing.T, h *OpenAIGatewayHandler, subject
 }
 
 type openAIResponsesWSUsageLogCase struct {
+	moderation             *service.ContentModerationService
 	simpleModeRejectAtRead int64
 	compositeResolver      *service.CompositeRouteResolver
 	accountPlatform        string
@@ -3181,6 +3182,10 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 		concurrencyHelper:   NewConcurrencyHelper(service.NewConcurrencyService(cache), SSEPingFormatNone, time.Second),
 	}
 
+	if tc.moderation != nil {
+		h.contentModerationService = tc.moderation
+		h.securityAuditCoordinator = securityaudit.NewCoordinator(securityaudit.NewLegacyModerationAdapter(tc.moderation), nil)
+	}
 	apiKey := &service.APIKey{
 		ID:      1801,
 		GroupID: &groupID,
@@ -3297,6 +3302,11 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 		require.NoError(t, err)
 		if tc.secondTurnCloseExpected {
 			readCtx, cancelRead := context.WithTimeout(context.Background(), 3*time.Second)
+			if tc.moderation != nil {
+				_, frame, err := clientConn.Read(readCtx)
+				require.NoError(t, err)
+				require.Equal(t, "content_policy_violation", gjson.GetBytes(frame, "error.code").String())
+			}
 			_, _, readErr := clientConn.Read(readCtx)
 			cancelRead()
 			require.Error(t, readErr, "second turn should have been rejected with a close")

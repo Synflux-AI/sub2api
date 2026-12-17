@@ -69,9 +69,9 @@ func TestModerationSessionUpstream(t *testing.T) {
 		{"messages", "X-Claude-Code-Session-Id", ContentModerationProtocolAnthropicMessages, `{}`, `{}`},
 		{"ws", "Session_ID", ContentModerationProtocolOpenAIResponses, `{"type":"response.create","response":{"input":"A"}}`, `{"type":"response.create","input":"B"}`},
 		{"ws prefix", "", ContentModerationProtocolOpenAIResponses, `{"type":"response.create","response":{"input":"hello"}}`, `{"input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]},{"role":"user","content":"again"}]}`},
-		{"cache", "", ContentModerationProtocolOpenAIResponses, `{"prompt_cache_key":"abc"}`, `{"type":"response.create","response":{"prompt_cache_key":"abc"}}`},
+		{"cache", "", ContentModerationProtocolOpenAIResponses, `{"prompt_cache_key":"abc","input":"hello"}`, `{"type":"response.create","response":{"prompt_cache_key":"abc","input":[{"role":"user","content":"hello"},{"role":"user","content":"next"}]}}`},
 		{"previous", "", ContentModerationProtocolOpenAIResponses, `{"previous_response_id":"resp_1"}`, `{"previous_response_id":"resp_1","input":"next"}`},
-		{"metadata", "", ContentModerationProtocolAnthropicMessages, `{"metadata":{"user_id":"abc"}}`, `{"metadata":{"user_id":"abc"}}`},
+		{"metadata", "", ContentModerationProtocolAnthropicMessages, `{"metadata":{"user_id":"{\"device_id\":\"a\",\"session_id\":\"session-1\"}"}}`, `{"metadata":{"user_id":"{\"device_id\":\"b\",\"session_id\":\"session-1\"}"}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, cache, _ := sessionTestService(t, cfg, "true", "")
@@ -97,6 +97,20 @@ func TestModerationSessionUpstream(t *testing.T) {
 	}
 }
 
+func TestModerationSessionSharedIdentifiers(t *testing.T) {
+	for _, field := range []string{`"prompt_cache_key":"shared"`, `"metadata":{"user_id":"shared"}`} {
+		key := func(content string) string {
+			return moderationSessionKey(7, "", []byte(`{`+field+`,"messages":[{"role":"user","content":`+content+`}]}`))
+		}
+		require.NotEmpty(t, key(`"alice"`))
+		require.NotEqual(t, key(`"alice"`), key(`"bob"`))
+		require.Empty(t, key(`[{"type":"image","source":{"data":"abc"}}]`))
+		require.Empty(t, key(`" "`))
+	}
+	require.NotEqual(t, moderationSessionKey(7, "", []byte(`{"prompt_cache_key":"a","input":"hello"}`)), moderationSessionKey(7, "", []byte(`{"prompt_cache_key":"b","input":"hello"}`)))
+	require.Equal(t, moderationSessionKey(7, "resp_1", nil), moderationSessionKey(7, "", []byte(`{"previous_response_id":"resp_1","prompt_cache_key":"shared"}`)))
+}
+
 func TestModerationSessionPreBlock(t *testing.T) {
 	cfg := defaultContentModerationConfig()
 	cfg.Enabled = true
@@ -115,6 +129,9 @@ func TestModerationSessionPreBlock(t *testing.T) {
 	for range 3 {
 		require.Equal(t, ContentModerationActionSessionBlock, check(`{"system":"shared","messages":[{"role":"user","content":"forbidden"},{"role":"assistant","content":"no"},{"role":"user","content":"again"}]}`).Action)
 	}
+	require.EqualValues(t, 4, svc.preBlockChecked.Load())
+	require.EqualValues(t, 4, svc.preBlockBlocked.Load())
+	require.Zero(t, svc.preBlockAllowed.Load())
 	require.True(t, check(`{"system":"shared","messages":[{"role":"user","content":"other"}]}`).Allowed)
 	requireContentModerationLogCount(t, repo, 4)
 	// 模拟数据库写入时自动填充的创建时间。

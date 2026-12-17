@@ -30,13 +30,22 @@ func moderationSessionKey(apiKeyID int64, header string, body []byte) string {
 		return key("id:" + header)
 	}
 	payload := openAIRequestPayloadView(body)
-	for _, field := range []string{"session_id", "conversation_id", "conversation.id", "conversation", "prompt_cache_key", "metadata.user_id", "previous_response_id"} {
+	for _, field := range []string{"session_id", "conversation_id", "conversation.id", "conversation", "previous_response_id"} {
 		value := payload.Get(field)
 		if value.Type == gjson.String && strings.TrimSpace(value.Str) != "" {
 			return key("id:" + strings.TrimSpace(value.Str))
 		}
 	}
+	if parsed := ParseMetadataUserID(payload.Get("metadata.user_id").Str); parsed != nil {
+		if session := strings.TrimSpace(parsed.SessionID); session != "" {
+			return key("id:" + session)
+		}
+	}
+	// 缓存键可能由整个应用共享，只用于区分首条文本相同的对话。
 	if text := firstModerationUserText(payload); text != "" {
+		if cache := strings.TrimSpace(payload.Get("prompt_cache_key").Str); cache != "" {
+			return key("cache:" + strconv.Itoa(len(cache)) + ":" + cache + text)
+		}
 		return key("user:" + text)
 	}
 	return ""
@@ -100,6 +109,7 @@ func (s *ContentModerationService) checkSessionCooldown(ctx context.Context, inp
 	if !hit {
 		return nil
 	}
+	s.recordPreBlockSyncMetric(0, ContentModerationActionSessionBlock)
 	input.TraceID = ModerationTraceID(ctx, input.TraceID, input.RequestID)
 	log := s.buildLog(input, cfg, ContentModerationActionSessionBlock, true, "session", 1, map[string]float64{"session": 1}, "", nil, nil, "")
 	s.enqueueRecord(input, cfg, log, "", false, false)
