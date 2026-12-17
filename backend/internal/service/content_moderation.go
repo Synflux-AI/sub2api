@@ -866,7 +866,7 @@ func (s *ContentModerationService) UpdateConfig(ctx context.Context, input Updat
 		}
 	}
 	if (cfg.BanScope != "user" && cfg.BanScope != "api_key") || cfg.BurstWindowMinutes < 1 || cfg.BurstWindowMinutes > 10080 ||
-		cfg.BanThreshold < 1 || cfg.BurstBanThreshold < 1 || cfg.SevereBanThreshold < 1 || cfg.MultiKeyEscalationThreshold < 1 || cfg.ViolationWindowHours < 1 || cfg.ViolationWindowHours > 87600 {
+		cfg.BanThreshold < 1 || cfg.BurstBanThreshold < 1 || cfg.SevereBanThreshold < 1 || cfg.MultiKeyEscalationThreshold < 0 || cfg.ViolationWindowHours < 1 || cfg.ViolationWindowHours > 87600 {
 		return nil, infraerrors.BadRequest("INVALID_BAN_POLICY", "封禁范围、阈值或统计窗口无效")
 	}
 	if err := s.validateConfig(ctx, cfg); err != nil {
@@ -2560,7 +2560,7 @@ func defaultContentModerationConfig() *ContentModerationConfig {
 		BlockStatus:          defaultContentModerationBlockHTTPStatus,
 		BlockMessage:         defaultContentModerationBlockMessage,
 		EmailOnHit:           true,
-		AutoBanEnabled:       true,
+		AutoBanEnabled:       false,
 		BanThreshold:         defaultContentModerationBanThreshold,
 		ViolationWindowHours: defaultContentModerationViolationWindowHours,
 		RetryCount:           defaultContentModerationRetryCount,

@@ -15,24 +15,25 @@ import (
 
 func TestModerationKeyBanTransaction(t *testing.T) {
 	for _, tc := range []struct {
-		role   string
-		others int
-		scope  string
+		role      string
+		others    int
+		scope     string
+		threshold int
 	}{
-		{service.RoleUser, 1, "api_key"}, {service.RoleUser, 2, "user"}, {service.RoleAdmin, 2, "api_key"},
+		{service.RoleUser, 1, "api_key", 3}, {service.RoleUser, 2, "user", 3}, {service.RoleAdmin, 2, "api_key", 3}, {service.RoleUser, 2, "api_key", 0},
 	} {
 		db, m, err := sqlmock.New()
 		require.NoError(t, err)
 		repo := NewContentModerationRepository(db)
 		uid, kid := int64(8), int64(12)
 		l := &service.ContentModerationLog{UserID: &uid, APIKeyID: &kid, Action: "block", Flagged: true}
-		cfg := &service.ContentModerationConfig{AutoBanEnabled: true, BanThreshold: 10, BurstBanThreshold: 5, SevereBanThreshold: 2, MultiKeyEscalationThreshold: 3}
+		cfg := &service.ContentModerationConfig{AutoBanEnabled: true, BanThreshold: 10, BurstBanThreshold: 5, SevereBanThreshold: 2, MultiKeyEscalationThreshold: tc.threshold}
 		m.ExpectBegin()
 		m.ExpectQuery("SELECT role FROM users").WithArgs(uid).WillReturnRows(sqlmock.NewRows([]string{"role"}).AddRow(tc.role))
 		m.ExpectQuery("INSERT INTO content_moderation_logs").WillReturnRows(sqlmock.NewRows([]string{"id", "created_at"}).AddRow(1, time.Now()))
 		m.ExpectQuery("WITH hits AS").WithArgs(uid, kid, sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), false).WillReturnRows(sqlmock.NewRows([]string{"id", "name", "total", "burst", "severe", "reason", "at"}).AddRow(kid, "test", 5, 5, 0, "", nil))
 		m.ExpectQuery("UPDATE api_keys SET status='inactive'").WithArgs(kid, uid, "burst").WillReturnRows(sqlmock.NewRows([]string{"key"}).AddRow("test-key"))
-		if tc.role != service.RoleAdmin {
+		if tc.role != service.RoleAdmin && tc.threshold > 0 {
 			m.ExpectQuery("SELECT COUNT.*DISTINCT api_key_id").WithArgs(uid, kid, sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(tc.others))
 		}
 		if tc.scope == "user" {

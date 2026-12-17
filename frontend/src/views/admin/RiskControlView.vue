@@ -886,7 +886,8 @@
               <template v-if="configForm.ban_scope === 'api_key'">
                 <label v-for="field in keyFields" :key="field">
                   <span class="input-label">{{ t('admin.riskControl.' + field) }}</span>
-                  <input v-model.number="configForm[field]" class="input" type="number" min="1" />
+                  <input v-model.number="configForm[field]" class="input" type="number" :min="field === 'multi_key_escalation_threshold' ? 0 : 1" />
+                  <p v-if="field === 'multi_key_escalation_threshold'" class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.riskControl.multiKeyEscalationDisabledHint') }}</p>
                 </label>
               </template>
               <div>
@@ -1255,7 +1256,7 @@ const keyDefaults = { burst_window_minutes: 10, burst_ban_threshold: 5, severe_b
 const keyFields = Object.keys(keyDefaults) as (keyof typeof keyDefaults)[]
 const configForm = reactive({
   ...keyDefaults,
-  ban_scope: 'user' as 'user' | 'api_key',
+  ban_scope: 'api_key' as 'user' | 'api_key',
   engine: 'openai' as ModerationEngine,
   enabled: false,
   mode: 'pre_block' as ModerationMode,
@@ -1280,7 +1281,7 @@ const configForm = reactive({
   block_status: 403,
   block_message: defaultBlockMessage(),
   email_on_hit: true,
-  auto_ban_enabled: true,
+  auto_ban_enabled: false,
   cyber_policy_exclude_from_ban_count: false,
   ban_threshold: 10,
   violation_window_hours: 720,
@@ -1802,7 +1803,7 @@ function applyConfig(config: ContentModerationConfig) {
   configForm.block_status = config.block_status || 403
   configForm.block_message = config.block_message || defaultBlockMessage()
   configForm.email_on_hit = config.email_on_hit ?? true
-  configForm.auto_ban_enabled = config.auto_ban_enabled ?? true
+  configForm.auto_ban_enabled = config.auto_ban_enabled ?? false
   configForm.cyber_policy_exclude_from_ban_count = config.cyber_policy_exclude_from_ban_count ?? false
   configForm.ban_threshold = config.ban_threshold || 10
   configForm.violation_window_hours = config.violation_window_hours || 720
@@ -1818,7 +1819,7 @@ function applyConfig(config: ContentModerationConfig) {
   userLabels.value = Object.fromEntries([
     ...(config.user_filter_users ?? []), ...(config.scope_rule_users ?? []), ...(config.excluded_users ?? []),
   ].map(user => [user.id, user.email || user.username]))
-  configForm.ban_scope = config.ban_scope ?? 'user'
+  configForm.ban_scope = config.ban_scope ?? 'api_key'
   for (const field of keyFields) configForm[field] = config[field] ?? keyDefaults[field]
   engineDrafts.value = {
     openai: engineDraftFromConfig(config.engine_configs?.openai ?? (savedEngine.value === 'openai' ? config : undefined), 'openai'),

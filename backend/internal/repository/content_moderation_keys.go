@@ -98,7 +98,7 @@ func (r *contentModerationRepository) RecordKeyViolation(ctx context.Context, cf
 	if key != "" {
 		event.AutoBanned = true
 		event.AutoBannedScope = "api_key"
-		if role != service.RoleAdmin && !adminFallback {
+		if cfg.MultiKeyEscalationThreshold > 0 && role != service.RoleAdmin && !adminFallback {
 			var distinctOthers int
 			err = tx.QueryRowContext(ctx, `SELECT COUNT(DISTINCT api_key_id) FROM content_moderation_logs
  WHERE user_id=$1 AND auto_banned_scope='api_key' AND api_key_id<>$2 AND created_at >= $3

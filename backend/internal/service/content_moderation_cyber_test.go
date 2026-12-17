@@ -181,28 +181,28 @@ func TestRecordCyberPolicyEvent_RespectsContentModerationScope(t *testing.T) {
 	}{
 		{
 			name:     "excluded group",
-			config:   `{"all_groups":false,"group_ids":[8],"ban_threshold":1}`,
+			config:   `{"all_groups":false,"group_ids":[8],"auto_ban_enabled":true,"ban_threshold":1}`,
 			groupID:  &groupID,
 			model:    "gpt-5",
 			wantLogs: 0,
 		},
 		{
 			name:     "ungrouped excluded by selected groups",
-			config:   `{"all_groups":false,"group_ids":[7],"ban_threshold":1}`,
+			config:   `{"all_groups":false,"group_ids":[7],"auto_ban_enabled":true,"ban_threshold":1}`,
 			groupID:  nil,
 			model:    "gpt-5",
 			wantLogs: 0,
 		},
 		{
 			name:     "excluded model",
-			config:   `{"all_groups":true,"model_filter":{"type":"include","models":["gpt-4o"]},"ban_threshold":1}`,
+			config:   `{"all_groups":true,"model_filter":{"type":"include","models":["gpt-4o"]},"auto_ban_enabled":true,"ban_threshold":1}`,
 			groupID:  &groupID,
 			model:    "gpt-5",
 			wantLogs: 0,
 		},
 		{
 			name:       "included group and model",
-			config:     `{"enabled":false,"mode":"off","sample_rate":0,"all_groups":false,"group_ids":[7],"model_filter":{"type":"include","models":["gpt-5"]},"ban_threshold":1}`,
+			config:     `{"enabled":false,"mode":"off","sample_rate":0,"all_groups":false,"group_ids":[7],"model_filter":{"type":"include","models":["gpt-5"]},"auto_ban_enabled":true,"ban_threshold":1}`,
 			groupID:    &groupID,
 			model:      "gpt-5",
 			wantCalls:  []bool{false},
