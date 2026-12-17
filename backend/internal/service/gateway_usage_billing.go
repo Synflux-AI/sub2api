@@ -949,6 +949,14 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 		}
 	}
 
+	// #409：流在交付任何 content block 之前以错误结束时，客户看到的是失败，
+	// 不能再按 message_start 里的 input 收费。只清零客户实付，标准价与 token 照常落库。
+	waivedReason := streamErrorBillingWaivedReason(result.Stream, result.ResponseOutcome)
+	if waivedReason != "" {
+		logStreamErrorBillingWaived("service.gateway", account, result.RequestID, waivedReason, result.ResponseOutcome, cost)
+		cost = waiveCustomerCost(cost)
+	}
+
 	// 判断计费方式：订阅模式 vs 余额模式
 	isSubscriptionBilling := subscription != nil && apiKey.Group != nil && apiKey.Group.IsSubscriptionType()
 	billingType := BillingTypeBalance
@@ -960,6 +968,7 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 	accountRateMultiplier := account.BillingRateMultiplier()
 	usageLog := s.buildRecordUsageLog(ctx, input, result, apiKey, user, account, subscription,
 		requestedModel, multiplier, imageMultiplier, accountRateMultiplier, billingType, cacheTTLOverridden, cost)
+	usageLog.BillingWaivedReason = optionalTrimmedStringPtr(waivedReason)
 
 	// 计算账号统计定价费用（使用最终上游模型匹配自定义规则）。纯存储费不是一次模型请求，
 	// 账号统计成本回落 total_cost（官方存储价）。

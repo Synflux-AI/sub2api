@@ -2044,6 +2044,8 @@ export interface UsageLog {
   actual_cost: number
   rate_multiplier: number
   long_context_billing_applied: boolean
+  /** 非空表示请求以错误结束、免收客户费用（actual_cost=0），如 stream_error_before_content */
+  billing_waived_reason?: string | null
   billing_type: number
 
   request_type?: UsageRequestType
@@ -2105,6 +2107,7 @@ export interface UsageResponseOutcome {
   error_type?: string
   refusal?: boolean
   tool_call?: boolean
+  content_block?: boolean
   has_output: boolean
   terminal: boolean
   missing_finish_reason?: boolean

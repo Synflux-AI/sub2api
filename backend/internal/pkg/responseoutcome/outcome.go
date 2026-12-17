@@ -140,9 +140,13 @@ type Outcome struct {
 	// ToolCall 表示观察到需要客户端执行的工具调用；服务端工具（Anthropic
 	// server_tool_use / mcp_tool_use、Responses mcp_call / web_search_call 等）不计入。
 	ToolCall bool `json:"tool_call,omitempty"`
+	// ContentBlock 表示 Anthropic 响应里出现过任意 content block（含 thinking），即客户端
+	// 已经收到了 message_start 之外的内容。流以错误结束时，计费据此区分「只回了 input
+	// 计量就报错」与「交付了部分内容后报错」。
+	ContentBlock bool `json:"content_block,omitempty"`
 	// HasOutput 表示观察到可消费输出：非空文本、工具调用、拒答说明或图像/音频等非推理内容。
 	HasOutput bool `json:"has_output"`
-	// Terminal 表示观察到完整终态（Anthropic message_stop、Chat 所有已出现的
+	// Terminal 表示观察到完整终态（Anthropic message_stop 或 [DONE]、Chat 所有已出现的
 	// choice 都给出 finish_reason 或收到 [DONE]、Responses 终态事件、Gemini 首候选给出
 	// finishReason 或提示词被拦，或非流式完整响应体）。
 	Terminal bool `json:"terminal"`
@@ -404,11 +408,29 @@ func (o *Observer) ObserveAnthropicPayload(payload []byte) {
 	if o == nil || len(payload) == 0 {
 		return
 	}
-	if gjson.GetBytes(payload, "type").String() == "message" {
+	if string(bytes.TrimSpace(payload)) == "[DONE]" {
+		o.ObserveAnthropicDone()
+		return
+	}
+	eventType := gjson.GetBytes(payload, "type").String()
+	if eventType == "message" {
 		o.ObserveAnthropicMessage(payload)
 		return
 	}
-	o.ObserveAnthropicEvent(payload)
+	o.observeAnthropicEvent(eventType, payload)
+}
+
+// ObserveAnthropicDone 记录 Anthropic 流里的 [DONE] 哨兵。网关各流式路径
+// （anthropicStreamEventIsTerminal）都把它当作正常终止，观测口径与之对齐：
+// 置 Terminal，但不单独让观测生效——只收到 [DONE] 时仍保持 Snapshot 为 nil。
+func (o *Observer) ObserveAnthropicDone() {
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.ensureProtocol(ProtocolAnthropicMessages)
+	o.outcome.Terminal = true
 }
 
 // ObserveOpenAIPayload 自动区分 OpenAI 载荷形态：Responses 流式事件（带
@@ -457,7 +479,12 @@ func (o *Observer) ObserveAnthropicEvent(data []byte) {
 	if o == nil || len(data) == 0 {
 		return
 	}
-	eventType := gjson.GetBytes(data, "type").String()
+	o.observeAnthropicEvent(gjson.GetBytes(data, "type").String(), data)
+}
+
+// observeAnthropicEvent 是 ObserveAnthropicEvent 的实现，eventType 由调用方解析一次后传入，
+// 避免流式快路径对每个事件重复扫描 type。
+func (o *Observer) observeAnthropicEvent(eventType string, data []byte) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.ensureProtocol(ProtocolAnthropicMessages)
@@ -467,9 +494,11 @@ func (o *Observer) ObserveAnthropicEvent(data []byte) {
 		// message_start 中 stop_reason 恒为 null，不在此固化。
 	case "content_block_start":
 		o.observed = true
+		o.outcome.ContentBlock = true
 		o.observeAnthropicBlock(gjson.GetBytes(data, "content_block"))
 	case "content_block_delta":
 		o.observed = true
+		o.outcome.ContentBlock = true
 		delta := gjson.GetBytes(data, "delta")
 		switch delta.Get("type").String() {
 		case "text_delta":
@@ -514,6 +543,7 @@ func (o *Observer) ObserveAnthropicMessage(body []byte) {
 	}
 	o.observed = true
 	for _, block := range root.Get("content").Array() {
+		o.outcome.ContentBlock = true
 		o.observeAnthropicBlock(block)
 	}
 	o.setAnthropicStop(root)

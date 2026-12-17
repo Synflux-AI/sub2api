@@ -587,6 +587,8 @@ export default {
       outputCost: 'Output Cost',
       longContext: 'Long context',
       longContextPricingTooltip: 'Long-context pricing was applied. Input and output rates depend on the pricing tier, not a uniform multiplier.',
+      billingWaived: 'Error · not billed',
+      billingWaivedTooltip: 'The upstream reported input usage, but the stream ended with an error before any content was delivered. Tokens and standard cost are kept for reconciliation; the customer was not charged.',
       cacheCreationCost: 'Cache Creation Cost',
       cacheReadCost: 'Cache Read Cost',
       inputTokens: 'Input Tokens',

@@ -129,8 +129,8 @@ func TestPrepareUsageLogInsert_UpstreamRequestIDArgWiring(t *testing.T) {
 	})
 	require.Len(t, prepared.args, len(usageLogInsertArgTypes))
 
-	// 本仓库尾序：upstream_request_id, session_id, trace_id, image_response_format, finish_reason, response_outcome, native_compaction_v2, cache_creation_30m_tokens, cache_creation_12h_tokens, image_quality, image_reference_count, image_mode, created_at。
-	idx := len(prepared.args) - 13
+	// 本仓库尾序：upstream_request_id, session_id, trace_id, image_response_format, finish_reason, response_outcome, native_compaction_v2, cache_creation_30m_tokens, cache_creation_12h_tokens, image_quality, image_reference_count, image_mode, billing_waived_reason, created_at。
+	idx := len(prepared.args) - 14
 	arg, ok := prepared.args[idx].(sql.NullString)
 	require.True(t, ok, "upstream_request_id arg should be sql.NullString, got %T", prepared.args[idx])
 	require.True(t, arg.Valid)
@@ -153,8 +153,8 @@ func TestPrepareUsageLogInsert_ImageReferenceCountAndModeArgWiring(t *testing.T)
 		ImageReferenceCount: &refs, ImageMode: &mode, CreatedAt: time.Now().UTC(),
 	})
 	require.Len(t, prepared.args, len(usageLogInsertArgTypes))
-	// 尾序：..., image_quality, image_reference_count, image_mode, created_at。
-	refIdx, modeIdx := len(prepared.args)-3, len(prepared.args)-2
+	// 尾序：..., image_quality, image_reference_count, image_mode, billing_waived_reason, created_at。
+	refIdx, modeIdx := len(prepared.args)-4, len(prepared.args)-3
 	require.Equal(t, "integer", usageLogInsertArgTypes[refIdx])
 	require.Equal(t, "text", usageLogInsertArgTypes[modeIdx])
 	require.Equal(t, sql.NullInt64{Int64: 3, Valid: true}, prepared.args[refIdx])
@@ -164,4 +164,21 @@ func TestPrepareUsageLogInsert_ImageReferenceCountAndModeArgWiring(t *testing.T)
 	require.Equal(t, sql.NullInt64{}, absent.args[refIdx])
 	require.Equal(t, sql.NullString{}, absent.args[modeIdx])
 	require.Contains(t, usageLogSelectColumns, "image_reference_count, image_mode")
+}
+
+func TestPrepareUsageLogInsert_BillingWaivedReasonArgWiring(t *testing.T) {
+	reason := service.BillingWaivedReasonStreamErrorBeforeContent
+	prepared := prepareUsageLogInsert(&service.UsageLog{
+		UserID: 1, APIKeyID: 2, RequestID: "client:waived", Model: "claude-sonnet-4",
+		BillingWaivedReason: &reason, CreatedAt: time.Now().UTC(),
+	})
+	require.Len(t, prepared.args, len(usageLogInsertArgTypes))
+	// 尾序：..., image_mode, billing_waived_reason, created_at。
+	idx := len(prepared.args) - 2
+	require.Equal(t, "text", usageLogInsertArgTypes[idx])
+	require.Equal(t, sql.NullString{String: reason, Valid: true}, prepared.args[idx])
+
+	absent := prepareUsageLogInsert(&service.UsageLog{UserID: 1, APIKeyID: 2, RequestID: "client:billed", Model: "m", CreatedAt: time.Now().UTC()})
+	require.Equal(t, sql.NullString{}, absent.args[idx])
+	require.Contains(t, usageLogSelectColumns, "image_mode, billing_waived_reason, created_at")
 }
