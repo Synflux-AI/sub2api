@@ -1949,6 +1949,7 @@ func TestModerationMailPriority(t *testing.T) {
 		{"cyber key", "user", RoleAdmin, StatusActive, true, true, NotificationEmailEventContentModerationAPIKeyDisabled},
 		{"cyber account", "user", RoleUser, StatusActive, true, false, NotificationEmailEventContentModerationDisabled},
 		{"cyber notice", "user", RoleUser, StatusDisabled, true, false, NotificationEmailEventCyberPolicyNotice},
+		{"excluded cyber then ban", "user", RoleUser, StatusActive, true, false, NotificationEmailEventCyberPolicyNotice},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			settings := newNotificationEmailMemorySettingRepo()
@@ -1959,6 +1960,7 @@ func TestModerationMailPriority(t *testing.T) {
 				NewNotificationEmailService(settings, email)
 			}
 			cfg := defaultContentModerationConfig()
+			cfg.CyberPolicyExcludeFromBanCount = tc.name == "excluded cyber then ban"
 			cfg.AutoBanEnabled = tc.name != "on" && tc.name != "off"
 			cfg.BanScope, cfg.BanThreshold, cfg.EmailOnHit = tc.scope, 1, tc.on
 			raw, err := json.Marshal(cfg)
@@ -1992,7 +1994,13 @@ func TestModerationMailPriority(t *testing.T) {
 				require.Zero(t, smtp.messageCount())
 				return
 			}
-			require.Equal(t, int64(1), smtp.messageCount())
+			wantCount := int64(1)
+			if cfg.CyberPolicyExcludeFromBanCount {
+				require.Equal(t, NotificationEmailEventContentModerationDisabled, moderationEvent(cfg, log))
+				require.True(t, log.EmailSent)
+				wantCount++
+			}
+			require.Equal(t, wantCount, smtp.messageCount())
 			if tc.cyber {
 				_, err = settings.GetValue(ctx, notificationEmailDeliveryKey(tc.want, "content_moderation", "1", log.UserEmail, ""))
 				require.NoError(t, err)

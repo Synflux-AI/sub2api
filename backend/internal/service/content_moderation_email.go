@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	gocache "github.com/patrickmn/go-cache"
@@ -13,6 +14,25 @@ import (
 
 // 同一进程的异步审核与上游回调共享服务端请求随机数和轮次。
 var moderationMailClaims = gocache.New(24*time.Hour, time.Hour)
+var moderationMailMu sync.Mutex
+
+func claimModerationMail(id, event string) bool {
+	priority := 1
+	switch event {
+	case NotificationEmailEventContentModerationAPIKeyDisabled:
+		priority = 2
+	case NotificationEmailEventContentModerationDisabled:
+		priority = 3
+	}
+	moderationMailMu.Lock()
+	defer moderationMailMu.Unlock()
+	previous, _ := moderationMailClaims.Get(id)
+	if claimed, ok := previous.(int); ok && claimed >= priority {
+		return false
+	}
+	moderationMailClaims.SetDefault(id, priority)
+	return true
+}
 
 type ModerationMailStatus struct {
 	Mask                              string
@@ -43,10 +63,7 @@ func (s *ContentModerationService) sendFlaggedNotificationSideEffects(ctx contex
 		return
 	}
 	event := moderationEvent(cfg, l)
-	if event == "" {
-		return
-	}
-	if l.PenaltyID != "" && moderationMailClaims.Add(l.PenaltyID, true, gocache.DefaultExpiration) != nil {
+	if event == "" || (l.PenaltyID != "" && !claimModerationMail(l.PenaltyID, event)) {
 		return
 	}
 	err := s.sendModerationEmail(ctx, event, cfg, l)
