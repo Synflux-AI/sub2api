@@ -122,6 +122,52 @@ export interface ContentModerationAPIKeyStatus {
   configured: boolean
 }
 
+export interface ContentModerationRuleOverride {
+  common_prefix: string
+  rules: Record<string, string>
+}
+
+export interface ContentModerationRuleVersion {
+  id: number
+  engine: string
+  version_code: string
+  common_prefix: string
+  rules: Record<string, string>
+  note: string
+  created_by: string
+  is_active: boolean
+  is_builtin: boolean
+  created_at: string | null
+}
+
+export interface ContentModerationRuleVersionsResponse {
+  engine: string
+  active_version: string
+  builtin_version: string
+  versions: ContentModerationRuleVersion[]
+}
+
+export interface CreateContentModerationRuleVersionPayload {
+  engine?: ModerationEngine
+  version_code?: string
+  common_prefix: string
+  rules: Record<string, string>
+  note?: string
+  activate?: boolean
+  clear_flagged_hashes?: boolean
+}
+
+export interface ActivateContentModerationRuleVersionPayload {
+  engine?: ModerationEngine
+  clear_flagged_hashes?: boolean
+}
+
+export interface ContentModerationRuleVersionMutationResponse {
+  version: ContentModerationRuleVersion
+  active_version: string
+  cleared_flagged_hashes: number
+}
+
 export interface TestContentModerationAPIKeysPayload {
   engine?: ModerationEngine
   thresholds?: Record<string, number>
@@ -133,16 +179,20 @@ export interface TestContentModerationAPIKeysPayload {
   proxy_id?: number
   prompt?: string
   images?: string[]
+  rule_override?: ContentModerationRuleOverride
+  compare_with_active?: boolean
 }
 
 export interface TestContentModerationAPIKeysResponse {
   items: ContentModerationAPIKeyStatus[]
   audit_result?: ContentModerationTestAuditResult
+  active_result?: ContentModerationTestAuditResult
   image_count: number
 }
 
 export interface ContentModerationTestAuditResult {
   engine_meta?: ModerationEngineMeta
+  rules_version?: string
   flagged: boolean
   highest_category: string
   highest_score: number
@@ -380,6 +430,37 @@ export async function clearFlaggedHashes(): Promise<ClearFlaggedHashesResponse> 
   return data
 }
 
+export async function listRuleVersions(
+  engine: ModerationEngine = 'typesafe'
+): Promise<ContentModerationRuleVersionsResponse> {
+  const { data } = await apiClient.get<ContentModerationRuleVersionsResponse>(
+    '/admin/risk-control/rule-versions',
+    { params: { engine } }
+  )
+  return data
+}
+
+export async function createRuleVersion(
+  payload: CreateContentModerationRuleVersionPayload
+): Promise<ContentModerationRuleVersionMutationResponse> {
+  const { data } = await apiClient.post<ContentModerationRuleVersionMutationResponse>(
+    '/admin/risk-control/rule-versions',
+    payload
+  )
+  return data
+}
+
+export async function activateRuleVersion(
+  versionCode: string,
+  payload: ActivateContentModerationRuleVersionPayload = {}
+): Promise<ContentModerationRuleVersionMutationResponse> {
+  const { data } = await apiClient.post<ContentModerationRuleVersionMutationResponse>(
+    `/admin/risk-control/rule-versions/${encodeURIComponent(versionCode)}/activate`,
+    payload
+  )
+  return data
+}
+
 export const riskControlAPI = {
   getConfig,
   updateConfig,
@@ -390,6 +471,9 @@ export const riskControlAPI = {
   unbanUser,
   deleteFlaggedHash,
   clearFlaggedHashes,
+  listRuleVersions,
+  createRuleVersion,
+  activateRuleVersion,
 }
 
 export default riskControlAPI

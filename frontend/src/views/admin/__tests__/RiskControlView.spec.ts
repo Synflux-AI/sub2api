@@ -42,6 +42,14 @@ vi.mock('@/api/admin', () => ({
       deleteFlaggedHash: vi.fn(),
       clearFlaggedHashes: vi.fn(),
       unbanUser: vi.fn(),
+      listRuleVersions: vi.fn().mockResolvedValue({
+        engine: 'typesafe',
+        active_version: 'content-audit-13-zh-v1',
+        builtin_version: 'content-audit-13-zh-v1',
+        versions: [],
+      }),
+      createRuleVersion: vi.fn(),
+      activateRuleVersion: vi.fn(),
     },
     groups: {
       getAll: getGroups,
@@ -699,5 +707,45 @@ describe('admin RiskControlView', () => {
       })
     )
     wrapper.unmount()
+  })
+
+  it('shows rule versions panel only when active engine is typesafe', async () => {
+    const openaiWrapper = mount(RiskControlView, {
+      global: {
+        stubs: {
+          AppLayout: AppLayoutStub,
+          BaseDialog: BaseDialogStub,
+          Icon: true,
+          Select: true,
+          Toggle: true,
+          Pagination: true,
+          ModelWhitelistSelector: ModelWhitelistSelectorStub,
+          ProxySelector: true,
+        },
+      },
+    })
+    await flushPromises()
+    expect(openaiWrapper.find('[data-test="rule-versions-panel"]').exists()).toBe(false)
+    openaiWrapper.unmount()
+
+    getConfig.mockResolvedValue({ ...baseConfig(), engine: 'typesafe' })
+    getStatus.mockResolvedValue({ ...runtimeStatus(), engine: 'typesafe' })
+    const typesafeWrapper = mount(RiskControlView, {
+      global: {
+        stubs: {
+          AppLayout: AppLayoutStub,
+          BaseDialog: BaseDialogStub,
+          Icon: true,
+          Select: true,
+          Toggle: true,
+          Pagination: true,
+          ModelWhitelistSelector: ModelWhitelistSelectorStub,
+          ProxySelector: true,
+        },
+      },
+    })
+    await flushPromises()
+    expect(typesafeWrapper.find('[data-test="rule-versions-panel"]').exists()).toBe(true)
+    typesafeWrapper.unmount()
   })
 })

@@ -60,6 +60,12 @@
           </div>
         </div>
 
+        <RiskControlRuleVersionsPanel
+          v-if="activeEngine === 'typesafe'"
+          :thresholds="activeThresholdsPayload"
+          @hashes-cleared="loadStatus(true)"
+        />
+
         <div
           v-if="showPreBlockRuntimeCard"
           data-test="pre-block-runtime-cards"
@@ -1145,6 +1151,7 @@ import Toggle from '@/components/common/Toggle.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
 import RiskControlExcludedAccountsSelector from '@/components/admin/RiskControlExcludedAccountsSelector.vue'
+import RiskControlRuleVersionsPanel from '@/components/admin/RiskControlRuleVersionsPanel.vue'
 import ProxySelector from '@/components/common/ProxySelector.vue'
 import { adminAPI } from '@/api/admin'
 import type {
@@ -1242,6 +1249,8 @@ const moderationTestImages = ref<string[]>([])
 const moderationTestResult = ref<ContentModerationTestAuditResult | null>(null)
 const inputDetailRow = ref<ContentModerationLog | null>(null)
 const savedEngine = ref<ModerationEngine>('openai')
+const activeEngine = computed<ModerationEngine>(() => status.value?.engine ?? savedEngine.value)
+const activeThresholdsPayload = computed<Record<string, number>>(() => buildRiskThresholdPayload())
 const engineOptions: SelectOption[] = [{ value: 'openai', label: 'OpenAI' }, { value: 'typesafe', label: 'TypeSafe AI' }]
 const engineLabel = (engine: ModerationEngine) => engine === 'typesafe' ? 'TypeSafe AI' : 'OpenAI'
 let statusTimer: number | null = null
