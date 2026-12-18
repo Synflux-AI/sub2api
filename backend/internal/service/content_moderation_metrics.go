@@ -29,6 +29,11 @@ type ContentModerationMetricBucket struct {
 	PreBlockBlocked        int64
 	PreBlockErrors         int64
 	PreBlockLatencyTotalMS int64
+	AuditAPICalls          int64
+	AuditCacheHits         int64
+	AuditInputTokens       int64
+	AuditOutputTokens      int64
+	AuditCostNanoUSD       int64
 }
 
 type ContentModerationMetricTotals struct {
@@ -37,6 +42,11 @@ type ContentModerationMetricTotals struct {
 	PreBlockBlocked        int64
 	PreBlockErrors         int64
 	PreBlockLatencyTotalMS int64
+	AuditAPICalls          int64
+	AuditCacheHits         int64
+	AuditInputTokens       int64
+	AuditOutputTokens      int64
+	AuditCostNanoUSD       int64
 }
 
 func (b ContentModerationMetricBucket) isZero() bool {
@@ -44,7 +54,25 @@ func (b ContentModerationMetricBucket) isZero() bool {
 		b.PreBlockAllowed == 0 &&
 		b.PreBlockBlocked == 0 &&
 		b.PreBlockErrors == 0 &&
-		b.PreBlockLatencyTotalMS == 0
+		b.PreBlockLatencyTotalMS == 0 &&
+		b.AuditAPICalls == 0 &&
+		b.AuditCacheHits == 0 &&
+		b.AuditInputTokens == 0 &&
+		b.AuditOutputTokens == 0 &&
+		b.AuditCostNanoUSD == 0
+}
+
+func mergeModerationMetricBucketDelta(cur *ContentModerationMetricBucket, delta ContentModerationMetricBucket) {
+	cur.PreBlockChecked += delta.PreBlockChecked
+	cur.PreBlockAllowed += delta.PreBlockAllowed
+	cur.PreBlockBlocked += delta.PreBlockBlocked
+	cur.PreBlockErrors += delta.PreBlockErrors
+	cur.PreBlockLatencyTotalMS += delta.PreBlockLatencyTotalMS
+	cur.AuditAPICalls += delta.AuditAPICalls
+	cur.AuditCacheHits += delta.AuditCacheHits
+	cur.AuditInputTokens += delta.AuditInputTokens
+	cur.AuditOutputTokens += delta.AuditOutputTokens
+	cur.AuditCostNanoUSD += delta.AuditCostNanoUSD
 }
 
 func (t *ContentModerationMetricTotals) addBucket(b ContentModerationMetricBucket) {
@@ -53,6 +81,11 @@ func (t *ContentModerationMetricTotals) addBucket(b ContentModerationMetricBucke
 	t.PreBlockBlocked += b.PreBlockBlocked
 	t.PreBlockErrors += b.PreBlockErrors
 	t.PreBlockLatencyTotalMS += b.PreBlockLatencyTotalMS
+	t.AuditAPICalls += b.AuditAPICalls
+	t.AuditCacheHits += b.AuditCacheHits
+	t.AuditInputTokens += b.AuditInputTokens
+	t.AuditOutputTokens += b.AuditOutputTokens
+	t.AuditCostNanoUSD += b.AuditCostNanoUSD
 }
 
 func (t *ContentModerationMetricTotals) addTotals(other ContentModerationMetricTotals) {
@@ -61,6 +94,11 @@ func (t *ContentModerationMetricTotals) addTotals(other ContentModerationMetricT
 	t.PreBlockBlocked += other.PreBlockBlocked
 	t.PreBlockErrors += other.PreBlockErrors
 	t.PreBlockLatencyTotalMS += other.PreBlockLatencyTotalMS
+	t.AuditAPICalls += other.AuditAPICalls
+	t.AuditCacheHits += other.AuditCacheHits
+	t.AuditInputTokens += other.AuditInputTokens
+	t.AuditOutputTokens += other.AuditOutputTokens
+	t.AuditCostNanoUSD += other.AuditCostNanoUSD
 }
 
 func (s *ContentModerationService) now() time.Time {
@@ -84,11 +122,21 @@ func (s *ContentModerationService) recordPendingMetricBucket(
 	blockedDelta int64,
 	errorsDelta int64,
 ) {
-	if s == nil {
-		return
-	}
 	if latencyMS < 0 {
 		latencyMS = 0
+	}
+	s.recordPendingMetricBucketDelta(ts, ContentModerationMetricBucket{
+		PreBlockChecked:        1,
+		PreBlockAllowed:        allowedDelta,
+		PreBlockBlocked:        blockedDelta,
+		PreBlockErrors:         errorsDelta,
+		PreBlockLatencyTotalMS: latencyMS,
+	})
+}
+
+func (s *ContentModerationService) recordPendingMetricBucketDelta(ts time.Time, delta ContentModerationMetricBucket) {
+	if s == nil || delta.isZero() {
+		return
 	}
 	bucketStart := ts.UTC().Truncate(time.Minute)
 
@@ -100,16 +148,56 @@ func (s *ContentModerationService) recordPendingMetricBucket(
 	if !exists {
 		bucket.BucketStart = bucketStart
 	}
-	bucket.PreBlockChecked++
-	bucket.PreBlockAllowed += allowedDelta
-	bucket.PreBlockBlocked += blockedDelta
-	bucket.PreBlockErrors += errorsDelta
-	bucket.PreBlockLatencyTotalMS += latencyMS
+	mergeModerationMetricBucketDelta(&bucket, delta)
 	s.pendingMetricBuckets[bucketStart] = bucket
 	if !exists {
 		s.trimPendingMetricBucketsLocked(s.maxPendingMetricBuckets())
 	}
 	s.metricBucketsMu.Unlock()
+}
+
+func (s *ContentModerationService) recordAuditCacheHitMetric() {
+	if s == nil {
+		return
+	}
+	s.auditCacheHits.Add(1)
+	s.recordPendingMetricBucketDelta(s.now(), ContentModerationMetricBucket{
+		AuditCacheHits: 1,
+	})
+}
+
+// recordAuditAPICallMetric records a single real upstream moderation HTTP attempt
+// (never duplicated across singleflight waiters). Token usage and cost are only
+// non-zero on successful 2xx responses where the upstream reported usage.
+func (s *ContentModerationService) recordAuditAPICallMetric(inputTokens, outputTokens int, costNanoUSD int64) {
+	if s == nil {
+		return
+	}
+	if inputTokens < 0 {
+		inputTokens = 0
+	}
+	if outputTokens < 0 {
+		outputTokens = 0
+	}
+	if costNanoUSD < 0 {
+		costNanoUSD = 0
+	}
+	s.auditAPICalls.Add(1)
+	if inputTokens > 0 {
+		s.auditInputTokens.Add(int64(inputTokens))
+	}
+	if outputTokens > 0 {
+		s.auditOutputTokens.Add(int64(outputTokens))
+	}
+	if costNanoUSD > 0 {
+		s.auditCostNanoUSD.Add(costNanoUSD)
+	}
+	s.recordPendingMetricBucketDelta(s.now(), ContentModerationMetricBucket{
+		AuditAPICalls:     1,
+		AuditInputTokens:  int64(inputTokens),
+		AuditOutputTokens: int64(outputTokens),
+		AuditCostNanoUSD:  costNanoUSD,
+	})
 }
 
 func (s *ContentModerationService) trimPendingMetricBucketsLocked(limit int) int {
@@ -194,11 +282,7 @@ func (s *ContentModerationService) flushMetricBuckets(timeout time.Duration) {
 			if !exists {
 				cur.BucketStart = b.BucketStart
 			}
-			cur.PreBlockChecked += b.PreBlockChecked
-			cur.PreBlockAllowed += b.PreBlockAllowed
-			cur.PreBlockBlocked += b.PreBlockBlocked
-			cur.PreBlockErrors += b.PreBlockErrors
-			cur.PreBlockLatencyTotalMS += b.PreBlockLatencyTotalMS
+			mergeModerationMetricBucketDelta(&cur, b)
 			s.pendingMetricBuckets[b.BucketStart] = cur
 		}
 		evicted := s.trimPendingMetricBucketsLocked(s.maxPendingMetricBuckets())

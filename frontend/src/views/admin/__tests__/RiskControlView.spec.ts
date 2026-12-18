@@ -150,6 +150,11 @@ const runtimeStatus = () => ({
   pre_block_blocked: 0,
   pre_block_errors: 0,
   pre_block_avg_latency_ms: 0,
+  audit_api_calls: 0,
+  audit_cache_hits: 0,
+  audit_input_tokens: 0,
+  audit_output_tokens: 0,
+  audit_cost_usd: 0,
   pre_block_api_key_active: 0,
   pre_block_api_key_available_count: 0,
   pre_block_api_key_total_calls: 0,
@@ -817,6 +822,11 @@ describe('admin RiskControlView', () => {
         pre_block_blocked: 15,
         pre_block_errors: 5,
         pre_block_avg_latency_ms: 42,
+        audit_api_calls: 45,
+        audit_cache_hits: 75,
+        audit_input_tokens: 1000,
+        audit_output_tokens: 0,
+        audit_cost_usd: 0.000042,
         stats_scope: 'range',
       })
       .mockResolvedValueOnce({
@@ -827,6 +837,11 @@ describe('admin RiskControlView', () => {
         pre_block_blocked: 40,
         pre_block_errors: 10,
         pre_block_avg_latency_ms: 68,
+        audit_api_calls: 310,
+        audit_cache_hits: 540,
+        audit_input_tokens: 1_000_000,
+        audit_output_tokens: 120,
+        audit_cost_usd: 0.042,
         stats_scope: 'range',
       })
 
@@ -874,6 +889,12 @@ describe('admin RiskControlView', () => {
     expect(gridTextInitial).toContain('5')
     expect(gridTextInitial).toContain('admin.riskControl.preBlockRealtimeBadge')
 
+    const usageGridInitial = wrapper.get('[data-test="audit-usage-metric-grid"]').text()
+    expect(usageGridInitial).toContain('45')
+    expect(usageGridInitial).toContain('75')
+    expect(usageGridInitial).toContain('1,000')
+    expect(usageGridInitial).toContain('$0.000042')
+
     // Change range to a 7-day window and verify getStatus is re-called and UI updates.
     const picker = wrapper.findComponent(DateRangePickerStub)
     picker.vm.$emit('change', { startDate: '2026-12-01', endDate: '2026-12-07', preset: '7days' })
@@ -889,6 +910,78 @@ describe('admin RiskControlView', () => {
     expect(gridTextUpdated).toContain('40')
     expect(gridTextUpdated).toContain('10')
     expect(gridTextUpdated).toContain('68 ms')
+
+    const usageGridUpdated = wrapper.get('[data-test="audit-usage-metric-grid"]').text()
+    expect(usageGridUpdated).toContain('310')
+    expect(usageGridUpdated).toContain('540')
+    expect(usageGridUpdated).toContain('1,000,120')
+    expect(usageGridUpdated).toContain('$0.0420')
+    wrapper.unmount()
+  })
+
+  it('displays per-log audit token and cost usage in input detail dialog when present', async () => {
+    const row: ContentModerationLog = {
+      engine_meta: {
+        engine: 'typesafe',
+        model: 'jev-1.13.0',
+        rules_version: 'content-audit-13-zh-v1',
+        skipped_images: 0,
+        input_tokens: 250,
+        output_tokens: 0,
+        cost_usd: 0.0000105,
+      },
+      id: 42,
+      request_id: 'req-42',
+      user_id: 7,
+      user_email: 'u@example.com',
+      api_key_id: 3,
+      api_key_name: 'key-1',
+      group_id: 1,
+      group_name: 'default',
+      endpoint: '/v1/responses',
+      provider: 'openai',
+      model: 'gpt-5',
+      mode: 'pre_block',
+      action: 'block',
+      flagged: true,
+      highest_category: 'sexual',
+      highest_score: 0.91,
+      matched_keyword: '',
+      category_scores: { sexual: 0.91 },
+      threshold_snapshot: { sexual: 0.65 },
+      input_excerpt: 'flagged excerpt',
+      upstream_latency_ms: 88,
+      error: '',
+      violation_count: 1,
+      auto_banned: false,
+      email_sent: false,
+      user_status: 'active',
+      queue_delay_ms: null,
+      created_at: '2026-12-19T00:00:00Z',
+    }
+    listLogs.mockResolvedValue({ items: [row], total: 1, page: 1, page_size: 20, pages: 1 })
+    const wrapper = mount(RiskControlView, {
+      global: {
+        stubs: {
+          AppLayout: AppLayoutStub,
+          BaseDialog: BaseDialogStub,
+          Icon: true,
+          Select: true,
+          Toggle: true,
+          Pagination: true,
+          ModelWhitelistSelector: ModelWhitelistSelectorStub,
+          ProxySelector: true,
+        },
+      },
+    })
+    await flushPromises()
+
+    await findButtonByText(wrapper, 'flagged excerpt').trigger('click')
+    await flushPromises()
+
+    const usageEl = wrapper.get('[data-test="audit-engine-usage"]')
+    expect(usageEl.text()).toContain('admin.riskControl.auditUsageInputTokens')
+    expect(usageEl.text()).toContain('admin.riskControl.auditUsageCost')
     wrapper.unmount()
   })
 })

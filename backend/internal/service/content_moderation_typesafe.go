@@ -122,7 +122,7 @@ func typeSafeText(input any) (string, int) {
 	return strings.Join(texts, "\n"), skipped
 }
 
-func (s *ContentModerationService) callTypeSafeModerationWithRules(ctx context.Context, cfg *ContentModerationConfig, key string, input any, rules *compiledTypeSafeRules, httpStatus *int) (*moderationAPIResult, error) {
+func (s *ContentModerationService) callTypeSafeModerationWithRules(ctx context.Context, cfg *ContentModerationConfig, key string, input any, rules *compiledTypeSafeRules, httpStatus *int, attempted *bool) (*moderationAPIResult, error) {
 	text, skipped := typeSafeText(input)
 	if strings.TrimSpace(text) == "" {
 		return nil, errors.New("typesafe text-only: no text to audit; images were not audited")
@@ -136,6 +136,9 @@ func (s *ContentModerationService) callTypeSafeModerationWithRules(ctx context.C
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(cfg.TimeoutMS)*time.Millisecond)
 	defer cancel()
+	if attempted != nil {
+		*attempted = true
+	}
 	result, status, err := typesafe.Evaluate(ctx, client, cfg.BaseURL, key, typesafe.Request{
 		Model:         cfg.Model,
 		State:         text,
@@ -148,12 +151,35 @@ func (s *ContentModerationService) callTypeSafeModerationWithRules(ctx context.C
 	if err != nil {
 		return nil, err
 	}
+	inputTokens := result.Usage.InputTokens
+	if inputTokens < 0 {
+		inputTokens = 0
+	}
+	outputTokens := result.Usage.OutputTokens
+	if outputTokens < 0 {
+		outputTokens = 0
+	}
+	pricingModel := result.Model
+	if strings.TrimSpace(pricingModel) == "" {
+		pricingModel = cfg.Model
+	}
+	costNanoUSD := moderationAuditCostNanoUSD(ContentModerationEngineTypeSafe, pricingModel, inputTokens, outputTokens)
+	costUSD := nanoUSDToUSD(costNanoUSD)
 	return &moderationAPIResult{
 		CategoryScores:    result.Scores,
 		EnabledCategories: cloneStringSlice(rules.enabledCategories),
-		InputTokens:       result.Usage.InputTokens,
+		InputTokens:       inputTokens,
+		OutputTokens:      outputTokens,
+		CostUSD:           costUSD,
+		CostNanoUSD:       costNanoUSD,
 		EngineMeta: &ContentModerationEngineMeta{
-			Engine: ContentModerationEngineTypeSafe, Model: result.Model, RulesVersion: rules.versionCode, SkippedImages: skipped,
+			Engine:        ContentModerationEngineTypeSafe,
+			Model:         result.Model,
+			RulesVersion:  rules.versionCode,
+			SkippedImages: skipped,
+			InputTokens:   inputTokens,
+			OutputTokens:  outputTokens,
+			CostUSD:       costUSD,
 		},
 	}, nil
 }

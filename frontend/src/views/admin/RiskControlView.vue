@@ -95,7 +95,7 @@
               </div>
             </div>
 
-            <div class="p-6">
+            <div class="space-y-4 p-6">
               <div data-test="pre-block-metric-grid" class="grid grid-cols-2 gap-3 md:grid-cols-3">
                 <div
                   v-for="item in preBlockMetricItems"
@@ -114,6 +114,22 @@
                   </div>
                   <p class="mt-2 truncate text-2xl font-semibold leading-8" :class="item.valueClass">{{ item.value }}</p>
                   <p v-if="item.meta" class="mt-1 truncate text-xs text-gray-500 dark:text-gray-400">{{ item.meta }}</p>
+                </div>
+              </div>
+
+              <div
+                data-test="audit-usage-metric-grid"
+                class="grid grid-cols-2 gap-3 border-t border-gray-100 pt-4 dark:border-dark-700"
+              >
+                <div
+                  v-for="item in auditUsageMetricItems"
+                  :key="item.key"
+                  class="rounded-lg p-4"
+                  :class="item.class"
+                >
+                  <p class="truncate text-xs text-gray-500 dark:text-gray-400">{{ item.label }}</p>
+                  <p class="mt-2 truncate text-xl font-semibold leading-7" :class="item.valueClass">{{ item.value }}</p>
+                  <p v-if="item.meta" class="mt-1 truncate text-xs text-gray-500 dark:text-gray-400" :title="item.meta">{{ item.meta }}</p>
                 </div>
               </div>
             </div>
@@ -186,20 +202,48 @@
         </div>
 
         <div v-if="showWorkerRuntimeCard" class="card">
-          <div class="flex flex-col gap-4 border-b border-gray-100 px-6 py-4 dark:border-dark-700 lg:flex-row lg:items-center lg:justify-between">
-            <div>
-              <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{ t('admin.riskControl.workerStatus') }}</h2>
-              <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t('admin.riskControl.workerStatusHint') }}</p>
+          <div class="flex flex-col gap-3 border-b border-gray-100 px-6 py-4 dark:border-dark-700">
+            <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+              <div>
+                <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{ t('admin.riskControl.workerStatus') }}</h2>
+                <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t('admin.riskControl.workerStatusHint') }}</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
+                <span>{{ t('admin.riskControl.autoRefresh') }}</span>
+                <span v-if="status?.last_cleanup_at">
+                  {{ t('admin.riskControl.lastCleanup', { time: formatDateTime(status.last_cleanup_at) }) }}
+                </span>
+              </div>
             </div>
-            <div class="flex flex-wrap items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
-              <span>{{ t('admin.riskControl.autoRefresh') }}</span>
-              <span v-if="status?.last_cleanup_at">
-                {{ t('admin.riskControl.lastCleanup', { time: formatDateTime(status.last_cleanup_at) }) }}
-              </span>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs font-medium text-gray-500 dark:text-gray-400">{{ t('admin.riskControl.statsTimeRange') }}</span>
+              <DateRangePicker
+                v-model:start-date="statusDateRange.startDate"
+                v-model:end-date="statusDateRange.endDate"
+                data-test="worker-status-date-range-picker"
+                @change="onStatusDateRangeChange"
+              />
             </div>
           </div>
 
-          <div class="grid grid-cols-1 gap-6 p-6 xl:grid-cols-[minmax(0,360px)_1fr]">
+          <div class="space-y-6 p-6">
+            <div
+              data-test="worker-audit-usage-grid"
+              class="grid grid-cols-2 gap-3 lg:grid-cols-4"
+            >
+              <div
+                v-for="item in auditUsageMetricItems"
+                :key="item.key"
+                class="rounded-lg p-4"
+                :class="item.class"
+              >
+                <p class="truncate text-xs text-gray-500 dark:text-gray-400">{{ item.label }}</p>
+                <p class="mt-2 truncate text-xl font-semibold leading-7" :class="item.valueClass">{{ item.value }}</p>
+                <p v-if="item.meta" class="mt-1 truncate text-xs text-gray-500 dark:text-gray-400" :title="item.meta">{{ item.meta }}</p>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,360px)_1fr]">
             <div class="space-y-4">
               <div class="rounded-lg border border-gray-100 p-4 dark:border-dark-700">
                 <div class="flex items-center justify-between gap-3">
@@ -261,6 +305,7 @@
                 </div>
               </div>
             </div>
+          </div>
           </div>
         </div>
 
@@ -1104,6 +1149,9 @@
             <template v-if="inputDetailRow.engine_meta">
               {{ engineLabel(inputDetailRow.engine_meta.engine) }} · {{ inputDetailRow.engine_meta.model || '-' }} · {{ inputDetailRow.engine_meta.rules_version || '-' }}
               <span v-if="inputDetailRow.engine_meta.skipped_images"> · {{ t('admin.riskControl.skippedImages', { count: inputDetailRow.engine_meta.skipped_images }) }}</span>
+              <span v-if="hasAuditUsageMeta(inputDetailRow.engine_meta)" data-test="audit-engine-usage">
+                · {{ formatAuditEngineUsage(inputDetailRow.engine_meta) }}
+              </span>
             </template>
             <template v-else>{{ ['cyber_policy', 'image_safety', 'keyword_block', 'hash_block', 'session_block'].includes(inputDetailRow.action) ? '-' : t('admin.riskControl.legacyAuditSource') }}</template>
           </div>
@@ -1191,6 +1239,7 @@ import type {
   KeywordBlockingMode,
   ModerationMode,
   ModerationEngine,
+  ModerationEngineMeta,
   UpdateModerationEngineConfig,
   UpdateContentModerationConfig,
 } from '@/api/admin/riskControl'
@@ -1781,6 +1830,48 @@ const preBlockMetricItems = computed(() => [
     valueClass: 'text-violet-700 dark:text-violet-300',
   },
 ])
+
+const auditUsageMetricItems = computed(() => {
+  const inputTokens = status.value?.audit_input_tokens ?? 0
+  const outputTokens = status.value?.audit_output_tokens ?? 0
+  return [
+    {
+      key: 'audit-api-calls',
+      label: t('admin.riskControl.auditApiCalls'),
+      value: formatNumber(status.value?.audit_api_calls ?? 0),
+      meta: t('admin.riskControl.auditApiCallsHint'),
+      class: 'bg-indigo-50 dark:bg-indigo-900/10',
+      valueClass: 'text-indigo-700 dark:text-indigo-300',
+    },
+    {
+      key: 'audit-cache-hits',
+      label: t('admin.riskControl.auditCacheHits'),
+      value: formatNumber(status.value?.audit_cache_hits ?? 0),
+      meta: t('admin.riskControl.auditCacheHitsHint'),
+      class: 'bg-teal-50 dark:bg-teal-900/10',
+      valueClass: 'text-teal-700 dark:text-teal-300',
+    },
+    {
+      key: 'audit-tokens',
+      label: t('admin.riskControl.auditTokens'),
+      value: formatNumber(inputTokens + outputTokens),
+      meta: t('admin.riskControl.auditTokensBreakdown', {
+        input: formatNumber(inputTokens),
+        output: formatNumber(outputTokens),
+      }),
+      class: 'bg-gray-50 dark:bg-dark-700/50',
+      valueClass: 'text-gray-900 dark:text-white',
+    },
+    {
+      key: 'audit-cost',
+      label: t('admin.riskControl.auditCost'),
+      value: formatAuditCostUSD(status.value?.audit_cost_usd ?? 0),
+      meta: t('admin.riskControl.auditCostHint'),
+      class: 'bg-amber-50 dark:bg-amber-900/10',
+      valueClass: 'text-amber-700 dark:text-amber-300',
+    },
+  ]
+})
 
 const preBlockAPIKeyLoads = computed<ContentModerationAPIKeyLoad[]>(() => (
   [...(status.value?.pre_block_api_key_loads ?? [])].sort((a, b) => a.index - b.index)
@@ -2589,6 +2680,54 @@ function formatDateTime(value: string): string {
 
 function formatNumber(value: number): string {
   return new Intl.NumberFormat().format(value)
+}
+
+function formatAuditCostUSD(value?: number): string {
+  if (!value || !Number.isFinite(value) || value <= 0) {
+    return '$0.0000'
+  }
+  if (value >= 0.0001) {
+    return `$${value.toFixed(4)}`
+  }
+  if (value >= 0.000001) {
+    return `$${value.toFixed(6)}`
+  }
+  return `$${value.toFixed(8)}`
+}
+
+function hasAuditUsageMeta(meta?: ModerationEngineMeta | null): boolean {
+  if (!meta) return false
+  return (meta.input_tokens ?? 0) > 0 || (meta.output_tokens ?? 0) > 0 || (meta.cost_usd ?? 0) > 0
+}
+
+function formatAuditEngineUsage(meta: ModerationEngineMeta): string {
+  const parts: string[] = []
+  const inputTokens = meta.input_tokens ?? 0
+  const outputTokens = meta.output_tokens ?? 0
+  if (inputTokens > 0 || outputTokens > 0) {
+    if (outputTokens > 0) {
+      parts.push(
+        t('admin.riskControl.auditUsageTokensInOut', {
+          input: formatNumber(inputTokens),
+          output: formatNumber(outputTokens),
+        })
+      )
+    } else {
+      parts.push(
+        t('admin.riskControl.auditUsageInputTokens', {
+          input: formatNumber(inputTokens),
+        })
+      )
+    }
+  }
+  if ((meta.cost_usd ?? 0) > 0) {
+    parts.push(
+      t('admin.riskControl.auditUsageCost', {
+        cost: formatAuditCostUSD(meta.cost_usd),
+      })
+    )
+  }
+  return parts.join(' · ')
 }
 
 onMounted(() => {
