@@ -1401,6 +1401,18 @@ func (r *contentModerationHandlerTestRepo) ListModerationAccountsByIDs(context.C
 	return []service.ContentModerationExcludedAccount{}, nil
 }
 
+func (r *contentModerationHandlerTestRepo) UpsertMetricBuckets(context.Context, []service.ContentModerationMetricBucket) error {
+	return nil
+}
+
+func (r *contentModerationHandlerTestRepo) AggregateMetricBuckets(context.Context, time.Time, time.Time) (*service.ContentModerationMetricTotals, error) {
+	return &service.ContentModerationMetricTotals{}, nil
+}
+
+func (r *contentModerationHandlerTestRepo) CleanupExpiredMetricBuckets(context.Context, time.Time) (int64, error) {
+	return 0, nil
+}
+
 func TestOpenAIResponsesWebSocket_ContentModerationBlocksFirstFrame(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

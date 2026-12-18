@@ -248,6 +248,13 @@ export interface UpdateContentModerationConfig extends ModerationPolicy {
   cyber_policy_exclude_from_ban_count?: boolean
 }
 
+export type ContentModerationStatsScope = 'process' | 'range'
+
+export interface GetContentModerationStatusParams {
+  from?: string
+  to?: string
+}
+
 export interface ContentModerationRuntimeStatus {
   engine?: ModerationEngine
   enabled: boolean
@@ -279,6 +286,9 @@ export interface ContentModerationRuntimeStatus {
   last_cleanup_at?: string
   last_cleanup_deleted_hit: number
   last_cleanup_deleted_non_hit: number
+  stats_scope?: ContentModerationStatsScope
+  stats_from?: string
+  stats_to?: string
 }
 
 export interface ContentModerationAPIKeyLoad {
@@ -395,8 +405,16 @@ export async function updateConfig(
   return data
 }
 
-export async function getStatus(): Promise<ContentModerationRuntimeStatus> {
-  const { data } = await apiClient.get<ContentModerationRuntimeStatus>('/admin/risk-control/status')
+export async function getStatus(
+  params: GetContentModerationStatusParams = {}
+): Promise<ContentModerationRuntimeStatus> {
+  const query: Record<string, string> = {}
+  if (params.from) query.from = params.from
+  if (params.to) query.to = params.to
+  const { data } = await apiClient.get<ContentModerationRuntimeStatus>(
+    '/admin/risk-control/status',
+    Object.keys(query).length > 0 ? { params: query } : undefined
+  )
   return data
 }
 

@@ -205,7 +205,38 @@ func (h *ContentModerationHandler) TestAPIKeys(c *gin.Context) {
 }
 
 func (h *ContentModerationHandler) GetStatus(c *gin.Context) {
-	status, err := h.service.GetStatus(c.Request.Context())
+	rawFrom := strings.TrimSpace(c.Query("from"))
+	rawTo := strings.TrimSpace(c.Query("to"))
+
+	var fromPtr, toPtr *time.Time
+	if rawFrom != "" || rawTo != "" {
+		if rawFrom == "" || rawTo == "" {
+			response.BadRequest(c, "Both from and to are required")
+			return
+		}
+		fromTime, err := time.Parse(time.RFC3339Nano, rawFrom)
+		if err != nil {
+			response.BadRequest(c, "Invalid from")
+			return
+		}
+		toTime, err := time.Parse(time.RFC3339Nano, rawTo)
+		if err != nil {
+			response.BadRequest(c, "Invalid to")
+			return
+		}
+		if !fromTime.Before(toTime) {
+			response.BadRequest(c, "from must be before to")
+			return
+		}
+		if toTime.Sub(fromTime) > 366*24*time.Hour {
+			response.BadRequest(c, "Time range cannot exceed 366 days")
+			return
+		}
+		fromPtr = &fromTime
+		toPtr = &toTime
+	}
+
+	status, err := h.service.GetStatusWithRange(c.Request.Context(), fromPtr, toPtr)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

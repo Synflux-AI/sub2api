@@ -72,14 +72,27 @@
           class="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,520px)_minmax(0,1fr)]"
         >
           <div data-test="pre-block-sync-card" class="card">
-            <div class="flex flex-col gap-4 border-b border-gray-100 px-6 py-4 dark:border-dark-700 lg:flex-row lg:items-center lg:justify-between">
-              <div>
-                <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{ t('admin.riskControl.preBlockSyncStatus') }}</h2>
-                <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t('admin.riskControl.preBlockSyncHint') }}</p>
+            <div class="flex flex-col gap-3 border-b border-gray-100 px-6 py-4 dark:border-dark-700">
+              <div class="flex flex-wrap items-start justify-between gap-3">
+                <div class="min-w-0">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{ t('admin.riskControl.preBlockSyncStatus') }}</h2>
+                    <span class="inline-flex w-fit items-center rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-medium text-gray-600 dark:bg-dark-700 dark:text-gray-300">
+                      {{ modeLabel(status?.mode ?? configForm.mode) }}
+                    </span>
+                  </div>
+                  <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t('admin.riskControl.preBlockSyncHint') }}</p>
+                </div>
               </div>
-              <span class="inline-flex w-fit items-center rounded-full bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-600 dark:bg-dark-700 dark:text-gray-300">
-                {{ modeLabel(status?.mode ?? configForm.mode) }}
-              </span>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-xs font-medium text-gray-500 dark:text-gray-400">{{ t('admin.riskControl.statsTimeRange') }}</span>
+                <DateRangePicker
+                  v-model:start-date="statusDateRange.startDate"
+                  v-model:end-date="statusDateRange.endDate"
+                  data-test="status-date-range-picker"
+                  @change="onStatusDateRangeChange"
+                />
+              </div>
             </div>
 
             <div class="p-6">
@@ -90,7 +103,15 @@
                   class="rounded-lg p-4"
                   :class="item.class"
                 >
-                  <p class="text-xs text-gray-500 dark:text-gray-400">{{ item.label }}</p>
+                  <div class="flex items-center justify-between gap-2">
+                    <p class="truncate text-xs text-gray-500 dark:text-gray-400">{{ item.label }}</p>
+                    <span
+                      v-if="item.live"
+                      class="inline-flex flex-shrink-0 items-center rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:bg-sky-900/40 dark:text-sky-300"
+                    >
+                      {{ t('admin.riskControl.preBlockRealtimeBadge') }}
+                    </span>
+                  </div>
                   <p class="mt-2 truncate text-2xl font-semibold leading-8" :class="item.valueClass">{{ item.value }}</p>
                   <p v-if="item.meta" class="mt-1 truncate text-xs text-gray-500 dark:text-gray-400">{{ item.meta }}</p>
                 </div>
@@ -1144,6 +1165,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, toRaw } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import Icon from '@/components/icons/Icon.vue'
 import Select from '@/components/common/Select.vue'
 import UserSelector from './settings/OpenAIFastPolicyUserSelector.vue'
@@ -1165,6 +1187,7 @@ import type {
   ContentModerationModelFilterType,
   ContentModerationRuntimeStatus,
   ContentModerationTestAuditResult,
+  GetContentModerationStatusParams,
   KeywordBlockingMode,
   ModerationMode,
   ModerationEngine,
@@ -1708,6 +1731,7 @@ const preBlockMetricItems = computed(() => [
     label: t('admin.riskControl.preBlockActive'),
     value: formatNumber(status.value?.pre_block_active ?? 0),
     meta: t('admin.riskControl.preBlockActiveHint'),
+    live: true,
     class: 'bg-sky-50 dark:bg-sky-900/10',
     valueClass: 'text-sky-700 dark:text-sky-300',
   },
@@ -1716,6 +1740,7 @@ const preBlockMetricItems = computed(() => [
     label: t('admin.riskControl.preBlockChecked'),
     value: formatNumber(status.value?.pre_block_checked ?? 0),
     meta: t('admin.riskControl.preBlockCheckedHint'),
+    live: false,
     class: 'bg-gray-50 dark:bg-dark-700/50',
     valueClass: 'text-gray-900 dark:text-white',
   },
@@ -1724,6 +1749,7 @@ const preBlockMetricItems = computed(() => [
     label: t('admin.riskControl.preBlockAllowed'),
     value: formatNumber(status.value?.pre_block_allowed ?? 0),
     meta: t('admin.riskControl.preBlockAllowedHint'),
+    live: false,
     class: 'bg-emerald-50 dark:bg-emerald-900/10',
     valueClass: 'text-emerald-700 dark:text-emerald-300',
   },
@@ -1732,6 +1758,7 @@ const preBlockMetricItems = computed(() => [
     label: t('admin.riskControl.preBlockBlocked'),
     value: formatNumber(status.value?.pre_block_blocked ?? 0),
     meta: t('admin.riskControl.preBlockBlockedHint'),
+    live: false,
     class: 'bg-rose-50 dark:bg-rose-900/10',
     valueClass: 'text-rose-700 dark:text-rose-300',
   },
@@ -1740,6 +1767,7 @@ const preBlockMetricItems = computed(() => [
     label: t('admin.riskControl.preBlockErrors'),
     value: formatNumber(status.value?.pre_block_errors ?? 0),
     meta: t('admin.riskControl.preBlockErrorsHint'),
+    live: false,
     class: 'bg-amber-50 dark:bg-amber-900/10',
     valueClass: 'text-amber-700 dark:text-amber-300',
   },
@@ -1748,6 +1776,7 @@ const preBlockMetricItems = computed(() => [
     label: t('admin.riskControl.preBlockAvgLatency'),
     value: `${formatNumber(status.value?.pre_block_avg_latency_ms ?? 0)} ms`,
     meta: t('admin.riskControl.preBlockAvgLatencyHint'),
+    live: false,
     class: 'bg-violet-50 dark:bg-violet-900/10',
     valueClass: 'text-violet-700 dark:text-violet-300',
   },
@@ -1859,24 +1888,97 @@ function applyConfig(config: ContentModerationConfig) {
   pendingDeleteApiKeyHashes.value = [...pendingDeletes]
 }
 
+function formatLocalDate(date: Date): string {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+function parseLocalDate(value: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim())
+  if (!match) return null
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const date = new Date(year, month - 1, day, 0, 0, 0, 0)
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
+    return null
+  }
+  return date
+}
+
+const initialTodayDate = formatLocalDate(new Date())
+const statusDateRange = reactive<{
+  startDate: string
+  endDate: string
+  preset: string | null
+}>({
+  startDate: initialTodayDate,
+  endDate: initialTodayDate,
+  preset: 'today',
+})
+let statusRequestSeq = 0
+
+function buildStatusQueryParams(): GetContentModerationStatusParams {
+  if (statusDateRange.preset === 'last24Hours') {
+    const now = new Date()
+    const from = new Date(now.getTime() - 24 * 60 * 60 * 1000)
+    return {
+      from: from.toISOString(),
+      to: now.toISOString(),
+    }
+  }
+  if (statusDateRange.preset === 'today') {
+    const today = formatLocalDate(new Date())
+    if (statusDateRange.startDate !== today || statusDateRange.endDate !== today) {
+      statusDateRange.startDate = today
+      statusDateRange.endDate = today
+    }
+  }
+  const start = parseLocalDate(statusDateRange.startDate)
+  const end = parseLocalDate(statusDateRange.endDate)
+  if (!start || !end) {
+    return {}
+  }
+  const nextDay = new Date(end.getFullYear(), end.getMonth(), end.getDate() + 1, 0, 0, 0, 0)
+  if (start.getTime() >= nextDay.getTime()) {
+    return {}
+  }
+  return {
+    from: start.toISOString(),
+    to: nextDay.toISOString(),
+  }
+}
+
+function onStatusDateRangeChange(range: { startDate: string; endDate: string; preset: string | null }) {
+  statusDateRange.startDate = range.startDate
+  statusDateRange.endDate = range.endDate
+  statusDateRange.preset = range.preset
+  void loadStatus(false)
+}
+
 async function loadAll() {
   loading.value = true
+  const seq = ++statusRequestSeq
   try {
     const [config, groupItems, runtimeStatus, proxyItems] = await Promise.all([
       adminAPI.riskControl.getConfig(),
       adminAPI.groups.getAll(),
-      adminAPI.riskControl.getStatus(),
+      adminAPI.riskControl.getStatus(buildStatusQueryParams()),
       // 代理列表加载失败不阻塞风控页面（仅影响下拉可选项）
       adminAPI.proxies.getAll().catch(() => [] as Proxy[]),
     ])
     applyConfig(config)
     groups.value = groupItems
-    status.value = runtimeStatus
-    proxies.value = proxyItems
-    if ((runtimeStatus.engine ?? 'openai') === configForm.engine && Array.isArray(runtimeStatus.api_key_statuses)) {
-      configForm.api_key_statuses = [...runtimeStatus.api_key_statuses]
-      prunePendingDeleteAPIKeyHashes()
+    if (seq === statusRequestSeq) {
+      status.value = runtimeStatus
+      if ((runtimeStatus.engine ?? 'openai') === configForm.engine && Array.isArray(runtimeStatus.api_key_statuses)) {
+        configForm.api_key_statuses = [...runtimeStatus.api_key_statuses]
+        prunePendingDeleteAPIKeyHashes()
+      }
     }
+    proxies.value = proxyItems
     await loadLogs()
   } catch (err: unknown) {
     appStore.showError(extractApiErrorMessage(err, t('admin.riskControl.loadFailed')))
@@ -1887,19 +1989,25 @@ async function loadAll() {
 
 async function loadStatus(silent = true) {
   statusLoading.value = true
+  const seq = ++statusRequestSeq
   try {
-    const runtimeStatus = await adminAPI.riskControl.getStatus()
+    const runtimeStatus = await adminAPI.riskControl.getStatus(buildStatusQueryParams())
+    if (seq !== statusRequestSeq) {
+      return
+    }
     status.value = runtimeStatus
     if ((runtimeStatus.engine ?? 'openai') === configForm.engine && Array.isArray(runtimeStatus.api_key_statuses)) {
       configForm.api_key_statuses = [...runtimeStatus.api_key_statuses]
       prunePendingDeleteAPIKeyHashes()
     }
   } catch (err: unknown) {
-    if (!silent) {
+    if (seq === statusRequestSeq && !silent) {
       appStore.showError(extractApiErrorMessage(err, t('admin.riskControl.statusFailed')))
     }
   } finally {
-    statusLoading.value = false
+    if (seq === statusRequestSeq) {
+      statusLoading.value = false
+    }
   }
 }
 

@@ -546,6 +546,9 @@ type ContentModerationRuntimeStatus struct {
 	LastCleanupAt                *time.Time                      `json:"last_cleanup_at,omitempty"`
 	LastCleanupDeletedHit        int64                           `json:"last_cleanup_deleted_hit"`
 	LastCleanupDeletedNonHit     int64                           `json:"last_cleanup_deleted_non_hit"`
+	StatsScope                   string                          `json:"stats_scope,omitempty"`
+	StatsFrom                    *time.Time                      `json:"stats_from,omitempty"`
+	StatsTo                      *time.Time                      `json:"stats_to,omitempty"`
 }
 
 type ContentModerationUnbanUserResult struct {
@@ -577,6 +580,12 @@ type ContentModerationRepository interface {
 	ListModerationUsersByIDs(context.Context, []int64) ([]ContentModerationUser, error)
 	// ListModerationAccountsByIDs 回填排除账户简要信息（已删除账户不返回）。
 	ListModerationAccountsByIDs(ctx context.Context, ids []int64) ([]ContentModerationExcludedAccount, error)
+	// UpsertMetricBuckets 按分钟桶累加写入同步前置拦截计数。
+	UpsertMetricBuckets(ctx context.Context, buckets []ContentModerationMetricBucket) error
+	// AggregateMetricBuckets 按半开区间 [from, to) 聚合分钟桶计数。
+	AggregateMetricBuckets(ctx context.Context, from, to time.Time) (*ContentModerationMetricTotals, error)
+	// CleanupExpiredMetricBuckets 清理早于 before 的过期分钟桶。
+	CleanupExpiredMetricBuckets(ctx context.Context, before time.Time) (int64, error)
 }
 
 type ContentModerationHashCache interface {
@@ -617,6 +626,12 @@ type ContentModerationService struct {
 	preBlockBlocked          atomic.Int64
 	preBlockErrors           atomic.Int64
 	preBlockLatencyTotalMS   atomic.Int64
+	metricFlushMu            sync.RWMutex
+	metricBucketsMu          sync.Mutex
+	pendingMetricBuckets     map[time.Time]ContentModerationMetricBucket
+	metricFlushInterval      time.Duration
+	maxPendingBuckets        int
+	nowFn                    func() time.Time
 	lastCleanupUnix          atomic.Int64
 	lastCleanupDeletedHit    atomic.Int64
 	lastCleanupDeletedNonHit atomic.Int64
@@ -702,10 +717,11 @@ func NewContentModerationService(
 		asyncQueueLazy:       true,
 		asyncWake:            make(chan struct{}),
 		keyHealth:            make(map[string]*contentModerationKeyHealth),
+		pendingMetricBuckets: make(map[time.Time]ContentModerationMetricBucket),
 		stopCh:               make(chan struct{}),
 	}
 	if settingRepo != nil && repo != nil {
-		svc.workers.Add(svc.workerCount + 1)
+		svc.workers.Add(svc.workerCount + 2)
 		for i := 0; i < svc.workerCount; i++ {
 			go func(id int) {
 				defer svc.workers.Done()
@@ -715,6 +731,10 @@ func NewContentModerationService(
 		go func() {
 			defer svc.workers.Done()
 			svc.cleanupWorker()
+		}()
+		go func() {
+			defer svc.workers.Done()
+			svc.metricFlushWorker()
 		}()
 	}
 	return svc
@@ -735,6 +755,7 @@ func (s *ContentModerationService) Stop() {
 		s.workers.Wait()
 	}
 	s.waitRuntimeRefresh()
+	s.flushMetricBuckets(contentModerationMetricStopFlushTimeout)
 }
 
 // waitRuntimeRefresh waits for an in-flight runtime snapshot refresh, which
@@ -1471,14 +1492,19 @@ func (s *ContentModerationService) recordPreBlockSyncMetric(latencyMS int, actio
 		latencyMS = 0
 	}
 	s.preBlockLatencyTotalMS.Add(int64(latencyMS))
+	var allowedDelta, blockedDelta, errorsDelta int64
 	switch action {
 	case ContentModerationActionBlock, ContentModerationActionHashBlock, ContentModerationActionKeywordBlock, ContentModerationActionSessionBlock:
 		s.preBlockBlocked.Add(1)
+		blockedDelta = 1
 	case ContentModerationActionError:
 		s.preBlockErrors.Add(1)
+		errorsDelta = 1
 	default:
 		s.preBlockAllowed.Add(1)
+		allowedDelta = 1
 	}
+	s.recordPendingMetricBucket(s.now(), int64(latencyMS), allowedDelta, blockedDelta, errorsDelta)
 }
 
 // contentModerationInitialQueueCapacity is the starting depth of the worker
@@ -1831,8 +1857,16 @@ func (s *ContentModerationService) ClearFlaggedInputHashes(ctx context.Context) 
 }
 
 func (s *ContentModerationService) GetStatus(ctx context.Context) (*ContentModerationRuntimeStatus, error) {
+	return s.GetStatusWithRange(ctx, nil, nil)
+}
+
+func (s *ContentModerationService) GetStatusWithRange(ctx context.Context, from, to *time.Time) (*ContentModerationRuntimeStatus, error) {
 	if s == nil {
-		return &ContentModerationRuntimeStatus{}, nil
+		return &ContentModerationRuntimeStatus{StatsScope: ContentModerationStatsScopeProcess}, nil
+	}
+	fromUTC, toUTC, hasRange, err := validateModerationStatusRange(from, to)
+	if err != nil {
+		return nil, err
 	}
 	cfg, err := s.loadConfig(ctx)
 	if err != nil {
@@ -1852,9 +1886,30 @@ func (s *ContentModerationService) GetStatus(ctx context.Context) (*ContentModer
 		preBlockActive = 0
 	}
 	preBlockChecked := s.preBlockChecked.Load()
+	preBlockAllowed := s.preBlockAllowed.Load()
+	preBlockBlocked := s.preBlockBlocked.Load()
+	preBlockErrors := s.preBlockErrors.Load()
+	preBlockLatencyTotal := s.preBlockLatencyTotalMS.Load()
+	statsScope := ContentModerationStatsScopeProcess
+	var statsFrom, statsTo *time.Time
+	if hasRange {
+		fromStart := fromUTC.Truncate(time.Minute)
+		totals, aggErr := s.aggregateMetricTotals(ctx, fromStart, toUTC)
+		if aggErr != nil {
+			return nil, aggErr
+		}
+		preBlockChecked = totals.PreBlockChecked
+		preBlockAllowed = totals.PreBlockAllowed
+		preBlockBlocked = totals.PreBlockBlocked
+		preBlockErrors = totals.PreBlockErrors
+		preBlockLatencyTotal = totals.PreBlockLatencyTotalMS
+		statsScope = ContentModerationStatsScopeRange
+		statsFrom = &fromUTC
+		statsTo = &toUTC
+	}
 	preBlockAvgLatency := int64(0)
 	if preBlockChecked > 0 {
-		preBlockAvgLatency = s.preBlockLatencyTotalMS.Load() / preBlockChecked
+		preBlockAvgLatency = preBlockLatencyTotal / preBlockChecked
 	}
 	queueLength := 0
 	if queue := s.asyncQueueOf(); queue != nil {
@@ -1895,9 +1950,9 @@ func (s *ContentModerationService) GetStatus(ctx context.Context) (*ContentModer
 		Errors:                       s.asyncErrors.Load(),
 		PreBlockActive:               preBlockActive,
 		PreBlockChecked:              preBlockChecked,
-		PreBlockAllowed:              s.preBlockAllowed.Load(),
-		PreBlockBlocked:              s.preBlockBlocked.Load(),
-		PreBlockErrors:               s.preBlockErrors.Load(),
+		PreBlockAllowed:              preBlockAllowed,
+		PreBlockBlocked:              preBlockBlocked,
+		PreBlockErrors:               preBlockErrors,
 		PreBlockAvgLatencyMS:         preBlockAvgLatency,
 		PreBlockAPIKeyActive:         s.preBlockAPIKeyActive(cfg.apiKeys(), cfg.Engine),
 		PreBlockAPIKeyAvailableCount: s.preBlockAPIKeyAvailableCount(cfg.apiKeys(), cfg.Engine),
@@ -1908,6 +1963,9 @@ func (s *ContentModerationService) GetStatus(ctx context.Context) (*ContentModer
 		LastCleanupAt:                lastCleanupAt,
 		LastCleanupDeletedHit:        s.lastCleanupDeletedHit.Load(),
 		LastCleanupDeletedNonHit:     s.lastCleanupDeletedNonHit.Load(),
+		StatsScope:                   statsScope,
+		StatsFrom:                    statsFrom,
+		StatsTo:                      statsTo,
 	}, nil
 }
 
@@ -1936,20 +1994,22 @@ func (s *ContentModerationService) runCleanupOnce() {
 		slog.Warn("content_moderation.cleanup_load_config_failed", "error", err)
 		return
 	}
-	now := time.Now()
+	now := s.now()
 	hitBefore := now.AddDate(0, 0, -cfg.HitRetentionDays)
 	nonHitBefore := now.AddDate(0, 0, -cfg.NonHitRetentionDays)
 	result, err := s.repo.CleanupExpiredLogs(ctx, hitBefore, nonHitBefore)
 	if err != nil {
 		slog.Warn("content_moderation.cleanup_failed", "error", err)
-		return
+	} else if result != nil {
+		s.lastCleanupUnix.Store(result.FinishedAt.Unix())
+		s.lastCleanupDeletedHit.Store(result.DeletedHit)
+		s.lastCleanupDeletedNonHit.Store(result.DeletedNonHit)
 	}
-	if result == nil {
-		return
+
+	metricBucketsBefore := now.UTC().AddDate(0, 0, -contentModerationMetricBucketRetention)
+	if _, err := s.repo.CleanupExpiredMetricBuckets(ctx, metricBucketsBefore); err != nil {
+		slog.Warn("content_moderation.cleanup_metric_buckets_failed", "error", err)
 	}
-	s.lastCleanupUnix.Store(result.FinishedAt.Unix())
-	s.lastCleanupDeletedHit.Store(result.DeletedHit)
-	s.lastCleanupDeletedNonHit.Store(result.DeletedNonHit)
 }
 
 func (s *ContentModerationService) loadConfig(ctx context.Context) (*ContentModerationConfig, error) {

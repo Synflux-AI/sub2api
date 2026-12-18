@@ -142,6 +142,18 @@ func (r *contentModerationTestRepo) ListModerationAccountsByIDs(context.Context,
 	return []ContentModerationExcludedAccount{}, nil
 }
 
+func (r *contentModerationTestRepo) UpsertMetricBuckets(context.Context, []ContentModerationMetricBucket) error {
+	return nil
+}
+
+func (r *contentModerationTestRepo) AggregateMetricBuckets(context.Context, time.Time, time.Time) (*ContentModerationMetricTotals, error) {
+	return &ContentModerationMetricTotals{}, nil
+}
+
+func (r *contentModerationTestRepo) CleanupExpiredMetricBuckets(context.Context, time.Time) (int64, error) {
+	return 0, nil
+}
+
 func (r *contentModerationTestRepo) snapshotLogs() []ContentModerationLog {
 	r.mu.Lock()
 	defer r.mu.Unlock()

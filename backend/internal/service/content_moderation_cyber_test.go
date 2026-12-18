@@ -46,6 +46,18 @@ func (r *cyberOrderingTestRepo) ListModerationAccountsByIDs(context.Context, []i
 	return []ContentModerationExcludedAccount{}, nil
 }
 
+func (r *cyberOrderingTestRepo) UpsertMetricBuckets(context.Context, []ContentModerationMetricBucket) error {
+	return nil
+}
+
+func (r *cyberOrderingTestRepo) AggregateMetricBuckets(context.Context, time.Time, time.Time) (*ContentModerationMetricTotals, error) {
+	return &ContentModerationMetricTotals{}, nil
+}
+
+func (r *cyberOrderingTestRepo) CleanupExpiredMetricBuckets(context.Context, time.Time) (int64, error) {
+	return 0, nil
+}
+
 func (r *cyberOrderingTestRepo) ListLogs(ctx context.Context, filter ContentModerationLogFilter) ([]ContentModerationLog, *pagination.PaginationResult, error) {
 	return nil, nil, nil
 }
