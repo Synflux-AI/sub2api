@@ -1,0 +1,19 @@
+package migrations
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestContentModerationRuleVersionsMigration(t *testing.T) {
+	content, err := FS.ReadFile("253_content_moderation_rule_versions.sql")
+	require.NoError(t, err)
+
+	sql := strings.Join(strings.Fields(string(content)), " ")
+	require.Contains(t, sql, "CREATE TABLE IF NOT EXISTS content_moderation_rule_versions")
+	require.Contains(t, sql, "UNIQUE (engine, version_code)")
+	require.Contains(t, sql, "CREATE UNIQUE INDEX IF NOT EXISTS idx_content_moderation_rule_versions_active_engine ON content_moderation_rule_versions (engine) WHERE is_active = TRUE")
+	require.Contains(t, sql, "CREATE INDEX IF NOT EXISTS idx_content_moderation_rule_versions_engine_created ON content_moderation_rule_versions (engine, created_at DESC, id DESC)")
+}

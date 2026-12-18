@@ -78,7 +78,7 @@ type moderationCleanCache struct {
 	shards [moderationCleanCacheShards]moderationCleanShard
 }
 
-func computeModerationEvalDigest(cfg *ContentModerationConfig) [sha256.Size]byte {
+func computeModerationEvalDigest(cfg *ContentModerationConfig, rules ...*compiledTypeSafeRules) [sha256.Size]byte {
 	if cfg == nil {
 		return [sha256.Size]byte{}
 	}
@@ -99,6 +99,16 @@ func computeModerationEvalDigest(cfg *ContentModerationConfig) [sha256.Size]byte
 			_, _ = io.WriteString(h, k)
 			_, _ = fmt.Fprintf(h, "=%.6f;", cfg.Thresholds[k])
 		}
+	}
+	if cfg.Engine == ContentModerationEngineTypeSafe {
+		activeRules := builtinCompiledTypeSafeRules
+		if len(rules) > 0 && rules[0] != nil {
+			activeRules = rules[0]
+		}
+		_, _ = io.WriteString(h, "\x00rules\x00")
+		_, _ = io.WriteString(h, activeRules.versionCode)
+		_, _ = io.WriteString(h, "\x00")
+		_, _ = h.Write(activeRules.digest[:])
 	}
 	var sum [sha256.Size]byte
 	copy(sum[:], h.Sum(nil))

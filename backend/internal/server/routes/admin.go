@@ -181,6 +181,9 @@ func registerContentModerationRoutes(admin *gin.RouterGroup, h *handler.Handlers
 		risk.POST("/users/:user_id/unban", h.Admin.ContentModeration.UnbanUser)
 		risk.DELETE("/hashes", h.Admin.ContentModeration.DeleteFlaggedHash)
 		risk.DELETE("/hashes/all", h.Admin.ContentModeration.ClearFlaggedHashes)
+		risk.GET("/rule-versions", h.Admin.ContentModeration.ListRuleVersions)
+		risk.POST("/rule-versions", h.Admin.ContentModeration.CreateRuleVersion)
+		risk.POST("/rule-versions/:version_code/activate", h.Admin.ContentModeration.ActivateRuleVersion)
 	}
 }
 
