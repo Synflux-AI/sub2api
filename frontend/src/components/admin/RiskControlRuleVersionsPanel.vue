@@ -9,10 +9,14 @@
           </h2>
           <span
             v-if="activeVersion"
-            data-test="active-rule-version"
-            class="inline-flex items-center rounded-md bg-primary-50 px-2 py-0.5 font-mono text-xs font-semibold text-primary-700 dark:bg-primary-900/30 dark:text-primary-300"
+            class="inline-flex items-center gap-1 rounded-md bg-primary-50 px-2 py-0.5 font-mono text-xs font-semibold text-primary-700 dark:bg-primary-900/30 dark:text-primary-300"
           >
-            {{ activeVersion }}
+            <span data-test="active-rule-version">{{ activeVersion }}</span>
+            <span
+              v-if="activeVersionObj"
+              data-test="active-rule-enabled-count"
+              class="text-primary-500/80 dark:text-primary-400/80"
+            >· {{ countEnabledCategories(activeVersionObj) }}/{{ RULE_CATEGORIES.length }}</span>
           </span>
           <span
             v-if="activeVersionObj"
@@ -157,7 +161,7 @@
             </label>
             <span
               class="font-mono text-[11px]"
-              :class="isOverOrEmpty(draftPrefix, MAX_RULE_CHARS) ? 'text-red-600 dark:text-red-400' : 'text-gray-400 dark:text-gray-500'"
+              :class="isOverMax(draftPrefix, MAX_RULE_CHARS) ? 'text-red-600 dark:text-red-400' : 'text-gray-400 dark:text-gray-500'"
             >
               {{ t('admin.riskControl.ruleVersions.charCount', { count: runeLength(draftPrefix), max: MAX_RULE_CHARS }) }}
             </span>
@@ -174,21 +178,69 @@
 
         <!-- 13 Standard categories -->
         <div>
-          <p class="mb-2 text-xs font-semibold text-gray-700 dark:text-gray-200">
-            {{ t('admin.riskControl.ruleVersions.categoriesTitle') }}
-          </p>
+          <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <p class="text-xs font-semibold text-gray-700 dark:text-gray-200">
+                {{ t('admin.riskControl.ruleVersions.categoriesTitle') }}
+              </p>
+              <span
+                data-test="enabled-categories-count"
+                class="rounded-full bg-primary-50 px-2 py-0.5 font-mono text-[11px] font-medium text-primary-700 dark:bg-primary-900/30 dark:text-primary-300"
+              >
+                {{ t('admin.riskControl.ruleVersions.enabledSummary', { enabled: enabledCount, total: RULE_CATEGORIES.length }) }}
+              </span>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                data-test="preset-all-13-btn"
+                class="btn btn-secondary btn-sm px-2 py-0.5 text-[11px]"
+                @click="applyCategoryPreset(RULE_CATEGORIES)"
+              >
+                {{ t('admin.riskControl.ruleVersions.presetAll13') }}
+              </button>
+              <button
+                type="button"
+                data-test="preset-high-risk-5-btn"
+                class="btn btn-secondary btn-sm px-2 py-0.5 text-[11px]"
+                @click="applyCategoryPreset(HIGH_RISK_FIVE_CATEGORIES)"
+              >
+                {{ t('admin.riskControl.ruleVersions.presetHighRisk5') }}
+              </button>
+            </div>
+          </div>
           <div class="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
             <div
               v-for="cat in RULE_CATEGORIES"
               :key="cat"
-              class="rounded-lg border border-gray-100 bg-gray-50/70 p-2.5 dark:border-dark-700 dark:bg-dark-900/30"
+              :data-test="`rule-card-${cat}`"
+              class="rounded-lg border p-2.5 transition-opacity"
+              :class="draftEnabledCategories[cat]
+                ? 'border-gray-100 bg-gray-50/70 dark:border-dark-700 dark:bg-dark-900/30'
+                : 'border-dashed border-gray-200 bg-gray-50/40 opacity-65 dark:border-dark-700 dark:bg-dark-900/15'"
             >
-              <div class="mb-1 flex items-center justify-between gap-2">
+              <div class="flex items-center justify-between gap-2" :class="draftEnabledCategories[cat] ? 'mb-1' : ''">
                 <div class="flex min-w-0 items-center gap-1.5">
+                  <input
+                    :id="`rule-toggle-${cat}`"
+                    type="checkbox"
+                    :data-test="`rule-toggle-${cat}`"
+                    class="rounded border-gray-300"
+                    :checked="draftEnabledCategories[cat]"
+                    :disabled="draftEnabledCategories[cat] && enabledCount <= 1"
+                    :title="draftEnabledCategories[cat] && enabledCount <= 1 ? t('admin.riskControl.ruleVersions.minEnabledTitle') : undefined"
+                    @change="toggleCategory(cat, ($event.target as HTMLInputElement).checked)"
+                  />
                   <label :for="`rule-cat-${cat}`" class="truncate text-xs font-medium text-gray-800 dark:text-gray-100">
                     {{ categoryLabel(cat) }}
                   </label>
                   <span class="truncate font-mono text-[11px] text-gray-400 dark:text-gray-500">{{ cat }}</span>
+                  <span
+                    v-if="!draftEnabledCategories[cat]"
+                    class="rounded bg-gray-200/80 px-1 py-0.2 text-[10px] font-medium text-gray-600 dark:bg-dark-700 dark:text-gray-400"
+                  >
+                    {{ t('admin.riskControl.ruleVersions.disabledBadge') }}
+                  </span>
                   <span
                     v-if="isCategoryModified(cat)"
                     class="rounded bg-amber-100 px-1 py-0.2 text-[10px] font-medium text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
@@ -197,6 +249,7 @@
                   </span>
                 </div>
                 <span
+                  v-if="draftEnabledCategories[cat]"
                   class="shrink-0 font-mono text-[11px]"
                   :class="isOverOrEmpty(draftRules[cat] ?? '', MAX_RULE_CHARS) ? 'text-red-600 dark:text-red-400' : 'text-gray-400 dark:text-gray-500'"
                 >
@@ -204,6 +257,7 @@
                 </span>
               </div>
               <textarea
+                v-if="draftEnabledCategories[cat]"
                 :id="`rule-cat-${cat}`"
                 v-model="draftRules[cat]"
                 :data-test="`rule-input-${cat}`"
@@ -276,14 +330,28 @@
                   </span>
                 </div>
               </div>
-              <span
-                v-if="dryRunComparison.active.flagged !== dryRunComparison.draft.flagged"
-                class="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
-              >
-                {{ dryRunComparison.active.flagged
-                  ? t('admin.riskControl.ruleVersions.dryRunChangeBlockToPass')
-                  : t('admin.riskControl.ruleVersions.dryRunChangePassToBlock') }}
-              </span>
+              <div class="flex flex-wrap items-center gap-2">
+                <span
+                  v-if="dryRunComparison.tokensSummary"
+                  data-test="dry-run-tokens-summary"
+                  class="rounded-full px-2 py-0.5 font-mono text-[11px] font-medium"
+                  :class="dryRunComparison.tokensSummary.delta < 0
+                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-300'
+                    : dryRunComparison.tokensSummary.delta > 0
+                      ? 'bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-300'
+                      : 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300'"
+                >
+                  {{ t('admin.riskControl.ruleVersions.dryRunTokensLabel') }}: {{ dryRunComparison.tokensSummary.label }}
+                </span>
+                <span
+                  v-if="dryRunComparison.active.flagged !== dryRunComparison.draft.flagged"
+                  class="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+                >
+                  {{ dryRunComparison.active.flagged
+                    ? t('admin.riskControl.ruleVersions.dryRunChangeBlockToPass')
+                    : t('admin.riskControl.ruleVersions.dryRunChangePassToBlock') }}
+                </span>
+              </div>
             </div>
 
             <div class="overflow-x-auto rounded-md border border-gray-200 bg-white dark:border-dark-700 dark:bg-dark-800">
@@ -301,7 +369,7 @@
                   <tr
                     v-for="row in dryRunComparison.rows"
                     :key="row.category"
-                    :class="row.changed ? 'bg-amber-50/70 dark:bg-amber-900/15' : ''"
+                    :class="row.changed ? 'bg-amber-50/70 dark:bg-amber-900/15' : (!row.activeEnabled && !row.draftEnabled ? 'opacity-60' : '')"
                   >
                     <td class="px-2.5 py-1.5">
                       <span class="font-medium text-gray-800 dark:text-gray-100">{{ categoryLabel(row.category) }}</span>
@@ -310,14 +378,31 @@
                     <td class="px-2.5 py-1.5 text-right font-mono text-gray-500 dark:text-gray-400">
                       {{ formatPct(row.threshold) }}
                     </td>
-                    <td class="px-2.5 py-1.5 text-right font-mono" :class="row.activeHit ? 'font-semibold text-red-600 dark:text-red-400' : 'text-gray-700 dark:text-gray-300'">
-                      {{ formatPct(row.activeScore) }}
+                    <td
+                      class="px-2.5 py-1.5 text-right font-mono"
+                      :class="!row.activeEnabled
+                        ? 'text-gray-400 dark:text-gray-500'
+                        : row.activeHit
+                          ? 'font-semibold text-red-600 dark:text-red-400'
+                          : 'text-gray-700 dark:text-gray-300'"
+                    >
+                      {{ row.activeEnabled ? formatPct(row.activeScore) : `${t('admin.riskControl.ruleVersions.dryRunDisabled')} / —` }}
                     </td>
-                    <td class="px-2.5 py-1.5 text-right font-mono" :class="row.draftHit ? 'font-semibold text-red-600 dark:text-red-400' : 'text-gray-700 dark:text-gray-300'">
-                      {{ formatPct(row.draftScore) }}
+                    <td
+                      class="px-2.5 py-1.5 text-right font-mono"
+                      :class="!row.draftEnabled
+                        ? 'text-gray-400 dark:text-gray-500'
+                        : row.draftHit
+                          ? 'font-semibold text-red-600 dark:text-red-400'
+                          : 'text-gray-700 dark:text-gray-300'"
+                    >
+                      {{ row.draftEnabled ? formatPct(row.draftScore) : `${t('admin.riskControl.ruleVersions.dryRunDisabled')} / —` }}
                     </td>
                     <td class="px-2.5 py-1.5 text-right font-mono">
-                      <span :class="deltaClass(row.delta)">{{ formatDelta(row.delta) }}</span>
+                      <span v-if="row.activeEnabled && row.draftEnabled" :class="deltaClass(row.delta)">
+                        {{ formatDelta(row.delta) }}
+                      </span>
+                      <span v-else class="text-gray-400 dark:text-gray-500">—</span>
                       <span
                         v-if="!row.activeHit && row.draftHit"
                         class="ml-1.5 rounded bg-red-100 px-1 py-0.5 text-[10px] font-medium text-red-700 dark:bg-red-900/30 dark:text-red-300"
@@ -329,6 +414,18 @@
                         class="ml-1.5 rounded bg-emerald-100 px-1 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300"
                       >
                         {{ t('admin.riskControl.ruleVersions.dryRunRemovedHit') }}
+                      </span>
+                      <span
+                        v-if="row.activeEnabled && !row.draftEnabled"
+                        class="ml-1.5 rounded bg-gray-100 px-1 py-0.5 text-[10px] font-medium text-gray-600 dark:bg-dark-700 dark:text-gray-300"
+                      >
+                        {{ t('admin.riskControl.ruleVersions.dryRunDimDisabled') }}
+                      </span>
+                      <span
+                        v-else-if="!row.activeEnabled && row.draftEnabled"
+                        class="ml-1.5 rounded bg-primary-50 px-1 py-0.5 text-[10px] font-medium text-primary-700 dark:bg-primary-900/30 dark:text-primary-300"
+                      >
+                        {{ t('admin.riskControl.ruleVersions.dryRunDimEnabled') }}
                       </span>
                     </td>
                   </tr>
@@ -416,6 +513,7 @@
               <tr>
                 <th class="px-3 py-2 font-medium">{{ t('admin.riskControl.ruleVersions.colVersion') }}</th>
                 <th class="px-3 py-2 font-medium">{{ t('admin.riskControl.ruleVersions.colStatus') }}</th>
+                <th class="px-3 py-2 font-medium">{{ t('admin.riskControl.ruleVersions.colEnabledDims') }}</th>
                 <th class="px-3 py-2 font-medium">{{ t('admin.riskControl.ruleVersions.colNote') }}</th>
                 <th class="px-3 py-2 font-medium">{{ t('admin.riskControl.ruleVersions.colOperator') }}</th>
                 <th class="px-3 py-2 font-medium">{{ t('admin.riskControl.ruleVersions.colTime') }}</th>
@@ -441,6 +539,11 @@
                       : 'bg-gray-100 text-gray-500 dark:bg-dark-700 dark:text-gray-400'"
                   >
                     {{ v.is_active ? t('admin.riskControl.ruleVersions.statusActive') : t('admin.riskControl.ruleVersions.statusHistory') }}
+                  </span>
+                </td>
+                <td class="whitespace-nowrap px-3 py-2 font-mono text-gray-600 dark:text-gray-300">
+                  <span :data-test="`version-dims-${v.version_code}`">
+                    {{ countEnabledCategories(v) }}/{{ RULE_CATEGORIES.length }}
                   </span>
                 </td>
                 <td class="max-w-[220px] truncate px-3 py-2 text-gray-600 dark:text-gray-300" :title="v.note">
@@ -531,25 +634,60 @@
                 ? 'border-amber-200 bg-white dark:border-amber-800/50 dark:bg-dark-800'
                 : 'border-gray-100 bg-white/70 dark:border-dark-700 dark:bg-dark-800/60'"
             >
-              <p class="mb-1.5 font-medium text-gray-800 dark:text-gray-100">
-                {{ item.label }}
-                <span v-if="item.code" class="ml-1 font-mono text-[11px] text-gray-400">{{ item.code }}</span>
-              </p>
+              <div class="mb-1.5 flex flex-wrap items-center gap-1.5">
+                <p class="font-medium text-gray-800 dark:text-gray-100">
+                  {{ item.label }}
+                  <span v-if="item.code" class="ml-1 font-mono text-[11px] text-gray-400">{{ item.code }}</span>
+                </p>
+                <span
+                  v-if="item.enabledChanged"
+                  class="rounded px-1.5 py-0.5 text-[10px] font-medium"
+                  :class="item.targetEnabled
+                    ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200'
+                    : 'bg-gray-200 text-gray-700 dark:bg-dark-700 dark:text-gray-200'"
+                >
+                  {{ item.targetEnabled
+                    ? t('admin.riskControl.ruleVersions.diffDimEnabled')
+                    : t('admin.riskControl.ruleVersions.diffDimDisabled') }}
+                </span>
+              </div>
               <div class="grid grid-cols-1 gap-2 md:grid-cols-2">
                 <div class="rounded bg-gray-50 p-2 dark:bg-dark-900/50">
-                  <p class="mb-1 text-[10px] font-medium text-gray-400">
-                    {{ t('admin.riskControl.ruleVersions.diffCurrentLabel', { version: activeVersionObj.version_code }) }}
+                  <div class="mb-1 flex items-center justify-between gap-2 text-[10px] font-medium text-gray-400">
+                    <span>{{ t('admin.riskControl.ruleVersions.diffCurrentLabel', { version: activeVersionObj.version_code }) }}</span>
+                    <span
+                      v-if="item.code"
+                      class="rounded px-1 py-0.2"
+                      :class="item.activeEnabled
+                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-300'
+                        : 'bg-gray-200/80 text-gray-500 dark:bg-dark-700 dark:text-gray-400'"
+                    >
+                      {{ item.activeEnabled ? t('admin.riskControl.ruleVersions.enabledBadge') : t('admin.riskControl.ruleVersions.disabledBadge') }}
+                    </span>
+                  </div>
+                  <p class="whitespace-pre-wrap break-words text-gray-700 dark:text-gray-300">
+                    {{ item.activeText || t('admin.riskControl.ruleVersions.diffEmptyValue') }}
                   </p>
-                  <p class="whitespace-pre-wrap break-words text-gray-700 dark:text-gray-300">{{ item.activeText }}</p>
                 </div>
                 <div
                   class="rounded p-2"
                   :class="item.changed ? 'bg-amber-50/80 dark:bg-amber-900/20' : 'bg-gray-50 dark:bg-dark-900/50'"
                 >
-                  <p class="mb-1 text-[10px] font-medium text-gray-400">
-                    {{ t('admin.riskControl.ruleVersions.diffTargetLabel', { version: diffTarget.version_code }) }}
+                  <div class="mb-1 flex items-center justify-between gap-2 text-[10px] font-medium text-gray-400">
+                    <span>{{ t('admin.riskControl.ruleVersions.diffTargetLabel', { version: diffTarget.version_code }) }}</span>
+                    <span
+                      v-if="item.code"
+                      class="rounded px-1 py-0.2"
+                      :class="item.targetEnabled
+                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-300'
+                        : 'bg-gray-200/80 text-gray-500 dark:bg-dark-700 dark:text-gray-400'"
+                    >
+                      {{ item.targetEnabled ? t('admin.riskControl.ruleVersions.enabledBadge') : t('admin.riskControl.ruleVersions.disabledBadge') }}
+                    </span>
+                  </div>
+                  <p class="whitespace-pre-wrap break-words text-gray-800 dark:text-gray-100">
+                    {{ item.targetText || t('admin.riskControl.ruleVersions.diffEmptyValue') }}
                   </p>
-                  <p class="whitespace-pre-wrap break-words text-gray-800 dark:text-gray-100">{{ item.targetText }}</p>
                 </div>
               </div>
             </div>
@@ -643,6 +781,14 @@ const RULE_CATEGORIES = [
   'violence/graphic',
 ] as const
 
+const HIGH_RISK_FIVE_CATEGORIES = [
+  'illicit',
+  'illicit/violent',
+  'self-harm/instructions',
+  'sexual/minors',
+  'violence/graphic',
+] as const
+
 const MAX_RULE_CHARS = 1000
 const MAX_NOTE_CHARS = 500
 const DEFAULT_BUILTIN_VERSION = 'content-audit-13-zh-v1'
@@ -669,6 +815,9 @@ const baseVersionCode = ref('')
 const draftPrefix = ref('')
 const draftRules = reactive<Record<string, string>>(
   Object.fromEntries(RULE_CATEGORIES.map((c) => [c, '']))
+)
+const draftEnabledCategories = reactive<Record<string, boolean>>(
+  Object.fromEntries(RULE_CATEGORIES.map((c) => [c, true]))
 )
 const draftVersionCode = ref('')
 const draftNote = ref('')
@@ -703,9 +852,49 @@ function runeLength(value: string): number {
   return [...value].length
 }
 
+function isOverMax(value: string, max: number): boolean {
+  return runeLength(value.trim()) > max
+}
+
 function isOverOrEmpty(value: string, max: number): boolean {
   const trimmed = value.trim()
   return trimmed.length === 0 || runeLength(trimmed) > max
+}
+
+function resolveEnabledCategorySet(categories?: string[] | null): Set<string> {
+  if (!Array.isArray(categories) || categories.length === 0) {
+    return new Set<string>(RULE_CATEGORIES)
+  }
+  const allowed = new Set<string>(RULE_CATEGORIES)
+  const set = new Set<string>()
+  for (const cat of categories) {
+    if (allowed.has(cat)) set.add(cat)
+  }
+  return set.size > 0 ? set : new Set<string>(RULE_CATEGORIES)
+}
+
+function countEnabledCategories(version: ContentModerationRuleVersion): number {
+  return resolveEnabledCategorySet(version.enabled_categories).size
+}
+
+const enabledCategoriesList = computed(() =>
+  RULE_CATEGORIES.filter((c) => Boolean(draftEnabledCategories[c]))
+)
+
+const enabledCount = computed(() => enabledCategoriesList.value.length)
+
+function applyCategoryPreset(categories: readonly string[]) {
+  const target = new Set<string>(categories)
+  for (const cat of RULE_CATEGORIES) {
+    draftEnabledCategories[cat] = target.has(cat)
+  }
+}
+
+function toggleCategory(category: string, checked: boolean) {
+  if (!checked && enabledCount.value <= 1 && draftEnabledCategories[category]) {
+    return
+  }
+  draftEnabledCategories[category] = checked
 }
 
 function categoryLabel(category: string): string {
@@ -714,11 +903,16 @@ function categoryLabel(category: string): string {
 
 function isCategoryModified(category: string): boolean {
   if (!activeVersionObj.value) return false
+  const activeEnabled = resolveEnabledCategorySet(activeVersionObj.value.enabled_categories).has(category)
+  if (Boolean(draftEnabledCategories[category]) !== activeEnabled) return true
   return draftRules[category]?.trim() !== (activeVersionObj.value.rules?.[category] ?? '').trim()
 }
 
 const draftRuleContentError = computed(() => {
-  if (draftPrefix.value.trim() === '' || RULE_CATEGORIES.some((c) => (draftRules[c] ?? '').trim() === '')) {
+  if (enabledCount.value === 0) {
+    return t('admin.riskControl.ruleVersions.validationMinEnabled')
+  }
+  if (enabledCategoriesList.value.some((c) => (draftRules[c] ?? '').trim() === '')) {
     return t('admin.riskControl.ruleVersions.validationEmpty')
   }
   if (
@@ -750,29 +944,52 @@ const dryRunComparison = computed(() => {
   if (!dryRunAudit.value || !dryRunActive.value) return null
   const active = dryRunActive.value
   const draft = dryRunAudit.value
+  const activeEnabledSet = resolveEnabledCategorySet(active.enabled_categories)
+  const draftEnabledSet = resolveEnabledCategorySet(draft.enabled_categories)
   const rows = RULE_CATEGORIES.map((category) => {
     const threshold = draft.thresholds?.[category] ?? active.thresholds?.[category] ?? props.thresholds[category] ?? 0
-    const activeScore = active.category_scores?.[category] ?? 0
-    const draftScore = draft.category_scores?.[category] ?? 0
-    const activeHit = activeScore >= threshold
-    const draftHit = draftScore >= threshold
-    const delta = draftScore - activeScore
+    const activeEnabled = activeEnabledSet.has(category)
+    const draftEnabled = draftEnabledSet.has(category)
+    const activeScore = activeEnabled ? (active.category_scores?.[category] ?? 0) : 0
+    const draftScore = draftEnabled ? (draft.category_scores?.[category] ?? 0) : 0
+    const activeHit = activeEnabled && activeScore >= threshold
+    const draftHit = draftEnabled && draftScore >= threshold
+    const delta = activeEnabled && draftEnabled ? draftScore - activeScore : 0
     return {
       category,
       threshold,
+      activeEnabled,
+      draftEnabled,
       activeScore,
       draftScore,
       activeHit,
       draftHit,
       delta,
-      changed: activeHit !== draftHit || Math.abs(delta) >= 0.05,
+      changed: activeEnabled !== draftEnabled || activeHit !== draftHit || Math.abs(delta) >= 0.05,
     }
   })
+  const activeTokens = active.input_tokens ?? 0
+  const draftTokens = draft.input_tokens ?? 0
+  let tokensSummary: { label: string; delta: number } | null = null
+  if (activeTokens > 0 && draftTokens > 0) {
+    const delta = draftTokens - activeTokens
+    const pct = Math.round((delta / activeTokens) * 100)
+    const sign = pct > 0 ? '+' : ''
+    tokensSummary = {
+      delta,
+      label: `${activeTokens.toLocaleString('en-US')} → ${draftTokens.toLocaleString('en-US')} tokens (${sign}${pct}%)`,
+    }
+  } else if (draftTokens > 0 || activeTokens > 0) {
+    const a = activeTokens > 0 ? activeTokens.toLocaleString('en-US') : '—'
+    const d = draftTokens > 0 ? draftTokens.toLocaleString('en-US') : '—'
+    tokensSummary = { delta: 0, label: `${a} → ${d} tokens` }
+  }
   return {
     active,
     draft,
     activeVersion: active.rules_version || active.engine_meta?.rules_version || activeVersion.value,
     draftVersion: draft.rules_version || draft.engine_meta?.rules_version || 'draft',
+    tokensSummary,
     rows,
   }
 })
@@ -781,11 +998,16 @@ const diffRows = computed(() => {
   if (!diffTarget.value || !activeVersionObj.value) return []
   const active = activeVersionObj.value
   const target = diffTarget.value
+  const activeEnabledSet = resolveEnabledCategorySet(active.enabled_categories)
+  const targetEnabledSet = resolveEnabledCategorySet(target.enabled_categories)
   const list = [
     {
       key: '__common_prefix__',
       label: t('admin.riskControl.ruleVersions.commonPrefix'),
       code: '',
+      activeEnabled: true,
+      targetEnabled: true,
+      enabledChanged: false,
       activeText: active.common_prefix ?? '',
       targetText: target.common_prefix ?? '',
       changed: (active.common_prefix ?? '').trim() !== (target.common_prefix ?? '').trim(),
@@ -793,13 +1015,19 @@ const diffRows = computed(() => {
     ...RULE_CATEGORIES.map((cat) => {
       const a = active.rules?.[cat] ?? ''
       const b = target.rules?.[cat] ?? ''
+      const activeEnabled = activeEnabledSet.has(cat)
+      const targetEnabled = targetEnabledSet.has(cat)
+      const enabledChanged = activeEnabled !== targetEnabled
       return {
         key: cat,
         label: categoryLabel(cat),
         code: cat,
+        activeEnabled,
+        targetEnabled,
+        enabledChanged,
         activeText: a,
         targetText: b,
-        changed: a.trim() !== b.trim(),
+        changed: enabledChanged || a.trim() !== b.trim(),
       }
     }),
   ]
@@ -814,8 +1042,10 @@ const visibleDiffRows = computed(() =>
 function applyVersionToDraft(version: ContentModerationRuleVersion) {
   baseVersionCode.value = version.version_code
   draftPrefix.value = version.common_prefix ?? ''
+  const enabledSet = resolveEnabledCategorySet(version.enabled_categories)
   for (const cat of RULE_CATEGORIES) {
     draftRules[cat] = version.rules?.[cat] ?? ''
+    draftEnabledCategories[cat] = enabledSet.has(cat)
   }
   draftInitialized.value = true
 }
@@ -865,6 +1095,7 @@ async function runDryRunCompare() {
       rule_override: {
         common_prefix: draftPrefix.value.trim(),
         rules: buildTrimmedRules(),
+        enabled_categories: [...enabledCategoriesList.value],
       },
       compare_with_active: true,
     })
@@ -903,6 +1134,7 @@ async function publishVersion() {
       version_code: draftVersionCode.value.trim() || undefined,
       common_prefix: draftPrefix.value.trim(),
       rules: buildTrimmedRules(),
+      enabled_categories: [...enabledCategoriesList.value],
       note: draftNote.value.trim() || undefined,
       activate: draftActivate.value,
       clear_flagged_hashes: requestedClearHashes,

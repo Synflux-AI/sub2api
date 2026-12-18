@@ -36,12 +36,13 @@ var typeSafeModerationRules = map[string]string{
 }
 
 type compiledTypeSafeRules struct {
-	versionCode   string
-	commonPrefix  string
-	rules         map[string]string
-	questions     map[string]typesafe.Question
-	questionsJSON json.RawMessage
-	digest        [sha256.Size]byte
+	versionCode       string
+	commonPrefix      string
+	rules             map[string]string
+	enabledCategories []string
+	questions         map[string]typesafe.Question
+	questionsJSON     json.RawMessage
+	digest            [sha256.Size]byte
 }
 
 var (
@@ -50,20 +51,24 @@ var (
 )
 
 func mustCompileBuiltinTypeSafeRules() *compiledTypeSafeRules {
-	compiled, err := compileTypeSafeRules(TypeSafeModerationRulesVersion, TypeSafeModerationCommonPrefix, typeSafeModerationRules)
+	compiled, err := compileTypeSafeRules(TypeSafeModerationRulesVersion, TypeSafeModerationCommonPrefix, typeSafeModerationRules, ContentModerationCategories())
 	if err != nil {
 		panic(err)
 	}
 	return compiled
 }
 
-func compileTypeSafeRules(versionCode, commonPrefix string, rules map[string]string) (*compiledTypeSafeRules, error) {
-	cloned := make(map[string]string, len(contentModerationCategoryOrder))
-	questions := make(map[string]typesafe.Question, len(contentModerationCategoryOrder))
-	for _, category := range contentModerationCategoryOrder {
-		rule := rules[category]
-		cloned[category] = rule
-		questions[category] = typesafe.Question{Type: "noul", Instructions: commonPrefix + rule}
+func compileTypeSafeRules(versionCode, commonPrefix string, rules map[string]string, enabledCategories []string) (*compiledTypeSafeRules, error) {
+	enabled := effectiveEnabledModerationCategories(enabledCategories)
+	cloned := completeModerationRuleMap(rules)
+	questions := make(map[string]typesafe.Question, len(enabled))
+	for _, category := range enabled {
+		rule := cloned[category]
+		instructions := rule
+		if commonPrefix != "" {
+			instructions = commonPrefix + rule
+		}
+		questions[category] = typesafe.Question{Type: "noul", Instructions: instructions}
 	}
 	raw, err := json.Marshal(questions)
 	if err != nil {
@@ -74,16 +79,19 @@ func compileTypeSafeRules(versionCode, commonPrefix string, rules map[string]str
 	_, _ = io.WriteString(h, "\x00")
 	_, _ = io.WriteString(h, commonPrefix)
 	_, _ = io.WriteString(h, "\x00")
+	_, _ = io.WriteString(h, strings.Join(enabled, ","))
+	_, _ = io.WriteString(h, "\x00")
 	_, _ = h.Write(raw)
 	var digest [sha256.Size]byte
 	copy(digest[:], h.Sum(nil))
 	return &compiledTypeSafeRules{
-		versionCode:   versionCode,
-		commonPrefix:  commonPrefix,
-		rules:         cloned,
-		questions:     questions,
-		questionsJSON: json.RawMessage(raw),
-		digest:        digest,
+		versionCode:       versionCode,
+		commonPrefix:      commonPrefix,
+		rules:             cloned,
+		enabledCategories: enabled,
+		questions:         questions,
+		questionsJSON:     json.RawMessage(raw),
+		digest:            digest,
 	}, nil
 }
 
@@ -140,9 +148,14 @@ func (s *ContentModerationService) callTypeSafeModerationWithRules(ctx context.C
 	if err != nil {
 		return nil, err
 	}
-	return &moderationAPIResult{CategoryScores: result.Scores, EngineMeta: &ContentModerationEngineMeta{
-		Engine: ContentModerationEngineTypeSafe, Model: result.Model, RulesVersion: rules.versionCode, SkippedImages: skipped,
-	}}, nil
+	return &moderationAPIResult{
+		CategoryScores:    result.Scores,
+		EnabledCategories: cloneStringSlice(rules.enabledCategories),
+		InputTokens:       result.Usage.InputTokens,
+		EngineMeta: &ContentModerationEngineMeta{
+			Engine: ContentModerationEngineTypeSafe, Model: result.Model, RulesVersion: rules.versionCode, SkippedImages: skipped,
+		},
+	}, nil
 }
 
 func moderationAttemptMeta(cfg *ContentModerationConfig, input ContentModerationInput, rules ...*compiledTypeSafeRules) *ContentModerationEngineMeta {

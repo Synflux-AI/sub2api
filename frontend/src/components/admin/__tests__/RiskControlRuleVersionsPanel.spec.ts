@@ -346,4 +346,112 @@ describe('RiskControlRuleVersionsPanel', () => {
     expect(wrapper.find('[data-test="confirm-dialog"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="cache-clear-recovery-alert"]').exists()).toBe(true)
   })
+
+  it('supports high-risk 5 preset, optional common_prefix, preserving disabled rule text, and min-1 guard', async () => {
+    createRuleVersion.mockResolvedValue({
+      version: { ...makeVersions()[0], id: 4, version_code: 'v4', common_prefix: '', enabled_categories: ['illicit', 'illicit/violent', 'self-harm/instructions', 'sexual/minors', 'violence/graphic'] },
+      active_version: 'v4',
+      cleared_flagged_hashes: 0,
+    })
+
+    const wrapper = mountPanel()
+    await flushPromises()
+    expect(wrapper.get('[data-test="active-rule-enabled-count"]').text()).toContain('13/13')
+
+    await wrapper.get('[data-test="toggle-rule-versions-btn"]').trigger('click')
+    await wrapper.get('[data-test="rule-input-harassment"]').setValue('custom harassment kept')
+    await wrapper.get('[data-test="rule-common-prefix"]').setValue('')
+
+    // Switch to High-risk 5 preset
+    await wrapper.get('[data-test="preset-high-risk-5-btn"]').trigger('click')
+    expect(wrapper.get('[data-test="enabled-categories-count"]').text()).toContain('"enabled":5')
+    expect(wrapper.find('[data-test="rule-input-harassment"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="rule-input-sexual/minors"]').exists()).toBe(true)
+
+    // Publish with empty common_prefix and 5 enabled categories succeeds
+    const publishBtn = wrapper.get('[data-test="publish-rule-version-btn"]')
+    expect((publishBtn.element as HTMLButtonElement).disabled).toBe(false)
+    await publishBtn.trigger('click')
+    await flushPromises()
+
+    expect(createRuleVersion).toHaveBeenCalledWith(
+      expect.objectContaining({
+        common_prefix: '',
+        enabled_categories: ['illicit', 'illicit/violent', 'self-harm/instructions', 'sexual/minors', 'violence/graphic'],
+        rules: expect.objectContaining({ harassment: 'custom harassment kept' }),
+      })
+    )
+
+    // Re-enabling All 13 restores harassment textarea with preserved text
+    await wrapper.get('[data-test="preset-all-13-btn"]').trigger('click')
+    expect(wrapper.get('[data-test="enabled-categories-count"]').text()).toContain('"enabled":13')
+    expect((wrapper.get('[data-test="rule-input-harassment"]').element as HTMLTextAreaElement).value).toBe('harassment rule v2')
+
+    // Disabling down to 1 locks the last remaining toggle
+    for (const cat of CATEGORIES.slice(1)) {
+      await wrapper.get(`[data-test="rule-toggle-${cat}"]`).setValue(false)
+    }
+    expect(wrapper.get('[data-test="enabled-categories-count"]').text()).toContain('"enabled":1')
+    expect((wrapper.get('[data-test="rule-toggle-harassment"]').element as HTMLInputElement).disabled).toBe(true)
+  })
+
+  it('shows disabled dimensions, token savings in dry-run, and dimension counts + toggle diff in history', async () => {
+    const highRisk5 = ['illicit', 'illicit/violent', 'self-harm/instructions', 'sexual/minors', 'violence/graphic']
+    listRuleVersions.mockResolvedValue({
+      engine: 'typesafe',
+      active_version: 'v2',
+      builtin_version: 'content-audit-13-zh-v1',
+      versions: [
+        { ...makeVersions()[0], enabled_categories: highRisk5 },
+        { ...makeVersions()[1], enabled_categories: [...CATEGORIES] },
+      ],
+    })
+    testAPIKeys.mockResolvedValue({
+      items: [],
+      image_count: 0,
+      active_result: {
+        rules_version: 'content-audit-13-zh-v1',
+        enabled_categories: [...CATEGORIES],
+        input_tokens: 1380,
+        flagged: false,
+        highest_category: 'illicit',
+        highest_score: 0.2,
+        composite_score: 0.2,
+        category_scores: Object.fromEntries(CATEGORIES.map((c) => [c, 0.2])),
+        thresholds: Object.fromEntries(CATEGORIES.map((c) => [c, 0.8])),
+      },
+      audit_result: {
+        rules_version: 'draft',
+        enabled_categories: highRisk5,
+        input_tokens: 290,
+        flagged: false,
+        highest_category: 'illicit',
+        highest_score: 0.2,
+        composite_score: 0.2,
+        category_scores: Object.fromEntries(highRisk5.map((c) => [c, 0.2])),
+        thresholds: Object.fromEntries(CATEGORIES.map((c) => [c, 0.8])),
+      },
+    })
+
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="active-rule-enabled-count"]').text()).toContain('5/13')
+
+    await wrapper.get('[data-test="toggle-rule-versions-btn"]').trigger('click')
+    await wrapper.get('[data-test="dry-run-prompt"]').setValue('token compare sample')
+    await wrapper.get('[data-test="dry-run-compare-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="dry-run-tokens-summary"]').text()).toContain('1,380 → 290 tokens (-79%)')
+    expect(wrapper.get('[data-test="dry-run-result"]').text()).toContain('admin.riskControl.ruleVersions.dryRunDisabled')
+
+    // History tab shows 5/13 vs 13/13 and Diff highlights enabled/disabled changes
+    await wrapper.get('[data-test="rule-tab-history"]').trigger('click')
+    expect(wrapper.get('[data-test="version-dims-v2"]').text()).toBe('5/13')
+    expect(wrapper.get('[data-test="version-dims-content-audit-13-zh-v1"]').text()).toBe('13/13')
+
+    await wrapper.get('[data-test="diff-btn-content-audit-13-zh-v1"]').trigger('click')
+    expect(wrapper.get('[data-test="rule-diff-panel"]').text()).toContain('admin.riskControl.ruleVersions.diffDimEnabled')
+  })
 })

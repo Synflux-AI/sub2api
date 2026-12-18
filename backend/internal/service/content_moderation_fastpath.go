@@ -112,6 +112,8 @@ func computeModerationEvalDigest(cfg *ContentModerationConfig, rules ...*compile
 		_, _ = io.WriteString(h, "\x00rules\x00")
 		_, _ = io.WriteString(h, activeRules.versionCode)
 		_, _ = io.WriteString(h, "\x00")
+		_, _ = io.WriteString(h, strings.Join(activeRules.enabledCategories, ","))
+		_, _ = io.WriteString(h, "\x00")
 		_, _ = h.Write(activeRules.digest[:])
 	}
 	var sum [sha256.Size]byte

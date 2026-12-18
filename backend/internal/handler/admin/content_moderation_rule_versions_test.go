@@ -175,17 +175,19 @@ func TestContentModerationRuleVersionsHandlers(t *testing.T) {
 	router.POST("/admin/risk-control/rule-versions", h.CreateRuleVersion)
 	router.POST("/admin/risk-control/rule-versions/:version_code/activate", h.ActivateRuleVersion)
 
-	// 1. GET initial list returns builtin active
+	// 1. GET initial list returns builtin active with all 13 enabled_categories
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/admin/risk-control/rule-versions", nil))
 	require.Equal(t, http.StatusOK, w.Code)
 	require.Contains(t, w.Body.String(), `"active_version":"content-audit-13-zh-v1"`)
 	require.Contains(t, w.Body.String(), `"is_builtin":true`)
+	require.Contains(t, w.Body.String(), `"enabled_categories":[`)
 
-	// 2. POST create auto-version with clear_flagged_hashes=true
+	// 2. POST create auto-version with enabled_categories subset, empty common_prefix, and clear_flagged_hashes=true
 	payload, err := json.Marshal(map[string]any{
-		"common_prefix":        "测试前缀",
-		"rules":                handlerAllRuleCategories("规则文本"),
+		"common_prefix":        "",
+		"enabled_categories":   []string{"sexual/minors", "illicit"},
+		"rules":                map[string]string{"sexual/minors": "未成年规则", "illicit": "违法规则"},
 		"note":                 "初始调优",
 		"clear_flagged_hashes": true,
 	})
@@ -199,6 +201,33 @@ func TestContentModerationRuleVersionsHandlers(t *testing.T) {
 	require.Contains(t, w.Body.String(), `"active_version":"v2"`)
 	require.Contains(t, w.Body.String(), `"created_by":"ops@example.com"`)
 	require.Contains(t, w.Body.String(), `"cleared_flagged_hashes":3`)
+	require.Contains(t, w.Body.String(), `"enabled_categories":["illicit","sexual/minors"]`)
+
+	// 2b. POST empty enabled_categories returns 400
+	emptyEnabledPayload, err := json.Marshal(map[string]any{
+		"common_prefix":      "",
+		"enabled_categories": []string{},
+		"rules":              handlerAllRuleCategories("规则文本"),
+	})
+	require.NoError(t, err)
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/admin/risk-control/rule-versions", strings.NewReader(string(emptyEnabledPayload)))
+	req.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+
+	// 2c. POST reserved version_code "draft" returns 409 Conflict
+	draftPayload, err := json.Marshal(map[string]any{
+		"version_code":  "draft",
+		"common_prefix": "",
+		"rules":         handlerAllRuleCategories("规则文本"),
+	})
+	require.NoError(t, err)
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/admin/risk-control/rule-versions", strings.NewReader(string(draftPayload)))
+	req.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusConflict, w.Code)
 
 	// 3. POST duplicate version returns 409 Conflict
 	dupPayload, err := json.Marshal(map[string]any{
@@ -233,13 +262,20 @@ func TestContentModerationRuleVersionsHandlers(t *testing.T) {
 func TestContentModerationTestAPIKeysHandlerRuleOverrideCompare(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
+		var body struct {
+			Questions map[string]any `json:"questions"`
+		}
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 		answers := map[string]any{}
-		for _, cat := range service.ContentModerationCategories() {
+		for cat := range body.Questions {
 			answers[cat] = map[string]any{"type": "noul", "noul": 0.15}
 		}
-		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"model": "jev-test", "answers": answers}))
+		tokens := len(body.Questions) * 100
+		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+			"model":   "jev-test",
+			"usage":   map[string]int{"input_tokens": tokens, "output_tokens": 10},
+			"answers": answers,
+		}))
 	}))
 	defer upstream.Close()
 
@@ -259,8 +295,9 @@ func TestContentModerationTestAPIKeysHandlerRuleOverrideCompare(t *testing.T) {
 		"prompt":              "测试输入文本",
 		"compare_with_active": true,
 		"rule_override": map[string]any{
-			"common_prefix": "草稿前缀：",
-			"rules":         handlerAllRuleCategories("草稿规则"),
+			"common_prefix":      "",
+			"enabled_categories": []string{"illicit", "sexual/minors"},
+			"rules":              map[string]string{"illicit": "违法规则", "sexual/minors": "未成年规则"},
 		},
 	})
 	require.NoError(t, err)
@@ -273,4 +310,7 @@ func TestContentModerationTestAPIKeysHandlerRuleOverrideCompare(t *testing.T) {
 	require.Contains(t, w.Body.String(), `"active_result"`)
 	require.Contains(t, w.Body.String(), `"rules_version":"draft"`)
 	require.Contains(t, w.Body.String(), `"rules_version":"content-audit-13-zh-v1"`)
+	require.Contains(t, w.Body.String(), `"input_tokens":200`)
+	require.Contains(t, w.Body.String(), `"input_tokens":1300`)
+	require.Contains(t, w.Body.String(), `"enabled_categories":["illicit","sexual/minors"]`)
 }

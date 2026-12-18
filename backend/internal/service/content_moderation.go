@@ -297,14 +297,16 @@ type TestContentModerationAPIKeysResult struct {
 }
 
 type ContentModerationTestAuditResult struct {
-	EngineMeta      *ContentModerationEngineMeta `json:"engine_meta,omitempty"`
-	RulesVersion    string                       `json:"rules_version,omitempty"`
-	Flagged         bool                         `json:"flagged"`
-	HighestCategory string                       `json:"highest_category"`
-	HighestScore    float64                      `json:"highest_score"`
-	CompositeScore  float64                      `json:"composite_score"`
-	CategoryScores  map[string]float64           `json:"category_scores"`
-	Thresholds      map[string]float64           `json:"thresholds"`
+	EngineMeta        *ContentModerationEngineMeta `json:"engine_meta,omitempty"`
+	RulesVersion      string                       `json:"rules_version,omitempty"`
+	EnabledCategories []string                     `json:"enabled_categories,omitempty"`
+	InputTokens       int                          `json:"input_tokens,omitempty"`
+	Flagged           bool                         `json:"flagged"`
+	HighestCategory   string                       `json:"highest_category"`
+	HighestScore      float64                      `json:"highest_score"`
+	CompositeScore    float64                      `json:"composite_score"`
+	CategoryScores    map[string]float64           `json:"category_scores"`
+	Thresholds        map[string]float64           `json:"thresholds"`
 }
 
 type UpdateContentModerationConfigInput struct {
@@ -957,11 +959,15 @@ func (s *ContentModerationService) TestAPIKeys(ctx context.Context, input TestCo
 		}
 		primaryRules = activeRules
 		if input.RuleOverride != nil {
-			prefix, rulesMap, validateErr := validateAndNormalizeTypeSafeRuleContent(input.RuleOverride.CommonPrefix, input.RuleOverride.Rules)
+			prefix, rulesMap, enabledCats, validateErr := validateAndNormalizeTypeSafeRuleContent(
+				input.RuleOverride.CommonPrefix,
+				input.RuleOverride.Rules,
+				input.RuleOverride.EnabledCategories,
+			)
 			if validateErr != nil {
 				return nil, validateErr
 			}
-			primaryRules, err = compileTypeSafeRules(TypeSafeModerationDraftRulesVersion, prefix, rulesMap)
+			primaryRules, err = compileTypeSafeRules(TypeSafeModerationDraftRulesVersion, prefix, rulesMap, enabledCats)
 			if err != nil {
 				return nil, fmt.Errorf("compile rule override: %w", err)
 			}
@@ -3175,14 +3181,16 @@ func buildContentModerationTestAuditResult(result *moderationAPIResult, threshol
 		rulesVersion = result.EngineMeta.RulesVersion
 	}
 	return &ContentModerationTestAuditResult{
-		EngineMeta:      result.EngineMeta,
-		RulesVersion:    rulesVersion,
-		Flagged:         flagged,
-		HighestCategory: highestCategory,
-		HighestScore:    highestScore,
-		CompositeScore:  compositeScore,
-		CategoryScores:  scores,
-		Thresholds:      thresholdSnapshot,
+		EngineMeta:        result.EngineMeta,
+		RulesVersion:      rulesVersion,
+		EnabledCategories: cloneStringSlice(result.EnabledCategories),
+		InputTokens:       result.InputTokens,
+		Flagged:           flagged,
+		HighestCategory:   highestCategory,
+		HighestScore:      highestScore,
+		CompositeScore:    compositeScore,
+		CategoryScores:    scores,
+		Thresholds:        thresholdSnapshot,
 	}
 }
 
@@ -3207,9 +3215,11 @@ type moderationAPIResponse struct {
 }
 
 type moderationAPIResult struct {
-	EngineMeta     *ContentModerationEngineMeta `json:"-"`
-	Flagged        bool                         `json:"flagged"`
-	CategoryScores map[string]float64           `json:"category_scores"`
+	EngineMeta        *ContentModerationEngineMeta `json:"-"`
+	EnabledCategories []string                     `json:"-"`
+	InputTokens       int                          `json:"-"`
+	Flagged           bool                         `json:"flagged"`
+	CategoryScores    map[string]float64           `json:"category_scores"`
 }
 
 func evaluateModerationScores(scores map[string]float64, thresholds map[string]float64) (bool, string, float64) {
@@ -3217,7 +3227,10 @@ func evaluateModerationScores(scores map[string]float64, thresholds map[string]f
 	highestCategory := ""
 	highestScore := 0.0
 	for _, category := range contentModerationCategoryOrder {
-		score := scores[category]
+		score, ok := scores[category]
+		if !ok {
+			continue
+		}
 		if score > highestScore || highestCategory == "" {
 			highestScore = score
 			highestCategory = category
