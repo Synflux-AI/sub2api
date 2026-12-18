@@ -1,155 +1,245 @@
 package service
 
 import (
+	"cmp"
+	"context"
 	"fmt"
-	"html"
+	"log/slog"
 	"strings"
 	"time"
 )
 
-func buildContentModerationViolationEmailBody(siteName string, log *ContentModerationLog, cfg *ContentModerationConfig) string {
-	if log == nil {
+func moderationEvent(cfg *ContentModerationConfig, l *ContentModerationLog) string {
+	if !l.Flagged || l.Mode == ContentModerationModeCyberLogOnly || l.Mode == ContentModerationModeRiskControlLogOnly {
 		return ""
 	}
-	userName := strings.TrimSpace(log.UserEmail)
-	if userName == "" && log.UserID != nil {
-		userName = fmt.Sprintf("UID %d", *log.UserID)
+	switch l.AutoBannedScope {
+	case "user":
+		return NotificationEmailEventContentModerationDisabled
+	case "api_key":
+		return NotificationEmailEventContentModerationAPIKeyDisabled
 	}
-	threshold := cfg.BanThreshold
-	if threshold <= 0 {
-		threshold = defaultContentModerationBanThreshold
+	if l.Action == ContentModerationActionCyberPolicy {
+		return NotificationEmailEventCyberPolicyNotice
 	}
-	statusBlock := ""
-	if log.AutoBanned {
-		statusBlock = `<div style="margin-top:24px;padding:18px 20px;border-radius:10px;background:#ff3b30;color:#fff;font-size:18px;font-weight:700;text-align:center;line-height:1.6;">账户当前处于封禁状态，所有 API 请求将被拒绝</div>`
+	if cfg.EmailOnHit {
+		return NotificationEmailEventContentModerationViolation
 	}
-	return fmt.Sprintf(`<!doctype html>
-<html>
-<body style="margin:0;padding:0;background:#f5f6fb;color:#222;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;">
-  <div style="max-width:680px;margin:0 auto;padding:32px 20px;">
-    <div style="height:8px;background:#ef4444;border-radius:14px 14px 0 0;"></div>
-    <div style="background:#fff;border-radius:0 0 14px 14px;padding:40px 48px;box-shadow:0 8px 28px rgba(15,23,42,.08);">
-      <div style="letter-spacing:4px;color:#999;font-size:14px;text-transform:uppercase;">Risk Control / 风控提醒</div>
-      <h1 style="margin:20px 0 28px;font-size:30px;line-height:1.25;">账户触发内容审计规则</h1>
-      <p style="font-size:17px;line-height:1.9;margin:0 0 24px;">尊敬的用户 <strong>%s</strong>，您的 API 请求在内容审计中触发平台风控策略。详情如下。</p>
-      <div style="background:#fff1f2;border:1px solid #fecdd3;border-radius:12px;padding:22px 28px;margin:28px 0;">
-        <h2 style="margin:0 0 18px;color:#b91c1c;font-size:18px;">触发详情</h2>
-        <table style="width:100%%;border-collapse:collapse;font-size:16px;">
-          <tr><td style="padding:12px 0;color:#888;border-bottom:1px solid #fee2e2;">触发时间</td><td style="padding:12px 0;border-bottom:1px solid #fee2e2;">%s</td></tr>
-          <tr><td style="padding:12px 0;color:#888;border-bottom:1px solid #fee2e2;">触发来源</td><td style="padding:12px 0;border-bottom:1px solid #fee2e2;">内容审核</td></tr>
-          <tr><td style="padding:12px 0;color:#888;border-bottom:1px solid #fee2e2;">所属分组</td><td style="padding:12px 0;border-bottom:1px solid #fee2e2;">%s</td></tr>
-          <tr><td style="padding:12px 0;color:#888;border-bottom:1px solid #fee2e2;">命中类别</td><td style="padding:12px 0;border-bottom:1px solid #fee2e2;">%s / %.3f</td></tr>
-          <tr><td style="padding:12px 0;color:#888;">累计触发次数</td><td style="padding:12px 0;color:#dc2626;font-weight:700;">%d 次（阈值 %d）</td></tr>
-        </table>
-      </div>
-      %s
-      <p style="font-size:14px;line-height:1.8;color:#777;margin-top:28px;">此邮件由 %s 自动发送，请勿回复。</p>
-    </div>
-  </div>
-</body>
-</html>`,
-		html.EscapeString(userName),
-		html.EscapeString(time.Now().Format("2006-01-02 15:04:05")),
-		html.EscapeString(defaultContentModerationString(log.GroupName, "-")),
-		html.EscapeString(defaultContentModerationString(log.HighestCategory, "-")),
-		log.HighestScore,
-		log.ViolationCount,
-		threshold,
-		statusBlock,
-		html.EscapeString(siteName),
-	)
+	return ""
 }
 
-func buildContentModerationAccountDisabledEmailBody(siteName string, log *ContentModerationLog, cfg *ContentModerationConfig) string {
-	if log == nil {
-		return ""
+func (s *ContentModerationService) sendFlaggedNotificationSideEffects(ctx context.Context, cfg *ContentModerationConfig, l *ContentModerationLog) {
+	if cfg == nil || s.emailService == nil || strings.TrimSpace(l.UserEmail) == "" {
+		return
 	}
-	userName := strings.TrimSpace(log.UserEmail)
-	if userName == "" && log.UserID != nil {
-		userName = fmt.Sprintf("UID %d", *log.UserID)
+	event := moderationEvent(cfg, l)
+	if event == "" {
+		return
 	}
-	threshold := cfg.BanThreshold
-	if threshold <= 0 {
-		threshold = defaultContentModerationBanThreshold
+	err := s.sendModerationEmail(ctx, event, cfg, l)
+	l.EmailSent = err == nil
+	if err != nil {
+		slog.Warn("content_moderation.email_failed", "log_id", l.ID, "event", event, "error", err)
 	}
-	return fmt.Sprintf(`<!doctype html>
-<html>
-<body style="margin:0;padding:0;background:#f5f6fb;color:#222;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;">
-  <div style="max-width:680px;margin:0 auto;padding:32px 20px;">
-    <div style="height:8px;background:#ef4444;border-radius:14px 14px 0 0;"></div>
-    <div style="background:#fff;border-radius:0 0 14px 14px;padding:40px 48px;box-shadow:0 8px 28px rgba(15,23,42,.08);">
-      <div style="letter-spacing:4px;color:#999;font-size:14px;text-transform:uppercase;">Risk Control / 账户封禁</div>
-      <h1 style="margin:20px 0 28px;font-size:30px;line-height:1.25;">账户已被自动禁用</h1>
-      <p style="font-size:17px;line-height:1.9;margin:0 0 24px;">尊敬的用户 <strong>%s</strong>，您的账户在计数周期内多次触发平台风控策略，系统已自动禁用该账户。详情如下。</p>
-      <div style="background:#fff1f2;border:1px solid #fecdd3;border-radius:12px;padding:22px 28px;margin:28px 0;">
-        <h2 style="margin:0 0 18px;color:#b91c1c;font-size:18px;">封禁详情</h2>
-        <table style="width:100%%;border-collapse:collapse;font-size:16px;">
-          <tr><td style="padding:12px 0;color:#888;border-bottom:1px solid #fee2e2;">封禁时间</td><td style="padding:12px 0;border-bottom:1px solid #fee2e2;">%s</td></tr>
-          <tr><td style="padding:12px 0;color:#888;border-bottom:1px solid #fee2e2;">触发来源</td><td style="padding:12px 0;border-bottom:1px solid #fee2e2;">内容审核</td></tr>
-          <tr><td style="padding:12px 0;color:#888;border-bottom:1px solid #fee2e2;">所属分组</td><td style="padding:12px 0;border-bottom:1px solid #fee2e2;">%s</td></tr>
-          <tr><td style="padding:12px 0;color:#888;border-bottom:1px solid #fee2e2;">命中类别</td><td style="padding:12px 0;border-bottom:1px solid #fee2e2;">%s / %.3f</td></tr>
-          <tr><td style="padding:12px 0;color:#888;">累计触发次数</td><td style="padding:12px 0;color:#dc2626;font-weight:700;">%d 次（阈值 %d）</td></tr>
-        </table>
-      </div>
-      <div style="margin-top:24px;padding:18px 20px;border-radius:10px;background:#ff3b30;color:#fff;font-size:18px;font-weight:700;text-align:center;line-height:1.6;">账户当前处于封禁状态，所有 API 请求将被拒绝</div>
-      <p style="font-size:15px;line-height:1.8;color:#666;margin-top:24px;">如需申诉或恢复账号，请联系平台管理员处理。</p>
-      <p style="font-size:14px;line-height:1.8;color:#777;margin-top:28px;">此邮件由 %s 自动发送，请勿回复。</p>
-    </div>
-  </div>
-</body>
-</html>`,
-		html.EscapeString(userName),
-		html.EscapeString(time.Now().Format("2006-01-02 15:04:05")),
-		html.EscapeString(defaultContentModerationString(log.GroupName, "-")),
-		html.EscapeString(defaultContentModerationString(log.HighestCategory, "-")),
-		log.HighestScore,
-		log.ViolationCount,
-		threshold,
-		html.EscapeString(siteName),
-	)
 }
 
-func defaultContentModerationString(value string, fallback string) string {
-	if strings.TrimSpace(value) == "" {
-		return fallback
+func (s *ContentModerationService) sendModerationEmail(ctx context.Context, event string, cfg *ContentModerationConfig, l *ContentModerationLog) error {
+	uid := contentModerationEmailUserID(l)
+	ns := s.emailService.notificationEmailService
+	locale := notificationEmailDefaultLocale
+	if ns != nil {
+		locale = ns.ResolveRecipientLocale(ctx, uid, l.UserEmail)
+	} else if s.settingRepo != nil {
+		locale = (&NotificationEmailService{settingRepo: s.settingRepo}).ResolveRecipientLocale(ctx, uid, l.UserEmail)
 	}
-	return strings.TrimSpace(value)
+	var mask string
+	if repo, ok := s.repo.(interface {
+		ModerationKeyMask(context.Context, int64, int64) (string, error)
+	}); ok && uid > 0 && l.APIKeyID != nil {
+		mask, _ = repo.ModerationKeyMask(ctx, uid, *l.APIKeyID)
+	}
+	v := moderationVariables(l, cfg, locale, mask)
+	if ns != nil {
+		err := ns.Send(ctx, NotificationEmailSendInput{
+			Event: event, Locale: locale, RecipientEmail: l.UserEmail,
+			RecipientName: emailRecipientName(l.UserEmail), UserID: uid,
+			SourceType: "content_moderation", SourceID: contentModerationEmailSourceID(l), Variables: v,
+		})
+		if err == nil || !shouldFallbackNotificationEmail(err) {
+			return err
+		}
+		slog.Warn("content_moderation.template_fallback", "event", event, "log_id", l.ID)
+	}
+	v["site_name"] = s.siteName(ctx)
+	tmpl := notificationEmailOfficialTemplates[event][locale]
+	mail, err := renderNotificationEmail(event, tmpl.Subject, tmpl.HTML, v, nil)
+	if err != nil {
+		return err
+	}
+	return s.emailService.SendEmail(ctx, l.UserEmail, mail.Subject, mail.HTML)
 }
 
-// buildCyberPolicyNoticeEmailBody 是 cyber_policy 通知邮件的内置兜底正文，
-// 当 notification email 模板渲染失败时使用（与 sendViolationEmail 的兜底同理）。
-func buildCyberPolicyNoticeEmailBody(siteName string, log *ContentModerationLog) string {
-	if log == nil {
-		return ""
+type moderationLocale string
+
+func (lang moderationLocale) text(zh, en string) string {
+	if lang == "zh" {
+		return zh
 	}
-	userName := strings.TrimSpace(log.UserEmail)
-	if userName == "" && log.UserID != nil {
-		userName = fmt.Sprintf("UID %d", *log.UserID)
+	return en
+}
+
+func (lang moderationLocale) reason(l *ContentModerationLog) string {
+	r := l.Trigger
+	if r.Rule == "" || r.Count <= 0 || r.Threshold <= 0 || r.Window <= 0 || l.Mode == ContentModerationModeRiskControlLogOnly || l.Mode == ContentModerationModeCyberLogOnly {
+		return lang.text("当前仅作记录", "Recorded only")
 	}
-	return fmt.Sprintf(`<!doctype html>
-<html><body style="margin:0;padding:0;background:#f5f6fb;color:#222;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;">
-  <div style="max-width:680px;margin:0 auto;padding:32px 20px;">
-    <div style="height:8px;background:#ef4444;border-radius:14px 14px 0 0;"></div>
-    <div style="background:#fff;border-radius:0 0 14px 14px;padding:40px 48px;box-shadow:0 8px 28px rgba(15,23,42,.08);">
-      <div style="letter-spacing:4px;color:#999;font-size:14px;text-transform:uppercase;">Risk Control / 网络安全策略</div>
-      <h1 style="margin:20px 0 28px;font-size:30px;line-height:1.25;">请求被网络安全策略拦截</h1>
-      <p style="font-size:17px;line-height:1.9;margin:0 0 24px;">尊敬的用户 <strong>%s</strong>，您的请求被上游网络安全策略（cyber policy）拦截。</p>
-      <div style="background:#fff1f2;border:1px solid #fecdd3;border-radius:12px;padding:22px 28px;margin:28px 0;">
-        <table style="width:100%%;border-collapse:collapse;font-size:16px;">
-          <tr><td style="padding:12px 0;color:#888;border-bottom:1px solid #fee2e2;">触发时间</td><td style="padding:12px 0;border-bottom:1px solid #fee2e2;">%s</td></tr>
-          <tr><td style="padding:12px 0;color:#888;border-bottom:1px solid #fee2e2;">模型</td><td style="padding:12px 0;border-bottom:1px solid #fee2e2;">%s</td></tr>
-          <tr><td style="padding:12px 0;color:#888;">上游说明</td><td style="padding:12px 0;">%s</td></tr>
-        </table>
-      </div>
-      <p style="font-size:15px;line-height:1.8;color:#666;">如认为系误判，可调整请求措辞后重试，或申请获得授权的安全访问权限。</p>
-      <p style="font-size:14px;line-height:1.8;color:#777;margin-top:28px;">此邮件由 %s 自动发送，请勿回复。</p>
-    </div>
-  </div>
-</body></html>`,
-		html.EscapeString(userName),
-		html.EscapeString(log.CreatedAt.Format("2006-01-02 15:04:05")),
-		html.EscapeString(defaultContentModerationString(log.Model, "-")),
-		html.EscapeString(defaultContentModerationString(log.Error, "-")),
-		html.EscapeString(siteName),
-	)
+	n, unit := int(r.Window/time.Minute), lang.text("分钟", "min")
+	if n%1440 == 0 && n > 1440 {
+		n, unit = n/1440, lang.text("天", "d")
+	} else if n%60 == 0 {
+		n, unit = n/60, lang.text("小时", "h")
+	}
+	window := fmt.Sprintf("%d %s", n, unit)
+	if r.Rule == "multi_key" {
+		return fmt.Sprintf(lang.text("近 %s 内已有 %d 个 Key 被停用（多 Key 升级）", "Last %s · %d keys disabled (multi-key escalation)"), window, r.Count)
+	}
+	label := lang.text("累计命中", "total hits")
+	switch r.Rule {
+	case "severe":
+		label = lang.text("严重违规命中", "severe hits")
+	case "burst":
+		label = lang.text("突发规则命中", "burst hits")
+	case "account":
+		label = lang.text("账号累计命中", "account hits")
+	}
+	summary := fmt.Sprintf(lang.text("近 %s %s %d 次", "Last %s · %s · %d"), window, label, r.Count)
+	if l.AutoBannedScope != "" || r.Count >= r.Threshold {
+		return summary
+	}
+	target := lang.text("此 Key", "this key")
+	if r.Rule == "account" {
+		target = lang.text("账号", "account")
+	}
+	return summary + fmt.Sprintf(lang.text("（达到 %d 次将自动停用%s）", " (at %d, %s will be disabled)"), r.Threshold, target)
+}
+
+func moderationVariables(l *ContentModerationLog, cfg *ContentModerationConfig, locale, mask string) map[string]string {
+	lang := moderationLocale(locale)
+	at := l.CreatedAt
+	if at.IsZero() {
+		at = time.Now()
+	}
+	name, model, group := strings.TrimSpace(l.APIKeyName), strings.TrimSpace(l.Model), strings.TrimSpace(l.GroupName)
+	key := name
+	if key == "" {
+		key = mask
+	} else if mask != "" {
+		key += " (" + mask + ")"
+	}
+	display := model
+	if display == "" {
+		display = group
+	} else if group != "" {
+		display += " · " + group
+	}
+	category := cmp.Or(strings.TrimSpace(l.HighestCategory), "-")
+	labels := map[string]string{
+		"harassment":             lang.text("骚扰", "Harassment"),
+		"harassment/threatening": lang.text("威胁性骚扰", "Threatening harassment"),
+		"hate":                   lang.text("仇恨言论", "Hate speech"),
+		"hate/threatening":       lang.text("威胁性仇恨言论", "Threatening hate speech"),
+		"illicit":                lang.text("违法活动", "Illicit activity"),
+		"illicit/violent":        lang.text("暴力违法活动", "Violent illicit activity"),
+		"self-harm":              lang.text("自伤", "Self-harm"),
+		"self-harm/intent":       lang.text("自伤意图", "Self-harm intent"),
+		"self-harm/instructions": lang.text("自伤指导", "Self-harm instructions"),
+		"sexual":                 lang.text("色情内容", "Sexual content"),
+		"sexual/minors":          lang.text("涉及未成年人的色情内容", "Sexual content involving minors"),
+		"violence":               lang.text("暴力内容", "Violence"),
+		"violence/graphic":       lang.text("血腥暴力", "Graphic violence"),
+		"keyword":                lang.text("敏感词", "Restricted keyword"),
+		"cyber_policy":           lang.text("网络安全风险", "Cybersecurity risk"),
+		"content_policy":         lang.text("上游内容策略", "Provider content policy"),
+	}
+	mode := "observe"
+	if l.Mode == ContentModerationModeRiskControlLogOnly || l.Mode == ContentModerationModeCyberLogOnly {
+		mode = "log_only"
+	} else if l.Action != ContentModerationActionAllow && l.Action != "" {
+		mode = "block"
+	}
+	v := map[string]string{
+		"triggered_at":        at.UTC().Format(time.RFC3339),
+		"triggered_at_cst":    at.In(time.FixedZone("UTC+8", 8*3600)).Format(time.DateTime),
+		"api_key_name":        name,
+		"api_key_masked":      mask,
+		"api_key_display":     cmp.Or(key, "—"),
+		"model":               model,
+		"group_name":          cmp.Or(group, "-"),
+		"model_group_display": cmp.Or(display, "—"),
+		"moderation_category": category,
+		"category_label":      cmp.Or(labels[category], category),
+		"moderation_score":    fmt.Sprintf("%.3f", l.HighestScore),
+		"violation_count":     fmt.Sprint(l.ViolationCount),
+		"ban_threshold":       fmt.Sprint(cfg.BanThreshold),
+		"upstream_message":    "-",
+		"trigger_reason":      lang.reason(l),
+		"action_mode":         mode,
+		"notice_badge":        lang.text("仅审计", "Audit only"),
+		"notice_headline":     lang.text("请求触发内容安全审核", "Request flagged for review"),
+		"notice_lead":         lang.text("本次请求已记录，未中断当前调用。", "The request was logged without interrupting the call."),
+	}
+	if l.Action == ContentModerationActionCyberPolicy {
+		v["upstream_message"] = cmp.Or(l.Error, "-")
+	}
+	if mode == "block" {
+		v["notice_badge"] = lang.text("已拦截", "Blocked")
+		v["notice_headline"] = lang.text("请求未通过内容安全审核", "Request blocked by content moderation")
+		v["notice_lead"] = lang.text("本次请求已拦截，当前 API Key 与账号仍可正常使用。", "This request was blocked. Your API key and account remain available.")
+		if l.accountAlreadyDisabled {
+			v["notice_lead"] = lang.text("本次请求已拦截，账号已处于停用状态。", "This request was blocked. The account was already disabled.")
+		}
+	}
+	return v
+}
+
+func moderationTemplates(event string) map[string]notificationEmailOfficialTemplate {
+	result := map[string]notificationEmailOfficialTemplate{}
+	for _, locale := range notificationEmailLocales {
+		tr := moderationLocale(locale).text
+		badge, title, lead := "{{notice_badge}}", "{{notice_headline}}", "{{notice_lead}}"
+		action := tr("请检查请求内容和调用来源。", "Review the request and its source.")
+		reason := tr("当前记录", "Current record")
+		switch event {
+		case NotificationEmailEventContentModerationAPIKeyDisabled:
+			badge, title = tr("已停用", "Disabled"), tr("API Key 已停用", "API key disabled")
+			lead = tr("此 Key 已停止调用，其他 Key 不受本次停用影响。", "Only this API key was disabled.")
+		case NotificationEmailEventContentModerationDisabled:
+			badge, title = tr("已停用", "Disabled"), tr("账号已停用", "Account disabled")
+			lead = tr("账号下所有 API Key 均已暂停调用。", "All API keys on this account are suspended.")
+		case NotificationEmailEventCyberPolicyNotice:
+			badge, title = tr("已拒绝", "Rejected"), tr("上游拒绝了本次请求", "Request rejected by the provider")
+			lead = tr("模型服务商判定本次请求涉及网络安全风险。", "The model provider flagged a cybersecurity risk.")
+		}
+		if event != NotificationEmailEventContentModerationViolation {
+			action = tr("如需复核，请向管理员提供账号邮箱和触发时间。", "For review, send your account email and the event time to support.")
+			reason = tr("停用原因", "Reason")
+		}
+		row := func(label, value string) string {
+			return `<tr><td style="width:112px;color:#64748b;padding:4px 0;vertical-align:top">` + label + `</td><td style="overflow-wrap:anywhere;word-break:break-all;padding:4px 0">` + value + "</td></tr>"
+		}
+		facts := row("API Key", "{{api_key_display}}") + row(tr("命中类别", "Category"), "{{category_label}}") + row(tr("模型／分组", "Model / group"), "{{model_group_display}}")
+		if event != NotificationEmailEventCyberPolicyNotice {
+			facts += row(reason, "{{trigger_reason}}")
+		}
+		facts += row(tr("北京时间", "Time (UTC+8)"), "{{triggered_at_cst}}")
+		footer := tr("此邮件由 {{site_name}} 自动发送，请勿直接回复。", "Sent automatically by {{site_name}}. Please do not reply.")
+		result[locale] = notificationEmailOfficialTemplate{Subject: "[{{site_name}}] " + title, HTML: `<!doctype html><html lang="` + locale + `"><head><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;background:#f8fafc;padding:32px 16px;color:#334155;font:14px/1.5 system-ui,sans-serif">
+<table role="presentation" style="width:100%;max-width:560px;margin:auto;background:white;border:1px solid #e2e8f0;border-radius:12px"><tr><td style="padding:24px">
+<strong>{{site_name}}</strong> <span style="float:right;background:#f1f5f9;border-radius:6px;padding:2px 8px;font-size:12px">` + badge + `</span>
+<h1 style="font-size:20px;margin:18px 0 4px;color:#0f172a">` + title + `</h1>` + lead + `
+<table role="presentation" style="width:100%;table-layout:fixed;margin:14px 0;border-collapse:collapse">` + facts + `</table>` + action + `
+</td></tr></table><p style="text-align:center;font-size:12px;color:#64748b">` + footer + `</p></body></html>`}
+	}
+	return result
 }

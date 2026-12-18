@@ -12,6 +12,32 @@ type ModerationKeyRepository interface {
 	ModerationKeyStats(context.Context, int64, *ContentModerationConfig) ([]ModerationKeyStat, error)
 }
 
+type ModerationTrigger struct {
+	Rule             string
+	Count, Threshold int
+	Window           time.Duration
+}
+
+func (k ModerationKeyStat) TriggerFor(cfg *ContentModerationConfig) ModerationTrigger {
+	if !cfg.AutoBanEnabled {
+		return ModerationTrigger{}
+	}
+	rule := k.BanReasonFor(cfg)
+	// 未达阈值时，展示当前有记录且最接近阈值的规则。
+	severe := ModerationTrigger{"severe", k.SevereCount, cfg.SevereBanThreshold, 24 * time.Hour}
+	burst := ModerationTrigger{"burst", k.BurstCount, cfg.BurstBanThreshold, time.Duration(cfg.BurstWindowMinutes) * time.Minute}
+	total := ModerationTrigger{"cumulative", k.ViolationCount, cfg.BanThreshold, time.Duration(cfg.ViolationWindowHours) * time.Hour}
+	for _, candidate := range []ModerationTrigger{severe, burst} {
+		if rule == candidate.Rule {
+			return candidate
+		}
+		if rule == "" && candidate.Count*total.Threshold > total.Count*candidate.Threshold {
+			total = candidate
+		}
+	}
+	return total
+}
+
 type ModerationKeyStat struct {
 	APIKeyID       int64      `json:"api_key_id"`
 	APIKeyName     string     `json:"api_key_name"`
@@ -47,14 +73,14 @@ func (s *ContentModerationService) createPendingLog(ctx context.Context, log *Co
 	return s.repo.CreateLog(ctx, log)
 }
 
-func (s *ContentModerationService) recordKeyViolation(ctx context.Context, cfg *ContentModerationConfig, log *ContentModerationLog, adminFallback bool) bool {
+func (s *ContentModerationService) recordKeyViolation(ctx context.Context, cfg *ContentModerationConfig, log *ContentModerationLog, adminFallback bool) {
 	if s.repo == nil || log.APIKeyID == nil || *log.APIKeyID <= 0 {
-		return false
+		return
 	}
 	key, err := s.repo.RecordKeyViolation(ctx, cfg, log, adminFallback)
 	if err != nil {
 		slog.Error("content_moderation.key_violation_failed", "api_key_id", *log.APIKeyID, "error", err)
-		return false
+		return
 	}
 	if key != "" && s.authCacheInvalidator != nil {
 		s.authCacheInvalidator.InvalidateAuthCacheByKey(ctx, key)
@@ -62,7 +88,7 @@ func (s *ContentModerationService) recordKeyViolation(ctx context.Context, cfg *
 			s.authCacheInvalidator.InvalidateAuthCacheByUserID(ctx, *log.UserID)
 		}
 	}
-	return log.AutoBannedScope == "user"
+
 }
 
 func (s *ContentModerationService) UnbanKey(ctx context.Context, id int64) error {

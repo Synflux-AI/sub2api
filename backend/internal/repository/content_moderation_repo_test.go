@@ -49,7 +49,7 @@ func TestModerationKeyBanTransaction(t *testing.T) {
 		l := &service.ContentModerationLog{UserID: &uid, APIKeyID: &kid, Action: "block", Flagged: true}
 		cfg := &service.ContentModerationConfig{AutoBanEnabled: true, BanThreshold: 10, BurstBanThreshold: 5, SevereBanThreshold: 2, MultiKeyEscalationThreshold: tc.threshold}
 		m.ExpectBegin()
-		m.ExpectQuery("SELECT role FROM users").WithArgs(uid).WillReturnRows(sqlmock.NewRows([]string{"role"}).AddRow(tc.role))
+		m.ExpectQuery("SELECT role,status FROM users").WithArgs(uid).WillReturnRows(sqlmock.NewRows([]string{"role", "status"}).AddRow(tc.role, service.StatusActive))
 		m.ExpectQuery("INSERT INTO content_moderation_logs").WillReturnRows(sqlmock.NewRows([]string{"id", "created_at"}).AddRow(1, time.Now()))
 		m.ExpectQuery(regexp.QuoteMeta("action NOT IN ('hash_block', 'session_block')")).WithArgs(uid, kid, sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), false).WillReturnRows(sqlmock.NewRows([]string{"id", "name", "total", "burst", "severe", "reason", "at"}).AddRow(kid, "test", 5, 5, 0, "", nil))
 		m.ExpectQuery("UPDATE api_keys SET status='inactive'").WithArgs(kid, uid, "burst").WillReturnRows(sqlmock.NewRows([]string{"key"}).AddRow("test-key"))
@@ -66,6 +66,13 @@ func TestModerationKeyBanTransaction(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "test-key", key)
 		require.Equal(t, tc.scope, l.AutoBannedScope)
+		if tc.scope == "user" {
+			require.Equal(t, "multi_key", l.Trigger.Rule)
+			require.Equal(t, 3, l.Trigger.Count)
+		} else {
+			require.Equal(t, "burst", l.Trigger.Rule)
+			require.Equal(t, 5, l.Trigger.Count)
+		}
 		require.NoError(t, m.ExpectationsWereMet())
 		m.ExpectClose()
 		require.NoError(t, db.Close())

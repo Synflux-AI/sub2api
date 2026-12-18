@@ -66,8 +66,8 @@ func (r *contentModerationRepository) RecordKeyViolation(ctx context.Context, cf
 		return "", err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var role string
-	if err := tx.QueryRowContext(ctx, "SELECT role FROM users WHERE id=$1 AND deleted_at IS NULL FOR UPDATE", *log.UserID).Scan(&role); err != nil {
+	var role, status string
+	if err := tx.QueryRowContext(ctx, "SELECT role,status FROM users WHERE id=$1 AND deleted_at IS NULL FOR UPDATE", *log.UserID).Scan(&role, &status); err != nil {
 		return "", err
 	}
 	event := *log
@@ -81,8 +81,10 @@ func (r *contentModerationRepository) RecordKeyViolation(ctx context.Context, cf
 	var key, reason string
 	if len(stats) > 0 {
 		event.ViolationCount = stats[0].ViolationCount
+		event.Trigger = stats[0].TriggerFor(cfg)
 		reason = stats[0].BanReasonFor(cfg)
 		if adminFallback {
+			event.Trigger = log.Trigger
 			reason = "cumulative"
 			event.ViolationCount = log.ViolationCount
 		}
@@ -106,7 +108,7 @@ func (r *contentModerationRepository) RecordKeyViolation(ctx context.Context, cf
 			if err != nil {
 				return "", err
 			}
-			if distinctOthers+1 >= cfg.MultiKeyEscalationThreshold {
+			if status != service.StatusDisabled && distinctOthers+1 >= cfg.MultiKeyEscalationThreshold {
 				if _, err := tx.ExecContext(ctx, "UPDATE users SET status=$2, updated_at=NOW() WHERE id=$1", *log.UserID, service.StatusDisabled); err != nil {
 					return "", err
 				}
@@ -114,6 +116,7 @@ func (r *contentModerationRepository) RecordKeyViolation(ctx context.Context, cf
 					return "", err
 				}
 				event.AutoBannedScope = "user"
+				event.Trigger = service.ModerationTrigger{Rule: "multi_key", Count: distinctOthers + 1, Threshold: cfg.MultiKeyEscalationThreshold, Window: time.Duration(cfg.ViolationWindowHours) * time.Hour}
 			}
 		}
 	}
@@ -136,4 +139,10 @@ func (r *contentModerationRepository) UnbanModeratedKey(ctx context.Context, id 
 		return "", service.ErrAPIKeyNotFound
 	}
 	return key, err
+}
+
+func (r *contentModerationRepository) ModerationKeyMask(ctx context.Context, userID, keyID int64) (string, error) {
+	var masked string
+	err := r.db.QueryRowContext(ctx, `SELECT CASE WHEN length(key)>8 THEN 'sk-•••'||right(key,4) ELSE '' END FROM api_keys WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL`, keyID, userID).Scan(&masked)
+	return masked, err
 }

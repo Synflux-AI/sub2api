@@ -20,20 +20,21 @@ import (
 )
 
 const (
-	NotificationEmailEventAuthVerifyCode              = "auth.verify_code"
-	NotificationEmailEventAuthPasswordReset           = "auth.password_reset"
-	NotificationEmailEventInvitation                  = "notification_email.invitation"
-	NotificationEmailEventNotificationEmailVerifyCode = "notification_email.verify_code"
-	NotificationEmailEventSubscriptionPurchaseSuccess = "subscription.purchase_success"
-	NotificationEmailEventSubscriptionExpiryReminder  = "subscription.expiry_reminder"
-	NotificationEmailEventBalanceLow                  = "balance.low"
-	NotificationEmailEventBalanceRechargeSuccess      = "balance.recharge_success"
-	NotificationEmailEventAccountQuotaAlert           = "account.quota_alert"
-	NotificationEmailEventContentModerationViolation  = "content_moderation.violation_notice"
-	NotificationEmailEventContentModerationDisabled   = "content_moderation.account_disabled"
-	NotificationEmailEventCyberPolicyNotice           = "content_moderation.cyber_policy_notice"
-	NotificationEmailEventOpsAlert                    = "ops.alert"
-	NotificationEmailEventOpsScheduledReport          = "ops.scheduled_report"
+	NotificationEmailEventAuthVerifyCode                  = "auth.verify_code"
+	NotificationEmailEventAuthPasswordReset               = "auth.password_reset"
+	NotificationEmailEventInvitation                      = "notification_email.invitation"
+	NotificationEmailEventNotificationEmailVerifyCode     = "notification_email.verify_code"
+	NotificationEmailEventSubscriptionPurchaseSuccess     = "subscription.purchase_success"
+	NotificationEmailEventSubscriptionExpiryReminder      = "subscription.expiry_reminder"
+	NotificationEmailEventBalanceLow                      = "balance.low"
+	NotificationEmailEventBalanceRechargeSuccess          = "balance.recharge_success"
+	NotificationEmailEventAccountQuotaAlert               = "account.quota_alert"
+	NotificationEmailEventContentModerationAPIKeyDisabled = "content_moderation.api_key_disabled"
+	NotificationEmailEventContentModerationViolation      = "content_moderation.violation_notice"
+	NotificationEmailEventContentModerationDisabled       = "content_moderation.account_disabled"
+	NotificationEmailEventCyberPolicyNotice               = "content_moderation.cyber_policy_notice"
+	NotificationEmailEventOpsAlert                        = "ops.alert"
+	NotificationEmailEventOpsScheduledReport              = "ops.scheduled_report"
 
 	notificationEmailTemplateKeyPrefix    = "notification_email_template:"
 	notificationEmailPreferenceKeyPrefix  = "notification_email_preference:"
@@ -541,6 +542,26 @@ func (s *NotificationEmailService) sampleVariables(ctx context.Context, event, l
 	variables := make(map[string]string, len(info.Placeholders))
 	for key, value := range notificationEmailSampleVariables(locale) {
 		variables[key] = value
+	}
+	if info.Category == "risk_control" {
+		cfg := defaultContentModerationConfig()
+		sample := &ContentModerationLog{Action: "block", Model: "model-a", GroupName: "Pro", APIKeyName: "Production", HighestCategory: "violence", HighestScore: 0.912, ViolationCount: 2, CreatedAt: time.Date(2025, 1, 1, 4, 0, 0, 0, time.UTC), Trigger: ModerationTrigger{"burst", 2, 5, 10 * time.Minute}}
+		switch event {
+		case NotificationEmailEventContentModerationAPIKeyDisabled:
+			sample.AutoBannedScope = "api_key"
+			sample.ViolationCount = 5
+			sample.Trigger.Count = 5
+		case NotificationEmailEventContentModerationDisabled:
+			sample.AutoBannedScope = "user"
+			sample.Trigger = ModerationTrigger{"multi_key", 3, 3, 24 * time.Hour}
+		case NotificationEmailEventCyberPolicyNotice:
+			sample.Action = ContentModerationActionCyberPolicy
+			sample.HighestCategory = "cyber_policy"
+			sample.Error = variables["upstream_message"]
+		}
+		for k, v := range moderationVariables(sample, cfg, locale, "sk-•••4f9a") {
+			variables[k] = v
+		}
 	}
 	variables["site_name"] = s.siteName(ctx)
 	if variables["unsubscribe_url"] == "" && info.Optional {
@@ -1059,6 +1080,7 @@ var notificationEmailEventOrder = []string{
 	NotificationEmailEventBalanceLow,
 	NotificationEmailEventBalanceRechargeSuccess,
 	NotificationEmailEventAccountQuotaAlert,
+	NotificationEmailEventContentModerationAPIKeyDisabled,
 	NotificationEmailEventContentModerationViolation,
 	NotificationEmailEventContentModerationDisabled,
 	NotificationEmailEventCyberPolicyNotice,
@@ -1066,6 +1088,9 @@ var notificationEmailEventOrder = []string{
 	NotificationEmailEventOpsScheduledReport,
 }
 
+var moderationPlaceholders = append(append([]string{}, notificationEmailCommonPlaceholders...),
+	"triggered_at", "group_name", "moderation_category", "moderation_score", "violation_count", "ban_threshold", "model", "upstream_message",
+	"api_key_name", "api_key_masked", "api_key_display", "model_group_display", "category_label", "triggered_at_cst", "trigger_reason", "action_mode", "notice_headline", "notice_lead", "notice_badge")
 var notificationEmailEventDefinitions = map[string]NotificationEmailEventInfo{
 	NotificationEmailEventAuthVerifyCode: {
 		Event:        NotificationEmailEventAuthVerifyCode,
@@ -1139,32 +1164,30 @@ var notificationEmailEventDefinitions = map[string]NotificationEmailEventInfo{
 		Placeholders: append(append([]string{}, notificationEmailCommonPlaceholders...),
 			"account_id", "account_name", "platform", "quota_dimension", "quota_used", "quota_limit", "quota_remaining", "quota_threshold"),
 	},
+	NotificationEmailEventContentModerationAPIKeyDisabled: {Event: NotificationEmailEventContentModerationAPIKeyDisabled, Label: "API key disabled", Description: "Sent when moderation disables an API key.", Category: "risk_control", Placeholders: moderationPlaceholders},
 	NotificationEmailEventContentModerationViolation: {
-		Event:       NotificationEmailEventContentModerationViolation,
-		Label:       "Risk control violation notice",
-		Description: "Sent to users when a request triggers content moderation/risk control rules.",
-		Category:    "risk_control",
-		Optional:    false,
-		Placeholders: append(append([]string{}, notificationEmailCommonPlaceholders...),
-			"triggered_at", "group_name", "moderation_category", "moderation_score", "violation_count", "ban_threshold"),
+		Event:        NotificationEmailEventContentModerationViolation,
+		Label:        "Risk control violation notice",
+		Description:  "Sent to users when a request triggers content moderation/risk control rules.",
+		Category:     "risk_control",
+		Optional:     false,
+		Placeholders: moderationPlaceholders,
 	},
 	NotificationEmailEventContentModerationDisabled: {
-		Event:       NotificationEmailEventContentModerationDisabled,
-		Label:       "Risk control account disabled",
-		Description: "Sent to users when content moderation automatically disables their account.",
-		Category:    "risk_control",
-		Optional:    false,
-		Placeholders: append(append([]string{}, notificationEmailCommonPlaceholders...),
-			"triggered_at", "group_name", "moderation_category", "moderation_score", "violation_count", "ban_threshold"),
+		Event:        NotificationEmailEventContentModerationDisabled,
+		Label:        "Risk control account disabled",
+		Description:  "Sent to users when content moderation automatically disables their account.",
+		Category:     "risk_control",
+		Optional:     false,
+		Placeholders: moderationPlaceholders,
 	},
 	NotificationEmailEventCyberPolicyNotice: {
-		Event:       NotificationEmailEventCyberPolicyNotice,
-		Label:       "Cyber policy notice",
-		Description: "Sent to users when an upstream request is blocked by cyber-security policy (cyber_policy).",
-		Category:    "risk_control",
-		Optional:    false,
-		Placeholders: append(append([]string{}, notificationEmailCommonPlaceholders...),
-			"triggered_at", "model", "group_name", "upstream_message"),
+		Event:        NotificationEmailEventCyberPolicyNotice,
+		Label:        "Cyber policy notice",
+		Description:  "Sent to users when an upstream request is blocked by cyber-security policy (cyber_policy).",
+		Category:     "risk_control",
+		Optional:     false,
+		Placeholders: moderationPlaceholders,
 	},
 	NotificationEmailEventOpsAlert: {
 		Event:       NotificationEmailEventOpsAlert,
@@ -1361,90 +1384,10 @@ var notificationEmailOfficialTemplates = map[string]map[string]notificationEmail
 </table>`),
 		},
 	},
-	NotificationEmailEventContentModerationViolation: {
-		notificationEmailDefaultLocale: {
-			Subject: "[{{site_name}}] Risk control notice",
-			HTML: notificationEmailCard("#ef4444", "Risk control notice", `
-<p>Hello {{recipient_name}},</p>
-<p>Your API request triggered the platform content moderation/risk-control policy.</p>
-<table style="width:100%;border-collapse:collapse;">
-  <tr><td>Triggered at</td><td>{{triggered_at}}</td></tr>
-  <tr><td>Group</td><td>{{group_name}}</td></tr>
-  <tr><td>Category / Score</td><td>{{moderation_category}} / {{moderation_score}}</td></tr>
-  <tr><td>Violation count</td><td>{{violation_count}} / {{ban_threshold}}</td></tr>
-</table>
-<p>Please review your request content to avoid future service interruptions.</p>`),
-		},
-		notificationEmailLocaleChinese: {
-			Subject: "[{{site_name}}] 账户风控提醒",
-			HTML: notificationEmailCard("#ef4444", "账户风控提醒", `
-<p>{{recipient_name}}，您好：</p>
-<p>您的 API 请求触发了平台内容审核/风控策略。</p>
-<table style="width:100%;border-collapse:collapse;">
-  <tr><td>触发时间</td><td>{{triggered_at}}</td></tr>
-  <tr><td>所属分组</td><td>{{group_name}}</td></tr>
-  <tr><td>命中类别 / 分数</td><td>{{moderation_category}} / {{moderation_score}}</td></tr>
-  <tr><td>累计触发次数</td><td>{{violation_count}} / {{ban_threshold}}</td></tr>
-</table>
-<p>请检查请求内容，避免后续服务受到影响。</p>`),
-		},
-	},
-	NotificationEmailEventContentModerationDisabled: {
-		notificationEmailDefaultLocale: {
-			Subject: "[{{site_name}}] Account disabled by risk control",
-			HTML: notificationEmailCard("#b91c1c", "Account disabled", `
-<p>Hello {{recipient_name}},</p>
-<p>Your account has repeatedly triggered platform content moderation/risk-control rules and has been automatically disabled.</p>
-<table style="width:100%;border-collapse:collapse;">
-  <tr><td>Disabled at</td><td>{{triggered_at}}</td></tr>
-  <tr><td>Group</td><td>{{group_name}}</td></tr>
-  <tr><td>Category / Score</td><td>{{moderation_category}} / {{moderation_score}}</td></tr>
-  <tr><td>Violation count</td><td>{{violation_count}} / {{ban_threshold}}</td></tr>
-</table>
-<p>Please contact the administrator if you need to appeal or restore access.</p>`),
-		},
-		notificationEmailLocaleChinese: {
-			Subject: "[{{site_name}}] 账户已被禁用",
-			HTML: notificationEmailCard("#b91c1c", "账户已被禁用", `
-<p>{{recipient_name}}，您好：</p>
-<p>您的账户在统计周期内多次触发平台内容审核/风控规则，系统已自动禁用该账户。</p>
-<table style="width:100%;border-collapse:collapse;">
-  <tr><td>禁用时间</td><td>{{triggered_at}}</td></tr>
-  <tr><td>所属分组</td><td>{{group_name}}</td></tr>
-  <tr><td>命中类别 / 分数</td><td>{{moderation_category}} / {{moderation_score}}</td></tr>
-  <tr><td>累计触发次数</td><td>{{violation_count}} / {{ban_threshold}}</td></tr>
-</table>
-<p>如需申诉或恢复账号，请联系平台管理员处理。</p>`),
-		},
-	},
-	NotificationEmailEventCyberPolicyNotice: {
-		notificationEmailDefaultLocale: {
-			Subject: "[{{site_name}}] Cyber-security policy notice",
-			HTML: notificationEmailCard("#ef4444", "Cyber-security policy notice", `
-<p>Hello {{recipient_name}},</p>
-<p>Your request was blocked by the upstream provider's cyber-security policy.</p>
-<table style="width:100%;border-collapse:collapse;table-layout:fixed;">
-  <tr><td style="width:128px;vertical-align:top;">Triggered at</td><td style="overflow-wrap:anywhere;word-break:break-word;">{{triggered_at}}</td></tr>
-  <tr><td style="width:128px;vertical-align:top;">Model</td><td style="overflow-wrap:anywhere;word-break:break-word;">{{model}}</td></tr>
-  <tr><td style="width:128px;vertical-align:top;">Group</td><td style="overflow-wrap:anywhere;word-break:break-word;">{{group_name}}</td></tr>
-  <tr><td style="width:128px;vertical-align:top;">Upstream message</td><td style="overflow-wrap:anywhere;word-break:break-all;white-space:pre-wrap;">{{upstream_message}}</td></tr>
-</table>
-<p>If you believe this is a mistake, try rephrasing your request, or apply for authorized security access.</p>`),
-		},
-		notificationEmailLocaleChinese: {
-			Subject: "[{{site_name}}] 网络安全策略拦截提醒",
-			HTML: notificationEmailCard("#ef4444", "网络安全策略拦截提醒", `
-<p>{{recipient_name}}，您好：</p>
-<p>您的请求被上游服务商的网络安全策略（cyber policy）拦截。</p>
-<table style="width:100%;border-collapse:collapse;table-layout:fixed;">
-  <tr><td style="width:128px;vertical-align:top;">触发时间</td><td style="overflow-wrap:anywhere;word-break:break-word;">{{triggered_at}}</td></tr>
-  <tr><td style="width:128px;vertical-align:top;">模型</td><td style="overflow-wrap:anywhere;word-break:break-word;">{{model}}</td></tr>
-  <tr><td style="width:128px;vertical-align:top;">所属分组</td><td style="overflow-wrap:anywhere;word-break:break-word;">{{group_name}}</td></tr>
-  <tr><td style="width:128px;vertical-align:top;">上游说明</td><td style="overflow-wrap:anywhere;word-break:break-all;white-space:pre-wrap;">{{upstream_message}}</td></tr>
-</table>
-<p>如认为系误判，可调整请求措辞后重试，或申请获得授权的安全访问权限。</p>`),
-		},
-	},
+	NotificationEmailEventContentModerationViolation:      moderationTemplates(NotificationEmailEventContentModerationViolation),
+	NotificationEmailEventContentModerationAPIKeyDisabled: moderationTemplates(NotificationEmailEventContentModerationAPIKeyDisabled),
+	NotificationEmailEventContentModerationDisabled:       moderationTemplates(NotificationEmailEventContentModerationDisabled),
+	NotificationEmailEventCyberPolicyNotice:               moderationTemplates(NotificationEmailEventCyberPolicyNotice),
 	NotificationEmailEventOpsAlert: {
 		notificationEmailDefaultLocale: {
 			Subject: "[Ops Alert][{{severity}}] {{rule_name}}",
