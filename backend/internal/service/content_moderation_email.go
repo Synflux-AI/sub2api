@@ -7,7 +7,17 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+
+	gocache "github.com/patrickmn/go-cache"
 )
+
+// 同一进程的异步审核与上游回调共享服务端请求随机数和轮次。
+var moderationMailClaims = gocache.New(24*time.Hour, time.Hour)
+
+type ModerationMailStatus struct {
+	Mask                              string
+	Admin, AccountDisabled, KeyActive bool
+}
 
 func moderationEvent(cfg *ContentModerationConfig, l *ContentModerationLog) string {
 	if !l.Flagged || l.Mode == ContentModerationModeCyberLogOnly || l.Mode == ContentModerationModeRiskControlLogOnly {
@@ -36,6 +46,9 @@ func (s *ContentModerationService) sendFlaggedNotificationSideEffects(ctx contex
 	if event == "" {
 		return
 	}
+	if l.PenaltyID != "" && moderationMailClaims.Add(l.PenaltyID, true, gocache.DefaultExpiration) != nil {
+		return
+	}
 	err := s.sendModerationEmail(ctx, event, cfg, l)
 	l.EmailSent = err == nil
 	if err != nil {
@@ -52,13 +65,14 @@ func (s *ContentModerationService) sendModerationEmail(ctx context.Context, even
 	} else if s.settingRepo != nil {
 		locale = (&NotificationEmailService{settingRepo: s.settingRepo}).ResolveRecipientLocale(ctx, uid, l.UserEmail)
 	}
-	var mask string
 	if repo, ok := s.repo.(interface {
-		ModerationKeyMask(context.Context, int64, int64) (string, error)
-	}); ok && uid > 0 && l.APIKeyID != nil {
-		mask, _ = repo.ModerationKeyMask(ctx, uid, *l.APIKeyID)
+		ModerationMailStatus(context.Context, int64, *int64) (ModerationMailStatus, error)
+	}); ok && uid > 0 {
+		if status, err := repo.ModerationMailStatus(ctx, uid, l.APIKeyID); err == nil {
+			l.mailStatus = status
+		}
 	}
-	v := moderationVariables(l, cfg, locale, mask)
+	v := moderationVariables(l, cfg, locale, l.mailStatus.Mask)
 	if ns != nil {
 		err := ns.Send(ctx, NotificationEmailSendInput{
 			Event: event, Locale: locale, RecipientEmail: l.UserEmail,
@@ -117,7 +131,7 @@ func (lang moderationLocale) reason(l *ContentModerationLog) string {
 		return summary
 	}
 	target := lang.text("此 Key", "this key")
-	if r.Rule == "account" {
+	if r.Rule == "account" && !l.mailStatus.Admin {
 		target = lang.text("账号", "account")
 	}
 	return summary + fmt.Sprintf(lang.text("（达到 %d 次将自动停用%s）", " (at %d, %s will be disabled)"), r.Threshold, target)
@@ -195,8 +209,10 @@ func moderationVariables(l *ContentModerationLog, cfg *ContentModerationConfig, 
 		v["notice_badge"] = lang.text("已拦截", "Blocked")
 		v["notice_headline"] = lang.text("请求未通过内容安全审核", "Request blocked by content moderation")
 		v["notice_lead"] = lang.text("本次请求已拦截，当前 API Key 与账号仍可正常使用。", "This request was blocked. Your API key and account remain available.")
-		if l.accountAlreadyDisabled {
+		if l.mailStatus.AccountDisabled {
 			v["notice_lead"] = lang.text("本次请求已拦截，账号已处于停用状态。", "This request was blocked. The account was already disabled.")
+		} else if !l.mailStatus.KeyActive {
+			v["notice_lead"] = lang.text("本次请求已拦截。", "This request was blocked.")
 		}
 	}
 	return v

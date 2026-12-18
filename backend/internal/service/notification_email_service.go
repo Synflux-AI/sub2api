@@ -20,21 +20,22 @@ import (
 )
 
 const (
-	NotificationEmailEventAuthVerifyCode                  = "auth.verify_code"
-	NotificationEmailEventAuthPasswordReset               = "auth.password_reset"
-	NotificationEmailEventInvitation                      = "notification_email.invitation"
-	NotificationEmailEventNotificationEmailVerifyCode     = "notification_email.verify_code"
-	NotificationEmailEventSubscriptionPurchaseSuccess     = "subscription.purchase_success"
-	NotificationEmailEventSubscriptionExpiryReminder      = "subscription.expiry_reminder"
-	NotificationEmailEventBalanceLow                      = "balance.low"
-	NotificationEmailEventBalanceRechargeSuccess          = "balance.recharge_success"
-	NotificationEmailEventAccountQuotaAlert               = "account.quota_alert"
+	NotificationEmailEventAuthVerifyCode              = "auth.verify_code"
+	NotificationEmailEventAuthPasswordReset           = "auth.password_reset"
+	NotificationEmailEventInvitation                  = "notification_email.invitation"
+	NotificationEmailEventNotificationEmailVerifyCode = "notification_email.verify_code"
+	NotificationEmailEventSubscriptionPurchaseSuccess = "subscription.purchase_success"
+	NotificationEmailEventSubscriptionExpiryReminder  = "subscription.expiry_reminder"
+	NotificationEmailEventBalanceLow                  = "balance.low"
+	NotificationEmailEventBalanceRechargeSuccess      = "balance.recharge_success"
+	NotificationEmailEventAccountQuotaAlert           = "account.quota_alert"
+	NotificationEmailEventContentModerationViolation  = "content_moderation.violation_notice"
+	NotificationEmailEventContentModerationDisabled   = "content_moderation.account_disabled"
+	NotificationEmailEventCyberPolicyNotice           = "content_moderation.cyber_policy_notice"
+	NotificationEmailEventOpsAlert                    = "ops.alert"
+	NotificationEmailEventOpsScheduledReport          = "ops.scheduled_report"
+
 	NotificationEmailEventContentModerationAPIKeyDisabled = "content_moderation.api_key_disabled"
-	NotificationEmailEventContentModerationViolation      = "content_moderation.violation_notice"
-	NotificationEmailEventContentModerationDisabled       = "content_moderation.account_disabled"
-	NotificationEmailEventCyberPolicyNotice               = "content_moderation.cyber_policy_notice"
-	NotificationEmailEventOpsAlert                        = "ops.alert"
-	NotificationEmailEventOpsScheduledReport              = "ops.scheduled_report"
 
 	notificationEmailTemplateKeyPrefix    = "notification_email_template:"
 	notificationEmailPreferenceKeyPrefix  = "notification_email_preference:"
@@ -546,6 +547,7 @@ func (s *NotificationEmailService) sampleVariables(ctx context.Context, event, l
 	if info.Category == "risk_control" {
 		cfg := defaultContentModerationConfig()
 		sample := &ContentModerationLog{Action: "block", Model: "model-a", GroupName: "Pro", APIKeyName: "Production", HighestCategory: "violence", HighestScore: 0.912, ViolationCount: 2, CreatedAt: time.Date(2025, 1, 1, 4, 0, 0, 0, time.UTC), Trigger: ModerationTrigger{"burst", 2, 5, 10 * time.Minute}}
+		sample.mailStatus.KeyActive = true
 		switch event {
 		case NotificationEmailEventContentModerationAPIKeyDisabled:
 			sample.AutoBannedScope = "api_key"

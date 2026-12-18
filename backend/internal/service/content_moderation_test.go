@@ -1864,6 +1864,12 @@ func TestModerationMailVariables(t *testing.T) {
 	require.Equal(t, "仅审计", v["notice_badge"])
 	log.Action = ContentModerationActionBlock
 	require.Equal(t, "Blocked", moderationVariables(log, cfg, "en", "")["notice_badge"])
+	log.Trigger.Rule = "account"
+	log.mailStatus.Admin = true
+	require.Contains(t, moderationVariables(log, cfg, "zh", "")["trigger_reason"], "停用此 Key")
+	require.NotContains(t, moderationVariables(log, cfg, "zh", "")["notice_lead"], "正常使用")
+	log.mailStatus.AccountDisabled = true
+	require.Contains(t, moderationVariables(log, cfg, "zh", "")["notice_lead"], "已处于停用状态")
 	log.Mode = ContentModerationModeRiskControlLogOnly
 	require.Equal(t, "Audit only", moderationVariables(log, cfg, "en", "")["notice_badge"])
 	for _, event := range []string{NotificationEmailEventContentModerationAPIKeyDisabled, NotificationEmailEventContentModerationDisabled, NotificationEmailEventContentModerationViolation, NotificationEmailEventCyberPolicyNotice} {
@@ -1880,6 +1886,44 @@ func TestModerationMailVariables(t *testing.T) {
 			}
 		}
 	}
+}
+
+type racingModerationUsers struct {
+	UserRepository
+	winner chan struct{}
+}
+
+func (r *racingModerationUsers) GetByID(context.Context, int64) (*User, error) {
+	return &User{ID: 1, Status: StatusActive}, nil
+}
+
+func (r *racingModerationUsers) Update(_ context.Context, _ *User, fields UserUpdateFields) error {
+	if fields.ModerationBan && fields.Status {
+		select {
+		case r.winner <- struct{}{}:
+		default:
+			return ErrUserNotFound
+		}
+	}
+	return nil
+}
+
+func TestModerationConcurrentDirectBan(t *testing.T) {
+	ctx := context.Background()
+	settings := newNotificationEmailMemorySettingRepo()
+	smtp := startNotificationEmailTestSMTPServer(t)
+	require.NoError(t, settings.SetMultiple(ctx, smtp.settings()))
+	svc := &ContentModerationService{userRepo: &racingModerationUsers{winner: make(chan struct{}, 1)}, emailService: NewEmailService(settings, nil)}
+	cfg := &ContentModerationConfig{BanScope: "user", AutoBanEnabled: true, BanThreshold: 1}
+	logs := []*ContentModerationLog{newContentModerationFlaggedLog(1), newContentModerationFlaggedLog(1)}
+	var wg sync.WaitGroup
+	for _, log := range logs {
+		log.UserEmail = "test@example.com"
+		wg.Go(func() { svc.persistContentModerationLog(ctx, cfg, log, "", false, true) })
+	}
+	wg.Wait()
+	require.NotEqual(t, logs[0].AutoBanned, logs[1].AutoBanned)
+	require.Equal(t, int64(1), smtp.messageCount())
 }
 
 type moderationMailRepo struct{ keyBanTestRepo }
@@ -1927,11 +1971,19 @@ func TestModerationMailPriority(t *testing.T) {
 			id := int64(2)
 			log.APIKeyID = &id
 			log.UserEmail = "test@example.com"
+			log.PenaltyID = t.Name()
+			t.Cleanup(func() { moderationMailClaims.Delete(log.PenaltyID) })
+			upstream := CyberPolicyRecordInput{UserID: 1, APIKeyID: id, UserEmail: log.UserEmail, PenaltyID: log.PenaltyID}
 			if tc.cyber {
-				svc.RecordCyberPolicyEvent(ctx, CyberPolicyRecordInput{UserID: 1, APIKeyID: id, UserEmail: log.UserEmail})
+				svc.RecordCyberPolicyEvent(ctx, upstream)
+				cfg.EmailOnHit = true
+				svc.persistContentModerationLog(ctx, cfg, log, "", false, true)
 			} else {
 				svc.persistContentModerationLog(ctx, cfg, log, "", false, true)
 				require.Equal(t, tc.want, moderationEvent(cfg, log))
+				if tc.want != "" {
+					svc.RecordCyberPolicyEvent(ctx, upstream)
+				}
 				if tc.name == "disabled" {
 					require.Contains(t, moderationVariables(log, cfg, "zh", "")["notice_lead"], "已处于停用状态")
 				}

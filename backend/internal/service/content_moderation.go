@@ -454,7 +454,7 @@ type ContentModerationDecision struct {
 }
 
 type ContentModerationLog struct {
-	accountAlreadyDisabled bool
+	mailStatus ModerationMailStatus
 
 	PenaltyID         string                       `json:"-"`
 	Trigger           ModerationTrigger            `json:"-"`
@@ -2430,12 +2430,15 @@ func (s *ContentModerationService) applyFlaggedAccountSideEffects(ctx context.Co
 			s.recordKeyViolation(ctx, cfg, log, true)
 			return
 		}
-		if user.Status == StatusDisabled {
-			log.accountAlreadyDisabled = true
+		if user.Status != StatusActive {
+			log.mailStatus.AccountDisabled = true
 			return
 		}
 		user.Status = StatusDisabled
-		if err := s.userRepo.Update(ctx, user, UserUpdateFields{Status: true}); err != nil {
+		if err := s.userRepo.Update(ctx, user, UserUpdateFields{Status: true, ModerationBan: true}); err != nil {
+			if errors.Is(err, ErrUserNotFound) {
+				return
+			}
 			slog.Warn("content_moderation.ban_update_user_failed", "user_id", *log.UserID, "error", err)
 			return
 		}

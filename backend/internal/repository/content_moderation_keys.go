@@ -141,8 +141,11 @@ func (r *contentModerationRepository) UnbanModeratedKey(ctx context.Context, id 
 	return key, err
 }
 
-func (r *contentModerationRepository) ModerationKeyMask(ctx context.Context, userID, keyID int64) (string, error) {
-	var masked string
-	err := r.db.QueryRowContext(ctx, `SELECT CASE WHEN length(key)>8 THEN 'sk-•••'||right(key,4) ELSE '' END FROM api_keys WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL`, keyID, userID).Scan(&masked)
-	return masked, err
+func (r *contentModerationRepository) ModerationMailStatus(ctx context.Context, userID int64, keyID *int64) (service.ModerationMailStatus, error) {
+	var status service.ModerationMailStatus
+	err := r.db.QueryRowContext(ctx, `SELECT CASE WHEN length(k.key)>8 THEN 'sk-•••'||right(k.key,4) ELSE '' END,
+ u.role='admin', u.status<>'active', COALESCE(k.status='active',false)
+ FROM users u LEFT JOIN api_keys k ON k.user_id=u.id AND k.id=$1 AND k.deleted_at IS NULL
+ WHERE u.id=$2 AND u.deleted_at IS NULL`, keyID, userID).Scan(&status.Mask, &status.Admin, &status.AccountDisabled, &status.KeyActive)
+	return status, err
 }
