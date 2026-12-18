@@ -548,7 +548,7 @@ export default {
         charCount: '{count} / {max}',
         versionCode: 'Version code (optional)',
         versionCodePlaceholder: 'Auto-increment if empty, e.g. v2',
-        versionCodeInvalid: 'Must start with alphanumeric, use [a-zA-Z0-9._-], <= 64 chars, and differ from built-in baseline',
+        versionCodeInvalid: 'Must start with alphanumeric, use [a-zA-Z0-9._-], <= 64 chars, and not be "draft" or the built-in baseline',
         note: 'Change note',
         notePlaceholder: 'Brief summary of rule changes (<= 500 chars)',
         activateNow: 'Publish & activate immediately',

@@ -62,7 +62,7 @@
 
         <RiskControlRuleVersionsPanel
           v-if="activeEngine === 'typesafe'"
-          :thresholds="activeThresholdsPayload"
+          :thresholds="typeSafeThresholdsPayload"
           @hashes-cleared="loadStatus(true)"
         />
 
@@ -1249,8 +1249,11 @@ const moderationTestImages = ref<string[]>([])
 const moderationTestResult = ref<ContentModerationTestAuditResult | null>(null)
 const inputDetailRow = ref<ContentModerationLog | null>(null)
 const savedEngine = ref<ModerationEngine>('openai')
+const savedTypeSafeThresholds = ref<Record<string, number>>({ ...riskThresholdDefaults })
 const activeEngine = computed<ModerationEngine>(() => status.value?.engine ?? savedEngine.value)
-const activeThresholdsPayload = computed<Record<string, number>>(() => buildRiskThresholdPayload())
+const typeSafeThresholdsPayload = computed<Record<string, number>>(() =>
+  Object.fromEntries(riskThresholdCategories.map((k) => [k, clampPercent(savedTypeSafeThresholds.value[k]) / 100]))
+)
 const engineOptions: SelectOption[] = [{ value: 'openai', label: 'OpenAI' }, { value: 'typesafe', label: 'TypeSafe AI' }]
 const engineLabel = (engine: ModerationEngine) => engine === 'typesafe' ? 'TypeSafe AI' : 'OpenAI'
 let statusTimer: number | null = null
@@ -1845,9 +1848,11 @@ function applyConfig(config: ContentModerationConfig) {
   ].map(user => [user.id, user.email || user.username]))
   configForm.ban_scope = config.ban_scope ?? 'api_key'
   for (const field of keyFields) configForm[field] = config[field] ?? keyDefaults[field]
+  const typeSafeConfig = config.engine_configs?.typesafe ?? (savedEngine.value === 'typesafe' ? config : undefined)
+  savedTypeSafeThresholds.value = riskThresholdsFromConfig(typeSafeConfig?.thresholds)
   engineDrafts.value = {
     openai: engineDraftFromConfig(config.engine_configs?.openai ?? (savedEngine.value === 'openai' ? config : undefined), 'openai'),
-    typesafe: engineDraftFromConfig(config.engine_configs?.typesafe ?? (savedEngine.value === 'typesafe' ? config : undefined), 'typesafe'),
+    typesafe: engineDraftFromConfig(typeSafeConfig, 'typesafe'),
   }
   const { pendingDeletes, ...fields } = structuredClone(toRaw(engineDrafts.value[configForm.engine]!))
   Object.assign(configForm, fields)

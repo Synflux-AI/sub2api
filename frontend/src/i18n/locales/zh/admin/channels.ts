@@ -548,7 +548,7 @@ export default {
         charCount: '{count} / {max}',
         versionCode: '版本号（可选）',
         versionCodePlaceholder: '留空自动递增，如 v2',
-        versionCodeInvalid: '须以字母或数字开头，仅含字母/数字/._-，最长 64 位，且不能与内置基线重名',
+        versionCodeInvalid: '须以字母或数字开头，仅含字母/数字/._-，最长 64 位，且不能为 draft 或内置基线名',
         note: '变更备注',
         notePlaceholder: '简述本次规则调整目的（≤ 500 字符）',
         activateNow: '发布并立即生效',

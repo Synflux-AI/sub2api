@@ -288,4 +288,62 @@ describe('RiskControlRuleVersionsPanel', () => {
     await wrapper.get('[data-test="load-draft-btn-content-audit-13-zh-v1"]').trigger('click')
     expect((wrapper.get('[data-test="rule-common-prefix"]').element as HTMLTextAreaElement).value).toBe('prefix builtin')
   })
+
+  it('reports dry-run error when HTTP 200 returns missing audit/active result', async () => {
+    testAPIKeys.mockResolvedValue({
+      items: [{ index: 0, key_hash: 'k1', masked: 'sk-***', status: 'error', last_error: 'upstream 401 unauthorized' }],
+      image_count: 0,
+    })
+
+    const wrapper = mountPanel()
+    await flushPromises()
+    await wrapper.get('[data-test="toggle-rule-versions-btn"]').trigger('click')
+    await wrapper.get('[data-test="dry-run-prompt"]').setValue('sample text')
+    await wrapper.get('[data-test="dry-run-compare-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="dry-run-result"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="dry-run-error"]').text()).toContain('upstream 401 unauthorized')
+    expect(showError).toHaveBeenCalledWith('upstream 401 unauthorized')
+  })
+
+  it('rejects reserved version codes "draft" and fallback builtin baseline even before versions finish loading', async () => {
+    listRuleVersions.mockReturnValue(new Promise(() => {}))
+
+    const wrapper = mountPanel()
+    await wrapper.get('[data-test="toggle-rule-versions-btn"]').trigger('click')
+    await wrapper.get('[data-test="rule-common-prefix"]').setValue('prefix')
+    for (const cat of CATEGORIES) {
+      await wrapper.get(`[data-test="rule-input-${cat}"]`).setValue(`rule ${cat}`)
+    }
+
+    const publishBtn = wrapper.get('[data-test="publish-rule-version-btn"]')
+    await wrapper.get('[data-test="rule-version-code"]').setValue('draft')
+    expect((publishBtn.element as HTMLButtonElement).disabled).toBe(true)
+
+    await wrapper.get('[data-test="rule-version-code"]').setValue('content-audit-13-zh-v1')
+    expect((publishBtn.element as HTMLButtonElement).disabled).toBe(true)
+
+    await wrapper.get('[data-test="rule-version-code"]').setValue('v2')
+    expect((publishBtn.element as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('closes confirm dialog on activate cache-clear failure so recovery alert is visible', async () => {
+    activateRuleVersion.mockRejectedValue(new Error('cache clear timeout'))
+
+    const wrapper = mountPanel()
+    await flushPromises()
+    await wrapper.get('[data-test="toggle-rule-versions-btn"]').trigger('click')
+    await wrapper.get('[data-test="rule-tab-history"]').trigger('click')
+
+    await wrapper.get('[data-test="activate-btn-content-audit-13-zh-v1"]').trigger('click')
+    expect(wrapper.find('[data-test="confirm-dialog"]').exists()).toBe(true)
+
+    await wrapper.get('[data-test="confirm-clear-hashes-checkbox"]').setValue(true)
+    await wrapper.get('[data-test="confirm-activate-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="confirm-dialog"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="cache-clear-recovery-alert"]').exists()).toBe(true)
+  })
 })

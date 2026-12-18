@@ -239,6 +239,15 @@
             :placeholder="t('admin.riskControl.ruleVersions.dryRunPlaceholder')"
           />
 
+          <p
+            v-if="dryRunError"
+            data-test="dry-run-error"
+            role="alert"
+            class="mt-2 rounded-md border border-red-200 bg-red-50 px-2.5 py-2 text-xs text-red-700 dark:border-red-800/60 dark:bg-red-900/20 dark:text-red-300"
+          >
+            {{ dryRunError }}
+          </p>
+
           <!-- Dry-run comparison result -->
           <div v-if="dryRunComparison" data-test="dry-run-result" class="mt-3 space-y-2.5">
             <div class="flex flex-wrap items-center justify-between gap-2 rounded-md bg-white px-3 py-2 text-xs shadow-sm dark:bg-dark-800">
@@ -636,6 +645,8 @@ const RULE_CATEGORIES = [
 
 const MAX_RULE_CHARS = 1000
 const MAX_NOTE_CHARS = 500
+const DEFAULT_BUILTIN_VERSION = 'content-audit-13-zh-v1'
+const RESERVED_DRAFT_VERSION = 'draft'
 const VERSION_CODE_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/
 
 const { t } = useI18n()
@@ -668,6 +679,7 @@ const draftInitialized = ref(false)
 const dryRunPrompt = ref('')
 const dryRunAudit = ref<ContentModerationTestAuditResult | null>(null)
 const dryRunActive = ref<ContentModerationTestAuditResult | null>(null)
+const dryRunError = ref('')
 
 const diffVersionCode = ref<string | null>(null)
 const diffOnlyChanged = ref(true)
@@ -724,7 +736,11 @@ const draftValidationError = computed(() => {
     return t('admin.riskControl.ruleVersions.validationTooLong')
   }
   const code = draftVersionCode.value.trim()
-  if (code !== '' && (!VERSION_CODE_RE.test(code) || code === builtinVersion.value)) {
+  const effectiveBuiltin = builtinVersion.value || DEFAULT_BUILTIN_VERSION
+  if (
+    code !== '' &&
+    (!VERSION_CODE_RE.test(code) || code === effectiveBuiltin || code === RESERVED_DRAFT_VERSION)
+  ) {
     return t('admin.riskControl.ruleVersions.versionCodeInvalid')
   }
   return ''
@@ -840,6 +856,7 @@ async function loadVersions(silent = true) {
 async function runDryRunCompare() {
   if (dryRunning.value || !dryRunPrompt.value.trim() || draftRuleContentError.value) return
   dryRunning.value = true
+  dryRunError.value = ''
   try {
     const res = await adminAPI.riskControl.testAPIKeys({
       engine: 'typesafe',
@@ -851,10 +868,25 @@ async function runDryRunCompare() {
       },
       compare_with_active: true,
     })
-    dryRunAudit.value = res.audit_result ?? null
-    dryRunActive.value = res.active_result ?? null
+    if (!res.audit_result || !res.active_result) {
+      dryRunAudit.value = null
+      dryRunActive.value = null
+      const itemError = res.items
+        ?.map((item) => item.last_error?.trim() || (item as { error?: string }).error?.trim() || '')
+        .find((msg) => msg.length > 0)
+      const errMsg = itemError || t('admin.riskControl.ruleVersions.dryRunFailed')
+      dryRunError.value = errMsg
+      appStore.showError(errMsg)
+      return
+    }
+    dryRunAudit.value = res.audit_result
+    dryRunActive.value = res.active_result
   } catch (err: unknown) {
-    appStore.showError(extractApiErrorMessage(err, t('admin.riskControl.ruleVersions.dryRunFailed')))
+    dryRunAudit.value = null
+    dryRunActive.value = null
+    const errMsg = extractApiErrorMessage(err, t('admin.riskControl.ruleVersions.dryRunFailed'))
+    dryRunError.value = errMsg
+    appStore.showError(errMsg)
   } finally {
     dryRunning.value = false
   }
@@ -959,6 +991,8 @@ async function confirmActivate() {
   } catch (err: unknown) {
     if (requestedClearHashes) {
       cacheClearError.value = true
+      confirmTarget.value = null
+      confirmClearHashes.value = false
     }
     appStore.showError(extractApiErrorMessage(err, t('admin.riskControl.ruleVersions.activateFailed')))
   } finally {
