@@ -31,7 +31,7 @@ func (r *memoryRuleVersionRepo) ListRuleVersions(_ context.Context, engine strin
 		if v.Engine != engine {
 			continue
 		}
-		v.Rules = cloneStringMap(v.Rules)
+		v.Rules = cloneModerationRuleMap(v.Rules)
 		out = append(out, v)
 	}
 	return out, nil
@@ -43,7 +43,7 @@ func (r *memoryRuleVersionRepo) GetActiveRuleVersion(_ context.Context, engine s
 	for i := range r.versions {
 		if r.versions[i].Engine == engine && r.versions[i].IsActive {
 			v := r.versions[i]
-			v.Rules = cloneStringMap(v.Rules)
+			v.Rules = cloneModerationRuleMap(v.Rules)
 			return &v, nil
 		}
 	}
@@ -69,12 +69,12 @@ func (r *memoryRuleVersionRepo) CreateRuleVersion(_ context.Context, version *Co
 	now := time.Now().UTC().Add(time.Duration(r.nextID) * time.Second)
 	saved := *version
 	saved.ID = r.nextID
-	saved.Rules = cloneStringMap(version.Rules)
+	saved.Rules = cloneModerationRuleMap(version.Rules)
 	saved.IsBuiltin = false
 	saved.CreatedAt = &now
 	r.versions = append(r.versions, saved)
 	ret := saved
-	ret.Rules = cloneStringMap(saved.Rules)
+	ret.Rules = cloneModerationRuleMap(saved.Rules)
 	return &ret, nil
 }
 
@@ -97,7 +97,7 @@ func (r *memoryRuleVersionRepo) ActivateRuleVersion(_ context.Context, engine st
 		}
 	}
 	ret := r.versions[targetIdx]
-	ret.Rules = cloneStringMap(ret.Rules)
+	ret.Rules = cloneModerationRuleMap(ret.Rules)
 	return &ret, nil
 }
 

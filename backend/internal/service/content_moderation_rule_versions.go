@@ -211,7 +211,7 @@ func builtinTypeSafeRuleVersion(active bool) ContentModerationRuleVersion {
 		Engine:       ContentModerationEngineTypeSafe,
 		VersionCode:  TypeSafeModerationRulesVersion,
 		CommonPrefix: TypeSafeModerationCommonPrefix,
-		Rules:        cloneStringMap(typeSafeModerationRules),
+		Rules:        cloneModerationRuleMap(typeSafeModerationRules),
 		Note:         "",
 		CreatedBy:    "",
 		IsActive:     active,
@@ -220,7 +220,7 @@ func builtinTypeSafeRuleVersion(active bool) ContentModerationRuleVersion {
 	}
 }
 
-func cloneStringMap(in map[string]string) map[string]string {
+func cloneModerationRuleMap(in map[string]string) map[string]string {
 	if in == nil {
 		return nil
 	}
@@ -249,7 +249,7 @@ func (s *ContentModerationService) ListRuleVersions(ctx context.Context, engine 
 	for _, item := range dbVersions {
 		item.Engine = normalizedEngine
 		item.IsBuiltin = false
-		item.Rules = cloneStringMap(item.Rules)
+		item.Rules = cloneModerationRuleMap(item.Rules)
 		if item.IsActive {
 			activeVersion = item.VersionCode
 			hasActiveDB = true
