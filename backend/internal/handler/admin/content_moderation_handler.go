@@ -1,13 +1,16 @@
 package admin
 
 import (
-	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
+	"errors"
+	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 )
@@ -74,15 +77,32 @@ type contentModerationConfigRequest struct {
 }
 
 type contentModerationAPIKeyTestRequest struct {
-	Engine     string              `json:"engine"`
-	Thresholds *map[string]float64 `json:"thresholds"`
-	APIKeys    []string            `json:"api_keys"`
-	BaseURL    string              `json:"base_url"`
-	Model      string              `json:"model"`
-	TimeoutMS  int                 `json:"timeout_ms"`
-	ProxyID    *int64              `json:"proxy_id"`
-	Prompt     string              `json:"prompt"`
-	Images     []string            `json:"images"`
+	Engine            string                                 `json:"engine"`
+	Thresholds        *map[string]float64                    `json:"thresholds"`
+	APIKeys           []string                               `json:"api_keys"`
+	BaseURL           string                                 `json:"base_url"`
+	Model             string                                 `json:"model"`
+	TimeoutMS         int                                    `json:"timeout_ms"`
+	ProxyID           *int64                                 `json:"proxy_id"`
+	Prompt            string                                 `json:"prompt"`
+	Images            []string                               `json:"images"`
+	RuleOverride      *service.ContentModerationRuleOverride `json:"rule_override"`
+	CompareWithActive bool                                   `json:"compare_with_active"`
+}
+
+type createContentModerationRuleVersionRequest struct {
+	Engine             string            `json:"engine"`
+	VersionCode        string            `json:"version_code"`
+	CommonPrefix       string            `json:"common_prefix"`
+	Rules              map[string]string `json:"rules"`
+	Note               string            `json:"note"`
+	Activate           *bool             `json:"activate"`
+	ClearFlaggedHashes bool              `json:"clear_flagged_hashes"`
+}
+
+type activateContentModerationRuleVersionRequest struct {
+	Engine             string `json:"engine"`
+	ClearFlaggedHashes bool   `json:"clear_flagged_hashes"`
 }
 
 type contentModerationHashRequest struct {
@@ -164,14 +184,17 @@ func (h *ContentModerationHandler) TestAPIKeys(c *gin.Context) {
 		return
 	}
 	result, err := h.service.TestAPIKeys(c.Request.Context(), service.TestContentModerationAPIKeysInput{
-		Engine: req.Engine, Thresholds: req.Thresholds,
-		APIKeys:   req.APIKeys,
-		BaseURL:   req.BaseURL,
-		Model:     req.Model,
-		TimeoutMS: req.TimeoutMS,
-		ProxyID:   req.ProxyID,
-		Prompt:    req.Prompt,
-		Images:    req.Images,
+		Engine:            req.Engine,
+		Thresholds:        req.Thresholds,
+		APIKeys:           req.APIKeys,
+		BaseURL:           req.BaseURL,
+		Model:             req.Model,
+		TimeoutMS:         req.TimeoutMS,
+		ProxyID:           req.ProxyID,
+		Prompt:            req.Prompt,
+		Images:            req.Images,
+		RuleOverride:      req.RuleOverride,
+		CompareWithActive: req.CompareWithActive,
 	})
 	if err != nil {
 		response.ErrorFrom(c, err)
@@ -373,6 +396,73 @@ func (h *ContentModerationHandler) SearchAccounts(c *gin.Context) {
 		return
 	}
 	response.Success(c, items)
+}
+
+func (h *ContentModerationHandler) ListRuleVersions(c *gin.Context) {
+	result, err := h.service.ListRuleVersions(c.Request.Context(), c.Query("engine"))
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, result)
+}
+
+func (h *ContentModerationHandler) CreateRuleVersion(c *gin.Context) {
+	var req createContentModerationRuleVersionRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	result, err := h.service.CreateRuleVersion(c.Request.Context(), service.CreateContentModerationRuleVersionInput{
+		Engine:             req.Engine,
+		VersionCode:        req.VersionCode,
+		CommonPrefix:       req.CommonPrefix,
+		Rules:              req.Rules,
+		Note:               req.Note,
+		CreatedBy:          extractContentModerationActor(c),
+		Activate:           req.Activate,
+		ClearFlaggedHashes: req.ClearFlaggedHashes,
+	})
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, result)
+}
+
+func (h *ContentModerationHandler) ActivateRuleVersion(c *gin.Context) {
+	var req activateContentModerationRuleVersionRequest
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	engine := strings.TrimSpace(req.Engine)
+	if engine == "" {
+		engine = strings.TrimSpace(c.Query("engine"))
+	}
+	result, err := h.service.ActivateRuleVersion(c.Request.Context(), service.ActivateContentModerationRuleVersionInput{
+		Engine:             engine,
+		VersionCode:        c.Param("version_code"),
+		ClearFlaggedHashes: req.ClearFlaggedHashes,
+	})
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, result)
+}
+
+func extractContentModerationActor(c *gin.Context) string {
+	if c == nil {
+		return ""
+	}
+	if email := strings.TrimSpace(c.GetString(middleware.ContextKeyAuthEmail)); email != "" {
+		return email
+	}
+	if subject, ok := middleware.GetAuthSubjectFromContext(c); ok && subject.UserID > 0 {
+		return fmt.Sprintf("user:%d", subject.UserID)
+	}
+	return ""
 }
 
 func parseContentModerationDate(raw string) (time.Time, bool, error) {

@@ -282,19 +282,23 @@ type TestContentModerationAPIKeysInput struct {
 	Model      string              `json:"model"`
 	TimeoutMS  int                 `json:"timeout_ms"`
 	// ProxyID nil 表示沿用已保存配置的代理；<=0 表示强制直连测试；>0 表示指定代理测试。
-	ProxyID *int64   `json:"proxy_id"`
-	Prompt  string   `json:"prompt"`
-	Images  []string `json:"images"`
+	ProxyID           *int64                         `json:"proxy_id"`
+	Prompt            string                         `json:"prompt"`
+	Images            []string                       `json:"images"`
+	RuleOverride      *ContentModerationRuleOverride `json:"rule_override,omitempty"`
+	CompareWithActive bool                           `json:"compare_with_active,omitempty"`
 }
 
 type TestContentModerationAPIKeysResult struct {
-	Items       []ContentModerationAPIKeyStatus   `json:"items"`
-	AuditResult *ContentModerationTestAuditResult `json:"audit_result,omitempty"`
-	ImageCount  int                               `json:"image_count"`
+	Items        []ContentModerationAPIKeyStatus   `json:"items"`
+	AuditResult  *ContentModerationTestAuditResult `json:"audit_result,omitempty"`
+	ActiveResult *ContentModerationTestAuditResult `json:"active_result,omitempty"`
+	ImageCount   int                               `json:"image_count"`
 }
 
 type ContentModerationTestAuditResult struct {
 	EngineMeta      *ContentModerationEngineMeta `json:"engine_meta,omitempty"`
+	RulesVersion    string                       `json:"rules_version,omitempty"`
 	Flagged         bool                         `json:"flagged"`
 	HighestCategory string                       `json:"highest_category"`
 	HighestScore    float64                      `json:"highest_score"`
@@ -636,8 +640,10 @@ type contentModerationRuntimeSnapshot struct {
 	config             *ContentModerationConfig
 	keywordMatcher     *contentModerationKeywordMatcher
 	compiled           *moderationCompiledScope
+	typeSafeRules      *compiledTypeSafeRules
 	evalDigest         [sha256.Size]byte
 	configDigest       [sha256.Size]byte
+	rulesDigest        [sha256.Size]byte
 	loadedAt           time.Time
 }
 
@@ -935,6 +941,32 @@ func (s *ContentModerationService) TestAPIKeys(ctx context.Context, input TestCo
 	if !validModerationEngine(engine) {
 		return nil, infraerrors.BadRequest("INVALID_CONTENT_MODERATION_ENGINE", "内容审计引擎无效")
 	}
+	if input.RuleOverride != nil {
+		if engine != ContentModerationEngineTypeSafe {
+			return nil, infraerrors.BadRequest("INVALID_CONTENT_MODERATION_RULE_ENGINE", "仅 typesafe 引擎支持规则覆盖试跑")
+		}
+	}
+	var (
+		primaryRules *compiledTypeSafeRules
+		activeRules  *compiledTypeSafeRules
+	)
+	if engine == ContentModerationEngineTypeSafe {
+		activeRules, err = s.loadActiveTypeSafeRules(ctx)
+		if err != nil {
+			return nil, err
+		}
+		primaryRules = activeRules
+		if input.RuleOverride != nil {
+			prefix, rulesMap, validateErr := validateAndNormalizeTypeSafeRuleContent(input.RuleOverride.CommonPrefix, input.RuleOverride.Rules)
+			if validateErr != nil {
+				return nil, validateErr
+			}
+			primaryRules, err = compileTypeSafeRules(TypeSafeModerationDraftRulesVersion, prefix, rulesMap)
+			if err != nil {
+				return nil, fmt.Errorf("compile rule override: %w", err)
+			}
+		}
+	}
 	cfg = cfg.effectiveEngine(engine)
 	if input.Thresholds != nil {
 		cfg.Thresholds = mergeContentModerationThresholds(moderationEngineDefaults(engine).Thresholds, *input.Thresholds)
@@ -967,7 +999,7 @@ func (s *ContentModerationService) TestAPIKeys(ctx context.Context, input TestCo
 	if err != nil {
 		return nil, err
 	}
-	auditOnly := contentModerationTestHasAuditInput(input.Prompt, input.Images)
+	auditOnly := contentModerationTestHasAuditInput(input.Prompt, input.Images) || input.RuleOverride != nil
 	if configured && auditOnly {
 		key, ok := s.nextUsableAPIKey(cfg)
 		if !ok {
@@ -982,11 +1014,15 @@ func (s *ContentModerationService) TestAPIKeys(ctx context.Context, input TestCo
 		return &TestContentModerationAPIKeysResult{Items: []ContentModerationAPIKeyStatus{}, ImageCount: imageCount}, nil
 	}
 	items := make([]ContentModerationAPIKeyStatus, 0, len(keys))
-	var auditResult *ContentModerationTestAuditResult
+	var (
+		auditResult  *ContentModerationTestAuditResult
+		activeResult *ContentModerationTestAuditResult
+		usedKey      string
+	)
 	for idx, key := range keys {
 		start := time.Now()
 		httpStatus := 0
-		result, err := s.callModerationOnceWithInput(ctx, cfg, key, testInput, &httpStatus)
+		result, err := s.callModerationOnceWithInputAndRules(ctx, cfg, key, testInput, primaryRules, &httpStatus)
 		latency := int(time.Since(start).Milliseconds())
 		keyHash := scopedModerationKeyHash(key, cfg.Engine)
 		if err != nil {
@@ -995,13 +1031,22 @@ func (s *ContentModerationService) TestAPIKeys(ctx context.Context, input TestCo
 			s.markAPIKeySuccess(key, latency, httpStatus, cfg.Engine)
 			if auditResult == nil {
 				auditResult = buildContentModerationTestAuditResult(result, cfg.Thresholds)
+				usedKey = key
 			}
 		}
 		status := s.apiKeyStatusForHash(idx, keyHash, maskSecretTail(key), configured)
 		status.LastTested = true
 		items = append(items, status)
 	}
-	return &TestContentModerationAPIKeysResult{Items: items, AuditResult: auditResult, ImageCount: imageCount}, nil
+	if engine == ContentModerationEngineTypeSafe && input.RuleOverride != nil && input.CompareWithActive && auditResult != nil && usedKey != "" {
+		compareHTTPStatus := 0
+		compareRes, compareErr := s.callModerationOnceWithInputAndRules(ctx, cfg, usedKey, testInput, activeRules, &compareHTTPStatus)
+		if compareErr != nil {
+			return nil, fmt.Errorf("compare active moderation rules: %w", compareErr)
+		}
+		activeResult = buildContentModerationTestAuditResult(compareRes, cfg.Thresholds)
+	}
+	return &TestContentModerationAPIKeysResult{Items: items, AuditResult: auditResult, ActiveResult: activeResult, ImageCount: imageCount}, nil
 }
 
 func (s *ContentModerationService) Check(ctx context.Context, input ContentModerationCheckInput) (decision *ContentModerationDecision, err error) {
@@ -1263,11 +1308,14 @@ func (s *ContentModerationService) checkSync(ctx context.Context, input ContentM
 	}
 
 	var evalDigest [sha256.Size]byte
+	activeRules := builtinCompiledTypeSafeRules
 	if s != nil {
 		if snap := s.runtimeSnapshot.Load(); snap != nil && snap.config == cfg {
 			evalDigest = snap.evalDigest
+			activeRules = snap.effectiveTypeSafeRules()
 		} else {
-			evalDigest = computeModerationEvalDigest(cfg)
+			activeRules = s.currentTypeSafeRules()
+			evalDigest = computeModerationEvalDigest(cfg, activeRules)
 		}
 	}
 	// 外链图片内容可变；超过上限的多图每次只随机抽检一张，同一 hash 的放行结论不代表全部图片。
@@ -1292,7 +1340,7 @@ func (s *ContentModerationService) checkSync(ctx context.Context, input ContentM
 		sfKey := hex.EncodeToString(evalDigest[:16]) + ":" + hashText
 		ch := s.inflightSync.DoChan(sfKey, func() (any, error) {
 			sharedCtx := context.WithoutCancel(ctx)
-			return s.callModeration(sharedCtx, cfg, moderationInput, trackPreBlock)
+			return s.callModerationWithRules(sharedCtx, cfg, moderationInput, activeRules, trackPreBlock)
 		})
 		select {
 		case <-ctx.Done():
@@ -1304,7 +1352,7 @@ func (s *ContentModerationService) checkSync(ctx context.Context, input ContentM
 			err = res.Err
 		}
 	} else {
-		result, err = s.callModeration(ctx, cfg, moderationInput, trackPreBlock)
+		result, err = s.callModerationWithRules(ctx, cfg, moderationInput, activeRules, trackPreBlock)
 	}
 	latency := int(time.Since(start).Milliseconds())
 	if err != nil {
@@ -1328,7 +1376,7 @@ func (s *ContentModerationService) checkSync(ctx context.Context, input ContentM
 		}
 		if cfg.RecordNonHits {
 			log := s.buildLog(input, cfg, ContentModerationActionError, false, "", 0, nil, content.ExcerptText(), &latency, queueDelay, err.Error())
-			log.EngineMeta = moderationAttemptMeta(cfg, content)
+			log.EngineMeta = moderationAttemptMeta(cfg, content, activeRules)
 			_ = s.repo.CreateLog(ctx, log)
 		}
 		return allow
@@ -1993,17 +2041,24 @@ func (s *ContentModerationService) refreshRuntimeSnapshot(ctx context.Context) (
 	if err != nil {
 		return nil, err
 	}
+	activeRules, err := s.loadActiveTypeSafeRules(ctx)
+	if err != nil {
+		return nil, err
+	}
 	rawConfig := values[SettingKeyContentModerationConfig]
 	configDigest := sha256.Sum256([]byte(rawConfig))
-	if current := s.runtimeSnapshot.Load(); current != nil && current.configDigest == configDigest {
+	rulesDigest := activeRules.digest
+	if current := s.runtimeSnapshot.Load(); current != nil && current.configDigest == configDigest && current.rulesDigest == rulesDigest {
 		snapshot := &contentModerationRuntimeSnapshot{
 			allowlistedUsers:   allowlistedUsers,
 			riskControlEnabled: values[SettingKeyRiskControlEnabled] == "true",
 			config:             current.config,
 			keywordMatcher:     current.keywordMatcher,
 			compiled:           current.compiled,
+			typeSafeRules:      current.typeSafeRules,
 			evalDigest:         current.evalDigest,
 			configDigest:       configDigest,
+			rulesDigest:        rulesDigest,
 			loadedAt:           time.Now(),
 		}
 		s.runtimeSnapshot.Store(snapshot)
@@ -2021,8 +2076,10 @@ func (s *ContentModerationService) refreshRuntimeSnapshot(ctx context.Context) (
 		config:             cfg,
 		keywordMatcher:     newContentModerationKeywordMatcher(cfg.BlockedKeywords),
 		compiled:           buildModerationCompiledScope(cfg),
-		evalDigest:         computeModerationEvalDigest(cfg),
+		typeSafeRules:      activeRules,
+		evalDigest:         computeModerationEvalDigest(cfg, activeRules),
 		configDigest:       configDigest,
+		rulesDigest:        rulesDigest,
 		loadedAt:           time.Now(),
 	}
 	s.runtimeSnapshot.Store(snapshot)
@@ -2043,7 +2100,6 @@ func (s *ContentModerationService) replaceRuntimeConfig(cfg *ContentModerationCo
 	config := cfg.effectiveEngine(cfg.Engine)
 	keywordMatcher := newContentModerationKeywordMatcher(cfg.BlockedKeywords)
 	compiled := buildModerationCompiledScope(config)
-	evalDigest := computeModerationEvalDigest(config)
 	configDigest := sha256.Sum256(raw)
 
 	s.runtimeRefreshMu.Lock()
@@ -2052,14 +2108,17 @@ func (s *ContentModerationService) replaceRuntimeConfig(cfg *ContentModerationCo
 	if current == nil {
 		return
 	}
+	activeRules := current.effectiveTypeSafeRules()
 	s.runtimeSnapshot.Store(&contentModerationRuntimeSnapshot{
 		allowlistedUsers:   current.allowlistedUsers,
 		riskControlEnabled: current.riskControlEnabled,
 		config:             config,
 		keywordMatcher:     keywordMatcher,
 		compiled:           compiled,
-		evalDigest:         evalDigest,
+		typeSafeRules:      activeRules,
+		evalDigest:         computeModerationEvalDigest(config, activeRules),
 		configDigest:       configDigest,
+		rulesDigest:        activeRules.digest,
 		loadedAt:           time.Now(),
 	})
 }
@@ -2133,6 +2192,10 @@ func (s *ContentModerationService) validateScope(ctx context.Context, cfg Conten
 }
 
 func (s *ContentModerationService) callModeration(ctx context.Context, cfg *ContentModerationConfig, input any, trackKeyLoad ...bool) (*moderationAPIResult, error) {
+	return s.callModerationWithRules(ctx, cfg, input, nil, trackKeyLoad...)
+}
+
+func (s *ContentModerationService) callModerationWithRules(ctx context.Context, cfg *ContentModerationConfig, input any, rules *compiledTypeSafeRules, trackKeyLoad ...bool) (*moderationAPIResult, error) {
 	attempts := cfg.RetryCount + 1
 	if attempts <= 0 {
 		attempts = 1
@@ -2153,7 +2216,7 @@ func (s *ContentModerationService) callModeration(ctx context.Context, cfg *Cont
 		}
 		start := time.Now()
 		httpStatus := 0
-		result, err := s.callModerationOnceWithInput(ctx, cfg, key, input, &httpStatus)
+		result, err := s.callModerationOnceWithInputAndRules(ctx, cfg, key, input, rules, &httpStatus)
 		latency := int(time.Since(start).Milliseconds())
 		if err == nil {
 			if trackLoad {
@@ -2184,8 +2247,12 @@ func (s *ContentModerationService) callModeration(ctx context.Context, cfg *Cont
 }
 
 func (s *ContentModerationService) callModerationOnceWithInput(ctx context.Context, cfg *ContentModerationConfig, apiKey string, input any, httpStatus *int) (*moderationAPIResult, error) {
+	return s.callModerationOnceWithInputAndRules(ctx, cfg, apiKey, input, nil, httpStatus)
+}
+
+func (s *ContentModerationService) callModerationOnceWithInputAndRules(ctx context.Context, cfg *ContentModerationConfig, apiKey string, input any, rules *compiledTypeSafeRules, httpStatus *int) (*moderationAPIResult, error) {
 	if cfg.Engine == ContentModerationEngineTypeSafe {
-		return s.callTypeSafeModeration(ctx, cfg, apiKey, input, httpStatus)
+		return s.callTypeSafeModerationWithRules(ctx, cfg, apiKey, input, rules, httpStatus)
 	}
 	base := strings.TrimRight(cfg.BaseURL, "/")
 	endpoint, err := url.JoinPath(base, "/v1/moderations")
@@ -3103,8 +3170,13 @@ func buildContentModerationTestAuditResult(result *moderationAPIResult, threshol
 	thresholdSnapshot := mergeContentModerationThresholds(ContentModerationDefaultThresholds(), thresholds)
 	flagged, highestCategory, highestScore := evaluateModerationScores(scores, thresholdSnapshot)
 	compositeScore := highestScore
+	rulesVersion := ""
+	if result.EngineMeta != nil {
+		rulesVersion = result.EngineMeta.RulesVersion
+	}
 	return &ContentModerationTestAuditResult{
 		EngineMeta:      result.EngineMeta,
+		RulesVersion:    rulesVersion,
 		Flagged:         flagged,
 		HighestCategory: highestCategory,
 		HighestScore:    highestScore,
