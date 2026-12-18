@@ -42,6 +42,14 @@ vi.mock('@/api/admin', () => ({
       deleteFlaggedHash: vi.fn(),
       clearFlaggedHashes: vi.fn(),
       unbanUser: vi.fn(),
+      listRuleVersions: vi.fn().mockResolvedValue({
+        engine: 'typesafe',
+        active_version: 'content-audit-13-zh-v1',
+        builtin_version: 'content-audit-13-zh-v1',
+        versions: [],
+      }),
+      createRuleVersion: vi.fn(),
+      activateRuleVersion: vi.fn(),
     },
     groups: {
       getAll: getGroups,
@@ -698,6 +706,103 @@ describe('admin RiskControlView', () => {
         excluded_account_ids: [101, 202],
       })
     )
+    wrapper.unmount()
+  })
+
+  it('shows rule versions panel only when active engine is typesafe', async () => {
+    const openaiWrapper = mount(RiskControlView, {
+      global: {
+        stubs: {
+          AppLayout: AppLayoutStub,
+          BaseDialog: BaseDialogStub,
+          Icon: true,
+          Select: true,
+          Toggle: true,
+          Pagination: true,
+          ModelWhitelistSelector: ModelWhitelistSelectorStub,
+          ProxySelector: true,
+        },
+      },
+    })
+    await flushPromises()
+    expect(openaiWrapper.find('[data-test="rule-versions-panel"]').exists()).toBe(false)
+    openaiWrapper.unmount()
+
+    getConfig.mockResolvedValue({ ...baseConfig(), engine: 'typesafe' })
+    getStatus.mockResolvedValue({ ...runtimeStatus(), engine: 'typesafe' })
+    const typesafeWrapper = mount(RiskControlView, {
+      global: {
+        stubs: {
+          AppLayout: AppLayoutStub,
+          BaseDialog: BaseDialogStub,
+          Icon: true,
+          Select: true,
+          Toggle: true,
+          Pagination: true,
+          ModelWhitelistSelector: ModelWhitelistSelectorStub,
+          ProxySelector: true,
+        },
+      },
+    })
+    await flushPromises()
+    expect(typesafeWrapper.find('[data-test="rule-versions-panel"]').exists()).toBe(true)
+    typesafeWrapper.unmount()
+  })
+
+  it('keeps saved TypeSafe thresholds isolated when switching settings draft to OpenAI and canceling', async () => {
+    const typeSafeConfig: ContentModerationConfig = {
+      ...baseConfig(),
+      engine: 'typesafe',
+      thresholds: { harassment: 0.72, sexual: 0.65 },
+      engine_configs: {
+        openai: { ...baseConfig(), engine: 'openai', thresholds: { harassment: 0.99, sexual: 0.65 } },
+        typesafe: { ...baseConfig(), engine: 'typesafe', thresholds: { harassment: 0.72, sexual: 0.65 } },
+      },
+    }
+    getConfig.mockResolvedValue(typeSafeConfig)
+    getStatus.mockResolvedValue({ ...runtimeStatus(), engine: 'typesafe' })
+
+    const SelectStub = defineComponent({
+      props: { modelValue: [String, Number, Boolean] },
+      emits: ['update:modelValue'],
+      setup(props, { emit, attrs }) {
+        return () =>
+          h('select', {
+            ...attrs,
+            value: props.modelValue,
+            onChange: (e: Event) => emit('update:modelValue', (e.target as HTMLSelectElement).value),
+          }, [
+            h('option', { value: 'openai' }, 'OpenAI'),
+            h('option', { value: 'typesafe' }, 'TypeSafe AI'),
+          ])
+      },
+    })
+
+    const wrapper = mount(RiskControlView, {
+      global: {
+        stubs: {
+          AppLayout: AppLayoutStub,
+          BaseDialog: BaseDialogStub,
+          Icon: true,
+          Select: SelectStub,
+          Toggle: true,
+          Pagination: true,
+          ModelWhitelistSelector: ModelWhitelistSelectorStub,
+          ProxySelector: true,
+        },
+      },
+    })
+    await flushPromises()
+
+    const panel = wrapper.findComponent({ name: 'RiskControlRuleVersionsPanel' })
+    expect(panel.props('thresholds').harassment).toBeCloseTo(0.72)
+
+    await findButtonByText(wrapper, 'admin.riskControl.openSettings').trigger('click')
+    await wrapper.get('[data-test="audit-engine-select"]').setValue('openai')
+    await findButtonByText(wrapper, 'common.cancel').trigger('click')
+    await flushPromises()
+
+    expect(panel.props('thresholds').harassment).toBeCloseTo(0.72)
     wrapper.unmount()
   })
 })
