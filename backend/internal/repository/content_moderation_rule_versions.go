@@ -18,7 +18,7 @@ func (r *contentModerationRepository) ListRuleVersions(ctx context.Context, engi
 		return []service.ContentModerationRuleVersion{}, nil
 	}
 	rows, err := r.db.QueryContext(ctx, `
-SELECT id, engine, version_code, common_prefix, rules, note, created_by, is_active, created_at
+SELECT id, engine, version_code, common_prefix, rules, enabled_categories, note, created_by, is_active, created_at
 FROM content_moderation_rule_versions
 WHERE engine = $1
 ORDER BY created_at DESC, id DESC`, engine)
@@ -46,7 +46,7 @@ func (r *contentModerationRepository) GetActiveRuleVersion(ctx context.Context, 
 		return nil, nil
 	}
 	row := r.db.QueryRowContext(ctx, `
-SELECT id, engine, version_code, common_prefix, rules, note, created_by, is_active, created_at
+SELECT id, engine, version_code, common_prefix, rules, enabled_categories, note, created_by, is_active, created_at
 FROM content_moderation_rule_versions
 WHERE engine = $1 AND is_active = TRUE
 LIMIT 1`, engine)
@@ -71,6 +71,14 @@ func (r *contentModerationRepository) CreateRuleVersion(ctx context.Context, ver
 	if err != nil {
 		return nil, fmt.Errorf("marshal content moderation rules: %w", err)
 	}
+	var enabledCategoriesArg any
+	if len(version.EnabledCategories) > 0 {
+		enabledJSON, marshalErr := json.Marshal(version.EnabledCategories)
+		if marshalErr != nil {
+			return nil, fmt.Errorf("marshal content moderation enabled categories: %w", marshalErr)
+		}
+		enabledCategoriesArg = string(enabledJSON)
+	}
 
 	out := *version
 	out.IsBuiltin = false
@@ -94,11 +102,11 @@ WHERE engine = $1 AND is_active = TRUE`, version.Engine); err != nil {
 		}
 		err = tx.QueryRowContext(ctx, `
 INSERT INTO content_moderation_rule_versions (
-    engine, version_code, common_prefix, rules, note, created_by, is_active
+    engine, version_code, common_prefix, rules, enabled_categories, note, created_by, is_active
 ) VALUES (
-    $1, $2, $3, $4::jsonb, $5, $6, TRUE
+    $1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, TRUE
 ) RETURNING id, created_at`,
-			version.Engine, version.VersionCode, version.CommonPrefix, string(rulesJSON), version.Note, version.CreatedBy,
+			version.Engine, version.VersionCode, version.CommonPrefix, string(rulesJSON), enabledCategoriesArg, version.Note, version.CreatedBy,
 		).Scan(&out.ID, &createdAt)
 		if err != nil {
 			return nil, translatePersistenceError(err, nil, service.ErrContentModerationRuleVersionConflict)
@@ -109,11 +117,11 @@ INSERT INTO content_moderation_rule_versions (
 	} else {
 		err = r.db.QueryRowContext(ctx, `
 INSERT INTO content_moderation_rule_versions (
-    engine, version_code, common_prefix, rules, note, created_by, is_active
+    engine, version_code, common_prefix, rules, enabled_categories, note, created_by, is_active
 ) VALUES (
-    $1, $2, $3, $4::jsonb, $5, $6, FALSE
+    $1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, FALSE
 ) RETURNING id, created_at`,
-			version.Engine, version.VersionCode, version.CommonPrefix, string(rulesJSON), version.Note, version.CreatedBy,
+			version.Engine, version.VersionCode, version.CommonPrefix, string(rulesJSON), enabledCategoriesArg, version.Note, version.CreatedBy,
 		).Scan(&out.ID, &createdAt)
 		if err != nil {
 			return nil, translatePersistenceError(err, nil, service.ErrContentModerationRuleVersionConflict)
@@ -155,7 +163,7 @@ WHERE engine = $1 AND is_active = TRUE AND version_code <> $2`, engine, versionC
 UPDATE content_moderation_rule_versions
 SET is_active = TRUE, updated_at = NOW()
 WHERE engine = $1 AND version_code = $2
-RETURNING id, engine, version_code, common_prefix, rules, note, created_by, is_active, created_at`,
+RETURNING id, engine, version_code, common_prefix, rules, enabled_categories, note, created_by, is_active, created_at`,
 		engine, versionCode,
 	)
 	item, err := scanContentModerationRuleVersion(row)
@@ -172,12 +180,23 @@ func (r *contentModerationRepository) DeactivateRuleVersions(ctx context.Context
 	if r == nil || r.db == nil {
 		return errors.New("content moderation database unavailable")
 	}
-	_, err := r.db.ExecContext(ctx, `
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin deactivate rule versions tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('content_moderation_rule_versions:' || $1))`, engine); err != nil {
+		return fmt.Errorf("lock rule version engine: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
 UPDATE content_moderation_rule_versions
 SET is_active = FALSE, updated_at = NOW()
-WHERE engine = $1 AND is_active = TRUE`, engine)
-	if err != nil {
+WHERE engine = $1 AND is_active = TRUE`, engine); err != nil {
 		return fmt.Errorf("deactivate content moderation rule versions: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit deactivate rule versions tx: %w", err)
 	}
 	return nil
 }
@@ -188,9 +207,10 @@ type ruleVersionRowScanner interface {
 
 func scanContentModerationRuleVersion(scanner ruleVersionRowScanner) (*service.ContentModerationRuleVersion, error) {
 	var (
-		item      service.ContentModerationRuleVersion
-		rulesRaw  []byte
-		createdAt time.Time
+		item       service.ContentModerationRuleVersion
+		rulesRaw   []byte
+		enabledRaw []byte
+		createdAt  time.Time
 	)
 	if err := scanner.Scan(
 		&item.ID,
@@ -198,6 +218,7 @@ func scanContentModerationRuleVersion(scanner ruleVersionRowScanner) (*service.C
 		&item.VersionCode,
 		&item.CommonPrefix,
 		&rulesRaw,
+		&enabledRaw,
 		&item.Note,
 		&item.CreatedBy,
 		&item.IsActive,
@@ -209,6 +230,11 @@ func scanContentModerationRuleVersion(scanner ruleVersionRowScanner) (*service.C
 	if len(rulesRaw) > 0 {
 		if err := json.Unmarshal(rulesRaw, &item.Rules); err != nil {
 			return nil, fmt.Errorf("decode content moderation rules: %w", err)
+		}
+	}
+	if len(enabledRaw) > 0 && string(enabledRaw) != "null" {
+		if err := json.Unmarshal(enabledRaw, &item.EnabledCategories); err != nil {
+			return nil, fmt.Errorf("decode content moderation enabled categories: %w", err)
 		}
 	}
 	item.IsBuiltin = false

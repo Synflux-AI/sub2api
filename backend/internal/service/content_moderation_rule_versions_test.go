@@ -32,6 +32,7 @@ func (r *memoryRuleVersionRepo) ListRuleVersions(_ context.Context, engine strin
 			continue
 		}
 		v.Rules = cloneModerationRuleMap(v.Rules)
+		v.EnabledCategories = cloneStringSlice(v.EnabledCategories)
 		out = append(out, v)
 	}
 	return out, nil
@@ -44,6 +45,7 @@ func (r *memoryRuleVersionRepo) GetActiveRuleVersion(_ context.Context, engine s
 		if r.versions[i].Engine == engine && r.versions[i].IsActive {
 			v := r.versions[i]
 			v.Rules = cloneModerationRuleMap(v.Rules)
+			v.EnabledCategories = cloneStringSlice(v.EnabledCategories)
 			return &v, nil
 		}
 	}
@@ -70,11 +72,13 @@ func (r *memoryRuleVersionRepo) CreateRuleVersion(_ context.Context, version *Co
 	saved := *version
 	saved.ID = r.nextID
 	saved.Rules = cloneModerationRuleMap(version.Rules)
+	saved.EnabledCategories = cloneStringSlice(version.EnabledCategories)
 	saved.IsBuiltin = false
 	saved.CreatedAt = &now
 	r.versions = append(r.versions, saved)
 	ret := saved
 	ret.Rules = cloneModerationRuleMap(saved.Rules)
+	ret.EnabledCategories = cloneStringSlice(saved.EnabledCategories)
 	return &ret, nil
 }
 
@@ -98,6 +102,7 @@ func (r *memoryRuleVersionRepo) ActivateRuleVersion(_ context.Context, engine st
 	}
 	ret := r.versions[targetIdx]
 	ret.Rules = cloneModerationRuleMap(ret.Rules)
+	ret.EnabledCategories = cloneStringSlice(ret.EnabledCategories)
 	return &ret, nil
 }
 
@@ -130,12 +135,15 @@ func TestContentModerationRuleVersionValidation(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "typesafe")
 
-	// Empty common_prefix
-	_, err = svc.CreateRuleVersion(ctx, CreateContentModerationRuleVersionInput{
+	// Empty common_prefix is allowed (optional to save tokens)
+	createdNoPrefix, err := svc.CreateRuleVersion(ctx, CreateContentModerationRuleVersionInput{
+		VersionCode:  "v-empty-prefix",
 		CommonPrefix: "   ",
 		Rules:        sampleValidTypeSafeRules(""),
 	})
-	require.Error(t, err)
+	require.NoError(t, err)
+	require.Equal(t, "", createdNoPrefix.Version.CommonPrefix)
+	require.Equal(t, ContentModerationCategories(), createdNoPrefix.Version.EnabledCategories)
 
 	// Too long common_prefix (>1000 runes)
 	_, err = svc.CreateRuleVersion(ctx, CreateContentModerationRuleVersionInput{
@@ -144,7 +152,53 @@ func TestContentModerationRuleVersionValidation(t *testing.T) {
 	})
 	require.Error(t, err)
 
-	// Missing category
+	// Empty enabled_categories slice is rejected
+	_, err = svc.CreateRuleVersion(ctx, CreateContentModerationRuleVersionInput{
+		CommonPrefix:      TypeSafeModerationCommonPrefix,
+		Rules:             sampleValidTypeSafeRules(""),
+		EnabledCategories: []string{},
+	})
+	require.Error(t, err)
+
+	// Unknown enabled_categories entry is rejected
+	_, err = svc.CreateRuleVersion(ctx, CreateContentModerationRuleVersionInput{
+		CommonPrefix:      TypeSafeModerationCommonPrefix,
+		Rules:             sampleValidTypeSafeRules(""),
+		EnabledCategories: []string{"sexual", "nonexistent"},
+	})
+	require.Error(t, err)
+
+	// Enabled subset: deduplicated & canonically ordered; disabled categories may be omitted or empty; response includes all 13 keys
+	subsetRes, err := svc.CreateRuleVersion(ctx, CreateContentModerationRuleVersionInput{
+		VersionCode:       "v-subset",
+		CommonPrefix:      "",
+		EnabledCategories: []string{"sexual/minors", "illicit", "sexual/minors"},
+		Rules: map[string]string{
+			"illicit":       "  违法规则  ",
+			"sexual/minors": "未成年规则",
+			"harassment":    "保留但停用的规则",
+			"hate":          "   ",
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"illicit", "sexual/minors"}, subsetRes.Version.EnabledCategories)
+	require.Len(t, subsetRes.Version.Rules, 13)
+	require.Equal(t, "违法规则", subsetRes.Version.Rules["illicit"])
+	require.Equal(t, "保留但停用的规则", subsetRes.Version.Rules["harassment"])
+	require.Equal(t, "", subsetRes.Version.Rules["hate"])
+	require.Equal(t, "", subsetRes.Version.Rules["violence"])
+
+	// Missing enabled category rule fails
+	_, err = svc.CreateRuleVersion(ctx, CreateContentModerationRuleVersionInput{
+		CommonPrefix:      "",
+		EnabledCategories: []string{"illicit", "sexual/minors"},
+		Rules: map[string]string{
+			"illicit": "违法规则",
+		},
+	})
+	require.Error(t, err)
+
+	// Missing category when enabled_categories is nil (defaults to all 13)
 	missing := sampleValidTypeSafeRules("")
 	delete(missing, "sexual")
 	_, err = svc.CreateRuleVersion(ctx, CreateContentModerationRuleVersionInput{
@@ -196,9 +250,16 @@ func TestContentModerationRuleVersionValidation(t *testing.T) {
 	})
 	require.Error(t, err)
 
-	// Reserved builtin version_code rejected
+	// Reserved builtin and draft version_codes rejected
 	_, err = svc.CreateRuleVersion(ctx, CreateContentModerationRuleVersionInput{
 		VersionCode:  TypeSafeModerationRulesVersion,
+		CommonPrefix: TypeSafeModerationCommonPrefix,
+		Rules:        sampleValidTypeSafeRules(""),
+	})
+	require.ErrorIs(t, err, ErrContentModerationRuleVersionConflict)
+
+	_, err = svc.CreateRuleVersion(ctx, CreateContentModerationRuleVersionInput{
+		VersionCode:  TypeSafeModerationDraftRulesVersion,
 		CommonPrefix: TypeSafeModerationCommonPrefix,
 		Rules:        sampleValidTypeSafeRules(""),
 	})
@@ -484,13 +545,14 @@ func TestContentModerationTestAPIKeysRuleOverrideAndCompareWithActive(t *testing
 	})
 	require.NoError(t, err)
 
-	// Invalid rule_override fails validation before calling upstream
+	// Invalid rule_override fails validation before calling upstream (empty enabled_categories)
 	_, err = svc.TestAPIKeys(ctx, TestContentModerationAPIKeysInput{
 		Engine: ContentModerationEngineTypeSafe,
 		Prompt: "sample text",
 		RuleOverride: &ContentModerationRuleOverride{
-			CommonPrefix: "",
-			Rules:        sampleValidTypeSafeRules(""),
+			CommonPrefix:      "",
+			Rules:             sampleValidTypeSafeRules(""),
+			EnabledCategories: []string{},
 		},
 	})
 	require.Error(t, err)
@@ -550,4 +612,150 @@ func TestContentModerationTestAPIKeysRuleOverrideAndCompareWithActive(t *testing
 	require.Equal(t, int32(3), calls.Load())
 	require.NotNil(t, resOnly.AuditResult)
 	require.Nil(t, resOnly.ActiveResult)
+}
+
+func TestContentModerationEnabledCategoriesCompileSendDigestAndTokens(t *testing.T) {
+	highRisk5 := []string{"illicit", "illicit/violent", "self-harm/instructions", "sexual/minors", "violence/graphic"}
+
+	// 1. Compile with empty common_prefix and subset -> only sends enabled questions, no leading space
+	compiled5, err := compileTypeSafeRules("v2", "", sampleValidTypeSafeRules(""), highRisk5)
+	require.NoError(t, err)
+	require.Len(t, compiled5.questions, 5)
+	require.Equal(t, highRisk5, compiled5.enabledCategories)
+	require.Equal(t, typeSafeModerationRules["illicit"], compiled5.questions["illicit"].Instructions)
+	require.NotContains(t, compiled5.questions, "harassment")
+
+	// Changing only enabled_categories changes both rulesDigest and evalDigest
+	compiled13, err := compileTypeSafeRules("v2", "", sampleValidTypeSafeRules(""), ContentModerationCategories())
+	require.NoError(t, err)
+	require.NotEqual(t, compiled5.digest, compiled13.digest)
+	cfgDigest := defaultContentModerationConfig()
+	cfgDigest.Engine = ContentModerationEngineTypeSafe
+	require.NotEqual(t, computeModerationEvalDigest(cfgDigest, compiled5), computeModerationEvalDigest(cfgDigest, compiled13))
+
+	// 2. Upstream verifies only enabled categories are transmitted and returns input_tokens
+	var sentQuestionCounts []int
+	var seenKeys [][]string
+	var mu sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req typesafe.Request
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		keys := make([]string, 0, len(req.Questions))
+		answers := make(map[string]any, len(req.Questions))
+		for k := range req.Questions {
+			keys = append(keys, k)
+			score := 0.1
+			if k == "illicit" {
+				score = 0.25
+			}
+			answers[k] = map[string]any{"type": "noul", "noul": score}
+		}
+		mu.Lock()
+		sentQuestionCounts = append(sentQuestionCounts, len(req.Questions))
+		seenKeys = append(seenKeys, keys)
+		mu.Unlock()
+		inputTokens := 1380
+		if len(req.Questions) == 5 {
+			inputTokens = 290
+		}
+		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+			"model":   "jev-subset",
+			"usage":   map[string]int{"input_tokens": inputTokens, "output_tokens": 12},
+			"answers": answers,
+		}))
+	}))
+	defer server.Close()
+
+	cfg := defaultContentModerationConfig()
+	cfg.Enabled = true
+	cfg.Mode = ContentModerationModePreBlock
+	cfg.Engine = ContentModerationEngineTypeSafe
+	cfg.TypeSafe = moderationEngineDefaults(ContentModerationEngineTypeSafe)
+	cfg.TypeSafe.BaseURL = server.URL
+	cfg.TypeSafe.APIKeys = []string{"ts-key"}
+	rawCfg, err := json.Marshal(cfg)
+	require.NoError(t, err)
+
+	settingRepo := &contentModerationRuntimeSettingRepo{values: map[string]string{
+		SettingKeyRiskControlEnabled:      "true",
+		SettingKeyContentModerationConfig: string(rawCfg),
+	}}
+	ruleRepo := &memoryRuleVersionRepo{}
+	svc := &ContentModerationService{
+		settingRepo:     settingRepo,
+		repo:            ruleRepo,
+		httpClient:      server.Client(),
+		runtimeCacheTTL: time.Hour,
+		keyHealth:       map[string]*contentModerationKeyHealth{},
+	}
+	ctx := context.Background()
+
+	// Dry-run compare: draft (5 dims, empty prefix) vs active (builtin 13 dims)
+	dryRes, err := svc.TestAPIKeys(ctx, TestContentModerationAPIKeysInput{
+		Engine: ContentModerationEngineTypeSafe,
+		Prompt: "sample text",
+		RuleOverride: &ContentModerationRuleOverride{
+			CommonPrefix:      "",
+			Rules:             map[string]string{"illicit": "r1", "illicit/violent": "r2", "self-harm/instructions": "r3", "sexual/minors": "r4", "violence/graphic": "r5"},
+			EnabledCategories: highRisk5,
+		},
+		CompareWithActive: true,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, dryRes.AuditResult)
+	require.NotNil(t, dryRes.ActiveResult)
+	require.Equal(t, highRisk5, dryRes.AuditResult.EnabledCategories)
+	require.Equal(t, 290, dryRes.AuditResult.InputTokens)
+	require.Len(t, dryRes.AuditResult.CategoryScores, 5)
+	require.False(t, dryRes.AuditResult.Flagged)
+	require.Equal(t, "illicit", dryRes.AuditResult.HighestCategory)
+	require.Equal(t, ContentModerationCategories(), dryRes.ActiveResult.EnabledCategories)
+	require.Equal(t, 1380, dryRes.ActiveResult.InputTokens)
+	require.Len(t, dryRes.ActiveResult.CategoryScores, 13)
+
+	mu.Lock()
+	require.Equal(t, []int{5, 13}, sentQuestionCounts)
+	require.ElementsMatch(t, highRisk5, seenKeys[0])
+	mu.Unlock()
+
+	// Publish 5-dim version and verify clean cache invalidates when switching enabled_categories
+	snap1, err := svc.loadRuntimeSnapshot(ctx)
+	require.NoError(t, err)
+	content := ContentModerationInput{Text: "cache-test-input"}
+	hash := content.Hash()
+	dec := svc.checkSync(ctx, ContentModerationCheckInput{UserID: 1}, snap1.config, content, hash, nil, true)
+	require.True(t, dec.Allowed)
+	// Second check hits clean cache (still 3 upstream calls total: 2 dry-run + 1 checkSync)
+	decCached := svc.checkSync(ctx, ContentModerationCheckInput{UserID: 1}, snap1.config, content, hash, nil, true)
+	require.True(t, decCached.Allowed)
+	mu.Lock()
+	require.Len(t, sentQuestionCounts, 3)
+	mu.Unlock()
+
+	_, err = svc.CreateRuleVersion(ctx, CreateContentModerationRuleVersionInput{
+		CommonPrefix:      "",
+		Rules:             sampleValidTypeSafeRules(""),
+		EnabledCategories: highRisk5,
+	})
+	require.NoError(t, err)
+
+	snap2, err := svc.loadRuntimeSnapshot(ctx)
+	require.NoError(t, err)
+	require.NotEqual(t, snap1.evalDigest, snap2.evalDigest)
+	cfgRec := cloneContentModerationConfig(snap2.config)
+	cfgRec.Mode = ContentModerationModeObserve
+	cfgRec.RecordNonHits = true
+	// Set disabled category threshold to 0 to prove disabled categories never trigger false flags
+	cfgRec.Thresholds["harassment"] = 0
+	dec2 := svc.checkSync(ctx, ContentModerationCheckInput{UserID: 1}, cfgRec, content, hash, nil, false)
+	require.True(t, dec2.Allowed)
+	require.False(t, dec2.Flagged)
+	require.Equal(t, "illicit", dec2.HighestCategory)
+	mu.Lock()
+	require.Equal(t, []int{5, 13, 13, 5}, sentQuestionCounts)
+	mu.Unlock()
+	logs := ruleRepo.snapshotLogs()
+	require.Len(t, logs, 1)
+	require.NotNil(t, logs[0].EngineMeta)
+	require.Equal(t, "v2", logs[0].EngineMeta.RulesVersion)
 }

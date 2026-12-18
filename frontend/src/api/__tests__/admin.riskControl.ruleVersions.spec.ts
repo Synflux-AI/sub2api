@@ -53,8 +53,9 @@ describe('admin riskControl rule versions API', () => {
     const req = {
       engine: 'typesafe' as const,
       version_code: 'v2',
-      common_prefix: 'prefix',
+      common_prefix: '',
       rules: { harassment: 'rule-1' },
+      enabled_categories: ['illicit', 'sexual/minors'],
       note: 'relax harassment',
       activate: true,
       clear_flagged_hashes: true,
@@ -89,25 +90,47 @@ describe('admin riskControl rule versions API', () => {
     const response = {
       items: [],
       image_count: 0,
-      audit_result: { rules_version: 'draft', flagged: false, highest_category: '', highest_score: 0.1, composite_score: 0.1, category_scores: {}, thresholds: {} },
-      active_result: { rules_version: 'v1', flagged: true, highest_category: 'harassment', highest_score: 0.99, composite_score: 0.99, category_scores: {}, thresholds: {} },
+      audit_result: {
+        rules_version: 'draft',
+        enabled_categories: ['illicit'],
+        input_tokens: 290,
+        flagged: false,
+        highest_category: 'illicit',
+        highest_score: 0.1,
+        composite_score: 0.1,
+        category_scores: { illicit: 0.1 },
+        thresholds: {},
+      },
+      active_result: {
+        rules_version: 'v1',
+        enabled_categories: ['harassment', 'illicit'],
+        input_tokens: 1380,
+        flagged: true,
+        highest_category: 'harassment',
+        highest_score: 0.99,
+        composite_score: 0.99,
+        category_scores: { harassment: 0.99, illicit: 0.1 },
+        thresholds: {},
+      },
     }
     post.mockResolvedValue({ data: response })
 
     const result = await testAPIKeys({
       engine: 'typesafe',
       prompt: 'sample',
-      rule_override: { common_prefix: 'p', rules: { harassment: 'r' } },
+      rule_override: { common_prefix: '', rules: { illicit: 'r' }, enabled_categories: ['illicit'] },
       compare_with_active: true,
     })
 
     expect(post).toHaveBeenCalledWith('/admin/risk-control/api-keys/test', {
       engine: 'typesafe',
       prompt: 'sample',
-      rule_override: { common_prefix: 'p', rules: { harassment: 'r' } },
+      rule_override: { common_prefix: '', rules: { illicit: 'r' }, enabled_categories: ['illicit'] },
       compare_with_active: true,
     })
     expect(result.active_result?.rules_version).toBe('v1')
     expect(result.audit_result?.rules_version).toBe('draft')
+    expect(result.audit_result?.input_tokens).toBe(290)
+    expect(result.audit_result?.enabled_categories).toEqual(['illicit'])
   })
 })

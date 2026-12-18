@@ -125,6 +125,7 @@ export interface ContentModerationAPIKeyStatus {
 export interface ContentModerationRuleOverride {
   common_prefix: string
   rules: Record<string, string>
+  enabled_categories?: string[]
 }
 
 export interface ContentModerationRuleVersion {
@@ -133,6 +134,7 @@ export interface ContentModerationRuleVersion {
   version_code: string
   common_prefix: string
   rules: Record<string, string>
+  enabled_categories?: string[]
   note: string
   created_by: string
   is_active: boolean
@@ -152,6 +154,7 @@ export interface CreateContentModerationRuleVersionPayload {
   version_code?: string
   common_prefix: string
   rules: Record<string, string>
+  enabled_categories?: string[]
   note?: string
   activate?: boolean
   clear_flagged_hashes?: boolean
@@ -193,6 +196,8 @@ export interface TestContentModerationAPIKeysResponse {
 export interface ContentModerationTestAuditResult {
   engine_meta?: ModerationEngineMeta
   rules_version?: string
+  enabled_categories?: string[]
+  input_tokens?: number
   flagged: boolean
   highest_category: string
   highest_score: number

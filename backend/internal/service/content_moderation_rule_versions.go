@@ -37,22 +37,24 @@ var (
 
 // ContentModerationRuleVersion 表示一条内容审计规则版本记录（或内置只读基线）。
 type ContentModerationRuleVersion struct {
-	ID           int64             `json:"id"`
-	Engine       string            `json:"engine"`
-	VersionCode  string            `json:"version_code"`
-	CommonPrefix string            `json:"common_prefix"`
-	Rules        map[string]string `json:"rules"`
-	Note         string            `json:"note"`
-	CreatedBy    string            `json:"created_by"`
-	IsActive     bool              `json:"is_active"`
-	IsBuiltin    bool              `json:"is_builtin"`
-	CreatedAt    *time.Time        `json:"created_at"`
+	ID                int64             `json:"id"`
+	Engine            string            `json:"engine"`
+	VersionCode       string            `json:"version_code"`
+	CommonPrefix      string            `json:"common_prefix"`
+	Rules             map[string]string `json:"rules"`
+	EnabledCategories []string          `json:"enabled_categories,omitempty"`
+	Note              string            `json:"note"`
+	CreatedBy         string            `json:"created_by"`
+	IsActive          bool              `json:"is_active"`
+	IsBuiltin         bool              `json:"is_builtin"`
+	CreatedAt         *time.Time        `json:"created_at"`
 }
 
 // ContentModerationRuleOverride 表示试跑接口传入的草稿规则覆盖。
 type ContentModerationRuleOverride struct {
-	CommonPrefix string            `json:"common_prefix"`
-	Rules        map[string]string `json:"rules"`
+	CommonPrefix      string            `json:"common_prefix"`
+	Rules             map[string]string `json:"rules"`
+	EnabledCategories []string          `json:"enabled_categories,omitempty"`
 }
 
 // ContentModerationRuleVersionsResult 表示规则版本列表响应。
@@ -69,6 +71,7 @@ type CreateContentModerationRuleVersionInput struct {
 	VersionCode        string
 	CommonPrefix       string
 	Rules              map[string]string
+	EnabledCategories  []string
 	Note               string
 	CreatedBy          string
 	Activate           *bool
@@ -120,16 +123,77 @@ func normalizeRuleVersionEngine(engine string) (string, error) {
 	return engine, nil
 }
 
-func validateAndNormalizeTypeSafeRuleContent(commonPrefix string, rules map[string]string) (string, map[string]string, error) {
+func validateAndNormalizeEnabledModerationCategories(enabledCategories []string) ([]string, error) {
+	categories := ContentModerationCategories()
+	if enabledCategories == nil {
+		return categories, nil
+	}
+	if len(enabledCategories) == 0 {
+		return nil, infraerrors.BadRequest("INVALID_CONTENT_MODERATION_ENABLED_CATEGORIES", "至少启用 1 个风控规则类别")
+	}
+	allowed := make(map[string]struct{}, len(categories))
+	for _, cat := range categories {
+		allowed[cat] = struct{}{}
+	}
+	seen := make(map[string]struct{}, len(enabledCategories))
+	for _, rawCat := range enabledCategories {
+		cat := strings.TrimSpace(rawCat)
+		if _, ok := allowed[cat]; !ok {
+			return nil, infraerrors.BadRequest("INVALID_CONTENT_MODERATION_ENABLED_CATEGORIES", fmt.Sprintf("不支持的风控规则类别: %s", rawCat))
+		}
+		seen[cat] = struct{}{}
+	}
+	normalized := make([]string, 0, len(seen))
+	for _, cat := range categories {
+		if _, ok := seen[cat]; ok {
+			normalized = append(normalized, cat)
+		}
+	}
+	return normalized, nil
+}
+
+func effectiveEnabledModerationCategories(enabledCategories []string) []string {
+	categories := ContentModerationCategories()
+	if len(enabledCategories) == 0 {
+		return categories
+	}
+	seen := make(map[string]struct{}, len(enabledCategories))
+	for _, rawCat := range enabledCategories {
+		seen[strings.TrimSpace(rawCat)] = struct{}{}
+	}
+	out := make([]string, 0, len(seen))
+	for _, cat := range categories {
+		if _, ok := seen[cat]; ok {
+			out = append(out, cat)
+		}
+	}
+	if len(out) == 0 {
+		return categories
+	}
+	return out
+}
+
+func completeModerationRuleMap(in map[string]string) map[string]string {
+	categories := ContentModerationCategories()
+	out := make(map[string]string, len(categories))
+	for _, cat := range categories {
+		if in != nil {
+			out[cat] = in[cat]
+		} else {
+			out[cat] = ""
+		}
+	}
+	return out
+}
+
+func validateAndNormalizeTypeSafeRuleContent(commonPrefix string, rules map[string]string, enabledCategories []string) (string, map[string]string, []string, error) {
+	enabled, err := validateAndNormalizeEnabledModerationCategories(enabledCategories)
+	if err != nil {
+		return "", nil, nil, err
+	}
 	prefix := strings.TrimSpace(commonPrefix)
-	if prefix == "" {
-		return "", nil, infraerrors.BadRequest("INVALID_CONTENT_MODERATION_COMMON_PREFIX", "公共前缀不能为空")
-	}
 	if utf8.RuneCountInString(prefix) > maxContentModerationRulePrefixRunes {
-		return "", nil, infraerrors.BadRequest("INVALID_CONTENT_MODERATION_COMMON_PREFIX", fmt.Sprintf("公共前缀长度不能超过 %d 字符", maxContentModerationRulePrefixRunes))
-	}
-	if len(rules) == 0 {
-		return "", nil, infraerrors.BadRequest("INVALID_CONTENT_MODERATION_RULES", "必须完整配置全部 13 类风控规则")
+		return "", nil, nil, infraerrors.BadRequest("INVALID_CONTENT_MODERATION_COMMON_PREFIX", fmt.Sprintf("公共前缀长度不能超过 %d 字符", maxContentModerationRulePrefixRunes))
 	}
 	categories := ContentModerationCategories()
 	allowed := make(map[string]struct{}, len(categories))
@@ -138,25 +202,31 @@ func validateAndNormalizeTypeSafeRuleContent(commonPrefix string, rules map[stri
 	}
 	for cat := range rules {
 		if _, ok := allowed[cat]; !ok {
-			return "", nil, infraerrors.BadRequest("INVALID_CONTENT_MODERATION_RULE_CATEGORY", fmt.Sprintf("不支持的风控规则类别: %s", cat))
+			return "", nil, nil, infraerrors.BadRequest("INVALID_CONTENT_MODERATION_RULE_CATEGORY", fmt.Sprintf("不支持的风控规则类别: %s", cat))
 		}
+	}
+	enabledSet := make(map[string]struct{}, len(enabled))
+	for _, cat := range enabled {
+		enabledSet[cat] = struct{}{}
 	}
 	normalized := make(map[string]string, len(categories))
 	for _, cat := range categories {
 		raw, ok := rules[cat]
-		if !ok {
-			return "", nil, infraerrors.BadRequest("MISSING_CONTENT_MODERATION_RULE_CATEGORY", fmt.Sprintf("缺少风控规则类别: %s", cat))
-		}
 		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" {
-			return "", nil, infraerrors.BadRequest("EMPTY_CONTENT_MODERATION_RULE", fmt.Sprintf("风控规则类别 %s 不能为空", cat))
-		}
 		if utf8.RuneCountInString(trimmed) > maxContentModerationRuleTextRunes {
-			return "", nil, infraerrors.BadRequest("CONTENT_MODERATION_RULE_TOO_LONG", fmt.Sprintf("风控规则类别 %s 长度不能超过 %d 字符", cat, maxContentModerationRuleTextRunes))
+			return "", nil, nil, infraerrors.BadRequest("CONTENT_MODERATION_RULE_TOO_LONG", fmt.Sprintf("风控规则类别 %s 长度不能超过 %d 字符", cat, maxContentModerationRuleTextRunes))
+		}
+		if _, isEnabled := enabledSet[cat]; isEnabled {
+			if !ok {
+				return "", nil, nil, infraerrors.BadRequest("MISSING_CONTENT_MODERATION_RULE_CATEGORY", fmt.Sprintf("缺少风控规则类别: %s", cat))
+			}
+			if trimmed == "" {
+				return "", nil, nil, infraerrors.BadRequest("EMPTY_CONTENT_MODERATION_RULE", fmt.Sprintf("风控规则类别 %s 不能为空", cat))
+			}
 		}
 		normalized[cat] = trimmed
 	}
-	return prefix, normalized, nil
+	return prefix, normalized, enabled, nil
 }
 
 func validateRuleVersionNote(note string) (string, error) {
@@ -172,8 +242,8 @@ func validateCustomRuleVersionCode(code string) (string, error) {
 	if !contentModerationRuleVersionCodePattern.MatchString(trimmed) {
 		return "", infraerrors.BadRequest("INVALID_CONTENT_MODERATION_RULE_VERSION_CODE", "版本号须以字母或数字开头，仅允许字母、数字、点、下划线和连字符，最长 64 位")
 	}
-	if trimmed == TypeSafeModerationRulesVersion {
-		return "", infraerrors.Conflict("CONTENT_MODERATION_RULE_VERSION_CONFLICT", "版本号不能与内置基线版本重名")
+	if trimmed == TypeSafeModerationRulesVersion || trimmed == TypeSafeModerationDraftRulesVersion {
+		return "", infraerrors.Conflict("CONTENT_MODERATION_RULE_VERSION_CONFLICT", "版本号不能与内置基线或保留版本号重名")
 	}
 	return trimmed, nil
 }
@@ -207,16 +277,17 @@ func nextAutoRuleVersionCode(existing []ContentModerationRuleVersion) string {
 
 func builtinTypeSafeRuleVersion(active bool) ContentModerationRuleVersion {
 	return ContentModerationRuleVersion{
-		ID:           0,
-		Engine:       ContentModerationEngineTypeSafe,
-		VersionCode:  TypeSafeModerationRulesVersion,
-		CommonPrefix: TypeSafeModerationCommonPrefix,
-		Rules:        cloneModerationRuleMap(typeSafeModerationRules),
-		Note:         "",
-		CreatedBy:    "",
-		IsActive:     active,
-		IsBuiltin:    true,
-		CreatedAt:    nil,
+		ID:                0,
+		Engine:            ContentModerationEngineTypeSafe,
+		VersionCode:       TypeSafeModerationRulesVersion,
+		CommonPrefix:      TypeSafeModerationCommonPrefix,
+		Rules:             cloneModerationRuleMap(typeSafeModerationRules),
+		EnabledCategories: ContentModerationCategories(),
+		Note:              "",
+		CreatedBy:         "",
+		IsActive:          active,
+		IsBuiltin:         true,
+		CreatedAt:         nil,
 	}
 }
 
@@ -249,7 +320,8 @@ func (s *ContentModerationService) ListRuleVersions(ctx context.Context, engine 
 	for _, item := range dbVersions {
 		item.Engine = normalizedEngine
 		item.IsBuiltin = false
-		item.Rules = cloneModerationRuleMap(item.Rules)
+		item.Rules = completeModerationRuleMap(item.Rules)
+		item.EnabledCategories = effectiveEnabledModerationCategories(item.EnabledCategories)
 		if item.IsActive {
 			activeVersion = item.VersionCode
 			hasActiveDB = true
@@ -270,7 +342,7 @@ func (s *ContentModerationService) CreateRuleVersion(ctx context.Context, input 
 	if err != nil {
 		return nil, err
 	}
-	prefix, rules, err := validateAndNormalizeTypeSafeRuleContent(input.CommonPrefix, input.Rules)
+	prefix, rules, enabledCategories, err := validateAndNormalizeTypeSafeRuleContent(input.CommonPrefix, input.Rules, input.EnabledCategories)
 	if err != nil {
 		return nil, err
 	}
@@ -297,13 +369,14 @@ func (s *ContentModerationService) CreateRuleVersion(ctx context.Context, input 
 			return nil, codeErr
 		}
 		created, err = repo.CreateRuleVersion(ctx, &ContentModerationRuleVersion{
-			Engine:       engine,
-			VersionCode:  validCode,
-			CommonPrefix: prefix,
-			Rules:        rules,
-			Note:         note,
-			CreatedBy:    createdBy,
-			IsActive:     activate,
+			Engine:            engine,
+			VersionCode:       validCode,
+			CommonPrefix:      prefix,
+			Rules:             rules,
+			EnabledCategories: enabledCategories,
+			Note:              note,
+			CreatedBy:         createdBy,
+			IsActive:          activate,
 		})
 		if err != nil {
 			return nil, err
@@ -316,13 +389,14 @@ func (s *ContentModerationService) CreateRuleVersion(ctx context.Context, input 
 			}
 			candidate := nextAutoRuleVersionCode(existing)
 			created, err = repo.CreateRuleVersion(ctx, &ContentModerationRuleVersion{
-				Engine:       engine,
-				VersionCode:  candidate,
-				CommonPrefix: prefix,
-				Rules:        rules,
-				Note:         note,
-				CreatedBy:    createdBy,
-				IsActive:     activate,
+				Engine:            engine,
+				VersionCode:       candidate,
+				CommonPrefix:      prefix,
+				Rules:             rules,
+				EnabledCategories: enabledCategories,
+				Note:              note,
+				CreatedBy:         createdBy,
+				IsActive:          activate,
 			})
 			if err == nil {
 				break
@@ -337,10 +411,12 @@ func (s *ContentModerationService) CreateRuleVersion(ctx context.Context, input 
 	}
 
 	created.IsBuiltin = false
+	created.Rules = completeModerationRuleMap(created.Rules)
+	created.EnabledCategories = effectiveEnabledModerationCategories(created.EnabledCategories)
 	activeVersion := created.VersionCode
 	var cleared int64
 	if activate {
-		compiled, compileErr := compileTypeSafeRules(created.VersionCode, created.CommonPrefix, created.Rules)
+		compiled, compileErr := compileTypeSafeRules(created.VersionCode, created.CommonPrefix, created.Rules, created.EnabledCategories)
 		if compileErr != nil {
 			return nil, fmt.Errorf("compile created rule version: %w", compileErr)
 		}
@@ -400,8 +476,10 @@ func (s *ContentModerationService) ActivateRuleVersion(ctx context.Context, inpu
 			return nil, activateErr
 		}
 		activated.IsBuiltin = false
+		activated.Rules = completeModerationRuleMap(activated.Rules)
+		activated.EnabledCategories = effectiveEnabledModerationCategories(activated.EnabledCategories)
 		version = *activated
-		compiled, err = compileTypeSafeRules(activated.VersionCode, activated.CommonPrefix, activated.Rules)
+		compiled, err = compileTypeSafeRules(activated.VersionCode, activated.CommonPrefix, activated.Rules, activated.EnabledCategories)
 		if err != nil {
 			return nil, fmt.Errorf("compile activated rule version: %w", err)
 		}
@@ -435,7 +513,7 @@ func (s *ContentModerationService) loadActiveTypeSafeRules(ctx context.Context) 
 	if active == nil {
 		return builtinCompiledTypeSafeRules, nil
 	}
-	compiled, err := compileTypeSafeRules(active.VersionCode, active.CommonPrefix, active.Rules)
+	compiled, err := compileTypeSafeRules(active.VersionCode, active.CommonPrefix, active.Rules, active.EnabledCategories)
 	if err != nil {
 		return nil, fmt.Errorf("compile active content moderation rule version %s: %w", active.VersionCode, err)
 	}

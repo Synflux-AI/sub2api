@@ -95,6 +95,7 @@ type createContentModerationRuleVersionRequest struct {
 	VersionCode        string            `json:"version_code"`
 	CommonPrefix       string            `json:"common_prefix"`
 	Rules              map[string]string `json:"rules"`
+	EnabledCategories  []string          `json:"enabled_categories"`
 	Note               string            `json:"note"`
 	Activate           *bool             `json:"activate"`
 	ClearFlaggedHashes bool              `json:"clear_flagged_hashes"`
@@ -418,6 +419,7 @@ func (h *ContentModerationHandler) CreateRuleVersion(c *gin.Context) {
 		VersionCode:        req.VersionCode,
 		CommonPrefix:       req.CommonPrefix,
 		Rules:              req.Rules,
+		EnabledCategories:  req.EnabledCategories,
 		Note:               req.Note,
 		CreatedBy:          extractContentModerationActor(c),
 		Activate:           req.Activate,
