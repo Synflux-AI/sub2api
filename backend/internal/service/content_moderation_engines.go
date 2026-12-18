@@ -5,11 +5,15 @@ import (
 	"strings"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/typesafe"
 )
 
 const (
 	ContentModerationEngineOpenAI   = "openai"
 	ContentModerationEngineTypeSafe = "typesafe"
+
+	nanoUSDPerUSD                   int64 = 1_000_000_000
+	typeSafeJevInputNanoUSDPerToken int64 = 42 // $0.042 / 1M input tokens (output $0), matches billing_service.go
 )
 
 type ContentModerationEngineConfig struct {
@@ -37,10 +41,38 @@ type UpdateContentModerationEngineInput struct {
 }
 
 type ContentModerationEngineMeta struct {
-	Engine        string `json:"engine"`
-	Model         string `json:"model"`
-	RulesVersion  string `json:"rules_version"`
-	SkippedImages int    `json:"skipped_images"`
+	Engine        string  `json:"engine"`
+	Model         string  `json:"model"`
+	RulesVersion  string  `json:"rules_version"`
+	SkippedImages int     `json:"skipped_images"`
+	InputTokens   int     `json:"input_tokens,omitempty"`
+	OutputTokens  int     `json:"output_tokens,omitempty"`
+	CostUSD       float64 `json:"cost_usd,omitempty"`
+}
+
+// moderationAuditCostNanoUSD returns the audit engine cost in nano-USD (1 USD = 1e9 nano-USD).
+// TypeSafe Jev bills input tokens only at $0.042 / 1M input tokens (42 nano-USD / token, output $0).
+// OpenAI moderation and unknown non-Jev models return 0.
+func moderationAuditCostNanoUSD(engine, model string, inputTokens, outputTokens int) int64 {
+	_ = outputTokens
+	if inputTokens <= 0 {
+		return 0
+	}
+	if strings.ToLower(strings.TrimSpace(engine)) != ContentModerationEngineTypeSafe {
+		return 0
+	}
+	normalizedModel := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(model)), "typesafe/")
+	if normalizedModel == typesafe.JevLatestModel || strings.HasPrefix(normalizedModel, "jev-") {
+		return int64(inputTokens) * typeSafeJevInputNanoUSDPerToken
+	}
+	return 0
+}
+
+func nanoUSDToUSD(nano int64) float64 {
+	if nano <= 0 {
+		return 0
+	}
+	return float64(nano) / float64(nanoUSDPerUSD)
 }
 
 func moderationEngine(engine string) string {

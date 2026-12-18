@@ -74,6 +74,11 @@ func TestContentModerationHandler_GetStatusRangeAndValidation(t *testing.T) {
 			PreBlockBlocked:        3,
 			PreBlockErrors:         1,
 			PreBlockLatencyTotalMS: 1200,
+			AuditAPICalls:          9,
+			AuditCacheHits:         3,
+			AuditInputTokens:       25000,
+			AuditOutputTokens:      40,
+			AuditCostNanoUSD:       1_050_000,
 		},
 	}
 	svc := service.NewContentModerationService(settingRepo, modRepo, nil, nil, nil, nil, nil, nil)
@@ -92,10 +97,15 @@ func TestContentModerationHandler_GetStatusRangeAndValidation(t *testing.T) {
 		var resp struct {
 			Code int `json:"code"`
 			Data struct {
-				StatsScope      string  `json:"stats_scope"`
-				StatsFrom       *string `json:"stats_from"`
-				StatsTo         *string `json:"stats_to"`
-				PreBlockChecked int64   `json:"pre_block_checked"`
+				StatsScope        string  `json:"stats_scope"`
+				StatsFrom         *string `json:"stats_from"`
+				StatsTo           *string `json:"stats_to"`
+				PreBlockChecked   int64   `json:"pre_block_checked"`
+				AuditAPICalls     int64   `json:"audit_api_calls"`
+				AuditCacheHits    int64   `json:"audit_cache_hits"`
+				AuditInputTokens  int64   `json:"audit_input_tokens"`
+				AuditOutputTokens int64   `json:"audit_output_tokens"`
+				AuditCostUSD      float64 `json:"audit_cost_usd"`
 			} `json:"data"`
 		}
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
@@ -103,6 +113,11 @@ func TestContentModerationHandler_GetStatusRangeAndValidation(t *testing.T) {
 		require.Nil(t, resp.Data.StatsFrom)
 		require.Nil(t, resp.Data.StatsTo)
 		require.Equal(t, int64(0), resp.Data.PreBlockChecked)
+		require.Equal(t, int64(0), resp.Data.AuditAPICalls)
+		require.Equal(t, int64(0), resp.Data.AuditCacheHits)
+		require.Equal(t, int64(0), resp.Data.AuditInputTokens)
+		require.Equal(t, int64(0), resp.Data.AuditOutputTokens)
+		require.Equal(t, float64(0), resp.Data.AuditCostUSD)
 		require.Equal(t, 0, modRepo.aggCalls)
 	})
 
@@ -126,6 +141,11 @@ func TestContentModerationHandler_GetStatusRangeAndValidation(t *testing.T) {
 				PreBlockBlocked      int64   `json:"pre_block_blocked"`
 				PreBlockErrors       int64   `json:"pre_block_errors"`
 				PreBlockAvgLatencyMS int64   `json:"pre_block_avg_latency_ms"`
+				AuditAPICalls        int64   `json:"audit_api_calls"`
+				AuditCacheHits       int64   `json:"audit_cache_hits"`
+				AuditInputTokens     int64   `json:"audit_input_tokens"`
+				AuditOutputTokens    int64   `json:"audit_output_tokens"`
+				AuditCostUSD         float64 `json:"audit_cost_usd"`
 			} `json:"data"`
 		}
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
@@ -137,6 +157,11 @@ func TestContentModerationHandler_GetStatusRangeAndValidation(t *testing.T) {
 		require.Equal(t, int64(3), resp.Data.PreBlockBlocked)
 		require.Equal(t, int64(1), resp.Data.PreBlockErrors)
 		require.Equal(t, int64(100), resp.Data.PreBlockAvgLatencyMS)
+		require.Equal(t, int64(9), resp.Data.AuditAPICalls)
+		require.Equal(t, int64(3), resp.Data.AuditCacheHits)
+		require.Equal(t, int64(25000), resp.Data.AuditInputTokens)
+		require.Equal(t, int64(40), resp.Data.AuditOutputTokens)
+		require.InDelta(t, 0.00105, resp.Data.AuditCostUSD, 1e-12)
 		require.Equal(t, 1, modRepo.aggCalls)
 	})
 

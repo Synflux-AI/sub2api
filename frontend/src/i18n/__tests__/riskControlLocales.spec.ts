@@ -21,4 +21,15 @@ describe('risk control locale copy', () => {
     expect(zh.admin.riskControl.preBlockAPIKeyLoadHint).not.toContain('Worker 池')
     expect(en.admin.riskControl.preBlockAPIKeyLoadHint).not.toContain('worker pool')
   })
+
+  it('defines audit usage and cost locale keys with expected placeholders', () => {
+    expect(zh.admin.riskControl.auditTokensBreakdown).toContain('{input}')
+    expect(zh.admin.riskControl.auditTokensBreakdown).toContain('{output}')
+    expect(en.admin.riskControl.auditTokensBreakdown).toContain('{input}')
+    expect(en.admin.riskControl.auditTokensBreakdown).toContain('{output}')
+    expect(zh.admin.riskControl.auditUsageInputTokens).toContain('{input}')
+    expect(en.admin.riskControl.auditUsageInputTokens).toContain('{input}')
+    expect(zh.admin.riskControl.auditUsageCost).toContain('{cost}')
+    expect(en.admin.riskControl.auditUsageCost).toContain('{cost}')
+  })
 })

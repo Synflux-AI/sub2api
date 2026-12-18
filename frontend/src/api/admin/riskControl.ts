@@ -7,6 +7,9 @@ export interface ModerationEngineMeta {
   model: string
   rules_version: string
   skipped_images: number
+  input_tokens?: number
+  output_tokens?: number
+  cost_usd?: number
 }
 export type KeywordBlockingMode = 'keyword_only' | 'keyword_and_api' | 'api_only'
 export type ContentModerationModelFilterType = 'all' | 'include' | 'exclude'
@@ -277,6 +280,11 @@ export interface ContentModerationRuntimeStatus {
   pre_block_blocked: number
   pre_block_errors: number
   pre_block_avg_latency_ms: number
+  audit_api_calls: number
+  audit_cache_hits: number
+  audit_input_tokens: number
+  audit_output_tokens: number
+  audit_cost_usd: number
   pre_block_api_key_active: number
   pre_block_api_key_available_count: number
   pre_block_api_key_total_calls: number

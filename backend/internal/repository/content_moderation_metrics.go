@@ -26,7 +26,12 @@ func (r *contentModerationRepository) UpsertMetricBuckets(
 			b.PreBlockAllowed == 0 &&
 			b.PreBlockBlocked == 0 &&
 			b.PreBlockErrors == 0 &&
-			b.PreBlockLatencyTotalMS == 0 {
+			b.PreBlockLatencyTotalMS == 0 &&
+			b.AuditAPICalls == 0 &&
+			b.AuditCacheHits == 0 &&
+			b.AuditInputTokens == 0 &&
+			b.AuditOutputTokens == 0 &&
+			b.AuditCostNanoUSD == 0 {
 			continue
 		}
 		key := b.BucketStart.UTC().Truncate(time.Minute)
@@ -39,6 +44,11 @@ func (r *contentModerationRepository) UpsertMetricBuckets(
 		cur.PreBlockBlocked += b.PreBlockBlocked
 		cur.PreBlockErrors += b.PreBlockErrors
 		cur.PreBlockLatencyTotalMS += b.PreBlockLatencyTotalMS
+		cur.AuditAPICalls += b.AuditAPICalls
+		cur.AuditCacheHits += b.AuditCacheHits
+		cur.AuditInputTokens += b.AuditInputTokens
+		cur.AuditOutputTokens += b.AuditOutputTokens
+		cur.AuditCostNanoUSD += b.AuditCostNanoUSD
 		merged[key] = cur
 	}
 	if len(merged) == 0 {
@@ -68,15 +78,24 @@ func (r *contentModerationRepository) UpsertMetricBuckets(
     pre_block_blocked,
     pre_block_errors,
     pre_block_latency_total_ms,
+    audit_api_calls,
+    audit_cache_hits,
+    audit_input_tokens,
+    audit_output_tokens,
+    audit_cost_nano_usd,
     updated_at
 ) VALUES `)
-		args := make([]any, 0, len(chunk)*6)
+		args := make([]any, 0, len(chunk)*11)
 		for i, b := range chunk {
 			if i > 0 {
 				_, _ = sb.WriteString(", ")
 			}
-			base := i*6 + 1
-			fmt.Fprintf(&sb, "($%d, $%d, $%d, $%d, $%d, $%d, NOW())", base, base+1, base+2, base+3, base+4, base+5)
+			base := i*11 + 1
+			fmt.Fprintf(
+				&sb,
+				"($%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, NOW())",
+				base, base+1, base+2, base+3, base+4, base+5, base+6, base+7, base+8, base+9, base+10,
+			)
 			args = append(
 				args,
 				b.BucketStart,
@@ -85,6 +104,11 @@ func (r *contentModerationRepository) UpsertMetricBuckets(
 				b.PreBlockBlocked,
 				b.PreBlockErrors,
 				b.PreBlockLatencyTotalMS,
+				b.AuditAPICalls,
+				b.AuditCacheHits,
+				b.AuditInputTokens,
+				b.AuditOutputTokens,
+				b.AuditCostNanoUSD,
 			)
 		}
 		_, _ = sb.WriteString(`
@@ -94,6 +118,11 @@ ON CONFLICT (bucket_start) DO UPDATE SET
     pre_block_blocked = content_moderation_metric_buckets.pre_block_blocked + EXCLUDED.pre_block_blocked,
     pre_block_errors = content_moderation_metric_buckets.pre_block_errors + EXCLUDED.pre_block_errors,
     pre_block_latency_total_ms = content_moderation_metric_buckets.pre_block_latency_total_ms + EXCLUDED.pre_block_latency_total_ms,
+    audit_api_calls = content_moderation_metric_buckets.audit_api_calls + EXCLUDED.audit_api_calls,
+    audit_cache_hits = content_moderation_metric_buckets.audit_cache_hits + EXCLUDED.audit_cache_hits,
+    audit_input_tokens = content_moderation_metric_buckets.audit_input_tokens + EXCLUDED.audit_input_tokens,
+    audit_output_tokens = content_moderation_metric_buckets.audit_output_tokens + EXCLUDED.audit_output_tokens,
+    audit_cost_nano_usd = content_moderation_metric_buckets.audit_cost_nano_usd + EXCLUDED.audit_cost_nano_usd,
     updated_at = NOW()`)
 
 		if _, err := r.db.ExecContext(ctx, sb.String(), args...); err != nil {
@@ -124,7 +153,12 @@ SELECT
     COALESCE(SUM(pre_block_allowed), 0),
     COALESCE(SUM(pre_block_blocked), 0),
     COALESCE(SUM(pre_block_errors), 0),
-    COALESCE(SUM(pre_block_latency_total_ms), 0)
+    COALESCE(SUM(pre_block_latency_total_ms), 0),
+    COALESCE(SUM(audit_api_calls), 0),
+    COALESCE(SUM(audit_cache_hits), 0),
+    COALESCE(SUM(audit_input_tokens), 0),
+    COALESCE(SUM(audit_output_tokens), 0),
+    COALESCE(SUM(audit_cost_nano_usd), 0)
 FROM content_moderation_metric_buckets
 WHERE bucket_start >= $1 AND bucket_start < $2
 `, fromStart, toUTC).Scan(
@@ -133,6 +167,11 @@ WHERE bucket_start >= $1 AND bucket_start < $2
 		&totals.PreBlockBlocked,
 		&totals.PreBlockErrors,
 		&totals.PreBlockLatencyTotalMS,
+		&totals.AuditAPICalls,
+		&totals.AuditCacheHits,
+		&totals.AuditInputTokens,
+		&totals.AuditOutputTokens,
+		&totals.AuditCostNanoUSD,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("aggregate content moderation metric buckets: %w", err)

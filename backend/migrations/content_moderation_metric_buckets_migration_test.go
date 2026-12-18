@@ -25,3 +25,20 @@ func TestContentModerationMetricBucketsMigration(t *testing.T) {
 		require.Contains(t, sql, want)
 	}
 }
+
+func TestContentModerationMetricBucketsUsageMigration(t *testing.T) {
+	content, err := FS.ReadFile("269_content_moderation_metric_buckets_usage.sql")
+	require.NoError(t, err)
+
+	sql := strings.Join(strings.Fields(string(content)), " ")
+	for _, want := range []string{
+		"ALTER TABLE content_moderation_metric_buckets",
+		"ADD COLUMN IF NOT EXISTS audit_api_calls BIGINT NOT NULL DEFAULT 0",
+		"ADD COLUMN IF NOT EXISTS audit_cache_hits BIGINT NOT NULL DEFAULT 0",
+		"ADD COLUMN IF NOT EXISTS audit_input_tokens BIGINT NOT NULL DEFAULT 0",
+		"ADD COLUMN IF NOT EXISTS audit_output_tokens BIGINT NOT NULL DEFAULT 0",
+		"ADD COLUMN IF NOT EXISTS audit_cost_nano_usd BIGINT NOT NULL DEFAULT 0",
+	} {
+		require.Contains(t, sql, want)
+	}
+}

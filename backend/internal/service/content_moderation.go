@@ -537,6 +537,11 @@ type ContentModerationRuntimeStatus struct {
 	PreBlockBlocked              int64                           `json:"pre_block_blocked"`
 	PreBlockErrors               int64                           `json:"pre_block_errors"`
 	PreBlockAvgLatencyMS         int64                           `json:"pre_block_avg_latency_ms"`
+	AuditAPICalls                int64                           `json:"audit_api_calls"`
+	AuditCacheHits               int64                           `json:"audit_cache_hits"`
+	AuditInputTokens             int64                           `json:"audit_input_tokens"`
+	AuditOutputTokens            int64                           `json:"audit_output_tokens"`
+	AuditCostUSD                 float64                         `json:"audit_cost_usd"`
 	PreBlockAPIKeyActive         int64                           `json:"pre_block_api_key_active"`
 	PreBlockAPIKeyAvailableCount int64                           `json:"pre_block_api_key_available_count"`
 	PreBlockAPIKeyTotalCalls     int64                           `json:"pre_block_api_key_total_calls"`
@@ -626,6 +631,11 @@ type ContentModerationService struct {
 	preBlockBlocked          atomic.Int64
 	preBlockErrors           atomic.Int64
 	preBlockLatencyTotalMS   atomic.Int64
+	auditAPICalls            atomic.Int64
+	auditCacheHits           atomic.Int64
+	auditInputTokens         atomic.Int64
+	auditOutputTokens        atomic.Int64
+	auditCostNanoUSD         atomic.Int64
 	metricFlushMu            sync.RWMutex
 	metricBucketsMu          sync.Mutex
 	pendingMetricBuckets     map[time.Time]ContentModerationMetricBucket
@@ -1049,7 +1059,7 @@ func (s *ContentModerationService) TestAPIKeys(ctx context.Context, input TestCo
 	for idx, key := range keys {
 		start := time.Now()
 		httpStatus := 0
-		result, err := s.callModerationOnceWithInputAndRules(ctx, cfg, key, testInput, primaryRules, &httpStatus)
+		result, err := s.callModerationOnceWithInputAndRules(ctx, cfg, key, testInput, primaryRules, &httpStatus, nil)
 		latency := int(time.Since(start).Milliseconds())
 		keyHash := scopedModerationKeyHash(key, cfg.Engine)
 		if err != nil {
@@ -1067,7 +1077,7 @@ func (s *ContentModerationService) TestAPIKeys(ctx context.Context, input TestCo
 	}
 	if engine == ContentModerationEngineTypeSafe && input.RuleOverride != nil && input.CompareWithActive && auditResult != nil && usedKey != "" {
 		compareHTTPStatus := 0
-		compareRes, compareErr := s.callModerationOnceWithInputAndRules(ctx, cfg, usedKey, testInput, activeRules, &compareHTTPStatus)
+		compareRes, compareErr := s.callModerationOnceWithInputAndRules(ctx, cfg, usedKey, testInput, activeRules, &compareHTTPStatus, nil)
 		if compareErr != nil {
 			return nil, fmt.Errorf("compare active moderation rules: %w", compareErr)
 		}
@@ -1351,6 +1361,7 @@ func (s *ContentModerationService) checkSync(ctx context.Context, input ContentM
 		len(content.Images) > maxContentModerationInputImages
 	useCleanFastPath := s != nil && allowBlock && queueDelay == nil && cfg != nil && !cfg.RecordNonHits && hashText != "" && !nonReusable
 	if useCleanFastPath && s.lookupCleanInputCache(hashText, evalDigest) {
+		s.recordAuditCacheHitMetric()
 		if trackPreBlock {
 			s.recordPreBlockSyncMetric(0, ContentModerationActionAllow)
 		}
@@ -1890,6 +1901,11 @@ func (s *ContentModerationService) GetStatusWithRange(ctx context.Context, from,
 	preBlockBlocked := s.preBlockBlocked.Load()
 	preBlockErrors := s.preBlockErrors.Load()
 	preBlockLatencyTotal := s.preBlockLatencyTotalMS.Load()
+	auditAPICalls := s.auditAPICalls.Load()
+	auditCacheHits := s.auditCacheHits.Load()
+	auditInputTokens := s.auditInputTokens.Load()
+	auditOutputTokens := s.auditOutputTokens.Load()
+	auditCostNanoUSD := s.auditCostNanoUSD.Load()
 	statsScope := ContentModerationStatsScopeProcess
 	var statsFrom, statsTo *time.Time
 	if hasRange {
@@ -1903,6 +1919,11 @@ func (s *ContentModerationService) GetStatusWithRange(ctx context.Context, from,
 		preBlockBlocked = totals.PreBlockBlocked
 		preBlockErrors = totals.PreBlockErrors
 		preBlockLatencyTotal = totals.PreBlockLatencyTotalMS
+		auditAPICalls = totals.AuditAPICalls
+		auditCacheHits = totals.AuditCacheHits
+		auditInputTokens = totals.AuditInputTokens
+		auditOutputTokens = totals.AuditOutputTokens
+		auditCostNanoUSD = totals.AuditCostNanoUSD
 		statsScope = ContentModerationStatsScopeRange
 		statsFrom = &fromUTC
 		statsTo = &toUTC
@@ -1954,6 +1975,11 @@ func (s *ContentModerationService) GetStatusWithRange(ctx context.Context, from,
 		PreBlockBlocked:              preBlockBlocked,
 		PreBlockErrors:               preBlockErrors,
 		PreBlockAvgLatencyMS:         preBlockAvgLatency,
+		AuditAPICalls:                auditAPICalls,
+		AuditCacheHits:               auditCacheHits,
+		AuditInputTokens:             auditInputTokens,
+		AuditOutputTokens:            auditOutputTokens,
+		AuditCostUSD:                 nanoUSDToUSD(auditCostNanoUSD),
 		PreBlockAPIKeyActive:         s.preBlockAPIKeyActive(cfg.apiKeys(), cfg.Engine),
 		PreBlockAPIKeyAvailableCount: s.preBlockAPIKeyAvailableCount(cfg.apiKeys(), cfg.Engine),
 		PreBlockAPIKeyTotalCalls:     s.preBlockAPIKeyTotalCalls(cfg.apiKeys(), cfg.Engine),
@@ -2282,14 +2308,21 @@ func (s *ContentModerationService) callModerationWithRules(ctx context.Context, 
 		}
 		start := time.Now()
 		httpStatus := 0
-		result, err := s.callModerationOnceWithInputAndRules(ctx, cfg, key, input, rules, &httpStatus)
+		attempted := false
+		result, err := s.callModerationOnceWithInputAndRules(ctx, cfg, key, input, rules, &httpStatus, &attempted)
 		latency := int(time.Since(start).Milliseconds())
 		if err == nil {
+			if attempted {
+				s.recordAuditAPICallMetric(result.InputTokens, result.OutputTokens, result.CostNanoUSD)
+			}
 			if trackLoad {
 				s.finishModerationAPIKeyCall(key, latency, true, cfg.Engine)
 			}
 			s.markAPIKeySuccess(key, latency, httpStatus, cfg.Engine)
 			return result, nil
+		}
+		if attempted {
+			s.recordAuditAPICallMetric(0, 0, 0)
 		}
 		if trackLoad {
 			s.finishModerationAPIKeyCall(key, latency, false, cfg.Engine)
@@ -2313,12 +2346,12 @@ func (s *ContentModerationService) callModerationWithRules(ctx context.Context, 
 }
 
 func (s *ContentModerationService) callModerationOnceWithInput(ctx context.Context, cfg *ContentModerationConfig, apiKey string, input any, httpStatus *int) (*moderationAPIResult, error) {
-	return s.callModerationOnceWithInputAndRules(ctx, cfg, apiKey, input, nil, httpStatus)
+	return s.callModerationOnceWithInputAndRules(ctx, cfg, apiKey, input, nil, httpStatus, nil)
 }
 
-func (s *ContentModerationService) callModerationOnceWithInputAndRules(ctx context.Context, cfg *ContentModerationConfig, apiKey string, input any, rules *compiledTypeSafeRules, httpStatus *int) (*moderationAPIResult, error) {
+func (s *ContentModerationService) callModerationOnceWithInputAndRules(ctx context.Context, cfg *ContentModerationConfig, apiKey string, input any, rules *compiledTypeSafeRules, httpStatus *int, attempted *bool) (*moderationAPIResult, error) {
 	if cfg.Engine == ContentModerationEngineTypeSafe {
-		return s.callTypeSafeModerationWithRules(ctx, cfg, apiKey, input, rules, httpStatus)
+		return s.callTypeSafeModerationWithRules(ctx, cfg, apiKey, input, rules, httpStatus, attempted)
 	}
 	base := strings.TrimRight(cfg.BaseURL, "/")
 	endpoint, err := url.JoinPath(base, "/v1/moderations")
@@ -2347,6 +2380,9 @@ func (s *ContentModerationService) callModerationOnceWithInputAndRules(ctx conte
 	client, err := s.moderationHTTPClient(ctx, cfg)
 	if err != nil {
 		return nil, err
+	}
+	if attempted != nil {
+		*attempted = true
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -3277,7 +3313,10 @@ type moderationAPIResponse struct {
 type moderationAPIResult struct {
 	EngineMeta        *ContentModerationEngineMeta `json:"-"`
 	EnabledCategories []string                     `json:"-"`
-	InputTokens       int                          `json:"-"`
+	InputTokens       int                          `json:"input_tokens,omitempty"`
+	OutputTokens      int                          `json:"output_tokens,omitempty"`
+	CostUSD           float64                      `json:"cost_usd,omitempty"`
+	CostNanoUSD       int64                        `json:"-"`
 	Flagged           bool                         `json:"flagged"`
 	CategoryScores    map[string]float64           `json:"category_scores"`
 }

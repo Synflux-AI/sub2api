@@ -26,12 +26,19 @@ func TestContentModerationRepository_UpsertMetricBuckets(t *testing.T) {
 		`[\s\S]*`+
 		regexp.QuoteMeta("ON CONFLICT (bucket_start) DO UPDATE SET")+
 		`[\s\S]*`+
-		regexp.QuoteMeta("pre_block_checked = content_moderation_metric_buckets.pre_block_checked + EXCLUDED.pre_block_checked")).
+		regexp.QuoteMeta("audit_cost_nano_usd = content_moderation_metric_buckets.audit_cost_nano_usd + EXCLUDED.audit_cost_nano_usd")).
 		WithArgs(
-			time.Date(2026, 12, 19, 2, 4, 0, 0, time.UTC), int64(2), int64(1), int64(1), int64(0), int64(30),
-			time.Date(2026, 12, 19, 2, 5, 0, 0, time.UTC), int64(5), int64(2), int64(2), int64(1), int64(150),
+			time.Date(2026, 12, 19, 2, 4, 0, 0, time.UTC),
+			int64(2), int64(1), int64(1), int64(0), int64(30),
+			int64(1), int64(1), int64(100), int64(0), int64(4200),
+			time.Date(2026, 12, 19, 2, 5, 0, 0, time.UTC),
+			int64(5), int64(2), int64(2), int64(1), int64(150),
+			int64(3), int64(2), int64(450), int64(10), int64(18900),
+			time.Date(2026, 12, 19, 2, 6, 0, 0, time.UTC),
+			int64(0), int64(0), int64(0), int64(0), int64(0),
+			int64(1), int64(0), int64(250), int64(0), int64(10500),
 		).
-		WillReturnResult(sqlmock.NewResult(0, 2))
+		WillReturnResult(sqlmock.NewResult(0, 3))
 
 	err = repo.UpsertMetricBuckets(context.Background(), []service.ContentModerationMetricBucket{
 		{
@@ -41,6 +48,11 @@ func TestContentModerationRepository_UpsertMetricBuckets(t *testing.T) {
 			PreBlockBlocked:        2,
 			PreBlockErrors:         0,
 			PreBlockLatencyTotalMS: 90,
+			AuditAPICalls:          2,
+			AuditCacheHits:         1,
+			AuditInputTokens:       300,
+			AuditOutputTokens:      6,
+			AuditCostNanoUSD:       12600,
 		},
 		{
 			BucketStart:            t1Dup,
@@ -49,6 +61,11 @@ func TestContentModerationRepository_UpsertMetricBuckets(t *testing.T) {
 			PreBlockBlocked:        0,
 			PreBlockErrors:         1,
 			PreBlockLatencyTotalMS: 60,
+			AuditAPICalls:          1,
+			AuditCacheHits:         1,
+			AuditInputTokens:       150,
+			AuditOutputTokens:      4,
+			AuditCostNanoUSD:       6300,
 		},
 		{
 			BucketStart: t2,
@@ -61,6 +78,19 @@ func TestContentModerationRepository_UpsertMetricBuckets(t *testing.T) {
 			PreBlockBlocked:        1,
 			PreBlockErrors:         0,
 			PreBlockLatencyTotalMS: 30,
+			AuditAPICalls:          1,
+			AuditCacheHits:         1,
+			AuditInputTokens:       100,
+			AuditOutputTokens:      0,
+			AuditCostNanoUSD:       4200,
+		},
+		{
+			// Observe-only bucket: pre_block_* are all zero, but audit_* are non-zero and must be persisted.
+			BucketStart:       time.Date(2026, 12, 19, 2, 6, 15, 0, time.UTC),
+			AuditAPICalls:     1,
+			AuditInputTokens:  250,
+			AuditOutputTokens: 0,
+			AuditCostNanoUSD:  10500,
 		},
 	})
 	require.NoError(t, err)
@@ -99,7 +129,12 @@ func TestContentModerationRepository_AggregateMetricBuckets(t *testing.T) {
 			"pre_block_blocked",
 			"pre_block_errors",
 			"pre_block_latency_total_ms",
-		}).AddRow(int64(10), int64(6), int64(3), int64(1), int64(850)))
+			"audit_api_calls",
+			"audit_cache_hits",
+			"audit_input_tokens",
+			"audit_output_tokens",
+			"audit_cost_nano_usd",
+		}).AddRow(int64(10), int64(6), int64(3), int64(1), int64(850), int64(7), int64(3), int64(12000), int64(40), int64(504000)))
 
 	totals, err := repo.AggregateMetricBuckets(context.Background(), from, to)
 	require.NoError(t, err)
@@ -109,6 +144,11 @@ func TestContentModerationRepository_AggregateMetricBuckets(t *testing.T) {
 		PreBlockBlocked:        3,
 		PreBlockErrors:         1,
 		PreBlockLatencyTotalMS: 850,
+		AuditAPICalls:          7,
+		AuditCacheHits:         3,
+		AuditInputTokens:       12000,
+		AuditOutputTokens:      40,
+		AuditCostNanoUSD:       504000,
 	}, totals)
 	require.NoError(t, mock.ExpectationsWereMet())
 }

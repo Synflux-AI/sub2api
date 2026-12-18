@@ -1,0 +1,6 @@
+ALTER TABLE content_moderation_metric_buckets
+    ADD COLUMN IF NOT EXISTS audit_api_calls BIGINT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS audit_cache_hits BIGINT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS audit_input_tokens BIGINT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS audit_output_tokens BIGINT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS audit_cost_nano_usd BIGINT NOT NULL DEFAULT 0;
