@@ -30,7 +30,7 @@ func claimModerationMail(id, event string) bool {
 	if claimed, ok := previous.(int); ok && claimed >= priority {
 		return false
 	}
-	moderationMailClaims.SetDefault(id, priority)
+	moderationMailClaims.Set(id, priority, gocache.DefaultExpiration)
 	return true
 }
 

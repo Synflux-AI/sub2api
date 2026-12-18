@@ -1998,6 +1998,9 @@ func TestModerationMailPriority(t *testing.T) {
 			if cfg.CyberPolicyExcludeFromBanCount {
 				require.Equal(t, NotificationEmailEventContentModerationDisabled, moderationEvent(cfg, log))
 				require.True(t, log.EmailSent)
+				require.False(t, claimModerationMail(log.PenaltyID, NotificationEmailEventContentModerationDisabled))
+				require.False(t, claimModerationMail(log.PenaltyID, NotificationEmailEventContentModerationAPIKeyDisabled))
+				require.False(t, claimModerationMail(log.PenaltyID, NotificationEmailEventCyberPolicyNotice))
 				wantCount++
 			}
 			require.Equal(t, wantCount, smtp.messageCount())
