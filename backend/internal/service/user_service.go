@@ -98,6 +98,9 @@ type UserListFilters struct {
 // 注意这里没有 balance / total_recharged：余额只能经由 AdjustBalance、
 // SetBalance、UpdateBalance、DeductBalance 等原子接口修改，Update 永远不碰它们。
 type UserUpdateFields struct {
+	// 风控停用仅允许从活跃的非管理员账号转入。
+	ModerationBan bool
+
 	Email        bool
 	Username     bool
 	Notes        bool

@@ -1852,25 +1852,164 @@ func TestContentModerationCheck_AsyncFlaggedWritesRedisHashCache(t *testing.T) {
 	require.Equal(t, "trace-observe", logs[0].TraceID)
 }
 
-func TestBuildContentModerationAccountDisabledEmailBody_ContainsBanDetails(t *testing.T) {
-	userID := int64(1001)
+func TestModerationMailVariables(t *testing.T) {
 	cfg := defaultContentModerationConfig()
-	cfg.BanThreshold = 10
-	body := buildContentModerationAccountDisabledEmailBody("Sub2API <Admin>", &ContentModerationLog{
-		UserID:          &userID,
-		UserEmail:       "user@example.com",
-		GroupName:       "vip_2",
-		HighestCategory: "sexual",
-		HighestScore:    0.926,
-		ViolationCount:  10,
-	}, cfg)
+	log := &ContentModerationLog{CreatedAt: time.Date(2025, 1, 1, 18, 0, 0, 0, time.UTC), APIKeyName: "Test", HighestCategory: "violence", HighestScore: 0.926, Model: "model-a", Trigger: ModerationTrigger{"burst", 2, 5, 10 * time.Minute}}
+	v := moderationVariables(log, cfg, "zh", "sk-•••1234")
+	require.Equal(t, "Test (sk-•••1234)", v["api_key_display"])
+	require.Equal(t, "model-a", v["model_group_display"])
+	require.Equal(t, "2025-01-02 02:00:00", v["triggered_at_cst"])
+	require.Equal(t, "0.926", v["moderation_score"])
+	require.Contains(t, v["trigger_reason"], "达到 5 次")
+	require.Equal(t, "仅审计", v["notice_badge"])
+	log.Action = ContentModerationActionBlock
+	require.Equal(t, "Blocked", moderationVariables(log, cfg, "en", "")["notice_badge"])
+	log.Trigger.Rule = "account"
+	log.mailStatus.Admin = true
+	require.Contains(t, moderationVariables(log, cfg, "zh", "")["trigger_reason"], "停用此 Key")
+	require.NotContains(t, moderationVariables(log, cfg, "zh", "")["notice_lead"], "正常使用")
+	log.mailStatus.AccountDisabled = true
+	require.Contains(t, moderationVariables(log, cfg, "zh", "")["notice_lead"], "已处于停用状态")
+	log.Mode = ContentModerationModeRiskControlLogOnly
+	require.Equal(t, "Audit only", moderationVariables(log, cfg, "en", "")["notice_badge"])
+	for _, event := range []string{NotificationEmailEventContentModerationAPIKeyDisabled, NotificationEmailEventContentModerationDisabled, NotificationEmailEventContentModerationViolation, NotificationEmailEventCyberPolicyNotice} {
+		for _, locale := range notificationEmailLocales {
+			tmpl := notificationEmailOfficialTemplates[event][locale]
+			v["site_name"] = "Test <Admin>"
+			mail, err := renderNotificationEmail(event, tmpl.Subject, tmpl.HTML, v, nil)
+			require.NoError(t, err)
+			require.Contains(t, mail.HTML, "Test &lt;Admin&gt;")
+			require.NotContains(t, mail.HTML, "0.926")
+			if event == NotificationEmailEventContentModerationAPIKeyDisabled {
+				require.NotContains(t, mail.HTML, "账号已停用")
+				require.Contains(t, mail.Subject, "API")
+			}
+		}
+	}
+}
 
-	require.Contains(t, body, "账户已被自动禁用")
-	require.Contains(t, body, "封禁详情")
-	require.Contains(t, body, "账户当前处于封禁状态，所有 API 请求将被拒绝")
-	require.Contains(t, body, "10 次（阈值 10）")
-	require.Contains(t, body, "sexual / 0.926")
-	require.Contains(t, body, "Sub2API &lt;Admin&gt;")
+type racingModerationUsers struct {
+	UserRepository
+	winner chan struct{}
+}
+
+func (r *racingModerationUsers) GetByID(context.Context, int64) (*User, error) {
+	return &User{ID: 1, Status: StatusActive}, nil
+}
+
+func (r *racingModerationUsers) Update(_ context.Context, _ *User, fields UserUpdateFields) error {
+	if fields.ModerationBan && fields.Status {
+		select {
+		case r.winner <- struct{}{}:
+		default:
+			return ErrUserNotFound
+		}
+	}
+	return nil
+}
+
+func TestModerationConcurrentDirectBan(t *testing.T) {
+	ctx := context.Background()
+	settings := newNotificationEmailMemorySettingRepo()
+	smtp := startNotificationEmailTestSMTPServer(t)
+	require.NoError(t, settings.SetMultiple(ctx, smtp.settings()))
+	svc := &ContentModerationService{userRepo: &racingModerationUsers{winner: make(chan struct{}, 1)}, emailService: NewEmailService(settings, nil)}
+	cfg := &ContentModerationConfig{BanScope: "user", AutoBanEnabled: true, BanThreshold: 1}
+	logs := []*ContentModerationLog{newContentModerationFlaggedLog(1), newContentModerationFlaggedLog(1)}
+	var wg sync.WaitGroup
+	for _, log := range logs {
+		log.UserEmail = "test@example.com"
+		wg.Go(func() { svc.persistContentModerationLog(ctx, cfg, log, "", false, true) })
+	}
+	wg.Wait()
+	require.NotEqual(t, logs[0].AutoBanned, logs[1].AutoBanned)
+	require.Equal(t, int64(1), smtp.messageCount())
+}
+
+type moderationMailRepo struct{ keyBanTestRepo }
+
+func (r *moderationMailRepo) CreateLog(ctx context.Context, log *ContentModerationLog) error {
+	log.ID = 1
+	return r.contentModerationTestRepo.CreateLog(ctx, log)
+}
+func TestModerationMailPriority(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, scope, role, status string
+		cyber, on                 bool
+		want                      string
+	}{
+		{"off", "user", RoleUser, StatusActive, false, false, ""},
+		{"on", "user", RoleUser, StatusActive, false, true, NotificationEmailEventContentModerationViolation},
+		{"disabled", "user", RoleUser, StatusDisabled, false, true, NotificationEmailEventContentModerationViolation},
+		{"direct", "user", RoleUser, StatusActive, false, true, NotificationEmailEventContentModerationDisabled},
+		{"admin", "user", RoleAdmin, StatusActive, false, false, NotificationEmailEventContentModerationAPIKeyDisabled},
+		{"fallback", "user", RoleAdmin, StatusActive, false, true, NotificationEmailEventContentModerationAPIKeyDisabled},
+		{"escalate", "api_key", RoleUser, StatusActive, false, true, NotificationEmailEventContentModerationDisabled},
+		{"cyber key", "user", RoleAdmin, StatusActive, true, true, NotificationEmailEventContentModerationAPIKeyDisabled},
+		{"cyber account", "user", RoleUser, StatusActive, true, false, NotificationEmailEventContentModerationDisabled},
+		{"cyber notice", "user", RoleUser, StatusDisabled, true, false, NotificationEmailEventCyberPolicyNotice},
+		{"excluded cyber then ban", "user", RoleUser, StatusActive, true, false, NotificationEmailEventCyberPolicyNotice},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings := newNotificationEmailMemorySettingRepo()
+			smtp := startNotificationEmailTestSMTPServer(t)
+			require.NoError(t, settings.SetMultiple(ctx, smtp.settings()))
+			email := NewEmailService(settings, nil)
+			if tc.name != "fallback" {
+				NewNotificationEmailService(settings, email)
+			}
+			cfg := defaultContentModerationConfig()
+			cfg.CyberPolicyExcludeFromBanCount = tc.name == "excluded cyber then ban"
+			cfg.AutoBanEnabled = tc.name != "on" && tc.name != "off"
+			cfg.BanScope, cfg.BanThreshold, cfg.EmailOnHit = tc.scope, 1, tc.on
+			raw, err := json.Marshal(cfg)
+			require.NoError(t, err)
+			require.NoError(t, settings.SetMultiple(ctx, map[string]string{SettingKeyRiskControlEnabled: "true", SettingKeyContentModerationConfig: string(raw)}))
+			users := &contentModerationTestUserRepo{user: &User{ID: 1, Role: tc.role, Status: tc.status}}
+			svc := NewContentModerationService(settings, &moderationMailRepo{}, nil, nil, users, nil, nil, email)
+			t.Cleanup(svc.Stop)
+			log := newContentModerationFlaggedLog(1)
+			id := int64(2)
+			log.APIKeyID = &id
+			log.UserEmail = "test@example.com"
+			log.PenaltyID = t.Name()
+			t.Cleanup(func() { moderationMailClaims.Delete(log.PenaltyID) })
+			upstream := CyberPolicyRecordInput{UserID: 1, APIKeyID: id, UserEmail: log.UserEmail, PenaltyID: log.PenaltyID}
+			if tc.cyber {
+				svc.RecordCyberPolicyEvent(ctx, upstream)
+				cfg.EmailOnHit = true
+				svc.persistContentModerationLog(ctx, cfg, log, "", false, true)
+			} else {
+				svc.persistContentModerationLog(ctx, cfg, log, "", false, true)
+				require.Equal(t, tc.want, moderationEvent(cfg, log))
+				if tc.want != "" {
+					svc.RecordCyberPolicyEvent(ctx, upstream)
+				}
+				if tc.name == "disabled" {
+					require.Contains(t, moderationVariables(log, cfg, "zh", "")["notice_lead"], "已处于停用状态")
+				}
+			}
+			if tc.want == "" {
+				require.Zero(t, smtp.messageCount())
+				return
+			}
+			wantCount := int64(1)
+			if cfg.CyberPolicyExcludeFromBanCount {
+				require.Equal(t, NotificationEmailEventContentModerationDisabled, moderationEvent(cfg, log))
+				require.True(t, log.EmailSent)
+				require.False(t, claimModerationMail(log.PenaltyID, NotificationEmailEventContentModerationDisabled))
+				require.False(t, claimModerationMail(log.PenaltyID, NotificationEmailEventContentModerationAPIKeyDisabled))
+				require.False(t, claimModerationMail(log.PenaltyID, NotificationEmailEventCyberPolicyNotice))
+				wantCount++
+			}
+			require.Equal(t, wantCount, smtp.messageCount())
+			if tc.cyber {
+				_, err = settings.GetValue(ctx, notificationEmailDeliveryKey(tc.want, "content_moderation", "1", log.UserEmail, ""))
+				require.NoError(t, err)
+			}
+		})
+	}
 }
 
 func TestContentModerationUnbanUser_ActivatesUserAndInvalidatesAuthCache(t *testing.T) {

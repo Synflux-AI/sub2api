@@ -296,6 +296,9 @@ func (r *userRepository) Update(ctx context.Context, userIn *service.User, field
 	oldEmail := existing.Email
 
 	updateOp := txClient.User.UpdateOneID(userIn.ID)
+	if fields.ModerationBan {
+		updateOp.Where(dbuser.StatusEQ(service.StatusActive), dbuser.RoleNEQ(service.RoleAdmin))
+	}
 	if fields.Email {
 		updateOp = updateOp.SetEmail(userIn.Email)
 	}
