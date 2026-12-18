@@ -481,11 +481,11 @@ func TestOpenAIGatewayService_LegacyAndPreviousResponseDrain(t *testing.T) {
 	require.Equal(t, int64(2), newAcc.ID)
 
 	// Load-aware legacy path: sticky hits 1, new session picks 2.
-	selSticky, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "old-legacy", "gpt-5", nil, false, "", false)
+	selSticky, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "old-legacy", "gpt-5", nil, false, "", false, OpenAIUpstreamTransportAny)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), selSticky.Account.ID)
 
-	selNew, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "new-loadaware", "gpt-5", nil, false, "", false)
+	selNew, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "new-loadaware", "gpt-5", nil, false, "", false, OpenAIUpstreamTransportAny)
 	require.NoError(t, err)
 	require.Equal(t, int64(2), selNew.Account.ID)
 
@@ -1156,7 +1156,7 @@ func TestAccountDrain_NoStickyTTLRefreshWhileDraining_NormalRefreshWhenNotDraini
 		require.Equal(t, int64(1), acc.ID)
 		require.Equal(t, 0, cache.refreshCounts["openai:legacy-drain"])
 
-		sel, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "legacy-drain", "gpt-5", nil, false, "", false)
+		sel, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "legacy-drain", "gpt-5", nil, false, "", false, OpenAIUpstreamTransportAny)
 		require.NoError(t, err)
 		require.Equal(t, int64(1), sel.Account.ID)
 		require.Equal(t, 0, cache.refreshCounts["openai:legacy-drain"])
@@ -1167,7 +1167,7 @@ func TestAccountDrain_NoStickyTTLRefreshWhileDraining_NormalRefreshWhenNotDraini
 		require.Equal(t, int64(2), accNorm.ID)
 		require.Equal(t, 1, cache.refreshCounts["openai:legacy-normal"])
 
-		selNorm, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "legacy-normal", "gpt-5", nil, false, "", false)
+		selNorm, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "legacy-normal", "gpt-5", nil, false, "", false, OpenAIUpstreamTransportAny)
 		require.NoError(t, err)
 		require.Equal(t, int64(2), selNorm.Account.ID)
 		require.Equal(t, 2, cache.refreshCounts["openai:legacy-normal"])
