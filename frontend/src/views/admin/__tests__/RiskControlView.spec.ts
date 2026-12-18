@@ -76,6 +76,7 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
+      locale: { value: 'zh' },
       t: (key: string, params?: Record<string, string | number>) => {
         if (key === 'admin.riskControl.preBlockAPIKeyLoadSummary') {
           return `同步并发 ${params?.active} / 可用 Key ${params?.available}，累计 ${params?.total} 次，worker：${params?.workerActive} / ${params?.workerTotal}`
@@ -803,6 +804,91 @@ describe('admin RiskControlView', () => {
     await flushPromises()
 
     expect(panel.props('thresholds').harassment).toBeCloseTo(0.72)
+    wrapper.unmount()
+  })
+
+  it('defaults status query to today range and reloads ranged pre-block counters when range changes', async () => {
+    getStatus
+      .mockResolvedValueOnce({
+        ...runtimeStatus(),
+        pre_block_active: 3,
+        pre_block_checked: 120,
+        pre_block_allowed: 100,
+        pre_block_blocked: 15,
+        pre_block_errors: 5,
+        pre_block_avg_latency_ms: 42,
+        stats_scope: 'range',
+      })
+      .mockResolvedValueOnce({
+        ...runtimeStatus(),
+        pre_block_active: 2,
+        pre_block_checked: 850,
+        pre_block_allowed: 800,
+        pre_block_blocked: 40,
+        pre_block_errors: 10,
+        pre_block_avg_latency_ms: 68,
+        stats_scope: 'range',
+      })
+
+    const DateRangePickerStub = defineComponent({
+      name: 'DateRangePicker',
+      props: {
+        startDate: { type: String, required: true },
+        endDate: { type: String, required: true },
+      },
+      emits: ['update:startDate', 'update:endDate', 'change'],
+      template: '<div data-test="status-date-range-picker">{{ startDate }}~{{ endDate }}</div>',
+    })
+
+    const wrapper = mount(RiskControlView, {
+      global: {
+        stubs: {
+          AppLayout: AppLayoutStub,
+          BaseDialog: BaseDialogStub,
+          DateRangePicker: DateRangePickerStub,
+          Icon: true,
+          Select: true,
+          Toggle: true,
+          Pagination: true,
+          ModelWhitelistSelector: ModelWhitelistSelectorStub,
+          ProxySelector: true,
+        },
+      },
+    })
+    await flushPromises()
+
+    // Initial load uses today's local [startOfDay, startOfNextDay) ISO bounds.
+    expect(getStatus).toHaveBeenCalledTimes(1)
+    const initialParams = getStatus.mock.calls[0][0] as { from?: string; to?: string }
+    expect(initialParams.from).toBeTruthy()
+    expect(initialParams.to).toBeTruthy()
+    const now = new Date()
+    const expectedStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).toISOString()
+    const expectedEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0).toISOString()
+    expect(initialParams.from).toBe(expectedStart)
+    expect(initialParams.to).toBe(expectedEnd)
+
+    const gridTextInitial = wrapper.get('[data-test="pre-block-metric-grid"]').text()
+    expect(gridTextInitial).toContain('120')
+    expect(gridTextInitial).toContain('15')
+    expect(gridTextInitial).toContain('5')
+    expect(gridTextInitial).toContain('admin.riskControl.preBlockRealtimeBadge')
+
+    // Change range to a 7-day window and verify getStatus is re-called and UI updates.
+    const picker = wrapper.findComponent(DateRangePickerStub)
+    picker.vm.$emit('change', { startDate: '2026-12-01', endDate: '2026-12-07', preset: '7days' })
+    await flushPromises()
+
+    expect(getStatus).toHaveBeenCalledTimes(2)
+    const secondParams = getStatus.mock.calls[1][0] as { from?: string; to?: string }
+    expect(secondParams.from).toBe(new Date(2026, 11, 1, 0, 0, 0, 0).toISOString())
+    expect(secondParams.to).toBe(new Date(2026, 11, 8, 0, 0, 0, 0).toISOString())
+
+    const gridTextUpdated = wrapper.get('[data-test="pre-block-metric-grid"]').text()
+    expect(gridTextUpdated).toContain('850')
+    expect(gridTextUpdated).toContain('40')
+    expect(gridTextUpdated).toContain('10')
+    expect(gridTextUpdated).toContain('68 ms')
     wrapper.unmount()
   })
 })
