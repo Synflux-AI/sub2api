@@ -535,6 +535,28 @@
                       "
                     />
                   </div>
+
+                  <div class="flex items-center justify-between gap-4">
+                    <div>
+                      <label class="font-medium text-gray-900 dark:text-white">{{
+                        t(
+                          "admin.settings.openaiOAuthOverloadQuarantine.includeRouteRateLimitExceeded",
+                        )
+                      }}</label>
+                      <p class="text-sm text-gray-500 dark:text-gray-400">
+                        {{
+                          t(
+                            "admin.settings.openaiOAuthOverloadQuarantine.includeRouteRateLimitExceededHint",
+                          )
+                        }}
+                      </p>
+                    </div>
+                    <Toggle
+                      v-model="
+                        openaiOAuthOverloadQuarantineForm.include_route_rate_limit_exceeded
+                      "
+                    />
+                  </div>
                 </div>
 
                 <!-- Feature B: In-process Sliding-Window Quarantine -->
@@ -10314,6 +10336,7 @@ const openaiOAuthOverloadExcludePatternsText = ref("luna");
 const openaiOAuthOverloadQuarantineForm = reactive({
   oauth_same_account_retry_max: -1,
   feed_sticky_escape: false,
+  include_route_rate_limit_exceeded: true,
   enabled: false,
   window_seconds: 180,
   min_samples: 20,
@@ -13677,6 +13700,8 @@ async function saveOpenAIOAuthOverloadQuarantineSettings() {
         oauth_same_account_retry_max: retryMax,
         feed_sticky_escape:
           openaiOAuthOverloadQuarantineForm.feed_sticky_escape,
+        include_route_rate_limit_exceeded:
+          openaiOAuthOverloadQuarantineForm.include_route_rate_limit_exceeded,
         enabled: openaiOAuthOverloadQuarantineForm.enabled,
         window_seconds: windowSeconds,
         min_samples: minSamples,

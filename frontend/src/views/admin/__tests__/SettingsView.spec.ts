@@ -55,6 +55,7 @@ const {
   getOpenAIOAuthOverloadQuarantineSettings: vi.fn().mockResolvedValue({
     oauth_same_account_retry_max: -1,
     feed_sticky_escape: false,
+    include_route_rate_limit_exceeded: true,
     enabled: false,
     window_seconds: 180,
     min_samples: 20,
@@ -2831,6 +2832,7 @@ describe("admin SettingsView email transport settings", () => {
     getOpenAIOAuthOverloadQuarantineSettings.mockResolvedValueOnce({
       oauth_same_account_retry_max: 0,
       feed_sticky_escape: true,
+      include_route_rate_limit_exceeded: true,
       enabled: true,
       window_seconds: 180,
       min_samples: 20,
@@ -2890,6 +2892,7 @@ describe("admin SettingsView email transport settings", () => {
     expect(updateOpenAIOAuthOverloadQuarantineSettings).toHaveBeenCalledWith({
       oauth_same_account_retry_max: 1,
       feed_sticky_escape: true,
+      include_route_rate_limit_exceeded: true,
       enabled: true,
       window_seconds: 180,
       min_samples: 20,

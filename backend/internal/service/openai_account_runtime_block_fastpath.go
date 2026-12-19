@@ -104,12 +104,23 @@ func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Cont
 		scheduleOllamaCloudUsageActivity(s.deferredService, account)
 		scheduleOpenCodeGoUsageActivity(s.deferredService, account)
 	}
-	// Capacity shedding describes this request, not account health. Keep the
-	// account schedulable while the request-local retry budget handles recovery.
-	if account != nil && account.Platform == PlatformOpenAI && isOpenAIRequestScopedCapacityShed("", responseBody) {
+	// Capacity shedding (and OpenAI OAuth 429 route_rate_limit_exceeded when enabled)
+	// describes this request/route overload, not account quota exhaustion. Keep the
+	// account schedulable while request-local failover and sliding-window quarantine handle recovery.
+	overloadSignal := ""
+	if account != nil && account.Platform == PlatformOpenAI {
+		if isOpenAIRequestScopedCapacityShed("", responseBody) {
+			overloadSignal = openAIOAuthOverloadSignalCapacityShed
+		} else if isStrictOpenAIOAuthAccount(account) &&
+			isOpenAIRouteRateLimitExceeded(statusCode, "", responseBody) &&
+			(s == nil || s.getOpenAIOAuthOverloadQuarantineSettings(ctx).IncludeRouteRateLimitExceeded) {
+			overloadSignal = openAIOAuthOverloadSignalRouteRateLimitExceeded
+		}
+	}
+	if overloadSignal != "" {
 		model := firstRequestedModel(canonicalModel)
 		if s != nil {
-			s.observeOpenAIOAuthCapacityShed(ctx, account, openAIRequestedModelFromContext(ctx), model)
+			s.observeOpenAIOAuthOverloadSignal(ctx, account, openAIRequestedModelFromContext(ctx), model, overloadSignal)
 		}
 		// An explicit model-scoped rule overrides the default retry policy without
 		// turning a request-level overload into an account-wide health failure.

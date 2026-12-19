@@ -56,6 +56,9 @@ const (
 	ExtraKeyCodexQuarantineUntil  = "codex_quarantine_until"
 	ExtraKeyCodexQuarantineReason = "codex_quarantine_reason"
 	ExtraKeyCodexQuarantineCount  = "codex_quarantine_count"
+
+	openAIOAuthOverloadSignalCapacityShed           = "capacity_shed"
+	openAIOAuthOverloadSignalRouteRateLimitExceeded = "route_rate_limit_exceeded"
 )
 
 // ErrOpenAIOAuthOverloadQuarantineSettingsInvalid marks admin validation errors
@@ -70,8 +73,9 @@ type OpenAIOAuthOverloadQuarantineSettings struct {
 	//   -1 = legacy default behavior (100% backward compatible)
 	//    0 = disable same-account retry, failover immediately
 	//   >=1 = max same-account retries per account
-	OAuthSameAccountRetryMax int  `json:"oauth_same_account_retry_max"`
-	FeedStickyEscape         bool `json:"feed_sticky_escape"`
+	OAuthSameAccountRetryMax      int  `json:"oauth_same_account_retry_max"`
+	FeedStickyEscape              bool `json:"feed_sticky_escape"`
+	IncludeRouteRateLimitExceeded bool `json:"include_route_rate_limit_exceeded"`
 
 	// Feature B (pure in-process sliding-window quarantine):
 	Enabled                  bool     `json:"enabled"`
@@ -90,19 +94,20 @@ type OpenAIOAuthOverloadQuarantineSettings struct {
 // DefaultOpenAIOAuthOverloadQuarantineSettings returns backward-compatible defaults.
 func DefaultOpenAIOAuthOverloadQuarantineSettings() *OpenAIOAuthOverloadQuarantineSettings {
 	return &OpenAIOAuthOverloadQuarantineSettings{
-		OAuthSameAccountRetryMax: -1,
-		FeedStickyEscape:         false,
-		Enabled:                  false,
-		WindowSeconds:            180,
-		MinSamples:               20,
-		OverloadRateThreshold:    0.20,
-		ConsecutiveOverloadLimit: 0,
-		ExcludeModelPatterns:     []string{"luna"},
-		QuarantineHours:          36,
-		Action:                   OpenAIOAuthOverloadActionShadow,
-		NotifyLarkEnabled:        true,
-		NotifyLarkWebhookURL:     "",
-		AlertCooldownMinutes:     30,
+		OAuthSameAccountRetryMax:      -1,
+		FeedStickyEscape:              false,
+		IncludeRouteRateLimitExceeded: true,
+		Enabled:                       false,
+		WindowSeconds:                 180,
+		MinSamples:                    20,
+		OverloadRateThreshold:         0.20,
+		ConsecutiveOverloadLimit:      0,
+		ExcludeModelPatterns:          []string{"luna"},
+		QuarantineHours:               36,
+		Action:                        OpenAIOAuthOverloadActionShadow,
+		NotifyLarkEnabled:             true,
+		NotifyLarkWebhookURL:          "",
+		AlertCooldownMinutes:          30,
 	}
 }
 
@@ -640,8 +645,9 @@ func openAIRequestedModelFromContext(ctx context.Context) string {
 // =============================================================================
 
 type openAIOAuthOverloadSample struct {
-	ts         time.Time
-	overloaded bool
+	ts             time.Time
+	overloaded     bool
+	routeRateLimit bool
 }
 
 type openAIOAuthOverloadAccountState struct {
@@ -649,6 +655,7 @@ type openAIOAuthOverloadAccountState struct {
 	samples              []openAIOAuthOverloadSample
 	head                 int
 	overloadedCount      int
+	routeRateLimitCount  int
 	consecutiveOverloads int
 	lastAlertAt          time.Time
 	lastQuarantineAt     time.Time
@@ -660,10 +667,16 @@ func (st *openAIOAuthOverloadAccountState) pruneLocked(cutoff time.Time) {
 		if st.samples[st.head].overloaded {
 			st.overloadedCount--
 		}
+		if st.samples[st.head].routeRateLimit {
+			st.routeRateLimitCount--
+		}
 		st.head++
 	}
 	if st.overloadedCount < 0 {
 		st.overloadedCount = 0
+	}
+	if st.routeRateLimitCount < 0 {
+		st.routeRateLimitCount = 0
 	}
 	if st.head == len(st.samples) {
 		st.samples = st.samples[:0]
@@ -679,36 +692,42 @@ func (st *openAIOAuthOverloadAccountState) pruneLocked(cutoff time.Time) {
 	}
 }
 
-func (st *openAIOAuthOverloadAccountState) appendLocked(ts time.Time, overloaded bool, window time.Duration) (total int, overloadedCount int) {
+func (st *openAIOAuthOverloadAccountState) appendLocked(ts time.Time, overloaded bool, routeRateLimit bool, window time.Duration) (total int, overloadedCount int, routeRateLimitCount int) {
 	st.pruneLocked(ts.Add(-window))
 	st.samples = append(st.samples, openAIOAuthOverloadSample{
-		ts:         ts,
-		overloaded: overloaded,
+		ts:             ts,
+		overloaded:     overloaded,
+		routeRateLimit: overloaded && routeRateLimit,
 	})
 	if overloaded {
 		st.overloadedCount++
+		if routeRateLimit {
+			st.routeRateLimitCount++
+		}
 	}
-	return len(st.samples) - st.head, st.overloadedCount
+	return len(st.samples) - st.head, st.overloadedCount, st.routeRateLimitCount
 }
 
 func (st *openAIOAuthOverloadAccountState) resetWindowLocked() {
 	st.samples = st.samples[:0]
 	st.head = 0
 	st.overloadedCount = 0
+	st.routeRateLimitCount = 0
 	st.consecutiveOverloads = 0
 }
 
 type openAIOAuthOverloadTriggerDecision struct {
-	triggered        bool
-	action           string
-	triggerMode      string // "overload_rate", "consecutive_overloads", "overload_rate+consecutive"
-	overloadedCount  int
-	totalSamples     int
-	overloadRate     float64
-	consecutiveCount int
-	windowSeconds    int
-	quarantineUntil  time.Time
-	sendLark         bool
+	triggered           bool
+	action              string
+	triggerMode         string // "overload_rate", "consecutive_overloads", "overload_rate+consecutive"
+	overloadedCount     int
+	routeRateLimitCount int
+	totalSamples        int
+	overloadRate        float64
+	consecutiveCount    int
+	windowSeconds       int
+	quarantineUntil     time.Time
+	sendLark            bool
 }
 
 type openAIOAuthOverloadQuarantineTracker struct {
@@ -756,11 +775,11 @@ func (t *openAIOAuthOverloadQuarantineTracker) recordSuccess(accountID int64, se
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	now := t.now()
-	st.appendLocked(now, false, window)
+	st.appendLocked(now, false, false, window)
 	st.consecutiveOverloads = 0
 }
 
-func (t *openAIOAuthOverloadQuarantineTracker) recordOverload(accountID int64, settings OpenAIOAuthOverloadQuarantineSettings) openAIOAuthOverloadTriggerDecision {
+func (t *openAIOAuthOverloadQuarantineTracker) recordOverload(accountID int64, settings OpenAIOAuthOverloadQuarantineSettings, signal string) openAIOAuthOverloadTriggerDecision {
 	if t == nil || accountID <= 0 || !settings.Enabled {
 		return openAIOAuthOverloadTriggerDecision{}
 	}
@@ -782,7 +801,8 @@ func (t *openAIOAuthOverloadQuarantineTracker) recordOverload(accountID int64, s
 	defer st.mu.Unlock()
 	now := t.now()
 
-	total, overloaded := st.appendLocked(now, true, window)
+	isRouteRateLimit := signal == openAIOAuthOverloadSignalRouteRateLimitExceeded
+	total, overloaded, routeRateLimitCount := st.appendLocked(now, true, isRouteRateLimit, window)
 	st.consecutiveOverloads++
 
 	rate := 0.0
@@ -815,16 +835,17 @@ func (t *openAIOAuthOverloadQuarantineTracker) recordOverload(accountID int64, s
 		}
 		st.lastAlertAt = now
 		return openAIOAuthOverloadTriggerDecision{
-			triggered:        true,
-			action:           action,
-			triggerMode:      triggerMode,
-			overloadedCount:  overloaded,
-			totalSamples:     total,
-			overloadRate:     rate,
-			consecutiveCount: st.consecutiveOverloads,
-			windowSeconds:    settings.WindowSeconds,
-			quarantineUntil:  now.UTC().Add(quarantineDur),
-			sendLark:         settings.NotifyLarkEnabled,
+			triggered:           true,
+			action:              action,
+			triggerMode:         triggerMode,
+			overloadedCount:     overloaded,
+			routeRateLimitCount: routeRateLimitCount,
+			totalSamples:        total,
+			overloadRate:        rate,
+			consecutiveCount:    st.consecutiveOverloads,
+			windowSeconds:       settings.WindowSeconds,
+			quarantineUntil:     now.UTC().Add(quarantineDur),
+			sendLark:            settings.NotifyLarkEnabled,
 		}
 	}
 
@@ -849,16 +870,17 @@ func (t *openAIOAuthOverloadQuarantineTracker) recordOverload(accountID int64, s
 
 	consecutiveSnapshot := st.consecutiveOverloads
 	return openAIOAuthOverloadTriggerDecision{
-		triggered:        true,
-		action:           action,
-		triggerMode:      triggerMode,
-		overloadedCount:  overloaded,
-		totalSamples:     total,
-		overloadRate:     rate,
-		consecutiveCount: consecutiveSnapshot,
-		windowSeconds:    settings.WindowSeconds,
-		quarantineUntil:  now.UTC().Add(quarantineDur),
-		sendLark:         sendLark,
+		triggered:           true,
+		action:              action,
+		triggerMode:         triggerMode,
+		overloadedCount:     overloaded,
+		routeRateLimitCount: routeRateLimitCount,
+		totalSamples:        total,
+		overloadRate:        rate,
+		consecutiveCount:    consecutiveSnapshot,
+		windowSeconds:       settings.WindowSeconds,
+		quarantineUntil:     now.UTC().Add(quarantineDur),
+		sendLark:            sendLark,
 	}
 }
 
@@ -995,23 +1017,32 @@ func (s *OpenAIGatewayService) observeOpenAIOAuthOverloadSuccess(
 }
 
 func (s *OpenAIGatewayService) openAIOAuthCapacityShedScheduleFailureReported(ctx context.Context, account *Account, responseBody []byte) bool {
+	return s.openAIOAuthOverloadScheduleFailureReported(ctx, account, 0, responseBody)
+}
+
+func (s *OpenAIGatewayService) openAIOAuthOverloadScheduleFailureReported(ctx context.Context, account *Account, statusCode int, responseBody []byte) bool {
 	if s == nil || !isStrictOpenAIOAuthAccount(account) {
 		return false
 	}
-	if !isOpenAIRequestScopedCapacityShed("", responseBody) {
+	settings := s.getOpenAIOAuthOverloadQuarantineSettings(ctx)
+	if !settings.FeedStickyEscape {
 		return false
 	}
-	return s.getOpenAIOAuthOverloadQuarantineSettings(ctx).FeedStickyEscape
+	if isOpenAIRequestScopedCapacityShed("", responseBody) {
+		return true
+	}
+	return settings.IncludeRouteRateLimitExceeded && isOpenAIRouteRateLimitExceeded(statusCode, "", responseBody)
 }
 
-// observeOpenAIOAuthCapacityShed handles Feature A (feed_sticky_escape) and
+// observeOpenAIOAuthOverloadSignal handles Feature A (feed_sticky_escape) and
 // Feature B (in-process sliding-window overload quarantine) when an OpenAI OAuth
-// account receives an upstream OpenAI capacity-shed signal.
-func (s *OpenAIGatewayService) observeOpenAIOAuthCapacityShed(
+// account receives an upstream overload signal (capacity shed or 429 route_rate_limit_exceeded).
+func (s *OpenAIGatewayService) observeOpenAIOAuthOverloadSignal(
 	ctx context.Context,
 	account *Account,
 	requestedModel string,
 	canonicalModel string,
+	signal string,
 ) {
 	if s == nil || !isStrictOpenAIOAuthAccount(account) {
 		return
@@ -1038,7 +1069,7 @@ func (s *OpenAIGatewayService) observeOpenAIOAuthCapacityShed(
 	}
 
 	tracker := s.getOpenAIOAuthOverloadQuarantineTracker()
-	decision := tracker.recordOverload(account.ID, settings)
+	decision := tracker.recordOverload(account.ID, settings, signal)
 	if !decision.triggered {
 		return
 	}
@@ -1112,8 +1143,9 @@ func (s *OpenAIGatewayService) clearOpenAICodexTurnStateOriginsForAccount(accoun
 
 func buildCodexQuarantineReason(decision openAIOAuthOverloadTriggerDecision) string {
 	pct := decision.overloadRate * 100
+	var reason string
 	if decision.consecutiveCount > 0 && strings.Contains(decision.triggerMode, "consecutive") {
-		return fmt.Sprintf("mode=%s window=%ds overloaded=%d/%d (%.1f%%) consecutive=%d",
+		reason = fmt.Sprintf("mode=%s window=%ds overloaded=%d/%d (%.1f%%) consecutive=%d",
 			decision.triggerMode,
 			decision.windowSeconds,
 			decision.overloadedCount,
@@ -1121,14 +1153,19 @@ func buildCodexQuarantineReason(decision openAIOAuthOverloadTriggerDecision) str
 			pct,
 			decision.consecutiveCount,
 		)
+	} else {
+		reason = fmt.Sprintf("mode=%s window=%ds overloaded=%d/%d (%.1f%%)",
+			decision.triggerMode,
+			decision.windowSeconds,
+			decision.overloadedCount,
+			decision.totalSamples,
+			pct,
+		)
 	}
-	return fmt.Sprintf("mode=%s window=%ds overloaded=%d/%d (%.1f%%)",
-		decision.triggerMode,
-		decision.windowSeconds,
-		decision.overloadedCount,
-		decision.totalSamples,
-		pct,
-	)
+	if decision.routeRateLimitCount > 0 {
+		reason += fmt.Sprintf(" route_rate_limit_exceeded=%d", decision.routeRateLimitCount)
+	}
+	return reason
 }
 
 func extractCodexQuarantineCount(extra map[string]any) int {
@@ -1269,6 +1306,7 @@ func (s *OpenAIGatewayService) executeOpenAIOAuthOverloadQuarantineAction(
 			"action", OpenAIOAuthOverloadActionShadow,
 			"trigger_mode", decision.triggerMode,
 			"overloaded", decision.overloadedCount,
+			"route_rate_limit_exceeded", decision.routeRateLimitCount,
 			"total", decision.totalSamples,
 			"overload_rate_pct", fmt.Sprintf("%.1f%%", decision.overloadRate*100),
 			"consecutive_overloads", decision.consecutiveCount,
@@ -1343,6 +1381,7 @@ func (s *OpenAIGatewayService) executeOpenAIOAuthOverloadQuarantineAction(
 		"action", OpenAIOAuthOverloadActionDisableSchedulable,
 		"trigger_mode", decision.triggerMode,
 		"overloaded", decision.overloadedCount,
+		"route_rate_limit_exceeded", decision.routeRateLimitCount,
 		"total", decision.totalSamples,
 		"overload_rate_pct", fmt.Sprintf("%.1f%%", decision.overloadRate*100),
 		"consecutive_overloads", decision.consecutiveCount,
@@ -1395,20 +1434,21 @@ func (s *OpenAIGatewayService) sendOpenAIOAuthOverloadLarkCard(
 	}
 
 	info := &OpenAIOAuthOverloadQuarantineNotifyInfo{
-		AccountID:         account.ID,
-		AccountName:       account.Name,
-		ProxySummary:      formatAccountProxySummary(account),
-		WeeklyUsedPercent: extractAccountCodexWeeklyUsedPercent(account.Extra),
-		Action:            decision.action,
-		TriggerMode:       decision.triggerMode,
-		OverloadedCount:   decision.overloadedCount,
-		TotalSamples:      decision.totalSamples,
-		OverloadRate:      decision.overloadRate,
-		ConsecutiveCount:  decision.consecutiveCount,
-		WindowSeconds:     decision.windowSeconds,
-		QuarantineUntil:   decision.quarantineUntil,
-		QuarantineCount:   quarantineCount,
-		Reason:            reason,
+		AccountID:           account.ID,
+		AccountName:         account.Name,
+		ProxySummary:        formatAccountProxySummary(account),
+		WeeklyUsedPercent:   extractAccountCodexWeeklyUsedPercent(account.Extra),
+		Action:              decision.action,
+		TriggerMode:         decision.triggerMode,
+		OverloadedCount:     decision.overloadedCount,
+		RouteRateLimitCount: decision.routeRateLimitCount,
+		TotalSamples:        decision.totalSamples,
+		OverloadRate:        decision.overloadRate,
+		ConsecutiveCount:    decision.consecutiveCount,
+		WindowSeconds:       decision.windowSeconds,
+		QuarantineUntil:     decision.quarantineUntil,
+		QuarantineCount:     quarantineCount,
+		Reason:              reason,
 	}
 	if err := larkSvc.SendOpenAIOAuthOverloadQuarantineCard(ctx, larkCfg, info); err != nil {
 		// Never print raw webhook URL in logs.

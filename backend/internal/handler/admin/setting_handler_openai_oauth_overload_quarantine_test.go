@@ -65,6 +65,7 @@ func TestOpenAIOAuthOverloadQuarantineSettings_GetDefaultsAndRoundTripAndWebhook
 	defaults := decodeOpenAIOAuthOverloadQuarantineResp(t, getRec)
 	require.Equal(t, -1, defaults.OAuthSameAccountRetryMax)
 	require.False(t, defaults.FeedStickyEscape)
+	require.True(t, defaults.IncludeRouteRateLimitExceeded)
 	require.False(t, defaults.Enabled)
 	require.Equal(t, 180, defaults.WindowSeconds)
 	require.Equal(t, 20, defaults.MinSamples)
@@ -81,25 +82,27 @@ func TestOpenAIOAuthOverloadQuarantineSettings_GetDefaultsAndRoundTripAndWebhook
 	// 2. PUT with custom HTTPS webhook stores raw URL in DB and returns masked URL in response.
 	rawWebhook := "https://open.feishu.cn/open-apis/bot/v2/hook/abcdef12-3456-7890-abcd-ef1234567890"
 	putRec := doOpenAIOAuthOverloadQuarantinePut(t, h, map[string]any{
-		"oauth_same_account_retry_max": 0,
-		"feed_sticky_escape":           true,
-		"enabled":                      true,
-		"window_seconds":               240,
-		"min_samples":                  15,
-		"overload_rate_threshold":      0.25,
-		"consecutive_overload_limit":   5,
-		"exclude_model_patterns":       []string{"luna", "preview"},
-		"quarantine_hours":             48,
-		"action":                       "disable_schedulable",
-		"notify_lark_enabled":          true,
-		"notify_lark_webhook_url":      rawWebhook,
-		"alert_cooldown_minutes":       45,
+		"oauth_same_account_retry_max":      0,
+		"feed_sticky_escape":                true,
+		"include_route_rate_limit_exceeded": false,
+		"enabled":                           true,
+		"window_seconds":                    240,
+		"min_samples":                       15,
+		"overload_rate_threshold":           0.25,
+		"consecutive_overload_limit":        5,
+		"exclude_model_patterns":            []string{"luna", "preview"},
+		"quarantine_hours":                  48,
+		"action":                            "disable_schedulable",
+		"notify_lark_enabled":               true,
+		"notify_lark_webhook_url":           rawWebhook,
+		"alert_cooldown_minutes":            45,
 	})
 	require.Equal(t, http.StatusOK, putRec.Code, putRec.Body.String())
 	require.NotContains(t, putRec.Body.String(), "abcdef12-3456-7890-abcd-ef1234567890")
 	updated := decodeOpenAIOAuthOverloadQuarantineResp(t, putRec)
 	require.Equal(t, 0, updated.OAuthSameAccountRetryMax)
 	require.True(t, updated.FeedStickyEscape)
+	require.False(t, updated.IncludeRouteRateLimitExceeded)
 	require.True(t, updated.Enabled)
 	require.True(t, updated.NotifyLarkWebhookConfigured)
 	require.Equal(t, service.MaskLarkWebhookURL(rawWebhook), updated.NotifyLarkWebhookURL)
@@ -110,6 +113,8 @@ func TestOpenAIOAuthOverloadQuarantineSettings_GetDefaultsAndRoundTripAndWebhook
 		"notify_lark_webhook_url": updated.NotifyLarkWebhookURL,
 	})
 	require.Equal(t, http.StatusOK, putMaskedRec.Code, putMaskedRec.Body.String())
+	putMasked := decodeOpenAIOAuthOverloadQuarantineResp(t, putMaskedRec)
+	require.False(t, putMasked.IncludeRouteRateLimitExceeded, "omitting include_route_rate_limit_exceeded in partial PUT must preserve existing value")
 	storedRaw := repo.values[service.SettingKeyOpenAIOAuthOverloadQuarantineSettings]
 	require.Contains(t, storedRaw, rawWebhook)
 

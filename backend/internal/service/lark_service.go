@@ -58,20 +58,21 @@ func NewLarkServiceWithHTTPClient(client *http.Client) *LarkService {
 
 // OpenAIOAuthOverloadQuarantineNotifyInfo holds fields rendered in the Codex OAuth overload quarantine card.
 type OpenAIOAuthOverloadQuarantineNotifyInfo struct {
-	AccountID         int64
-	AccountName       string
-	ProxySummary      string
-	WeeklyUsedPercent *float64
-	Action            string // "shadow" or "disable_schedulable"
-	TriggerMode       string
-	OverloadedCount   int
-	TotalSamples      int
-	OverloadRate      float64
-	ConsecutiveCount  int
-	WindowSeconds     int
-	QuarantineUntil   time.Time
-	QuarantineCount   int
-	Reason            string
+	AccountID           int64
+	AccountName         string
+	ProxySummary        string
+	WeeklyUsedPercent   *float64
+	Action              string // "shadow" or "disable_schedulable"
+	TriggerMode         string
+	OverloadedCount     int
+	RouteRateLimitCount int
+	TotalSamples        int
+	OverloadRate        float64
+	ConsecutiveCount    int
+	WindowSeconds       int
+	QuarantineUntil     time.Time
+	QuarantineCount     int
+	Reason              string
 }
 
 // PaymentOrderNotifyInfo holds the data needed to build a payment order notification card.
@@ -897,6 +898,9 @@ func buildOpenAIOAuthOverloadQuarantineCard(info *OpenAIOAuthOverloadQuarantineN
 	windowStats := fmt.Sprintf("%d / %d (%.1f%%)", info.OverloadedCount, info.TotalSamples, info.OverloadRate*100)
 	if info.ConsecutiveCount > 0 {
 		windowStats = fmt.Sprintf("%s · 连续 %d 次", windowStats, info.ConsecutiveCount)
+	}
+	if info.RouteRateLimitCount > 0 {
+		windowStats = fmt.Sprintf("%s · 429 route_rate_limit_exceeded %d 次", windowStats, info.RouteRateLimitCount)
 	}
 
 	untilText := "-"

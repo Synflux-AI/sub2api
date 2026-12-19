@@ -1927,3 +1927,282 @@ func TestOpenAIOAuthOverloadQuarantine_LarkCardHydratesLockedExitIPAndPrimaryFal
 	require.NotContains(t, cardText, "cust-demo-zone-res")
 	require.NotContains(t, cardText, "super-secret-proxy-password-xyz")
 }
+
+func TestOpenAIOAuthRouteRateLimitExceeded_DetectionAndOrdinary429Isolation(t *testing.T) {
+	routeLimitBody := []byte(`{"detail":"Rate limit exceeded","error":{"code":"route_rate_limit_exceeded","message":"Rate limit exceeded"}}`)
+	require.True(t, isOpenAIRouteRateLimitExceeded(http.StatusTooManyRequests, "", routeLimitBody))
+	require.True(t, isOpenAIRouteRateLimitExceeded(http.StatusTooManyRequests, "", []byte(`{"type":"response.failed","response":{"error":{"code":"route_rate_limit_exceeded","message":"Rate limit exceeded"}}}`)))
+	require.True(t, isOpenAIRouteRateLimitExceeded(http.StatusTooManyRequests, "", []byte(`{"error":{"code":"ROUTE_RATE_LIMIT_EXCEEDED"}}`)))
+	require.True(t, isOpenAIRouteRateLimitExceeded(http.StatusTooManyRequests, "", []byte(`{"detail":{"code":"route_rate_limit_exceeded"}}`)))
+	require.True(t, isOpenAIRouteRateLimitExceeded(http.StatusTooManyRequests, "", []byte(`{"error":{"message":"hit route_rate_limit_exceeded on route"}}`)))
+	require.True(t, isOpenAIRouteRateLimitExceeded(http.StatusTooManyRequests, "route_rate_limit_exceeded", nil))
+	require.True(t, isOpenAIRouteRateLimitExceeded(http.StatusTooManyRequests, "", []byte(`plain text route_rate_limit_exceeded`)))
+
+	// Ordinary 429 responses must NOT be misclassified.
+	require.False(t, isOpenAIRouteRateLimitExceeded(http.StatusTooManyRequests, "", []byte(`{"error":{"type":"rate_limit_error","code":"rate_limit_exceeded","message":"Rate limit reached"}}`)))
+	require.False(t, isOpenAIRouteRateLimitExceeded(http.StatusTooManyRequests, "", []byte(`{"detail":"Rate limit exceeded"}`)))
+	require.False(t, isOpenAIRouteRateLimitExceeded(http.StatusTooManyRequests, "", []byte(`{"error":{"message":"Concurrency limit exceeded"}}`)))
+
+	// Non-429 status must NOT be classified as 429 route_rate_limit_exceeded.
+	require.False(t, isOpenAIRouteRateLimitExceeded(http.StatusBadRequest, "", routeLimitBody))
+	require.False(t, isOpenAIRouteRateLimitExceeded(http.StatusServiceUnavailable, "", routeLimitBody))
+	require.False(t, isOpenAIRouteRateLimitExceeded(http.StatusInternalServerError, "", routeLimitBody))
+}
+
+func TestOpenAIOAuthRouteRateLimitExceeded_LegacyConfigCompatibilityAndToggle(t *testing.T) {
+	// Legacy JSON stored in DB before include_route_rate_limit_exceeded existed must default to true.
+	legacyJSON := `{"oauth_same_account_retry_max":0,"feed_sticky_escape":false,"enabled":true,"window_seconds":180,"min_samples":5,"overload_rate_threshold":0.2,"consecutive_overload_limit":2,"exclude_model_patterns":["luna"],"quarantine_hours":36,"action":"shadow","notify_lark_enabled":false,"alert_cooldown_minutes":30}`
+	settingSvc := newTestSettingServiceWithOverloadQuarantine(t, nil, map[string]string{
+		SettingKeyOpenAIOAuthOverloadQuarantineSettings: legacyJSON,
+	})
+	got, err := settingSvc.GetOpenAIOAuthOverloadQuarantineSettings(context.Background())
+	require.NoError(t, err)
+	require.True(t, got.IncludeRouteRateLimitExceeded, "legacy config without include_route_rate_limit_exceeded must default to enabled")
+
+	routeLimitBody := []byte(`{"detail":"Rate limit exceeded","error":{"code":"route_rate_limit_exceeded","message":"Rate limit exceeded"}}`)
+	oauthAcc := &Account{ID: 1601, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Name: "codex-legacy-1601", Schedulable: true}
+	svc := &OpenAIGatewayService{settingService: settingSvc}
+
+	failoverErr := svc.newOpenAIAccountFailoverError(oauthAcc, http.StatusTooManyRequests, nil, routeLimitBody, "Rate limit exceeded", false, false)
+	require.True(t, failoverErr.RequestScopedTransient)
+	require.False(t, failoverErr.RetryableOnSameAccount)
+	require.NotNil(t, failoverErr.SameAccountRetryMaxOverride)
+	require.Equal(t, 0, *failoverErr.SameAccountRetryMaxOverride)
+
+	// Explicitly disabling include_route_rate_limit_exceeded falls back to ordinary 429 behavior.
+	disabledCfg := DefaultOpenAIOAuthOverloadQuarantineSettings()
+	disabledCfg.OAuthSameAccountRetryMax = 0
+	disabledCfg.Enabled = true
+	disabledCfg.ConsecutiveOverloadLimit = 1
+	disabledCfg.IncludeRouteRateLimitExceeded = false
+	disabledCfg.NotifyLarkEnabled = false
+	disabledSettingSvc := newTestSettingServiceWithOverloadQuarantine(t, disabledCfg, nil)
+	disabledRepo := newOverloadQuarantineAccountRepoStub(oauthAcc)
+	disabledSvc := &OpenAIGatewayService{
+		accountRepo:    disabledRepo,
+		settingService: disabledSettingSvc,
+	}
+
+	disabledSvc.handleOpenAIAccountUpstreamError(context.Background(), oauthAcc, http.StatusTooManyRequests, nil, routeLimitBody, "gpt-5.4")
+	disabledSvc.waitOpenAIOAuthOverloadQuarantineAsync()
+	require.Empty(t, disabledRepo.setSchedulableLog)
+	st := disabledSvc.getOpenAIOAuthOverloadQuarantineTracker().stateFor(oauthAcc.ID)
+	require.Zero(t, st.overloadedCount)
+	require.Zero(t, st.routeRateLimitCount)
+
+	disabledFailover := disabledSvc.newOpenAIAccountFailoverError(oauthAcc, http.StatusTooManyRequests, nil, routeLimitBody, "Rate limit exceeded", false, false)
+	require.False(t, disabledFailover.RequestScopedTransient)
+	require.True(t, disabledFailover.RetryableOnSameAccount)
+	require.Nil(t, disabledFailover.SameAccountRetryMaxOverride)
+}
+
+func TestOpenAIOAuthRouteRateLimitExceeded_SameAccountRetryMaxFailoverAndIsolation(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	routeLimitBody := []byte(`{"detail":"Rate limit exceeded","error":{"code":"route_rate_limit_exceeded","message":"Rate limit exceeded"}}`)
+	ordinary429Body := []byte(`{"error":{"type":"rate_limit_error","code":"rate_limit_exceeded","message":"Rate limit reached"}}`)
+	sseRouteLimitPayload := []byte(`{"type":"error","error":{"type":"rate_limit_error","code":"route_rate_limit_exceeded","message":"Rate limit exceeded"}}`)
+
+	for _, retryMax := range []int{-1, 0, 1} {
+		t.Run(fmt.Sprintf("oauth_same_account_retry_max=%d", retryMax), func(t *testing.T) {
+			cfg := DefaultOpenAIOAuthOverloadQuarantineSettings()
+			cfg.OAuthSameAccountRetryMax = retryMax
+			cfg.FeedStickyEscape = true
+			settingSvc := newTestSettingServiceWithOverloadQuarantine(t, cfg, nil)
+			svc := &OpenAIGatewayService{
+				cfg:            &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}},
+				settingService: settingSvc,
+			}
+
+			oauthAcc := &Account{ID: 1701, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Name: "codex-1701"}
+			apiKeyAcc := &Account{ID: 1702, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Name: "apikey-1702"}
+			grokOAuthAcc := &Account{ID: 1703, Platform: PlatformGrok, Type: AccountTypeOAuth, Name: "grok-1703"}
+
+			// 1. HTTP passthrough failover path
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			httpErr := svc.handleFailoverErrorResponsePassthrough(
+				context.Background(),
+				&http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{}},
+				c, oauthAcc, []byte(`{"model":"gpt-5.4"}`), routeLimitBody,
+			)
+			var httpFailover *UpstreamFailoverError
+			require.ErrorAs(t, httpErr, &httpFailover)
+			require.True(t, httpFailover.RequestScopedTransient)
+			require.True(t, httpFailover.ScheduleFailureReported)
+			switch retryMax {
+			case -1:
+				require.True(t, httpFailover.RetryableOnSameAccount)
+				require.Nil(t, httpFailover.SameAccountRetryMaxOverride)
+			case 0:
+				require.False(t, httpFailover.RetryableOnSameAccount)
+				require.NotNil(t, httpFailover.SameAccountRetryMaxOverride)
+				require.Equal(t, 0, *httpFailover.SameAccountRetryMaxOverride)
+			case 1:
+				require.True(t, httpFailover.RetryableOnSameAccount)
+				require.NotNil(t, httpFailover.SameAccountRetryMaxOverride)
+				require.Equal(t, 1, *httpFailover.SameAccountRetryMaxOverride)
+				require.Zero(t, httpFailover.SameAccountRetryMax)
+			}
+
+			// 2. SSE / WS stream failover path
+			streamFailover := svc.newOpenAIStreamFailoverErrorWithModel(nil, oauthAcc, true, "req-sse-rrl", sseRouteLimitPayload, "Rate limit exceeded", "gpt-5.4", http.Header{})
+			require.True(t, streamFailover.RequestScopedTransient)
+			switch retryMax {
+			case -1:
+				require.True(t, streamFailover.RetryableOnSameAccount)
+				require.Nil(t, streamFailover.SameAccountRetryMaxOverride)
+			case 0:
+				require.False(t, streamFailover.RetryableOnSameAccount)
+				require.NotNil(t, streamFailover.SameAccountRetryMaxOverride)
+				require.Equal(t, 0, *streamFailover.SameAccountRetryMaxOverride)
+			case 1:
+				require.True(t, streamFailover.RetryableOnSameAccount)
+				require.NotNil(t, streamFailover.SameAccountRetryMaxOverride)
+				require.Equal(t, 1, *streamFailover.SameAccountRetryMaxOverride)
+			}
+
+			// 3. WS rate-limit failover helper
+			wsFailover := svc.newOpenAIWSRateLimitFailoverError(oauthAcc, http.Header{}, routeLimitBody, "Rate limit exceeded")
+			require.True(t, wsFailover.RequestScopedTransient)
+			if retryMax == 0 {
+				require.False(t, wsFailover.RetryableOnSameAccount)
+				require.NotNil(t, wsFailover.SameAccountRetryMaxOverride)
+				require.Equal(t, 0, *wsFailover.SameAccountRetryMaxOverride)
+			}
+
+			// 4. Ordinary 429 on OpenAI OAuth must NOT be overridden by oauth_same_account_retry_max=0.
+			ordinaryFailover := svc.newOpenAIAccountFailoverError(oauthAcc, http.StatusTooManyRequests, nil, ordinary429Body, "Rate limit reached", false, false)
+			require.False(t, ordinaryFailover.RequestScopedTransient)
+			require.True(t, ordinaryFailover.RetryableOnSameAccount)
+			require.Nil(t, ordinaryFailover.SameAccountRetryMaxOverride)
+			require.False(t, ordinaryFailover.ScheduleFailureReported)
+
+			// 5. Non-OAuth accounts must remain unaffected.
+			apiKeyFailover := svc.newOpenAIAccountFailoverError(apiKeyAcc, http.StatusTooManyRequests, nil, routeLimitBody, "Rate limit exceeded", false, false)
+			require.False(t, apiKeyFailover.RequestScopedTransient)
+			require.Nil(t, apiKeyFailover.SameAccountRetryMaxOverride)
+
+			grokFailover := svc.newOpenAIAccountFailoverError(grokOAuthAcc, http.StatusTooManyRequests, nil, routeLimitBody, "Rate limit exceeded", false, false)
+			require.False(t, grokFailover.RequestScopedTransient)
+			require.Nil(t, grokFailover.SameAccountRetryMaxOverride)
+		})
+	}
+}
+
+func TestOpenAIOAuthRouteRateLimitExceeded_SlidingWindowQuarantineExcludeAndAlert(t *testing.T) {
+	var receivedCard atomic.Value
+	larkServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		receivedCard.Store(string(b))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":0,"msg":"ok"}`))
+	}))
+	defer larkServer.Close()
+
+	cfg := DefaultOpenAIOAuthOverloadQuarantineSettings()
+	cfg.Enabled = true
+	cfg.WindowSeconds = 180
+	cfg.MinSamples = 5
+	cfg.OverloadRateThreshold = 0.60
+	cfg.ConsecutiveOverloadLimit = 0
+	cfg.ExcludeModelPatterns = []string{"luna"}
+	cfg.QuarantineHours = 36
+	cfg.Action = OpenAIOAuthOverloadActionDisableSchedulable
+	cfg.NotifyLarkEnabled = true
+	cfg.AlertCooldownMinutes = 30
+
+	globalLarkCfg, err := json.Marshal(&OpsLarkNotificationConfig{
+		Enabled:    true,
+		Mode:       "webhook",
+		WebhookURL: larkServer.URL + "/hook/route-limit-secret-token-9999",
+	})
+	require.NoError(t, err)
+
+	settingSvc := newTestSettingServiceWithOverloadQuarantine(t, cfg, map[string]string{
+		SettingKeyOpsLarkNotificationConfig: string(globalLarkCfg),
+	})
+
+	used52 := 52.0
+	account := &Account{
+		ID:          1801,
+		Name:        "codex-rrl-1801",
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
+		Schedulable: true,
+		Proxy:       &Proxy{ID: 8, Name: "sg-01", Host: "198.51.100.8", Port: 8443},
+		Extra: map[string]any{
+			"codex_7d_used_percent": used52,
+		},
+	}
+	accountRepo := newOverloadQuarantineAccountRepoStub(account)
+	svc := &OpenAIGatewayService{
+		accountRepo:    accountRepo,
+		settingService: settingSvc,
+	}
+	svc.SetLarkService(NewLarkServiceWithHTTPClient(larkServer.Client()))
+
+	baseTime := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	now := baseTime
+	tracker := svc.getOpenAIOAuthOverloadQuarantineTracker()
+	tracker.nowFunc = func() time.Time { return now }
+
+	routeLimitBody := []byte(`{"detail":"Rate limit exceeded","error":{"code":"route_rate_limit_exceeded","message":"Rate limit exceeded"}}`)
+	overloadBody := []byte(`{"error":{"code":"server_is_overloaded","message":"Our servers are currently overloaded."}}`)
+	ordinary429Body := []byte(`{"error":{"type":"rate_limit_error","code":"rate_limit_exceeded","message":"Rate limit reached"}}`)
+
+	// 1. Excluded models (requested or canonical) and ordinary 429 must be ignored.
+	for i := 0; i < 4; i++ {
+		svc.handleOpenAIAccountUpstreamError(withOpenAIRequestedModel(context.Background(), "gpt-5-luna-preview"), account, http.StatusTooManyRequests, nil, routeLimitBody, "gpt-5.4")
+		svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusTooManyRequests, nil, routeLimitBody, "codex-luna")
+		svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusTooManyRequests, nil, ordinary429Body, "gpt-5.4")
+		svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusTooManyRequests, nil, []byte(`{"detail":"Rate limit exceeded"}`), "gpt-5.4")
+	}
+	svc.waitOpenAIOAuthOverloadQuarantineAsync()
+	require.Empty(t, accountRepo.setSchedulableLog)
+	st := tracker.stateFor(account.ID)
+	require.Zero(t, st.overloadedCount)
+	require.Zero(t, st.routeRateLimitCount)
+
+	// 2. Old route_rate_limit_exceeded sample expires out of the 180s window cleanly.
+	svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusTooManyRequests, nil, routeLimitBody, "gpt-5.4")
+	require.Equal(t, 1, st.overloadedCount)
+	require.Equal(t, 1, st.routeRateLimitCount)
+
+	now = baseTime.Add(200 * time.Second)
+	// 2 ok + 1 server_is_overloaded + 2 route_rate_limit_exceeded => 3/5 (60%) triggers quarantine!
+	svc.ReportOpenAIAccountScheduleResultWithModel(context.Background(), account, "gpt-5.4", "gpt-5.4", true, nil)
+	svc.ReportOpenAIAccountScheduleResultWithModel(context.Background(), account, "gpt-5.4", "gpt-5.4", true, nil)
+	svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusServiceUnavailable, nil, overloadBody, "gpt-5.4")
+	svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusTooManyRequests, nil, routeLimitBody, "gpt-5.4")
+	svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusTooManyRequests, nil, routeLimitBody, "gpt-5.4")
+	svc.waitOpenAIOAuthOverloadQuarantineAsync()
+
+	require.Len(t, accountRepo.setSchedulableLog, 1)
+	require.False(t, accountRepo.setSchedulableLog[0].schedulable)
+	require.Len(t, accountRepo.updateExtraLog, 1)
+	reason, _ := accountRepo.updateExtraLog[0].updates[ExtraKeyCodexQuarantineReason].(string)
+	require.Contains(t, reason, "mode=overload_rate")
+	require.Contains(t, reason, "overloaded=3/5 (60.0%)")
+	require.Contains(t, reason, "route_rate_limit_exceeded=2")
+
+	// 3. Lark card stays compact (4 fields, no left border) and reflects route_rate_limit_exceeded count.
+	cardRaw, _ := receivedCard.Load().(string)
+	require.NotEmpty(t, cardRaw)
+	require.Contains(t, cardRaw, "3 / 5 (60.0%)")
+	require.Contains(t, cardRaw, "429 route_rate_limit_exceeded 2 次")
+	require.NotContains(t, cardRaw, "border")
+
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal([]byte(cardRaw), &payload))
+	card, ok := payload["card"].(map[string]any)
+	require.True(t, ok)
+	elements, ok := card["elements"].([]any)
+	require.True(t, ok)
+	require.Len(t, elements, 1)
+	divElem, ok := elements[0].(map[string]any)
+	require.True(t, ok)
+	fields, ok := divElem["fields"].([]any)
+	require.True(t, ok)
+	require.Len(t, fields, 4)
+}
