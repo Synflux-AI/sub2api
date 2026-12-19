@@ -22,25 +22,10 @@ CREATE TABLE IF NOT EXISTS account_test_logs (
     response_text  TEXT NOT NULL DEFAULT '',
     error_message  TEXT NOT NULL DEFAULT '',
     prompt         TEXT NOT NULL DEFAULT '',
-    recovered      BOOLEAN NOT NULL DEFAULT false,
-    pelican_verdict         VARCHAR(20),
-    pelican_failed_rules    JSONB,
-    pelican_svg_bytes       INT,
-    pelican_curve_commands  INT,
-    pelican_primitive_count INT,
-    pelican_group_count     INT
+    recovered      BOOLEAN NOT NULL DEFAULT false
 );
 
 CREATE INDEX IF NOT EXISTS idx_account_test_logs_created_id ON account_test_logs (created_at, id);
-
--- 这些列保持 NULL 表示非 pelican 测试，便于巡检脚本按 pelican_verdict 过滤。
-ALTER TABLE account_test_logs ADD COLUMN IF NOT EXISTS pelican_verdict VARCHAR(20);
-ALTER TABLE account_test_logs ADD COLUMN IF NOT EXISTS pelican_failed_rules JSONB;
-ALTER TABLE account_test_logs ADD COLUMN IF NOT EXISTS pelican_svg_bytes INT;
-ALTER TABLE account_test_logs ADD COLUMN IF NOT EXISTS pelican_curve_commands INT;
-ALTER TABLE account_test_logs ADD COLUMN IF NOT EXISTS pelican_primitive_count INT;
-ALTER TABLE account_test_logs ADD COLUMN IF NOT EXISTS pelican_group_count INT;
-
 
 -- 部署里配了 Analytics 只读账号时顺带授权；没有这个角色（未接 Analytics 的部署）就跳过。
 DO $$

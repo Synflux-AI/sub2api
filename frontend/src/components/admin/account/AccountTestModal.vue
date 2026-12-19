@@ -527,6 +527,7 @@ const previewImageUrl = ref('')
 const testMode = ref<'default' | 'compact' | 'pelican'>('default')
 const activeTestMode = ref<'default' | 'compact' | 'pelican'>('default')
 const rawResponseText = ref('')
+const serverPelicanVerdict = ref<PelicanSvgVerdict | null>(null)
 const grokTestMode = ref<'text' | 'image' | 'video' | 'search' | 'tts' | 'stt' | 'realtime'>('text')
 const uploadImageDataURL = ref('')
 const uploadImagePreview = ref('')
@@ -575,8 +576,10 @@ const pelicanSvgResult = computed<PelicanSvgResult | null>(() => {
 const pelicanSvgVerdict = computed<PelicanSvgVerdict | null>(() => {
   if (!isOpenAIAccount.value || activeTestMode.value !== 'pelican') return null
   if (status.value !== 'connecting' && status.value !== 'success') return null
+  if (status.value === 'success' && serverPelicanVerdict.value) return serverPelicanVerdict.value
   if (status.value === 'connecting' && !rawResponseText.value.toLowerCase().includes('</svg>')) return null
-  return calculatePelicanSvgVerdict(rawResponseText.value)
+  const verdict = calculatePelicanSvgVerdict(rawResponseText.value)
+  return status.value === 'connecting' && verdict.verdict === 'invalid' ? null : verdict
 })
 
 const pelicanVerdictLabel = computed(() => {
@@ -964,6 +967,7 @@ const resetState = () => {
   outputLines.value = []
   streamingContent.value = ''
   rawResponseText.value = ''
+  serverPelicanVerdict.value = null
   activeTestMode.value = 'default'
   errorMessage.value = ''
   generatedImages.value = []
@@ -1120,6 +1124,12 @@ const handleEvent = (event: {
   audio_url?: string
   video_url?: string
   mime_type?: string
+  verdict?: PelicanSvgVerdict['verdict']
+  failed_rules?: string[]
+  svg_bytes?: number
+  curve_commands?: number
+  primitive_count?: number
+  group_count?: number
 }) => {
   switch (event.type) {
     case 'test_start':
@@ -1198,6 +1208,21 @@ const handleEvent = (event: {
       break
 
     case 'test_complete':
+      if (activeTestMode.value === 'pelican' && event.success && event.verdict) {
+        const metricValues = [event.svg_bytes, event.curve_commands, event.primitive_count, event.group_count]
+        serverPelicanVerdict.value = {
+          verdict: event.verdict,
+          failed_rules: event.failed_rules ?? [],
+          metrics: metricValues.every((value) => typeof value === 'number')
+            ? {
+                svg_bytes: event.svg_bytes as number,
+                curve_commands: event.curve_commands as number,
+                primitive_count: event.primitive_count as number,
+                group_count: event.group_count as number
+              }
+            : null
+        }
+      }
       // Move streaming content to output lines
       if (streamingContent.value) {
         addLine(streamingContent.value, 'text-green-300')

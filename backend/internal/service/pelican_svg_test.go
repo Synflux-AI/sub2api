@@ -123,6 +123,40 @@ func TestCalculatePelicanSvgVerdict_ExtractsCompleteNestedSvgAndCountsAllDAttrib
 	require.Equal(t, 1, got.Metrics.GroupCount)
 }
 
+func TestCalculatePelicanSvgVerdict_PrefersFencedCodeBlock(t *testing.T) {
+	fullSVG := pelicanSVGFixture(10000, 80, 80, 12)
+	response := "正文示例 <svg/>\n```svg\n" + fullSVG + "\n```"
+
+	got := CalculatePelicanSvgVerdict(response)
+	require.Equal(t, "normal", got.Verdict)
+	require.Equal(t, PelicanSvgMetrics{SVGBytes: 10000, CurveCommands: 80, PrimitiveCount: 80, GroupCount: 12}, got.Metrics)
+}
+
+func TestCalculatePelicanSvgVerdict_AllowsUndeclaredXLinkPrefix(t *testing.T) {
+	got := CalculatePelicanSvgVerdict(`<svg><use xlink:href="#pelican"/></svg>`)
+	require.Equal(t, "degraded", got.Verdict)
+}
+
+func TestPelicanSSEVerdictDoesNotRequireArchiveRepository(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	writer := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(writer)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/72/test", nil).WithContext(context.Background())
+	svc := &AccountTestService{}
+	svc.beginAccountTestLog(ctx, 72, "gpt-5.4", "", AccountTestModePelican, AccountTestOptions{})
+	svc.sendEvent(ctx, TestEvent{Type: "content", Text: pelicanSVGFixture(10000, 80, 80, 12)})
+	svc.sendEvent(ctx, TestEvent{Type: "test_complete", Success: true})
+	require.Contains(t, writer.Body.String(), `"verdict":"normal"`)
+}
+
+func TestParsePelicanSSEVerdictRequiresSuccessfulCompletion(t *testing.T) {
+	body := `data: {"type":"test_complete","success":false,"verdict":"invalid"}
+
+`
+	_, _, verdict := parseTestSSEOutputWithVerdict(body)
+	require.Nil(t, verdict)
+}
+
 func TestAccountTestLog_PelicanVerdictRunsBeforeResponseTruncation(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	fullSVG := pelicanSVGFixture(10000, 80, 80, 12)
@@ -165,6 +199,45 @@ func TestAccountTestLog_PelicanVerdictRunsBeforeResponseTruncation(t *testing.T)
 	require.Equal(t, 80, *row.PrimitiveCount)
 	require.Equal(t, 12, *row.GroupCount)
 	require.LessOrEqual(t, len([]byte(row.ResponseText)), accountTestLogResponseMax+20)
+}
+
+func TestAccountTestLog_PelicanFailureLeavesVerdictColumnsNull(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	upstream := &httpUpstreamRecorder{resp: &http.Response{
+		StatusCode: http.StatusUnauthorized,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"invalid key"}}`)),
+	}}
+	account := &Account{
+		ID:       73,
+		Name:     "pelican-failed-acc",
+		Platform: PlatformOpenAI,
+		Type:     AccountTypeAPIKey,
+		Credentials: map[string]any{
+			"api_key":  "test-api-key",
+			"base_url": "https://responses-upstream.example/v1",
+		},
+		Extra: map[string]any{openai_compat.ExtraKeyResponsesSupported: true},
+	}
+	repo := &fakeAccountTestLogRepo{}
+	svc := &AccountTestService{
+		accountRepo:  testLogAccountRepo{account: account},
+		httpUpstream: upstream,
+		cfg:          &config.Config{},
+		testLogRepo:  repo,
+	}
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/73/test", nil).WithContext(context.Background())
+	require.Error(t, svc.TestAccountConnection(ctx, account.ID, "gpt-5.4", "", AccountTestModePelican))
+	require.Len(t, repo.rows, 1)
+	row := repo.rows[0]
+	require.Equal(t, AccountTestLogStatusFailed, row.Status)
+	require.Empty(t, row.PelicanVerdict)
+	require.Empty(t, row.PelicanFailedRules)
+	require.Nil(t, row.SVGBytes)
+	require.Nil(t, row.CurveCommands)
+	require.Nil(t, row.PrimitiveCount)
+	require.Nil(t, row.GroupCount)
 }
 
 func quoteJSONString(value string) string {

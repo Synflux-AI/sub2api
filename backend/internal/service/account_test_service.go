@@ -3543,7 +3543,7 @@ func parseTestSSEOutputWithVerdict(body string) (responseText, errMsg string, ve
 		case "error":
 			errMsg = event.Error
 		case "test_complete":
-			if event.Verdict != "" {
+			if event.Success && event.Verdict != "" {
 				value := PelicanSvgVerdict{Verdict: event.Verdict, FailedRules: append([]string(nil), event.FailedRules...)}
 				if event.SVGBytes != nil && event.CurveCommands != nil && event.PrimitiveCount != nil && event.GroupCount != nil {
 					value.Metrics = PelicanSvgMetrics{SVGBytes: *event.SVGBytes, CurveCommands: *event.CurveCommands, PrimitiveCount: *event.PrimitiveCount, GroupCount: *event.GroupCount}

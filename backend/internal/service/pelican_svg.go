@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"regexp"
 	"strings"
 )
 
@@ -65,8 +66,23 @@ func CalculatePelicanSvgVerdict(response string) PelicanSvgVerdict {
 	return PelicanSvgVerdict{Verdict: verdict, FailedRules: failed, Metrics: metrics}
 }
 
-// extractPelicanSvg 提取第一个完整、平衡的 svg 元素，支持嵌套 svg 和自闭合根元素。
+var pelicanFencedBlockRE = regexp.MustCompile("(?is)```(?:svg|xml|html)?\\s*\\n?([\\s\\S]*?)```")
+
+// extractPelicanSvg 优先从 Markdown 代码块提取完整、平衡的 svg 元素，再回退到全文扫描。
 func extractPelicanSvg(input string) string {
+	if input == "" {
+		return ""
+	}
+	for _, match := range pelicanFencedBlockRE.FindAllStringSubmatch(input, -1) {
+		if candidate := extractBalancedPelicanSvg(match[1]); candidate != "" {
+			return candidate
+		}
+	}
+	return extractBalancedPelicanSvg(input)
+}
+
+// extractBalancedPelicanSvg 提取第一个完整、平衡的 svg 元素，支持嵌套 svg 和自闭合根元素。
+func extractBalancedPelicanSvg(input string) string {
 	if input == "" {
 		return ""
 	}

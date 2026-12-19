@@ -319,8 +319,10 @@ export function calculatePelicanSvgVerdict(response: string): PelicanSvgVerdict 
   const svg = extractRawSvgFromResponse(response)
   if (!svg) return invalidPelicanSvgVerdict()
 
+  const svgBytes = new TextEncoder().encode(svg).length
+  const normalizedSvg = ensureSvgNamespaces(svg)
   const parser = new DOMParser()
-  const document = parser.parseFromString(svg, 'image/svg+xml')
+  const document = parser.parseFromString(normalizedSvg, 'image/svg+xml')
   const parserError = document.getElementsByTagName('parsererror')[0] || document.querySelector('parsererror')
   const root = document.documentElement
   if (parserError || !root || (root.localName || root.tagName || '').toLowerCase() !== 'svg') {
@@ -329,7 +331,7 @@ export function calculatePelicanSvgVerdict(response: string): PelicanSvgVerdict 
 
   const elements = [root, ...Array.from(root.querySelectorAll('*'))]
   const metrics: PelicanSvgMetrics = {
-    svg_bytes: new TextEncoder().encode(svg).length,
+    svg_bytes: svgBytes,
     curve_commands: 0,
     primitive_count: 0,
     group_count: 0

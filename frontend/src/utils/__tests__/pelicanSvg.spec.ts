@@ -155,6 +155,10 @@ describe('pelicanSvg', () => {
       verdict: 'suspect',
       failed_rules: ['primitive_count']
     })
+    expect(calculatePelicanSvgVerdict(pelicanSvgFixture(9999, 79, 79, 11))).toMatchObject({
+      verdict: 'degraded',
+      failed_rules: ['svg_bytes', 'curve_commands', 'primitive_count', 'group_count']
+    })
     expect(calculatePelicanSvgVerdict(pelicanSvgFixture(10000, 80, 80, 11))).toMatchObject({
       verdict: 'suspect',
       failed_rules: ['group_count']
@@ -175,5 +179,19 @@ describe('pelicanSvg', () => {
     const svg = '<svg><g><path d="M0 C1 Q2"/><circle d="A1"/></g><svg><rect/></svg></svg>'
     const result = calculatePelicanSvgVerdict(svg)
     expect(result.metrics).toMatchObject({ curve_commands: 3, primitive_count: 3, group_count: 1 })
+  })
+
+  it('prefers a fenced complete SVG over an earlier prose example', () => {
+    const response = '正文示例 <svg/>\n```svg\n' + pelicanSvgFixture(10000, 80, 80, 12) + '\n```'
+    expect(calculatePelicanSvgVerdict(response)).toMatchObject({
+      verdict: 'normal',
+      metrics: { svg_bytes: 10000, curve_commands: 80, primitive_count: 80, group_count: 12 }
+    })
+  })
+
+  it('keeps the verdict valid when xlink namespace is omitted', () => {
+    const result = calculatePelicanSvgVerdict('<svg><use xlink:href="#pelican"/></svg>')
+    expect(result).toMatchObject({ verdict: 'degraded' })
+    expect(result.metrics?.svg_bytes).toBe(new TextEncoder().encode('<svg><use xlink:href="#pelican"/></svg>').length)
   })
 })

@@ -546,8 +546,7 @@ const scheduledVerdictLabel = (verdict: NonNullable<ScheduledTestResult['verdict
 const scheduledVerdictClass = (verdict: NonNullable<ScheduledTestResult['verdict']>) => {
   if (verdict === 'normal') return 'bg-green-100 text-green-700 dark:bg-green-500/20 dark:text-green-400'
   if (verdict === 'suspect') return 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400'
-  if (verdict === 'degraded') return 'bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-400'
-  return 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-400'
+  return 'bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-400'
 }
 
 const scheduledMetricValue = (result: ScheduledTestResult, key: typeof scheduledMetrics[number]['key']) => {

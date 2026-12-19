@@ -86,7 +86,7 @@ type accountTestLogRecorder struct {
 }
 
 func (s *AccountTestService) beginAccountTestLog(c *gin.Context, accountID int64, modelID, prompt, mode string, opts AccountTestOptions) {
-	if s == nil || s.testLogRepo == nil {
+	if s == nil || (s.testLogRepo == nil && mode != AccountTestModePelican) {
 		return
 	}
 	source := AccountTestLogSourceManual
@@ -175,9 +175,6 @@ func (s *AccountTestService) finishAccountTestLog(c *gin.Context, testErr error,
 	entry.Recovered = recovered
 	entry.LatencyMs = time.Since(rec.startedAt).Milliseconds()
 	entry.ResponseText = accountTestLogResponse(rec.texts.String(), rec.media)
-	if rec.entry.Mode == AccountTestModePelican {
-		applyPelicanVerdictToAccountTestLog(&entry, CalculatePelicanSvgVerdict(rec.fullText.String()))
-	}
 	errMsg := rec.errMsg
 	if rec.completed && rec.completedOK && errMsg == "" && testErr == nil {
 		entry.Status = AccountTestLogStatusSuccess
@@ -196,6 +193,9 @@ func (s *AccountTestService) finishAccountTestLog(c *gin.Context, testErr error,
 		if errMsg == "" {
 			errMsg = "测试未返回结果"
 		}
+	}
+	if rec.entry.Mode == AccountTestModePelican && entry.Status == AccountTestLogStatusSuccess {
+		applyPelicanVerdictToAccountTestLog(&entry, CalculatePelicanSvgVerdict(rec.fullText.String()))
 	}
 	entry.ErrorMessage = truncateString(redactAccountTestLogText(errMsg), accountTestLogErrorMax)
 
