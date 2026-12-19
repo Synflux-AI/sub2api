@@ -230,21 +230,28 @@
         </button>
       </div>
 
-      <div v-if="pelicanSvgResult" class="space-y-2">
+      <div v-if="pelicanSvgResult || pelicanSvgVerdict" class="space-y-2">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
             <span class="text-xs font-medium text-gray-600 dark:text-gray-300">
               {{ t('admin.accounts.openai.pelicanPreviewTitle') }}
             </span>
             <span
-              v-if="pelicanSvgResult.status === 'ok'"
-              class="inline-flex items-center gap-1 rounded-full bg-green-100 px-2 py-0.5 text-[11px] font-medium text-green-700 dark:bg-green-500/20 dark:text-green-400"
+              v-if="pelicanSvgVerdict"
+              data-test="pelican-verdict"
+              :class="[
+                'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium',
+                pelicanSvgVerdict.verdict === 'normal'
+                  ? 'border-green-200 bg-green-50 text-green-700 dark:border-green-500/30 dark:bg-green-500/10 dark:text-green-400'
+                  : pelicanSvgVerdict.verdict === 'suspect'
+                    ? 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-400'
+                    : 'border-red-200 bg-red-50 text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-400'
+              ]"
             >
-              <Icon name="checkCircle" size="xs" :stroke-width="2" />
-              {{ t('admin.accounts.openai.pelicanSvgValid') }}
+              {{ pelicanVerdictLabel }}
             </span>
           </div>
-          <div v-if="pelicanSvgResult.status === 'ok'" class="flex items-center gap-2">
+          <div v-if="pelicanSvgResult?.status === 'ok'" class="flex items-center gap-2">
             <button
               type="button"
               class="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50 dark:border-dark-500 dark:bg-dark-700 dark:text-gray-200 dark:hover:bg-dark-600"
@@ -265,7 +272,26 @@
         </div>
 
         <div
-          v-if="pelicanSvgResult.status === 'ok'"
+          v-if="pelicanSvgVerdict"
+          data-test="pelican-metrics"
+          class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-gray-200 bg-gray-50 px-2.5 py-1.5 text-[11px] text-gray-600 dark:border-dark-500 dark:bg-dark-700 dark:text-gray-300"
+        >
+          <span :class="pelicanRuleFailed('svg_bytes') ? 'font-semibold text-red-600 dark:text-red-400' : ''">
+            {{ t('admin.accounts.openai.pelicanMetricBytes') }} {{ pelicanMetricValue('svg_bytes') }}
+          </span>
+          <span :class="pelicanRuleFailed('primitive_count') ? 'font-semibold text-red-600 dark:text-red-400' : ''">
+            {{ t('admin.accounts.openai.pelicanMetricPrimitives') }} {{ pelicanMetricValue('primitive_count') }}
+          </span>
+          <span :class="pelicanRuleFailed('curve_commands') ? 'font-semibold text-red-600 dark:text-red-400' : ''">
+            {{ t('admin.accounts.openai.pelicanMetricCurves') }} {{ pelicanMetricValue('curve_commands') }}
+          </span>
+          <span :class="pelicanRuleFailed('group_count') ? 'font-semibold text-red-600 dark:text-red-400' : ''">
+            {{ t('admin.accounts.openai.pelicanMetricGroups') }} {{ pelicanMetricValue('group_count') }}
+          </span>
+        </div>
+
+        <div
+          v-if="pelicanSvgResult?.status === 'ok'"
           class="group/img relative cursor-pointer overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm transition hover:border-primary-300 hover:shadow-md dark:border-dark-500"
           @click="previewImageUrl = pelicanSvgResult.dataUrl"
         >
@@ -283,7 +309,7 @@
         </div>
 
         <div
-          v-else-if="pelicanSvgResult.status === 'invalid'"
+          v-else-if="pelicanSvgResult?.status === 'invalid'"
           class="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
         >
           <Icon name="exclamationTriangle" size="sm" class="mt-0.5 shrink-0" :stroke-width="2" />
@@ -454,9 +480,11 @@ import { buildApiUrl } from '@/api/client'
 import { ADMIN_UI_REQUEST_HEADER } from '@/api/adminUIRequest'
 import { adminAPI } from '@/api/admin'
 import {
+  calculatePelicanSvgVerdict,
   extractRawSvgFromResponse,
   sanitizePelicanSvg,
-  type PelicanSvgResult
+  type PelicanSvgResult,
+  type PelicanSvgVerdict
 } from '@/utils/pelicanSvg'
 import type { Account, ClaudeModel } from '@/types'
 
@@ -499,6 +527,7 @@ const previewImageUrl = ref('')
 const testMode = ref<'default' | 'compact' | 'pelican'>('default')
 const activeTestMode = ref<'default' | 'compact' | 'pelican'>('default')
 const rawResponseText = ref('')
+const serverPelicanVerdict = ref<PelicanSvgVerdict | null>(null)
 const grokTestMode = ref<'text' | 'image' | 'video' | 'search' | 'tts' | 'stt' | 'realtime'>('text')
 const uploadImageDataURL = ref('')
 const uploadImagePreview = ref('')
@@ -544,6 +573,29 @@ const pelicanSvgResult = computed<PelicanSvgResult | null>(() => {
   if (status.value !== 'success') return null
   return sanitizePelicanSvg(extractedPelicanRawSvg.value)
 })
+const pelicanSvgVerdict = computed<PelicanSvgVerdict | null>(() => {
+  if (!isOpenAIAccount.value || activeTestMode.value !== 'pelican') return null
+  if (status.value !== 'connecting' && status.value !== 'success') return null
+  if (status.value === 'success' && serverPelicanVerdict.value) return serverPelicanVerdict.value
+  if (status.value === 'connecting' && !rawResponseText.value.toLowerCase().includes('</svg>')) return null
+  const verdict = calculatePelicanSvgVerdict(rawResponseText.value)
+  return status.value === 'connecting' && verdict.verdict === 'invalid' ? null : verdict
+})
+
+const pelicanVerdictLabel = computed(() => {
+  const verdict = pelicanSvgVerdict.value?.verdict
+  if (verdict === 'normal') return t('admin.accounts.openai.pelicanVerdictNormal')
+  if (verdict === 'suspect') return t('admin.accounts.openai.pelicanVerdictSuspect')
+  if (verdict === 'degraded') return t('admin.accounts.openai.pelicanVerdictDegraded')
+  if (verdict === 'invalid') return t('admin.accounts.openai.pelicanVerdictInvalid')
+  return ''
+})
+
+const pelicanMetricValue = (key: keyof NonNullable<PelicanSvgVerdict['metrics']>) => {
+  return pelicanSvgVerdict.value?.metrics?.[key] ?? '—'
+}
+
+const pelicanRuleFailed = (key: string) => pelicanSvgVerdict.value?.failed_rules.includes(key) ?? false
 const grokTestModeOptions = computed(() => [
   { value: 'text', label: t('admin.accounts.grok.testModeText') },
   { value: 'image', label: t('admin.accounts.grok.testModeImage') },
@@ -915,6 +967,7 @@ const resetState = () => {
   outputLines.value = []
   streamingContent.value = ''
   rawResponseText.value = ''
+  serverPelicanVerdict.value = null
   activeTestMode.value = 'default'
   errorMessage.value = ''
   generatedImages.value = []
@@ -1071,6 +1124,12 @@ const handleEvent = (event: {
   audio_url?: string
   video_url?: string
   mime_type?: string
+  verdict?: PelicanSvgVerdict['verdict']
+  failed_rules?: string[]
+  svg_bytes?: number
+  curve_commands?: number
+  primitive_count?: number
+  group_count?: number
 }) => {
   switch (event.type) {
     case 'test_start':
@@ -1149,6 +1208,21 @@ const handleEvent = (event: {
       break
 
     case 'test_complete':
+      if (activeTestMode.value === 'pelican' && event.success && event.verdict) {
+        const metricValues = [event.svg_bytes, event.curve_commands, event.primitive_count, event.group_count]
+        serverPelicanVerdict.value = {
+          verdict: event.verdict,
+          failed_rules: event.failed_rules ?? [],
+          metrics: metricValues.every((value) => typeof value === 'number')
+            ? {
+                svg_bytes: event.svg_bytes as number,
+                curve_commands: event.curve_commands as number,
+                primitive_count: event.primitive_count as number,
+                group_count: event.group_count as number
+              }
+            : null
+        }
+      }
       // Move streaming content to output lines
       if (streamingContent.value) {
         addLine(streamingContent.value, 'text-green-300')

@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
@@ -17,11 +18,32 @@ func NewAccountTestLogRepository(db *sql.DB) service.AccountTestLogRepository {
 
 // Create 只写不改：created_at 取数据库的 NOW()（写入时刻），Analytics 按它追增量同步。
 func (r *accountTestLogRepository) Create(ctx context.Context, e *service.AccountTestLog) error {
-	_, err := r.db.ExecContext(ctx, `
+	failedRules, err := pelicanFailedRulesJSON(e.PelicanFailedRules)
+	if err != nil {
+		return err
+	}
+	_, err = r.db.ExecContext(ctx, `
 		INSERT INTO account_test_logs (started_at, source, account_id, account_name, platform, model, mode, operator_id, operator_email,
-			status, latency_ms, response_text, error_message, prompt, recovered)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+			status, latency_ms, response_text, error_message, prompt, recovered, pelican_verdict, pelican_failed_rules,
+			pelican_svg_bytes, pelican_curve_commands, pelican_primitive_count, pelican_group_count)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+			$18, $19, $20, $21)
 	`, e.StartedAt, e.Source, e.AccountID, e.AccountName, e.Platform, e.Model, e.Mode, e.OperatorID, e.OperatorEmail,
-		e.Status, e.LatencyMs, e.ResponseText, e.ErrorMessage, e.Prompt, e.Recovered)
+		e.Status, e.LatencyMs, e.ResponseText, e.ErrorMessage, e.Prompt, e.Recovered, nullableString(e.PelicanVerdict), failedRules,
+		e.SVGBytes, e.CurveCommands, e.PrimitiveCount, e.GroupCount)
 	return err
+}
+
+func pelicanFailedRulesJSON(rules []string) ([]byte, error) {
+	if len(rules) == 0 {
+		return nil, nil
+	}
+	return json.Marshal(rules)
+}
+
+func nullableString(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
 }

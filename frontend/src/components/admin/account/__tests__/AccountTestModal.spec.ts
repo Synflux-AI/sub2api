@@ -342,6 +342,48 @@ describe('AccountTestModal', () => {
     expect(wrapper.text()).toContain('admin.accounts.openai.pelicanSvgMissing')
   })
 
+  it('OpenAI 鹈鹕测试成功后优先展示后端 SSE 判定和指标', async () => {
+    getAvailableModels.mockResolvedValue([
+      { id: 'gpt-5.4', display_name: 'GPT-5.4' }
+    ])
+    const smallSvg = '<svg><circle cx="20" cy="20" r="10"/></svg>'
+    global.fetch = vi.fn().mockResolvedValue(
+      createStreamResponse([
+        'data: {"type":"test_start","model":"gpt-5.4"}\n',
+        `data: ${JSON.stringify({ type: 'content', text: smallSvg })}\n`,
+        `data: ${JSON.stringify({
+          type: 'test_complete',
+          success: true,
+          verdict: 'normal',
+          failed_rules: [],
+          svg_bytes: 10000,
+          curve_commands: 80,
+          primitive_count: 80,
+          group_count: 12
+        })}\n`
+      ])
+    ) as any
+
+    const wrapper = mountModal({
+      id: 47,
+      name: 'OpenAI API Key',
+      platform: 'openai',
+      type: 'apikey',
+      status: 'active'
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+
+    ;(wrapper.vm as any).selectedModelId = 'gpt-5.4'
+    ;(wrapper.vm as any).testMode = 'pelican'
+    await (wrapper.vm as any).startTest()
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="pelican-verdict"]').text()).toContain('admin.accounts.openai.pelicanVerdictNormal')
+    expect(wrapper.find('[data-test="pelican-metrics"]').text()).toContain('10000')
+  })
+
   it('OpenAI 鹈鹕测试返回畸形 SVG 时展示解析失败告警且不提供复制和下载', async () => {
     getAvailableModels.mockResolvedValue([
       { id: 'gpt-5.4', display_name: 'GPT-5.4' }
