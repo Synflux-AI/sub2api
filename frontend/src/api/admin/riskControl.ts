@@ -90,6 +90,8 @@ export interface ContentModerationConfig extends ModerationPolicy {
   block_status: number
   block_message: string
   email_on_hit: boolean
+  email_cooldown_minutes?: number
+  email_daily_limit?: number
   auto_ban_enabled: boolean
   session_cooldown_enabled?: boolean
   session_cooldown_ttl_seconds?: number
@@ -235,6 +237,8 @@ export interface UpdateContentModerationConfig extends ModerationPolicy {
   block_status?: number
   block_message?: string
   email_on_hit?: boolean
+  email_cooldown_minutes?: number
+  email_daily_limit?: number
   auto_ban_enabled?: boolean
   session_cooldown_enabled?: boolean
   session_cooldown_ttl_seconds?: number

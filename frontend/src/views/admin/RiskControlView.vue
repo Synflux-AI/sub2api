@@ -927,11 +927,21 @@
                 <label class="input-label">{{ t('admin.riskControl.blockMessage') }}</label>
                 <input v-model.trim="configForm.block_message" type="text" class="input" />
               </div>
-              <div class="flex items-center justify-between rounded-lg border border-gray-100 p-4 dark:border-dark-700">
-                <div>
+              <div class="flex flex-wrap items-center gap-4 rounded-lg border border-gray-100 p-4 dark:border-dark-700 lg:col-span-2">
+                <div class="min-w-[200px] flex-1">
                   <p class="text-sm font-medium text-gray-900 dark:text-white">{{ t('admin.riskControl.emailOnHit') }}</p>
                   <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.riskControl.emailOnHitHint') }}</p>
                 </div>
+                <template v-if="configForm.email_on_hit">
+                  <label class="w-36">
+                    <span class="input-label">{{ t('admin.riskControl.emailCooldownMinutes') }}</span>
+                    <input v-model.number="configForm.email_cooldown_minutes" data-test="email-cooldown-minutes" type="number" min="0" max="1440" class="input" />
+                  </label>
+                  <label class="w-36">
+                    <span class="input-label">{{ t('admin.riskControl.emailDailyLimit') }}</span>
+                    <input v-model.number="configForm.email_daily_limit" data-test="email-daily-limit" type="number" min="0" max="100" class="input" />
+                  </label>
+                </template>
                 <Toggle v-model="configForm.email_on_hit" />
               </div>
               <div class="flex items-center justify-between rounded-lg border border-gray-100 p-4 dark:border-dark-700">
@@ -1376,6 +1386,8 @@ const configForm = reactive({
   block_status: 403,
   block_message: defaultBlockMessage(),
   email_on_hit: true,
+  email_cooldown_minutes: 30,
+  email_daily_limit: 3,
   auto_ban_enabled: false,
   session_cooldown_enabled: false,
   session_cooldown_ttl_seconds: 3600,
@@ -1948,6 +1960,8 @@ function applyConfig(config: ContentModerationConfig) {
   configForm.block_status = config.block_status || 403
   configForm.block_message = config.block_message || defaultBlockMessage()
   configForm.email_on_hit = config.email_on_hit ?? true
+  configForm.email_cooldown_minutes = config.email_cooldown_minutes ?? 30
+  configForm.email_daily_limit = config.email_daily_limit ?? 3
   configForm.auto_ban_enabled = config.auto_ban_enabled ?? false
   configForm.session_cooldown_enabled = config.session_cooldown_enabled ?? false
   configForm.session_cooldown_ttl_seconds = config.session_cooldown_ttl_seconds ?? 3600
@@ -2121,6 +2135,16 @@ async function saveConfig() {
       appStore.showError(t('admin.riskControl.scopeRequired'))
       return
     }
+    const emailCooldown = configForm.email_cooldown_minutes
+    if (!Number.isInteger(emailCooldown) || emailCooldown < 0 || emailCooldown > 1440) {
+      appStore.showError(t('admin.riskControl.emailCooldownRange'))
+      return
+    }
+    const emailDailyLimit = configForm.email_daily_limit
+    if (!Number.isInteger(emailDailyLimit) || emailDailyLimit < 0 || emailDailyLimit > 100) {
+      appStore.showError(t('admin.riskControl.emailDailyLimitRange'))
+      return
+    }
     const ttl = configForm.session_cooldown_ttl_seconds
     if (configForm.session_cooldown_enabled && (!Number.isInteger(ttl) || ttl < 1 || ttl > 86400)) {
       appStore.showError(t('admin.riskControl.cooldownRange'))
@@ -2152,6 +2176,8 @@ async function saveConfig() {
       block_status: Number(configForm.block_status) || 403,
       block_message: configForm.block_message || defaultBlockMessage(),
       email_on_hit: configForm.email_on_hit,
+      email_cooldown_minutes: emailCooldown,
+      email_daily_limit: emailDailyLimit,
       auto_ban_enabled: configForm.auto_ban_enabled,
       session_cooldown_enabled: configForm.session_cooldown_enabled,
       session_cooldown_ttl_seconds: configForm.session_cooldown_enabled ? ttl : undefined,

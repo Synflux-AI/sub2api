@@ -173,6 +173,8 @@ type ContentModerationConfig struct {
 	BlockStatus               int                          `json:"block_status"`
 	BlockMessage              string                       `json:"block_message"`
 	EmailOnHit                bool                         `json:"email_on_hit"`
+	EmailCooldownMinutes      int                          `json:"email_cooldown_minutes"`
+	EmailDailyLimit           int                          `json:"email_daily_limit"`
 	AutoBanEnabled            bool                         `json:"auto_ban_enabled"`
 	SessionCooldownEnabled    bool                         `json:"session_cooldown_enabled"`
 	SessionCooldownTTLSeconds int                          `json:"session_cooldown_ttl_seconds"`
@@ -222,6 +224,8 @@ type ContentModerationConfigView struct {
 	BlockStatus                    int                                     `json:"block_status"`
 	BlockMessage                   string                                  `json:"block_message"`
 	EmailOnHit                     bool                                    `json:"email_on_hit"`
+	EmailCooldownMinutes           int                                     `json:"email_cooldown_minutes"`
+	EmailDailyLimit                int                                     `json:"email_daily_limit"`
 	AutoBanEnabled                 bool                                    `json:"auto_ban_enabled"`
 	SessionCooldownEnabled         bool                                    `json:"session_cooldown_enabled"`
 	SessionCooldownTTLSeconds      int                                     `json:"session_cooldown_ttl_seconds"`
@@ -337,6 +341,8 @@ type UpdateContentModerationConfigInput struct {
 	BlockStatus                    *int                          `json:"block_status"`
 	BlockMessage                   *string                       `json:"block_message"`
 	EmailOnHit                     *bool                         `json:"email_on_hit"`
+	EmailCooldownMinutes           *int                          `json:"email_cooldown_minutes"`
+	EmailDailyLimit                *int                          `json:"email_daily_limit"`
 	AutoBanEnabled                 *bool                         `json:"auto_ban_enabled"`
 	SessionCooldownEnabled         *bool                         `json:"session_cooldown_enabled"`
 	SessionCooldownTTLSeconds      *int                          `json:"session_cooldown_ttl_seconds"`
@@ -658,6 +664,9 @@ type ContentModerationService struct {
 	cleanCache               atomic.Pointer[moderationCleanCache]
 	cleanCacheTTL            time.Duration
 	inflightSync             singleflight.Group
+	emailFallbackOnce        sync.Once
+	emailFallback            *moderationEmailFallbackStore
+	emailDigestScanInterval  time.Duration
 	// stopCh is closed by Stop; workers tracks the goroutines started by
 	// NewContentModerationService so Stop can wait for them to exit.
 	stopCh   chan struct{}
@@ -735,7 +744,7 @@ func NewContentModerationService(
 		stopCh:               make(chan struct{}),
 	}
 	if settingRepo != nil && repo != nil {
-		svc.workers.Add(svc.workerCount + 2)
+		svc.workers.Add(svc.workerCount + 3)
 		for i := 0; i < svc.workerCount; i++ {
 			go func(id int) {
 				defer svc.workers.Done()
@@ -749,6 +758,10 @@ func NewContentModerationService(
 		go func() {
 			defer svc.workers.Done()
 			svc.metricFlushWorker()
+		}()
+		go func() {
+			defer svc.workers.Done()
+			svc.emailDigestWorker()
 		}()
 	}
 	return svc
@@ -841,6 +854,18 @@ func (s *ContentModerationService) UpdateConfig(ctx context.Context, input Updat
 	}
 	if input.EmailOnHit != nil {
 		cfg.EmailOnHit = *input.EmailOnHit
+	}
+	if input.EmailCooldownMinutes != nil {
+		if *input.EmailCooldownMinutes < 0 || *input.EmailCooldownMinutes > maxContentModerationEmailCooldownMinutes {
+			return nil, infraerrors.BadRequest("INVALID_EMAIL_COOLDOWN_MINUTES", "同类邮件聚合窗口须为 0 至 1440 分钟")
+		}
+		cfg.EmailCooldownMinutes = *input.EmailCooldownMinutes
+	}
+	if input.EmailDailyLimit != nil {
+		if *input.EmailDailyLimit < 0 || *input.EmailDailyLimit > maxContentModerationEmailDailyLimit {
+			return nil, infraerrors.BadRequest("INVALID_EMAIL_DAILY_LIMIT", "单用户每日邮件上限须为 0 至 100 封")
+		}
+		cfg.EmailDailyLimit = *input.EmailDailyLimit
 	}
 	if input.BanScope != nil {
 		cfg.BanScope = *input.BanScope
@@ -2695,6 +2720,8 @@ func defaultContentModerationConfig() *ContentModerationConfig {
 		BlockStatus:               defaultContentModerationBlockHTTPStatus,
 		BlockMessage:              defaultContentModerationBlockMessage,
 		EmailOnHit:                true,
+		EmailCooldownMinutes:      defaultContentModerationEmailCooldownMinutes,
+		EmailDailyLimit:           defaultContentModerationEmailDailyLimit,
 		AutoBanEnabled:            false,
 		SessionCooldownTTLSeconds: defaultSessionCooldownTTL,
 		BanThreshold:              defaultContentModerationBanThreshold,
@@ -2793,6 +2820,16 @@ func (cfg *ContentModerationConfig) normalize() {
 	}
 	if !cfg.validSessionCooldownTTL() {
 		cfg.SessionCooldownTTLSeconds = defaultSessionCooldownTTL
+	}
+	if cfg.EmailCooldownMinutes < 0 {
+		cfg.EmailCooldownMinutes = 0
+	} else if cfg.EmailCooldownMinutes > maxContentModerationEmailCooldownMinutes {
+		cfg.EmailCooldownMinutes = maxContentModerationEmailCooldownMinutes
+	}
+	if cfg.EmailDailyLimit < 0 {
+		cfg.EmailDailyLimit = 0
+	} else if cfg.EmailDailyLimit > maxContentModerationEmailDailyLimit {
+		cfg.EmailDailyLimit = maxContentModerationEmailDailyLimit
 	}
 	if cfg.BanThreshold <= 0 {
 		cfg.BanThreshold = defaultContentModerationBanThreshold
@@ -3071,6 +3108,8 @@ func (s *ContentModerationService) configView(cfg *ContentModerationConfig) *Con
 		BlockStatus:                    cfg.BlockStatus,
 		BlockMessage:                   cfg.BlockMessage,
 		EmailOnHit:                     cfg.EmailOnHit,
+		EmailCooldownMinutes:           cfg.EmailCooldownMinutes,
+		EmailDailyLimit:                cfg.EmailDailyLimit,
 		BanScope:                       cfg.BanScope,
 		BurstWindowMinutes:             cfg.BurstWindowMinutes,
 		BurstBanThreshold:              cfg.BurstBanThreshold,

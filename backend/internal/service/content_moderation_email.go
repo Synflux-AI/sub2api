@@ -49,13 +49,13 @@ func moderationEvent(cfg *ContentModerationConfig, l *ContentModerationLog) stri
 	case "api_key":
 		return NotificationEmailEventContentModerationAPIKeyDisabled
 	}
+	if !cfg.EmailOnHit {
+		return ""
+	}
 	if l.Action == ContentModerationActionCyberPolicy {
 		return NotificationEmailEventCyberPolicyNotice
 	}
-	if cfg.EmailOnHit {
-		return NotificationEmailEventContentModerationViolation
-	}
-	return ""
+	return NotificationEmailEventContentModerationViolation
 }
 
 func (s *ContentModerationService) sendFlaggedNotificationSideEffects(ctx context.Context, cfg *ContentModerationConfig, l *ContentModerationLog) {
@@ -66,6 +66,19 @@ func (s *ContentModerationService) sendFlaggedNotificationSideEffects(ctx contex
 	if event == "" || (l.PenaltyID != "" && !claimModerationMail(l.PenaltyID, event)) {
 		return
 	}
+	if isModerationAggregatedEvent(event) {
+		decision := s.acquireModerationEmailSlot(ctx, cfg, event, l)
+		if decision != ModerationEmailDecisionSendNow {
+			l.EmailSent = false
+			slog.Info("content_moderation.email_suppressed",
+				"log_id", l.ID,
+				"user_id", contentModerationEmailUserID(l),
+				"event", event,
+				"category", moderationEmailCategoryKey(l),
+				"decision", decision)
+			return
+		}
+	}
 	err := s.sendModerationEmail(ctx, event, cfg, l)
 	l.EmailSent = err == nil
 	if err != nil {
@@ -74,6 +87,16 @@ func (s *ContentModerationService) sendFlaggedNotificationSideEffects(ctx contex
 }
 
 func (s *ContentModerationService) sendModerationEmail(ctx context.Context, event string, cfg *ContentModerationConfig, l *ContentModerationLog) error {
+	return s.sendModerationEmailWithOverrides(ctx, event, cfg, l, nil)
+}
+
+func (s *ContentModerationService) sendModerationEmailWithOverrides(
+	ctx context.Context,
+	event string,
+	cfg *ContentModerationConfig,
+	l *ContentModerationLog,
+	mutate func(locale string, v map[string]string),
+) error {
 	uid := contentModerationEmailUserID(l)
 	ns := s.emailService.notificationEmailService
 	locale := notificationEmailDefaultLocale
@@ -90,11 +113,18 @@ func (s *ContentModerationService) sendModerationEmail(ctx context.Context, even
 		}
 	}
 	v := moderationVariables(l, cfg, locale, l.mailStatus.Mask)
+	if mutate != nil {
+		mutate(locale, v)
+	}
+	sourceID := contentModerationEmailSourceID(l)
+	if isModerationAggregatedEvent(event) {
+		sourceID = ""
+	}
 	if ns != nil {
 		err := ns.Send(ctx, NotificationEmailSendInput{
 			Event: event, Locale: locale, RecipientEmail: l.UserEmail,
 			RecipientName: emailRecipientName(l.UserEmail), UserID: uid,
-			SourceType: "content_moderation", SourceID: contentModerationEmailSourceID(l), Variables: v,
+			SourceType: "content_moderation", SourceID: sourceID, Variables: v,
 		})
 		if err == nil || !shouldFallbackNotificationEmail(err) {
 			return err
