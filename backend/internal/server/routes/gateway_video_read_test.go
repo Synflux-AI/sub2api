@@ -1254,6 +1254,19 @@ func (r *videoRouteModerationRepo) CountFlaggedByUserSince(context.Context, int6
 	return 0, false, nil
 }
 
+// 风控指标桶：ContentModerationService.Stop() 会把未刷的桶写回 repo，嵌入的 nil 接口会 panic。
+func (r *videoRouteModerationRepo) UpsertMetricBuckets(context.Context, []service.ContentModerationMetricBucket) error {
+	return nil
+}
+
+func (r *videoRouteModerationRepo) AggregateMetricBuckets(context.Context, time.Time, time.Time) (*service.ContentModerationMetricTotals, error) {
+	return &service.ContentModerationMetricTotals{}, nil
+}
+
+func (r *videoRouteModerationRepo) CleanupExpiredMetricBuckets(context.Context, time.Time) (int64, error) {
+	return 0, nil
+}
+
 func (r *videoRouteModerationRepo) CleanupExpiredLogs(context.Context, time.Time, time.Time) (*service.ContentModerationCleanupResult, error) {
 	return &service.ContentModerationCleanupResult{}, nil
 }
