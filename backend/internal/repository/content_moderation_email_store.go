@@ -30,7 +30,8 @@ local sep, maxK = ARGV[23], tonumber(ARGV[24])
 
 if winM > 0 and redis.call('EXISTS', bkey) == 1 then
 	local curDue = tonumber(redis.call('HGET', bkey, 'due_at') or '0')
-	if curDue > nowU then
+	local supCnt = tonumber(redis.call('HGET', bkey, 'suppressed_count') or '0')
+	if curDue > nowU or supCnt > 0 then
 		redis.call('HINCRBY', bkey, 'suppressed_count', 1)
 		redis.call('HSET', bkey, 'user_email', email, 'latest_category', lCat, 'latest_score', lScore,
 			'latest_model', lModel, 'latest_group_name', lGroup, 'latest_action', lAct, 'latest_mode', lMode,
@@ -160,8 +161,11 @@ func (c *contentModerationHashCache) PopDueModerationEmailDigests(
 func (c *contentModerationHashCache) ConsumeModerationEmailDailyQuota(
 	ctx context.Context, userID int64, dayKey string, dailyLimit int,
 ) (bool, error) {
-	if c == nil || c.rdb == nil || dailyLimit <= 0 {
+	if dailyLimit <= 0 {
 		return true, nil
+	}
+	if c == nil || c.rdb == nil {
+		return false, service.ErrModerationEmailStoreUnavailable
 	}
 	dailyKey := fmt.Sprintf("%s%d:%s", moderationEmailDailyPrefix, userID, dayKey)
 	res, err := moderationEmailDailyQuotaScript.Run(ctx, c.rdb, []string{dailyKey}, dailyLimit, moderationEmailDailyTTLSec).Int()

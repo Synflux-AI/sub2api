@@ -17,7 +17,8 @@ func TestModerationEmailStore_RedisAggregationAndAtomicPop(t *testing.T) {
 	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
 	t.Cleanup(func() { require.NoError(t, client.Close()) })
 
-	store := NewContentModerationHashCache(client).(service.ContentModerationEmailStore)
+	store, ok := NewContentModerationHashCache(client).(service.ContentModerationEmailStore)
+	require.True(t, ok)
 	ctx := context.Background()
 	base := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
 
@@ -44,6 +45,14 @@ func TestModerationEmailStore_RedisAggregationAndAtomicPop(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, early)
 
+	// Hit arriving in [due_at, next_scan] gap must accumulate into pending bucket instead of overwriting it.
+	gapHit := req
+	gapHit.Now = base.Add(30*time.Minute + 5*time.Second)
+	gapHit.KeyLabel = "key-gap"
+	dec, err = store.AcquireOrAccumulateModerationEmail(ctx, gapHit)
+	require.NoError(t, err)
+	require.Equal(t, service.ModerationEmailDecisionAggregated, dec)
+
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var popped []service.ModerationEmailDigestBucket
@@ -51,7 +60,7 @@ func TestModerationEmailStore_RedisAggregationAndAtomicPop(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			items, popErr := store.PopDueModerationEmailDigests(ctx, base.Add(30*time.Minute), 10)
+			items, popErr := store.PopDueModerationEmailDigests(ctx, base.Add(30*time.Minute+10*time.Second), 10)
 			require.NoError(t, popErr)
 			mu.Lock()
 			popped = append(popped, items...)
@@ -60,7 +69,7 @@ func TestModerationEmailStore_RedisAggregationAndAtomicPop(t *testing.T) {
 	}
 	wg.Wait()
 	require.Len(t, popped, 1)
-	require.Equal(t, 7, popped[0].SuppressedCount)
+	require.Equal(t, 8, popped[0].SuppressedCount)
 	require.Equal(t, []string{"key-b", "key-c", "key-d", "key-e", "key-f"}, popped[0].KeyLabels)
 
 	for _, want := range []bool{true, true, false} {
@@ -68,4 +77,9 @@ func TestModerationEmailStore_RedisAggregationAndAtomicPop(t *testing.T) {
 		require.NoError(t, qErr)
 		require.Equal(t, want, ok)
 	}
+
+	nilStore, ok := NewContentModerationHashCache(nil).(service.ContentModerationEmailStore)
+	require.True(t, ok)
+	_, err = nilStore.ConsumeModerationEmailDailyQuota(ctx, 42, "20261219", 3)
+	require.ErrorIs(t, err, service.ErrModerationEmailStoreUnavailable)
 }

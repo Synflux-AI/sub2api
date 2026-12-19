@@ -3,6 +3,7 @@ package service
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -20,11 +21,15 @@ const (
 	defaultContentModerationEmailDailyLimit      = 3
 	maxContentModerationEmailDailyLimit          = 100
 	defaultModerationEmailDigestScanInterval     = 30 * time.Second
-	moderationEmailDigestBatchSize               = 64
+	moderationEmailDigestBatchSize               = 16
 	moderationEmailMaxKeyLabels                  = 5
 )
 
-var moderationBeijingTZ = time.FixedZone("UTC+8", 8*3600)
+var (
+	moderationBeijingTZ = time.FixedZone("UTC+8", 8*3600)
+	// ErrModerationEmailStoreUnavailable indicates Redis is not configured so callers must fall back to local state.
+	ErrModerationEmailStoreUnavailable = errors.New("moderation email store unavailable")
+)
 
 type ModerationEmailAcquireDecision int
 
@@ -109,7 +114,7 @@ func (f *moderationEmailFallbackStore) AcquireOrAccumulateModerationEmail(_ cont
 	defer f.mu.Unlock()
 	nowU := req.Now.Unix()
 	if req.WindowMinutes > 0 {
-		if b, ok := f.buckets[req.BucketID]; ok && b.DueAtUnix > nowU {
+		if b, ok := f.buckets[req.BucketID]; ok && (b.DueAtUnix > nowU || b.SuppressedCount > 0) {
 			b.SuppressedCount++
 			b.UserEmail, b.LatestCategory, b.LatestScore = req.UserEmail, req.LatestCategory, req.LatestScore
 			b.LatestModel, b.LatestGroupName, b.LatestAction, b.LatestMode, b.LatestError = req.LatestModel, req.LatestGroupName, req.LatestAction, req.LatestMode, req.LatestError
@@ -229,7 +234,7 @@ func (s *ContentModerationService) emailDigestWorker() {
 		if s.stopped() {
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		s.flushDueEmailDigests(ctx)
 		cancel()
 	}
@@ -290,7 +295,7 @@ func (s *ContentModerationService) consumeDigestDailyQuota(ctx context.Context, 
 	if store := s.emailStore(); store != nil {
 		if ok, err := store.ConsumeModerationEmailDailyQuota(ctx, userID, dayKey, dailyLimit); err == nil {
 			return ok
-		} else {
+		} else if !errors.Is(err, ErrModerationEmailStoreUnavailable) {
 			slog.Warn("content_moderation.email_daily_quota_fallback", "user_id", userID, "error", err)
 		}
 	}

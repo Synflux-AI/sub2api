@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -70,9 +71,11 @@ func TestModerationEmailAggregation_LeadingDigestEmptyCategoriesAndDailyLimit(t 
 		SettingKeyRiskControlEnabled: "true", SettingKeyContentModerationConfig: string(rawCfg),
 	}))
 
-	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	var nowUnix atomic.Int64
+	base := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	nowUnix.Store(base.Unix())
 	svc := NewContentModerationService(settings, &moderationMailRepo{}, &failingModerationEmailCache{}, nil, nil, nil, nil, emailSvc)
-	svc.nowFn = func() time.Time { return now }
+	svc.nowFn = func() time.Time { return time.Unix(nowUnix.Load(), 0).UTC() }
 	t.Cleanup(svc.Stop)
 
 	uid, kid1, kid2 := int64(101), int64(11), int64(12)
@@ -80,7 +83,7 @@ func TestModerationEmailAggregation_LeadingDigestEmptyCategoriesAndDailyLimit(t 
 		return &ContentModerationLog{
 			UserID: &uid, UserEmail: "customer@example.com", APIKeyID: &kid, APIKeyName: keyName,
 			Model: "gpt-5", GroupName: "prod", Mode: ContentModerationModePreBlock, Action: ContentModerationActionBlock,
-			Flagged: true, HighestCategory: cat, HighestScore: 0.92, CreatedAt: now,
+			Flagged: true, HighestCategory: cat, HighestScore: 0.92, CreatedAt: time.Unix(nowUnix.Load(), 0).UTC(),
 		}
 	}
 
@@ -89,7 +92,7 @@ func TestModerationEmailAggregation_LeadingDigestEmptyCategoriesAndDailyLimit(t 
 	require.True(t, l1.EmailSent)
 	require.Equal(t, int64(1), smtp.messageCount())
 
-	now = now.Add(5 * time.Minute)
+	nowUnix.Store(base.Add(5 * time.Minute).Unix())
 	l2 := makeLog("sexual", kid2, "key-beta")
 	svc.sendFlaggedNotificationSideEffects(ctx, cfg, l2)
 	require.False(t, l2.EmailSent)
@@ -100,12 +103,18 @@ func TestModerationEmailAggregation_LeadingDigestEmptyCategoriesAndDailyLimit(t 
 	require.True(t, l3.EmailSent)
 	require.Equal(t, int64(2), smtp.messageCount())
 
-	now = now.Add(31 * time.Minute)
+	// Hit arriving after due_at but before flush must accumulate rather than drop pending digest.
+	nowUnix.Store(base.Add(31 * time.Minute).Unix())
+	l2Gap := makeLog("sexual", kid2, "key-beta")
+	svc.sendFlaggedNotificationSideEffects(ctx, cfg, l2Gap)
+	require.False(t, l2Gap.EmailSent)
+	require.Equal(t, int64(2), smtp.messageCount())
+
 	svc.flushDueEmailDigests(ctx)
 	require.Equal(t, int64(3), smtp.messageCount())
 	body := smtp.lastMessageBody(t)
 	require.Contains(t, body, "key-beta")
-	require.Contains(t, body, "1 similar hits in the last 30 min")
+	require.Contains(t, body, "2 similar hits in the last 30 min")
 
 	l4 := makeLog("hate", kid1, "key-alpha")
 	svc.sendFlaggedNotificationSideEffects(ctx, cfg, l4)

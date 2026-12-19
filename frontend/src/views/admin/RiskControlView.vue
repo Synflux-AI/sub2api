@@ -2136,14 +2136,16 @@ async function saveConfig() {
       return
     }
     const emailCooldown = configForm.email_cooldown_minutes
-    if (!Number.isInteger(emailCooldown) || emailCooldown < 0 || emailCooldown > 1440) {
-      appStore.showError(t('admin.riskControl.emailCooldownRange'))
-      return
-    }
     const emailDailyLimit = configForm.email_daily_limit
-    if (!Number.isInteger(emailDailyLimit) || emailDailyLimit < 0 || emailDailyLimit > 100) {
-      appStore.showError(t('admin.riskControl.emailDailyLimitRange'))
-      return
+    if (configForm.email_on_hit) {
+      if (!Number.isInteger(emailCooldown) || emailCooldown < 0 || emailCooldown > 1440) {
+        appStore.showError(t('admin.riskControl.emailCooldownRange'))
+        return
+      }
+      if (!Number.isInteger(emailDailyLimit) || emailDailyLimit < 0 || emailDailyLimit > 100) {
+        appStore.showError(t('admin.riskControl.emailDailyLimitRange'))
+        return
+      }
     }
     const ttl = configForm.session_cooldown_ttl_seconds
     if (configForm.session_cooldown_enabled && (!Number.isInteger(ttl) || ttl < 1 || ttl > 86400)) {
@@ -2176,8 +2178,8 @@ async function saveConfig() {
       block_status: Number(configForm.block_status) || 403,
       block_message: configForm.block_message || defaultBlockMessage(),
       email_on_hit: configForm.email_on_hit,
-      email_cooldown_minutes: emailCooldown,
-      email_daily_limit: emailDailyLimit,
+      email_cooldown_minutes: configForm.email_on_hit ? emailCooldown : undefined,
+      email_daily_limit: configForm.email_on_hit ? emailDailyLimit : undefined,
       auto_ban_enabled: configForm.auto_ban_enabled,
       session_cooldown_enabled: configForm.session_cooldown_enabled,
       session_cooldown_ttl_seconds: configForm.session_cooldown_enabled ? ttl : undefined,
