@@ -2372,3 +2372,15 @@ func TestClassifyOpsPreSchedulingClientRejections(t *testing.T) {
 		})
 	}
 }
+
+// 上游返回的内容风控错误（带上游错误上下文）仍归上游，不计入业务限制、不排除出 SLA。
+func TestClassifyOpsContentPolicyWithUpstreamContextIsNotBusinessLimited(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Set(service.OpsUpstreamStatusCodeKey, http.StatusBadRequest)
+	errType := normalizeOpsErrorType("content_policy_violation", "")
+	phase, limited, owner, _ := classifyOpsErrorLog(c, errType, "blocked by provider", "", http.StatusBadRequest)
+	require.Equal(t, "upstream", phase)
+	require.False(t, limited)
+	require.Equal(t, "provider", owner)
+}
