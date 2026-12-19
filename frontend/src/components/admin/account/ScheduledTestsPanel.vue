@@ -400,6 +400,30 @@
                   </span>
                 </div>
 
+                <!-- Pelican SVG verdict and metrics -->
+                <div v-if="result.verdict" class="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                  <span
+                    :class="[
+                      'inline-flex items-center rounded-full px-2 py-0.5 font-medium',
+                      scheduledVerdictClass(result.verdict)
+                    ]"
+                  >
+                    {{ scheduledVerdictLabel(result.verdict) }}
+                  </span>
+                  <span
+                    v-for="metric in scheduledMetrics"
+                    :key="metric.key"
+                    :class="[
+                      'whitespace-nowrap rounded border px-1.5 py-0.5',
+                      scheduledMetricFailed(result, metric.rule)
+                        ? 'border-red-200 bg-red-50 text-red-600 dark:border-red-900/60 dark:bg-red-900/20 dark:text-red-400'
+                        : 'border-gray-200 bg-white text-gray-500 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-400'
+                    ]"
+                  >
+                    {{ t(metric.label) }} {{ scheduledMetricValue(result, metric.key) }}
+                  </span>
+                </div>
+
                 <!-- Response / Error (collapsible) -->
                 <div v-if="result.error_message" class="mt-2">
                   <div
@@ -505,6 +529,35 @@ watch(expandedPlanId, () => {
 }, { flush: 'sync' })
 onBeforeUnmount(() => { resultsRequestId++ })
 const expandedResultIds = reactive(new Set<number>())
+const scheduledMetrics = [
+  { key: 'svg_bytes', rule: 'svg_bytes', label: 'admin.accounts.openai.pelicanMetricBytes' },
+  { key: 'primitive_count', rule: 'primitive_count', label: 'admin.accounts.openai.pelicanMetricPrimitives' },
+  { key: 'curve_commands', rule: 'curve_commands', label: 'admin.accounts.openai.pelicanMetricCurves' },
+  { key: 'group_count', rule: 'group_count', label: 'admin.accounts.openai.pelicanMetricGroups' }
+] as const
+
+const scheduledVerdictLabel = (verdict: NonNullable<ScheduledTestResult['verdict']>) => {
+  if (verdict === 'normal') return t('admin.accounts.openai.pelicanVerdictNormal')
+  if (verdict === 'suspect') return t('admin.accounts.openai.pelicanVerdictSuspect')
+  if (verdict === 'degraded') return t('admin.accounts.openai.pelicanVerdictDegraded')
+  return t('admin.accounts.openai.pelicanVerdictInvalid')
+}
+
+const scheduledVerdictClass = (verdict: NonNullable<ScheduledTestResult['verdict']>) => {
+  if (verdict === 'normal') return 'bg-green-100 text-green-700 dark:bg-green-500/20 dark:text-green-400'
+  if (verdict === 'suspect') return 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400'
+  if (verdict === 'degraded') return 'bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-400'
+  return 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-400'
+}
+
+const scheduledMetricValue = (result: ScheduledTestResult, key: typeof scheduledMetrics[number]['key']) => {
+  const value = result[key]
+  return value ?? '—'
+}
+
+const scheduledMetricFailed = (result: ScheduledTestResult, rule: string) =>
+  result.failed_rules?.includes(rule) ?? false
+
 const showAddForm = ref(false)
 const showDeleteConfirm = ref(false)
 const deletingPlan = ref<ScheduledTestPlan | null>(null)

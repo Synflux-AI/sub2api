@@ -286,3 +286,72 @@ export function extractAndSanitizePelicanSvg(text: string): PelicanSvgResult {
   const rawSvg = extractRawSvgFromResponse(text)
   return sanitizePelicanSvg(rawSvg)
 }
+
+export interface PelicanSvgMetrics {
+  svg_bytes: number
+  curve_commands: number
+  primitive_count: number
+  group_count: number
+}
+
+export interface PelicanSvgVerdict {
+  verdict: 'normal' | 'suspect' | 'degraded' | 'invalid'
+  failed_rules: string[]
+  metrics: PelicanSvgMetrics | null
+}
+
+const PELICAN_SVG_LIMITS: PelicanSvgMetrics = {
+  svg_bytes: 10000,
+  curve_commands: 80,
+  primitive_count: 80,
+  group_count: 12
+}
+
+function invalidPelicanSvgVerdict(): PelicanSvgVerdict {
+  return { verdict: 'invalid', failed_rules: [], metrics: null }
+}
+
+/**
+ * Calculates the four pelican SVG quality metrics from a full response or SVG string.
+ * The input is extracted before XML parsing so this uses the same raw SVG bytes as the backend.
+ */
+export function calculatePelicanSvgVerdict(response: string): PelicanSvgVerdict {
+  const svg = extractRawSvgFromResponse(response)
+  if (!svg) return invalidPelicanSvgVerdict()
+
+  const parser = new DOMParser()
+  const document = parser.parseFromString(svg, 'image/svg+xml')
+  const parserError = document.getElementsByTagName('parsererror')[0] || document.querySelector('parsererror')
+  const root = document.documentElement
+  if (parserError || !root || (root.localName || root.tagName || '').toLowerCase() !== 'svg') {
+    return invalidPelicanSvgVerdict()
+  }
+
+  const elements = [root, ...Array.from(root.querySelectorAll('*'))]
+  const metrics: PelicanSvgMetrics = {
+    svg_bytes: new TextEncoder().encode(svg).length,
+    curve_commands: 0,
+    primitive_count: 0,
+    group_count: 0
+  }
+  const primitiveNames = new Set(['path', 'circle', 'ellipse', 'rect', 'line', 'polygon', 'polyline'])
+  for (const element of elements) {
+    const name = (element.localName || element.tagName || '').toLowerCase()
+    if (primitiveNames.has(name)) metrics.primitive_count++
+    if (name === 'g') metrics.group_count++
+    for (const attr of Array.from(element.attributes)) {
+      if (attr.localName === 'd' || attr.name === 'd') {
+        metrics.curve_commands += (attr.value.match(/[CcQqSsAa]/g) || []).length
+      }
+    }
+  }
+
+  const failed_rules = (Object.keys(PELICAN_SVG_LIMITS) as Array<keyof PelicanSvgMetrics>)
+    .filter((key) => metrics[key] < PELICAN_SVG_LIMITS[key])
+  const verdict = failed_rules.length === 0
+    ? 'normal'
+    : failed_rules.length === 1
+      ? 'suspect'
+      : 'degraded'
+  return { verdict, failed_rules, metrics }
+}

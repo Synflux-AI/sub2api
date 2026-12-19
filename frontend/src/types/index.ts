@@ -2782,6 +2782,12 @@ export interface ScheduledTestResult {
   started_at: string
   finished_at: string
   created_at: string
+  verdict?: 'normal' | 'suspect' | 'degraded' | 'invalid'
+  failed_rules?: string[]
+  svg_bytes?: number
+  curve_commands?: number
+  primitive_count?: number
+  group_count?: number
 }
 
 export interface CreateScheduledTestPlanRequest {

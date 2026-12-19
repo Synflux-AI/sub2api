@@ -57,12 +57,18 @@ type TestEvent struct {
 	Code     string `json:"code,omitempty"`
 	ImageURL string `json:"image_url,omitempty"`
 	// AudioURL / VideoURL are data: or https URLs for in-browser media players.
-	AudioURL string `json:"audio_url,omitempty"`
-	VideoURL string `json:"video_url,omitempty"`
-	MimeType string `json:"mime_type,omitempty"`
-	Data     any    `json:"data,omitempty"`
-	Success  bool   `json:"success,omitempty"`
-	Error    string `json:"error,omitempty"`
+	AudioURL       string   `json:"audio_url,omitempty"`
+	VideoURL       string   `json:"video_url,omitempty"`
+	MimeType       string   `json:"mime_type,omitempty"`
+	Data           any      `json:"data,omitempty"`
+	Success        bool     `json:"success,omitempty"`
+	Error          string   `json:"error,omitempty"`
+	Verdict        string   `json:"verdict,omitempty"`
+	FailedRules    []string `json:"failed_rules,omitempty"`
+	SVGBytes       *int     `json:"svg_bytes,omitempty"`
+	CurveCommands  *int     `json:"curve_commands,omitempty"`
+	PrimitiveCount *int     `json:"primitive_count,omitempty"`
+	GroupCount     *int     `json:"group_count,omitempty"`
 }
 
 // AccountTestOptions carries optional media for admin connectivity tests.
@@ -3444,7 +3450,13 @@ func (s *AccountTestService) sendEvent(c *gin.Context, event TestEvent) {
 			}
 		}
 	}
-	accountTestLogRecorderFrom(c).observe(event)
+	recorder := accountTestLogRecorderFrom(c)
+	if recorder != nil {
+		recorder.observe(event)
+		if event.Type == "test_complete" && recorder.entry.Mode == AccountTestModePelican {
+			CalculatePelicanSvgVerdict(recorder.fullText.String()).applyToTestEvent(&event)
+		}
+	}
 	eventJSON, _ := json.Marshal(event)
 	if _, err := fmt.Fprintf(c.Writer, "data: %s\n\n", eventJSON); err != nil {
 		log.Printf("failed to write SSE event: %v", err)
@@ -3474,7 +3486,7 @@ func (s *AccountTestService) RunTestBackground(ctx context.Context, accountID in
 
 	finishedAt := time.Now()
 	body := w.Body.String()
-	responseText, errMsg := parseTestSSEOutput(body)
+	responseText, errMsg, pelicanVerdict := parseTestSSEOutputWithVerdict(body)
 
 	status := "success"
 	if testErr != nil || errMsg != "" {
@@ -3484,18 +3496,34 @@ func (s *AccountTestService) RunTestBackground(ctx context.Context, accountID in
 		}
 	}
 
-	return &ScheduledTestResult{
+	result := &ScheduledTestResult{
 		Status:       status,
 		ResponseText: responseText,
 		ErrorMessage: errMsg,
 		LatencyMs:    finishedAt.Sub(startedAt).Milliseconds(),
 		StartedAt:    startedAt,
 		FinishedAt:   finishedAt,
-	}, nil
+	}
+	if pelicanVerdict != nil {
+		result.PelicanVerdict = pelicanVerdict.Verdict
+		result.PelicanFailedRules = pelicanVerdict.FailedRules
+		if pelicanVerdict.Verdict != "invalid" {
+			result.SVGBytes = intPointer(pelicanVerdict.Metrics.SVGBytes)
+			result.CurveCommands = intPointer(pelicanVerdict.Metrics.CurveCommands)
+			result.PrimitiveCount = intPointer(pelicanVerdict.Metrics.PrimitiveCount)
+			result.GroupCount = intPointer(pelicanVerdict.Metrics.GroupCount)
+		}
+	}
+	return result, nil
 }
 
 // parseTestSSEOutput extracts response text and error message from captured SSE output.
 func parseTestSSEOutput(body string) (responseText, errMsg string) {
+	responseText, errMsg, _ = parseTestSSEOutputWithVerdict(body)
+	return
+}
+
+func parseTestSSEOutputWithVerdict(body string) (responseText, errMsg string, verdict *PelicanSvgVerdict) {
 	var texts []string
 	for _, line := range strings.Split(body, "\n") {
 		line = strings.TrimSpace(line)
@@ -3514,8 +3542,15 @@ func parseTestSSEOutput(body string) (responseText, errMsg string) {
 			}
 		case "error":
 			errMsg = event.Error
+		case "test_complete":
+			if event.Verdict != "" {
+				value := PelicanSvgVerdict{Verdict: event.Verdict, FailedRules: append([]string(nil), event.FailedRules...)}
+				if event.SVGBytes != nil && event.CurveCommands != nil && event.PrimitiveCount != nil && event.GroupCount != nil {
+					value.Metrics = PelicanSvgMetrics{SVGBytes: *event.SVGBytes, CurveCommands: *event.CurveCommands, PrimitiveCount: *event.PrimitiveCount, GroupCount: *event.GroupCount}
+				}
+				verdict = &value
+			}
 		}
 	}
-	responseText = strings.Join(texts, "")
-	return
+	return strings.Join(texts, ""), errMsg, verdict
 }

@@ -1,5 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { extractAndSanitizePelicanSvg, extractRawSvgFromResponse } from '../pelicanSvg'
+import {
+  calculatePelicanSvgVerdict,
+  extractAndSanitizePelicanSvg,
+  extractRawSvgFromResponse
+} from '../pelicanSvg'
+
+function pelicanSvgFixture(targetBytes: number, curves: number, primitives: number, groups: number): string {
+  let svg = '<svg>'
+  svg += '<g>'.repeat(groups)
+  for (let index = 0; index < primitives; index++) {
+    svg += `<path d="${index === 0 ? 'C'.repeat(curves) : ''}"/>`
+  }
+  svg += '</g>'.repeat(groups)
+  svg += '</svg>'
+  const padding = targetBytes - new TextEncoder().encode(svg).length
+  if (padding < 0) throw new Error('fixture core exceeds target')
+  return svg.slice(0, -'</svg>'.length) + ' '.repeat(padding) + '</svg>'
+}
 
 describe('pelicanSvg', () => {
   it('extracts SVG from markdown fenced code blocks and preserves nested svg tags', () => {
@@ -118,5 +135,45 @@ describe('pelicanSvg', () => {
     expect(result.status).toBe('invalid')
     expect(result.rawSvg).toContain('<svg')
     expect(result.error).toBeTruthy()
+  })
+
+  it('calculates normal, suspect, degraded, and invalid verdicts with shared thresholds', () => {
+    expect(calculatePelicanSvgVerdict(pelicanSvgFixture(10000, 80, 80, 12))).toMatchObject({
+      verdict: 'normal',
+      failed_rules: [],
+      metrics: { svg_bytes: 10000, curve_commands: 80, primitive_count: 80, group_count: 12 }
+    })
+    expect(calculatePelicanSvgVerdict(pelicanSvgFixture(9999, 80, 80, 12))).toMatchObject({
+      verdict: 'suspect',
+      failed_rules: ['svg_bytes']
+    })
+    expect(calculatePelicanSvgVerdict(pelicanSvgFixture(10000, 79, 80, 12))).toMatchObject({
+      verdict: 'suspect',
+      failed_rules: ['curve_commands']
+    })
+    expect(calculatePelicanSvgVerdict(pelicanSvgFixture(10000, 80, 79, 12))).toMatchObject({
+      verdict: 'suspect',
+      failed_rules: ['primitive_count']
+    })
+    expect(calculatePelicanSvgVerdict(pelicanSvgFixture(10000, 80, 80, 11))).toMatchObject({
+      verdict: 'suspect',
+      failed_rules: ['group_count']
+    })
+    expect(calculatePelicanSvgVerdict('model output has no SVG')).toEqual({
+      verdict: 'invalid',
+      failed_rules: [],
+      metrics: null
+    })
+    expect(calculatePelicanSvgVerdict('<svg><g></svg>')).toEqual({
+      verdict: 'invalid',
+      failed_rules: [],
+      metrics: null
+    })
+  })
+
+  it('counts all threshold boundary metrics in a nested SVG', () => {
+    const svg = '<svg><g><path d="M0 C1 Q2"/><circle d="A1"/></g><svg><rect/></svg></svg>'
+    const result = calculatePelicanSvgVerdict(svg)
+    expect(result.metrics).toMatchObject({ curve_commands: 3, primitive_count: 3, group_count: 1 })
   })
 })

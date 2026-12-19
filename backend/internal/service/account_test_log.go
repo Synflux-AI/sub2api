@@ -39,22 +39,28 @@ var errAccountTestAborted = errors.New("测试异常中断")
 // AccountTestLog 是一次账号测试的存档。created_at 由数据库在写入时取 NOW()，是同步游标；
 // StartedAt 是测试开始时刻，页面按它显示。视频测试能跑几分钟，用开始时间当游标会把晚写入的行漏掉。
 type AccountTestLog struct {
-	ID            int64     `json:"id"`
-	StartedAt     time.Time `json:"started_at"`
-	Source        string    `json:"source"`
-	AccountID     int64     `json:"account_id"`
-	AccountName   string    `json:"account_name"`
-	Platform      string    `json:"platform"`
-	Model         string    `json:"model"`
-	Mode          string    `json:"mode"`
-	OperatorID    *int64    `json:"operator_id"`
-	OperatorEmail string    `json:"operator_email"`
-	Status        string    `json:"status"`
-	LatencyMs     int64     `json:"latency_ms"`
-	ResponseText  string    `json:"response_text"`
-	ErrorMessage  string    `json:"error_message"`
-	Prompt        string    `json:"prompt"`
-	Recovered     bool      `json:"recovered"`
+	ID                 int64     `json:"id"`
+	StartedAt          time.Time `json:"started_at"`
+	Source             string    `json:"source"`
+	AccountID          int64     `json:"account_id"`
+	AccountName        string    `json:"account_name"`
+	Platform           string    `json:"platform"`
+	Model              string    `json:"model"`
+	Mode               string    `json:"mode"`
+	OperatorID         *int64    `json:"operator_id"`
+	OperatorEmail      string    `json:"operator_email"`
+	Status             string    `json:"status"`
+	LatencyMs          int64     `json:"latency_ms"`
+	ResponseText       string    `json:"response_text"`
+	ErrorMessage       string    `json:"error_message"`
+	Prompt             string    `json:"prompt"`
+	Recovered          bool      `json:"recovered"`
+	PelicanVerdict     string    `json:"verdict,omitempty"`
+	PelicanFailedRules []string  `json:"failed_rules,omitempty"`
+	SVGBytes           *int      `json:"svg_bytes,omitempty"`
+	CurveCommands      *int      `json:"curve_commands,omitempty"`
+	PrimitiveCount     *int      `json:"primitive_count,omitempty"`
+	GroupCount         *int      `json:"group_count,omitempty"`
 }
 
 type AccountTestLogRepository interface {
@@ -71,6 +77,7 @@ type accountTestLogRecorder struct {
 	startedAt   time.Time
 	entry       AccountTestLog
 	texts       strings.Builder
+	fullText    strings.Builder
 	media       map[string]int
 	errMsg      string
 	completed   bool
@@ -139,6 +146,9 @@ func (r *accountTestLogRecorder) observe(event TestEvent) {
 		if r.texts.Len() < accountTestLogResponseMax*2 {
 			_, _ = r.texts.WriteString(event.Text)
 		}
+		if r.entry.Mode == AccountTestModePelican {
+			_, _ = r.fullText.WriteString(event.Text)
+		}
 	case "image", "audio", "video":
 		r.media[event.Type]++
 	case "error":
@@ -165,6 +175,9 @@ func (s *AccountTestService) finishAccountTestLog(c *gin.Context, testErr error,
 	entry.Recovered = recovered
 	entry.LatencyMs = time.Since(rec.startedAt).Milliseconds()
 	entry.ResponseText = accountTestLogResponse(rec.texts.String(), rec.media)
+	if rec.entry.Mode == AccountTestModePelican {
+		applyPelicanVerdictToAccountTestLog(&entry, CalculatePelicanSvgVerdict(rec.fullText.String()))
+	}
 	errMsg := rec.errMsg
 	if rec.completed && rec.completedOK && errMsg == "" && testErr == nil {
 		entry.Status = AccountTestLogStatusSuccess
@@ -191,6 +204,25 @@ func (s *AccountTestService) finishAccountTestLog(c *gin.Context, testErr error,
 	if err := s.testLogRepo.Create(ctx, &entry); err != nil {
 		logger.FromContext(reqCtx).Warn("account_test.log_write_failed", zap.Error(err))
 	}
+}
+
+func applyPelicanVerdictToAccountTestLog(entry *AccountTestLog, verdict PelicanSvgVerdict) {
+	if entry == nil {
+		return
+	}
+	entry.PelicanVerdict = verdict.Verdict
+	entry.PelicanFailedRules = append([]string{}, verdict.FailedRules...)
+	if verdict.Verdict == "invalid" {
+		entry.SVGBytes = nil
+		entry.CurveCommands = nil
+		entry.PrimitiveCount = nil
+		entry.GroupCount = nil
+		return
+	}
+	entry.SVGBytes = intPointer(verdict.Metrics.SVGBytes)
+	entry.CurveCommands = intPointer(verdict.Metrics.CurveCommands)
+	entry.PrimitiveCount = intPointer(verdict.Metrics.PrimitiveCount)
+	entry.GroupCount = intPointer(verdict.Metrics.GroupCount)
 }
 
 // RecoveryChangedScheduling 判断恢复动作是否真的改了账号状态。
