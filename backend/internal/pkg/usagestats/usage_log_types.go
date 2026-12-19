@@ -324,8 +324,12 @@ type UsageLogFilters struct {
 	UpstreamModelMismatch *bool
 	// FinishReasons 按标准化结束原因精确匹配（IN），空表示不过滤；未采集的历史行（NULL）不会命中。
 	FinishReasons []string
-	StartTime     *time.Time
-	EndTime       *time.Time
+	// 内容风控摘要过滤（仅管理端接口解析与透传）
+	ModerationStatus   string
+	ModerationScoreMin *float64
+	ModerationScoreMax *float64
+	StartTime          *time.Time
+	EndTime            *time.Time
 	// IncludeLatency forces trend queries to read raw logs because aggregate tables do not store percentiles.
 	IncludeLatency bool
 	// ExactTotal requests exact COUNT(*) for pagination. Default false for fast large-table paging.

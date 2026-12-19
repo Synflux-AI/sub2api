@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -95,6 +96,37 @@ func parseUsageModelFilter(c *gin.Context) (string, []string) {
 		}
 	}
 	return "", models
+}
+
+func parseUsageModerationScoreParam(c *gin.Context, key string) (*float64, error) {
+	raw := strings.TrimSpace(c.Query(key))
+	if raw == "" {
+		return nil, nil
+	}
+	value, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > 1 {
+		return nil, fmt.Errorf("invalid %s, must be a number between 0 and 1", key)
+	}
+	return &value, nil
+}
+
+func parseUsageModerationFilters(c *gin.Context) (string, *float64, *float64, error) {
+	status, err := service.ParseModerationUsageStatusFilter(c.Query("moderation_status"))
+	if err != nil {
+		return "", nil, nil, err
+	}
+	scoreMin, err := parseUsageModerationScoreParam(c, "moderation_score_min")
+	if err != nil {
+		return "", nil, nil, err
+	}
+	scoreMax, err := parseUsageModerationScoreParam(c, "moderation_score_max")
+	if err != nil {
+		return "", nil, nil, err
+	}
+	if scoreMin != nil && scoreMax != nil && *scoreMin > *scoreMax {
+		return "", nil, nil, fmt.Errorf("moderation_score_min cannot be greater than moderation_score_max")
+	}
+	return status, scoreMin, scoreMax, nil
 }
 
 // List handles listing all usage records with filters
@@ -198,6 +230,11 @@ func (h *UsageHandler) List(c *gin.Context) {
 		response.BadRequest(c, "Invalid finish_reason")
 		return
 	}
+	moderationStatus, moderationScoreMin, moderationScoreMax, err := parseUsageModerationFilters(c)
+	if err != nil {
+		response.BadRequest(c, err.Error())
+		return
+	}
 
 	// Parse date range
 	var startTime, endTime *time.Time
@@ -250,6 +287,9 @@ func (h *UsageHandler) List(c *gin.Context) {
 		BillingMode:           billingMode,
 		UpstreamModelMismatch: upstreamModelMismatch,
 		FinishReasons:         finishReasons,
+		ModerationStatus:      moderationStatus,
+		ModerationScoreMin:    moderationScoreMin,
+		ModerationScoreMax:    moderationScoreMax,
 		StartTime:             startTime,
 		EndTime:               endTime,
 		ExactTotal:            exactTotal,
@@ -347,6 +387,11 @@ func (h *UsageHandler) Stats(c *gin.Context) {
 		response.BadRequest(c, "Invalid finish_reason")
 		return
 	}
+	moderationStatus, moderationScoreMin, moderationScoreMax, err := parseUsageModerationFilters(c)
+	if err != nil {
+		response.BadRequest(c, err.Error())
+		return
+	}
 
 	// Parse date range
 	userTZ := c.Query("timezone")
@@ -406,6 +451,9 @@ func (h *UsageHandler) Stats(c *gin.Context) {
 		BillingMode:           billingMode,
 		UpstreamModelMismatch: upstreamModelMismatch,
 		FinishReasons:         finishReasons,
+		ModerationStatus:      moderationStatus,
+		ModerationScoreMin:    moderationScoreMin,
+		ModerationScoreMax:    moderationScoreMax,
 		StartTime:             &startTime,
 		EndTime:               &endTime,
 	}

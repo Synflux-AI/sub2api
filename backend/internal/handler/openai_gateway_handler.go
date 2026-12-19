@@ -296,8 +296,8 @@ func usageRecordContext(parent context.Context, base context.Context) context.Co
 	if requestID, _ := parent.Value(ctxkey.RequestID).(string); strings.TrimSpace(requestID) != "" {
 		base = context.WithValue(base, ctxkey.RequestID, strings.TrimSpace(requestID))
 	}
-	if traceID, _ := parent.Value(ctxkey.TraceID).(string); strings.TrimSpace(traceID) != "" {
-		base = context.WithValue(base, ctxkey.TraceID, strings.TrimSpace(traceID))
+	if modSummary := service.UsageModerationSummaryFromContext(parent); modSummary != nil {
+		base = service.WithUsageModerationSummary(base, modSummary)
 	}
 	return base
 }
@@ -3934,7 +3934,11 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				turnBillingAPIKey := turnBillingAPIKeys.forTurn(turn, apiKey)
 				cyberBlocked := service.GetOpsCyberPolicy(c) != nil
 				nativeV2 := service.HasCompactionTriggerInInput(cyberTurn.body)
-				h.submitOpenAIUsageRecordTask(ctx, result, func(taskCtx context.Context) {
+				turnUsageCtx := ctx
+				if c != nil && c.Request != nil {
+					turnUsageCtx = service.WithUsageModerationSummary(ctx, service.UsageModerationSummaryFromContext(c.Request.Context()))
+				}
+				h.submitOpenAIUsageRecordTask(turnUsageCtx, result, func(taskCtx context.Context) {
 					if err := h.gatewayService.RecordUsage(taskCtx, &service.OpenAIRecordUsageInput{
 						PhaseLatency:       phaseLatency,
 						Result:             result,
@@ -5433,7 +5437,7 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 			})
 		}
 		if forwardErrored && gwSvc != nil {
-			gwSvc.RecordCyberPolicyUsageLog(ctx, service.CyberPolicyUsageInput{
+			gwSvc.RecordCyberPolicyUsageLog(usageRecordContext(correlationCtx, ctx), service.CyberPolicyUsageInput{
 				APIKey:             apiKey,
 				Account:            account,
 				Subscription:       subscription,

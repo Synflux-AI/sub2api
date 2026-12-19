@@ -831,6 +831,12 @@ type AdminUsageLog struct {
 	// IPAddress 用户请求 IP
 	IPAddress *string `json:"ip_address,omitempty"`
 
+	// 内容风控摘要（仅管理员接口暴露，严禁出现在普通用户 UsageLog DTO 中）
+	ModerationStatus          *string  `json:"moderation_status,omitempty"`
+	ModerationHighestScore    *float64 `json:"moderation_highest_score,omitempty"`
+	ModerationHighestCategory *string  `json:"moderation_highest_category,omitempty"`
+	ModerationInputTokens     *int     `json:"moderation_input_tokens,omitempty"`
+
 	// Account 最小账号信息（避免泄露敏感字段）
 	Account *AccountSummary `json:"account,omitempty"`
 }

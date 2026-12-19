@@ -17,7 +17,7 @@ func scopedAdminUsageLogResponse(record *service.UsageLog) gin.H {
 	flat := *record
 	flat.User, flat.APIKey, flat.Group, flat.Subscription, flat.Account = nil, nil, nil, nil, nil
 	usage := dto.UsageLogFromServiceAdmin(&flat)
-	return gin.H{
+	out := gin.H{
 		"id":                           usage.ID,
 		"user_id":                      usage.UserID,
 		"api_key_id":                   usage.APIKeyID,
@@ -83,6 +83,19 @@ func scopedAdminUsageLogResponse(record *service.UsageLog) gin.H {
 		"account_rate_multiplier":      usage.AccountRateMultiplier,
 		"account_stats_cost":           usage.AccountStatsCost,
 	}
+	if usage.ModerationStatus != nil {
+		out["moderation_status"] = usage.ModerationStatus
+	}
+	if usage.ModerationHighestScore != nil {
+		out["moderation_highest_score"] = usage.ModerationHighestScore
+	}
+	if usage.ModerationHighestCategory != nil {
+		out["moderation_highest_category"] = usage.ModerationHighestCategory
+	}
+	if usage.ModerationInputTokens != nil {
+		out["moderation_input_tokens"] = usage.ModerationInputTokens
+	}
+	return out
 }
 
 func adminUsageLogResponses(c *gin.Context, records []service.UsageLog) any {

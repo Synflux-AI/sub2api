@@ -3,6 +3,8 @@ package securityaudit
 import (
 	"context"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
 const (
@@ -151,13 +153,14 @@ type PromptDecision struct {
 }
 
 type LegacyDecision struct {
-	Allowed    bool   `json:"allowed"`
-	Blocked    bool   `json:"blocked"`
-	Flagged    bool   `json:"flagged"`
-	Message    string `json:"message"`
-	StatusCode int    `json:"status_code"`
-	ErrorCode  string `json:"error_code"`
-	Action     string `json:"action"`
+	Allowed      bool                            `json:"allowed"`
+	Blocked      bool                            `json:"blocked"`
+	Flagged      bool                            `json:"flagged"`
+	Message      string                          `json:"message"`
+	StatusCode   int                             `json:"status_code"`
+	ErrorCode    string                          `json:"error_code"`
+	Action       string                          `json:"action"`
+	UsageSummary *service.UsageModerationSummary `json:"-"`
 }
 
 type Decision struct {

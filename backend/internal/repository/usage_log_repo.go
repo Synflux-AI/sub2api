@@ -151,6 +151,37 @@ func appendFinishReasonWhereCondition(conditions []string, args []any, reasons [
 	return append(conditions, fmt.Sprintf("finish_reason IN (%s)", strings.Join(placeholders, ", "))), args
 }
 
+func appendModerationSummaryWhereConditions(conditions []string, args []any, status string, scoreMin, scoreMax *float64) ([]string, []any) {
+	return appendModerationSummaryWhereConditionsWithAlias(conditions, args, status, scoreMin, scoreMax, "")
+}
+
+func appendModerationSummaryWhereConditionsWithAlias(conditions []string, args []any, status string, scoreMin, scoreMax *float64, alias string) ([]string, []any) {
+	col := func(name string) string {
+		if alias == "" {
+			return name
+		}
+		return alias + "." + name
+	}
+	normalizedStatus := strings.ToLower(strings.TrimSpace(status))
+	switch normalizedStatus {
+	case "":
+	case service.ModerationUsageStatusFilterNone:
+		conditions = append(conditions, col("moderation_status")+" IS NULL")
+	default:
+		conditions = append(conditions, fmt.Sprintf("%s = $%d", col("moderation_status"), len(args)+1))
+		args = append(args, normalizedStatus)
+	}
+	if scoreMin != nil {
+		conditions = append(conditions, fmt.Sprintf("%s >= $%d", col("moderation_highest_score"), len(args)+1))
+		args = append(args, *scoreMin)
+	}
+	if scoreMax != nil {
+		conditions = append(conditions, fmt.Sprintf("%s <= $%d", col("moderation_highest_score"), len(args)+1))
+		args = append(args, *scoreMax)
+	}
+	return conditions, args
+}
+
 func appendUsageLogModelWhereConditions(conditions []string, args []any, model string, models []string, source string) ([]string, []any) {
 	return appendUsageLogModelWhereConditionsWithAlias(conditions, args, model, models, source, "")
 }

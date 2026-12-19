@@ -93,6 +93,7 @@ func resetWSRetryAccountModeration(
 		delete(c.Keys, securityAuditWSDedupeContextKey)
 		delete(c.Keys, opsAccountIDKey)
 	}
+	attachUsageModerationSummary(c, nil)
 	if svc == nil {
 		return nil
 	}
@@ -106,6 +107,9 @@ func resetWSRetryAccountModeration(
 	}
 	legacyDecision := runContentModerationWithInput(c.Request.Context(), reqLog, svc, input)
 	if legacyDecision == nil || !legacyDecision.Blocked {
+		if legacyDecision != nil {
+			attachUsageModerationSummary(c, legacyDecision.UsageSummary())
+		}
 		return nil
 	}
 	return &securityaudit.Decision{
@@ -142,12 +146,16 @@ func checkSelectedAccountModeration(c *gin.Context, accountID int64) *securityau
 	ctx := c.Request.Context()
 	// 选定账户命中内存排除集：全局最优先直接忽略（O(1) 内存查找，0 数据库/Redis 查询）。
 	if pending.svc.IsAccountExcluded(ctx, accountID) {
+		attachUsageModerationSummary(c, nil)
 		return nil
 	}
 
 	pending.mu.Lock()
 	defer pending.mu.Unlock()
 	if pending.checkedNonExcl {
+		if pending.cachedDecision != nil && pending.cachedDecision.AllowNextStage {
+			attachUsageModerationSummary(c, usageModerationSummaryFromDecision(pending.cachedDecision))
+		}
 		return pending.cachedDecision
 	}
 
@@ -156,21 +164,24 @@ func checkSelectedAccountModeration(c *gin.Context, accountID int64) *securityau
 	legacyDecision := runContentModerationWithInput(ctx, pending.reqLog, pending.svc, checkInput)
 	pending.checkedNonExcl = true
 	if legacyDecision == nil {
+		attachUsageModerationSummary(c, nil)
 		return nil
 	}
 
+	summary := legacyDecision.UsageSummary()
 	decision := securityaudit.Decision{
 		Kind:           securityaudit.DecisionAllow,
 		HTTPStatus:     http.StatusOK,
 		AllowNextStage: true,
 		Legacy: &securityaudit.LegacyDecision{
-			Allowed:    legacyDecision.Allowed,
-			Blocked:    legacyDecision.Blocked,
-			Flagged:    legacyDecision.Flagged,
-			Message:    legacyDecision.Message,
-			StatusCode: legacyDecision.StatusCode,
-			ErrorCode:  "content_policy_violation",
-			Action:     legacyDecision.Action,
+			Allowed:      legacyDecision.Allowed,
+			Blocked:      legacyDecision.Blocked,
+			Flagged:      legacyDecision.Flagged,
+			Message:      legacyDecision.Message,
+			StatusCode:   legacyDecision.StatusCode,
+			ErrorCode:    "content_policy_violation",
+			Action:       legacyDecision.Action,
+			UsageSummary: summary,
 		},
 	}
 	if legacyDecision.Blocked {
@@ -184,6 +195,7 @@ func checkSelectedAccountModeration(c *gin.Context, accountID int64) *securityau
 	if !decision.AllowNextStage {
 		return &decision
 	}
+	attachUsageModerationSummary(c, summary)
 	return nil
 }
 
