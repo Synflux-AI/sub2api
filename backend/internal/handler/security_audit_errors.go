@@ -48,6 +48,18 @@ func writeGenericSecurityAuditSSEError(c *gin.Context, status int, errType, code
 	flusher.Flush()
 }
 
+// securityAuditErrorType 返回拦截回包与 ops 使用的错误类型：内容风控拦截为其错误码
+// （content_policy_violation），提示词审计拒绝为 permission_error，审计不可用为 api_error。
+func securityAuditErrorType(decision *securityaudit.Decision) string {
+	if decision != nil && decision.Legacy != nil && decision.Legacy.Blocked {
+		return securityAuditErrorCode(decision)
+	}
+	if decision != nil && decision.Kind == securityaudit.DecisionBlock {
+		return "permission_error"
+	}
+	return "api_error"
+}
+
 func (h *OpenAIGatewayHandler) openAISecurityAuditError(c *gin.Context, decision *securityaudit.Decision) {
 	if decision == nil {
 		return
@@ -126,10 +138,7 @@ func (h *GatewayHandler) responsesSecurityAuditError(c *gin.Context, decision *s
 	code := securityAuditErrorCode(decision)
 	msg := securityAuditMessage(decision)
 	if securityAuditStreamCommitted(c) {
-		errType := code
-		if decision.Legacy == nil || !decision.Legacy.Blocked {
-			errType = "api_error"
-		}
+		errType := securityAuditErrorType(decision)
 		service.MarkOpsStreamError(c, errType, msg, status)
 		if !writeResponsesFailedSSE(c, errType, code, msg) {
 			writeGenericSecurityAuditSSEError(c, status, errType, code, msg)
@@ -141,7 +150,7 @@ func (h *GatewayHandler) responsesSecurityAuditError(c *gin.Context, decision *s
 		return
 	}
 	c.JSON(status, gin.H{"error": gin.H{
-		"type": "api_error", "code": code, "message": msg,
+		"type": securityAuditErrorType(decision), "code": code, "message": msg,
 	}})
 }
 
@@ -219,7 +228,7 @@ func googleSecurityAuditError(c *gin.Context, decision *securityaudit.Decision) 
 	code := securityAuditErrorCode(decision)
 	msg := securityAuditMessage(decision)
 	if securityAuditStreamCommitted(c) {
-		service.MarkOpsStreamError(c, code, msg, status)
+		service.MarkOpsStreamError(c, securityAuditErrorType(decision), msg, status)
 		if flusher, ok := c.Writer.(http.Flusher); ok {
 			googleStatus := googleapi.HTTPStatusToGoogleStatus(status)
 			payload, err := json.Marshal(gin.H{
@@ -237,14 +246,10 @@ func googleSecurityAuditError(c *gin.Context, decision *securityaudit.Decision) 
 		return
 	}
 	if decision.Legacy != nil && decision.Legacy.Blocked {
-		googleErrorWithType(c, status, code, "", msg)
+		googleErrorWithType(c, status, securityAuditErrorType(decision), code, msg)
 		return
 	}
-	errType := "api_error"
-	if decision.Kind == securityaudit.DecisionBlock {
-		errType = "permission_error"
-	}
-	service.SetOpsLocalErrorType(c, errType, code)
+	service.SetOpsLocalErrorType(c, securityAuditErrorType(decision), code)
 	googleStatus := googleapi.HTTPStatusToGoogleStatus(status)
 	if status == http.StatusServiceUnavailable {
 		googleStatus = "UNAVAILABLE"

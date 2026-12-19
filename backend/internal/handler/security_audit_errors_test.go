@@ -88,7 +88,11 @@ func TestPromptGuardOpenAIAndClaudeErrorEnvelopesGolden(t *testing.T) {
 			require.Equal(t, decision.HTTPStatus, recorder.Code)
 			errorObject := requireObject(t, decodeErrorJSON(t, recorder)["error"])
 			require.Equal(t, decision.ErrorCode, errorObject["code"])
-			require.Equal(t, "api_error", errorObject["type"])
+			if kind == securityaudit.DecisionBlock {
+				require.Equal(t, "permission_error", errorObject["type"])
+			} else {
+				require.Equal(t, "api_error", errorObject["type"])
+			}
 		})
 
 		t.Run("claude_"+string(kind), func(t *testing.T) {

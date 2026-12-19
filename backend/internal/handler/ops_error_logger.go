@@ -60,6 +60,14 @@ const (
 	opsCodeAPIKeyQueryDeprecated = "api_key_in_query_deprecated"
 	opsCodeGroupDeleted          = "GROUP_DELETED"
 	opsCodeGroupDisabled         = "GROUP_DISABLED"
+	opsCodeInvalidAuthLimited    = "INVALID_AUTH_RATE_LIMITED"
+	opsCodeAPIKeyAuthLimited     = "API_KEY_RATE_LIMITED"
+	opsCodeAPIKeyRate5h          = "API_KEY_RATE_5H_EXCEEDED"
+	opsCodeAPIKeyRate1d          = "API_KEY_RATE_1D_EXCEEDED"
+	opsCodeAPIKeyRate7d          = "API_KEY_RATE_7D_EXCEEDED"
+
+	// 内容风控拦截（选号前本地拦截）：既是错误类型也是错误码。
+	opsTypeContentPolicyViolation = "content_policy_violation"
 )
 
 const (
@@ -2206,8 +2214,10 @@ func inferResponsesFailedOpsErrorType(code string) string {
 	switch strings.TrimSpace(code) {
 	case "rate_limit_exceeded":
 		return "rate_limit_error"
-	case "permission_denied", "permission_error", "insufficient_permissions", "cyber_policy", "content_policy":
+	case "permission_denied", "permission_error", "insufficient_permissions", "cyber_policy", "content_policy", "prompt_guard_blocked":
 		return "permission_error"
+	case opsTypeContentPolicyViolation:
+		return opsTypeContentPolicyViolation
 	case "invalid_request", "context_length_exceeded":
 		return "invalid_request_error"
 	case "server_is_overloaded":
@@ -2228,7 +2238,7 @@ func inferStreamFailureStatus(_ *gin.Context, parsed parsedOpsError) int {
 	switch strings.TrimSpace(parsed.Code) {
 	case "rate_limit_exceeded":
 		return http.StatusTooManyRequests
-	case "permission_denied", "permission_error", "insufficient_permissions", "cyber_policy", "content_policy":
+	case "permission_denied", "permission_error", "insufficient_permissions", "cyber_policy", "content_policy", "prompt_guard_blocked", opsTypeContentPolicyViolation:
 		return http.StatusForbidden
 	case "invalid_request", "context_length_exceeded":
 		return http.StatusBadRequest
@@ -2313,17 +2323,23 @@ func isKnownOpsErrorType(t string) bool {
 		"service_unavailable_error",
 		"api_error",
 		"not_found_error",
-		"forbidden_error":
+		"forbidden_error",
+		opsTypeContentPolicyViolation:
 		return true
 	}
 	return false
 }
 
 func normalizeOpsErrorType(errType string, code string) string {
+	code = strings.TrimSpace(code)
+	// Responses 格式回包只有 code（type 被解析为 api_error）：按 code 保留内容风控类型。
+	if code == opsTypeContentPolicyViolation && (errType == "" || errType == "api_error" || !isKnownOpsErrorType(errType)) {
+		return opsTypeContentPolicyViolation
+	}
 	if errType != "" && isKnownOpsErrorType(errType) {
 		return errType
 	}
-	switch strings.TrimSpace(code) {
+	switch code {
 	case opsCodeInsufficientBalance:
 		return "billing_error"
 	case opsCodeUsageLimitExceeded, opsCodeSubscriptionNotFound, opsCodeSubscriptionInvalid:
@@ -2354,7 +2370,7 @@ func classifyOpsPhase(errType, message, code string) string {
 			return "request"
 		}
 		return "upstream"
-	case "invalid_request_error", "permission_error", "forbidden_error", "not_found_error", "model_not_found":
+	case "invalid_request_error", "permission_error", "forbidden_error", "not_found_error", "model_not_found", opsTypeContentPolicyViolation:
 		return "request"
 	case "upstream_error", "overloaded_error":
 		return "upstream"
@@ -2370,7 +2386,7 @@ func classifyOpsPhase(errType, message, code string) string {
 
 func classifyOpsSeverity(errType string, status int) string {
 	switch errType {
-	case "invalid_request_error", "authentication_error", "permission_error", "forbidden_error", "not_found_error", "model_not_found", "billing_error", "subscription_error":
+	case "invalid_request_error", "authentication_error", "permission_error", "forbidden_error", "not_found_error", "model_not_found", "billing_error", "subscription_error", opsTypeContentPolicyViolation:
 		return "P3"
 	}
 	if status >= 500 {
@@ -2435,6 +2451,9 @@ func classifyOpsIsBusinessLimited(errType, phase, code string, status int, messa
 	if isOpsLocalBusinessLimitError(code, strings.ToLower(message)) {
 		return true
 	}
+	if errType == opsTypeContentPolicyViolation {
+		return true
+	}
 	if phase == "billing" || phase == "concurrency" {
 		// SLA/错误率排除“用户级业务限制”
 		return true
@@ -2456,10 +2475,14 @@ func isOpsClientAuthError(code string, msg string) bool {
 		opsCodeUserNotFound,
 		opsCodeUserInactive,
 		opsCodeGroupDeleted,
-		opsCodeGroupDisabled:
+		opsCodeGroupDisabled,
+		opsCodeInvalidAuthLimited,
+		opsCodeAPIKeyAuthLimited:
 		return true
 	}
 	return strings.Contains(msg, "invalid api key") ||
+		strings.Contains(msg, "api key 已过期") ||
+		strings.Contains(msg, "too many invalid authentication attempts") ||
 		strings.Contains(msg, "api key is required") ||
 		strings.Contains(msg, "api key is disabled") ||
 		strings.Contains(msg, "user associated with api key not found") ||
@@ -2476,7 +2499,10 @@ func isOpsLocalBusinessLimitError(code string, msg string) bool {
 		opsCodeSubscriptionNotFound,
 		opsCodeSubscriptionInvalid,
 		opsCodeAPIKeyQuotaExhausted,
-		opsCodeAPIKeyQueryDeprecated:
+		opsCodeAPIKeyQueryDeprecated,
+		opsCodeAPIKeyRate5h,
+		opsCodeAPIKeyRate1d,
+		opsCodeAPIKeyRate7d:
 		return true
 	}
 	return strings.Contains(msg, "api key in query parameter is deprecated") ||
@@ -2490,6 +2516,7 @@ func isOpsLocalBusinessLimitError(code string, msg string) bool {
 		strings.Contains(msg, "api key 5小时限额已用完") ||
 		strings.Contains(msg, "api key 日限额已用完") ||
 		strings.Contains(msg, "api key 7天限额已用完") ||
+		strings.Contains(msg, "api key 周限额已用完") ||
 		strings.Contains(msg, "daily usage limit exceeded") ||
 		strings.Contains(msg, "weekly usage limit exceeded") ||
 		strings.Contains(msg, "monthly usage limit exceeded") ||
