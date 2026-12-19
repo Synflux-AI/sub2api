@@ -169,6 +169,38 @@
           <Select v-model="filters.finish_reason" :options="finishReasonOptions" @change="emitChange" />
         </div>
 
+        <div v-if="mode === 'usage'" class="w-full sm:w-auto sm:min-w-[180px]">
+          <label class="input-label">{{ t('admin.usage.moderationStatus') }}</label>
+          <Select v-model="filters.moderation_status" :options="moderationStatusOptions" @change="emitChange" />
+        </div>
+
+        <div v-if="mode === 'usage'" class="w-full sm:w-auto sm:min-w-[200px]">
+          <label class="input-label">{{ t('admin.usage.moderationScoreRange') }}</label>
+          <div class="flex items-center gap-1.5">
+            <input
+              :value="filters.moderation_score_min ?? ''"
+              type="number"
+              min="0"
+              max="1"
+              step="0.05"
+              :placeholder="t('admin.usage.moderationScoreMinPlaceholder')"
+              class="input w-24 text-sm"
+              @change="onModerationScoreChange('moderation_score_min', $event)"
+            />
+            <span class="text-xs text-gray-400">~</span>
+            <input
+              :value="filters.moderation_score_max ?? ''"
+              type="number"
+              min="0"
+              max="1"
+              step="0.05"
+              :placeholder="t('admin.usage.moderationScoreMaxPlaceholder')"
+              class="input w-24 text-sm"
+              @change="onModerationScoreChange('moderation_score_max', $event)"
+            />
+          </div>
+        </div>
+
         <!-- Error Phase Filter (errors only) -->
         <div v-if="mode === 'errors'" class="w-full sm:w-auto sm:min-w-[180px]">
           <label class="input-label">{{ t('admin.ops.errorLog.type') }}</label>
@@ -350,6 +382,31 @@ const upstreamModelMismatchOptions = ref<SelectOption[]>([
 ])
 
 const finishReasonOptions = computed<SelectOption[]>(() => buildUsageFinishReasonOptions(t))
+
+const moderationStatusOptions = computed<SelectOption[]>(() => [
+  { value: null, label: t('admin.usage.allModerationStatuses') },
+  { value: 'passed', label: t('admin.usage.moderationStatusPassed') },
+  { value: 'cache_hit', label: t('admin.usage.moderationStatusCacheHit') },
+  { value: 'error_bypass', label: t('admin.usage.moderationStatusErrorBypass') },
+  { value: 'log_only_flagged', label: t('admin.usage.moderationStatusLogOnlyFlagged') },
+  { value: 'none', label: t('admin.usage.moderationStatusNone') }
+])
+
+const onModerationScoreChange = (field: 'moderation_score_min' | 'moderation_score_max', event: Event) => {
+  const raw = (event.target as HTMLInputElement).value.trim()
+  if (raw === '') {
+    filters.value[field] = undefined
+  } else {
+    const parsed = Number(raw)
+    if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 1) {
+      filters.value[field] = parsed
+    } else {
+      filters.value[field] = undefined
+      ;(event.target as HTMLInputElement).value = ''
+    }
+  }
+  emitChange()
+}
 
 const emitChange = () => emit('change')
 

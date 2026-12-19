@@ -548,6 +548,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		ImageResponseFormat:      optionalTrimmedStringPtr(result.ImageResponseFormat),
 		NativeCompactionV2:       input.NativeCompactionV2,
 	}
+	applyUsageModerationSummaryFromContext(ctx, usageLog)
 	if result.ImageCount > 0 {
 		usageLog.ImageQuality = optionalTrimmedStringPtr(result.ImageQuality)
 		usageLog.ImageReferenceCount, usageLog.ImageMode = seedreamUsageLogFields(result.Seedream)

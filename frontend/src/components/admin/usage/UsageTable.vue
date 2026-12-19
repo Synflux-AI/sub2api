@@ -186,6 +186,26 @@
           <span v-else class="text-xs text-gray-400 dark:text-gray-500">-</span>
         </template>
 
+        <template #cell-moderation="{ row }">
+          <div v-if="row.moderation_status" class="flex flex-wrap items-center gap-1" :title="formatModerationTitle(row)">
+            <span
+              data-testid="moderation-status-badge"
+              class="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium"
+              :class="getModerationStatusBadgeClass(row.moderation_status)"
+            >
+              {{ getModerationStatusLabel(row.moderation_status) }}
+            </span>
+            <span
+              v-if="row.moderation_highest_score != null"
+              data-testid="moderation-score-value"
+              class="font-mono text-xs text-gray-600 dark:text-gray-300"
+            >
+              {{ row.moderation_highest_score.toFixed(2) }}
+            </span>
+          </div>
+          <span v-else class="text-xs text-gray-400 dark:text-gray-500">-</span>
+        </template>
+
         <template #cell-tokens="{ row }">
           <!-- 图片生成请求（仅按次计费时显示图片格式） -->
           <div v-if="isImageUsage(row)" class="flex items-center gap-1.5">
@@ -800,6 +820,51 @@ const formatResponseOutcomeTitle = (row: AdminUsageLog): string | undefined => {
   if (!outcome.terminal) parts.push('no_terminal')
   if (outcome.missing_finish_reason) parts.push('missing_finish_reason')
   if (outcome.client_disconnected) parts.push('client_disconnected')
+  return parts.join(' · ')
+}
+
+const getModerationStatusLabel = (status: AdminUsageLog['moderation_status']): string => {
+  switch (status) {
+    case 'passed':
+      return t('admin.usage.moderationStatusPassed')
+    case 'cache_hit':
+      return t('admin.usage.moderationStatusCacheHit')
+    case 'error_bypass':
+      return t('admin.usage.moderationStatusErrorBypass')
+    case 'log_only_flagged':
+      return t('admin.usage.moderationStatusLogOnlyFlagged')
+    default:
+      return '-'
+  }
+}
+
+const getModerationStatusBadgeClass = (status: AdminUsageLog['moderation_status']): string => {
+  switch (status) {
+    case 'passed':
+      return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200'
+    case 'cache_hit':
+      return 'bg-sky-100 text-sky-800 dark:bg-sky-900 dark:text-sky-200'
+    case 'error_bypass':
+      return 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200'
+    case 'log_only_flagged':
+      return 'bg-rose-100 text-rose-800 dark:bg-rose-900 dark:text-rose-200'
+    default:
+      return 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200'
+  }
+}
+
+const formatModerationTitle = (row: AdminUsageLog): string | undefined => {
+  if (!row.moderation_status) return undefined
+  const parts = [getModerationStatusLabel(row.moderation_status)]
+  if (row.moderation_highest_score != null) {
+    parts.push(`${t('admin.usage.moderationScore')}: ${row.moderation_highest_score.toFixed(4)}`)
+  }
+  if (row.moderation_highest_category) {
+    parts.push(`${t('admin.usage.moderationCategory')}: ${row.moderation_highest_category}`)
+  }
+  if (row.moderation_input_tokens != null && row.moderation_input_tokens > 0) {
+    parts.push(`${t('admin.usage.moderationInputTokens')}: ${row.moderation_input_tokens.toLocaleString()}`)
+  }
   return parts.join(' · ')
 }
 

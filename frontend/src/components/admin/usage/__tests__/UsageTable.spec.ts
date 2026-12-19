@@ -1124,4 +1124,64 @@ describe('admin UsageTable username column', () => {
     expect(wrapper.get('[data-request-id="req-empty-username"]').text()).toBe('-')
     expect(wrapper.get('[data-request-id="req-no-user"]').text()).toBe('-')
   })
+
+  it('renders moderation status badge, score and tooltip for audited rows and "-" for unaudited rows', () => {
+    const DataTableModerationStub = {
+      props: ['data'],
+      template: `
+        <div>
+          <div v-for="row in data" :key="row.request_id" :data-request-id="row.request_id">
+            <slot name="cell-moderation" :row="row" />
+          </div>
+        </div>
+      `,
+    }
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [
+          {
+            ...baseImageRow,
+            request_id: 'req-mod-passed',
+            moderation_status: 'passed',
+            moderation_highest_score: 0.42,
+            moderation_highest_category: 'harassment',
+            moderation_input_tokens: 512,
+          },
+          {
+            ...baseImageRow,
+            request_id: 'req-mod-cache',
+            moderation_status: 'cache_hit',
+            moderation_highest_score: null,
+          },
+          {
+            ...baseImageRow,
+            request_id: 'req-mod-none',
+            moderation_status: null,
+          },
+        ],
+        loading: false,
+        columns: [{ key: 'moderation', label: 'Content Audit' }],
+      },
+      global: {
+        stubs: {
+          DataTable: DataTableModerationStub,
+          EmptyState: true,
+          Icon: true,
+          Teleport: true,
+        },
+      },
+    })
+
+    const passedRow = wrapper.get('[data-request-id="req-mod-passed"]')
+    expect(passedRow.find('[data-testid="moderation-status-badge"]').exists()).toBe(true)
+    expect(passedRow.get('[data-testid="moderation-score-value"]').text()).toBe('0.42')
+    expect(passedRow.get('div').attributes('title')).toContain('harassment')
+    expect(passedRow.get('div').attributes('title')).toContain('512')
+
+    const cacheRow = wrapper.get('[data-request-id="req-mod-cache"]')
+    expect(cacheRow.find('[data-testid="moderation-status-badge"]').exists()).toBe(true)
+    expect(cacheRow.find('[data-testid="moderation-score-value"]').exists()).toBe(false)
+
+    expect(wrapper.get('[data-request-id="req-mod-none"]').text()).toBe('-')
+  })
 })

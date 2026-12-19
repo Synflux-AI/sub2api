@@ -205,6 +205,11 @@ type UsageLog struct {
 	// BillingWaivedReason 非空表示这条用量照常记录了 token 与标准价，但免收了客户费用
 	// （actual_cost=0），取值见 BillingWaivedReason* 常量；nil 表示正常计费。
 	BillingWaivedReason *string
+	// 内容风控摘要（仅管理端可见；未纳入风控、跳过审核或历史记录为 nil）
+	ModerationStatus          *string
+	ModerationHighestScore    *float64
+	ModerationHighestCategory *string
+	ModerationInputTokens     *int
 	// UpstreamRequestID 是直接上游在响应头中声明的请求标识，只读账户
 	// extra.upstream_request_id_header 指定的头；账户未指定头名、WS 轮次
 	// 与上游没有该头的路径为 nil。

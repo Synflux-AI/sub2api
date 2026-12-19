@@ -450,6 +450,10 @@ type ContentModerationDecision struct {
 	Allowed         bool               `json:"allowed"`
 	Blocked         bool               `json:"blocked"`
 	Flagged         bool               `json:"flagged"`
+	Audited         bool               `json:"audited,omitempty"`
+	CacheHit        bool               `json:"cache_hit,omitempty"`
+	APIError        bool               `json:"api_error,omitempty"`
+	InputTokens     int                `json:"input_tokens,omitempty"`
 	Message         string             `json:"message"`
 	StatusCode      int                `json:"status_code"`
 	InputHash       string             `json:"input_hash,omitempty"`
@@ -1219,6 +1223,7 @@ func (s *ContentModerationService) Check(ctx context.Context, input ContentModer
 					Allowed:         false,
 					Blocked:         true,
 					Flagged:         true,
+					Audited:         true,
 					Message:         cfg.BlockMessage,
 					StatusCode:      cfg.BlockStatus,
 					HighestCategory: contentModerationKeywordCategory,
@@ -1280,13 +1285,17 @@ func (s *ContentModerationService) Check(ctx context.Context, input ContentModer
 			log := s.buildLog(input, cfg, ContentModerationActionHashBlock, true, "hash", 1.0, scores, content.ExcerptText(), nil, nil, "")
 			s.enqueueRecord(input, cfg, log, hashText, false, false)
 			return &ContentModerationDecision{
-				Allowed:    false,
-				Blocked:    true,
-				Flagged:    true,
-				Message:    message,
-				StatusCode: cfg.BlockStatus,
-				InputHash:  hashText,
-				Action:     ContentModerationActionHashBlock,
+				Allowed:         false,
+				Blocked:         true,
+				Flagged:         true,
+				Audited:         true,
+				Message:         message,
+				StatusCode:      cfg.BlockStatus,
+				InputHash:       hashText,
+				HighestCategory: "hash",
+				HighestScore:    1.0,
+				CategoryScores:  scores,
+				Action:          ContentModerationActionHashBlock,
 			}, nil
 		}
 	}
@@ -1337,7 +1346,6 @@ func (s *ContentModerationService) Check(ctx context.Context, input ContentModer
 }
 
 func (s *ContentModerationService) checkSync(ctx context.Context, input ContentModerationCheckInput, cfg *ContentModerationConfig, content ContentModerationInput, hashText string, queueDelay *int, allowBlock bool) *ContentModerationDecision {
-	allow := &ContentModerationDecision{Allowed: true, Action: ContentModerationActionAllow}
 	trackPreBlock := queueDelay == nil && allowBlock && cfg != nil && cfg.Mode == ContentModerationModePreBlock
 	if trackPreBlock {
 		s.preBlockActive.Add(1)
@@ -1365,7 +1373,12 @@ func (s *ContentModerationService) checkSync(ctx context.Context, input ContentM
 		if trackPreBlock {
 			s.recordPreBlockSyncMetric(0, ContentModerationActionAllow)
 		}
-		return allow
+		return &ContentModerationDecision{
+			Allowed:  true,
+			Audited:  true,
+			CacheHit: true,
+			Action:   ContentModerationActionAllow,
+		}
 	}
 
 	start := time.Now()
@@ -1417,7 +1430,12 @@ func (s *ContentModerationService) checkSync(ctx context.Context, input ContentM
 			log.EngineMeta = moderationAttemptMeta(cfg, content, activeRules)
 			_ = s.repo.CreateLog(ctx, log)
 		}
-		return allow
+		return &ContentModerationDecision{
+			Allowed:  true,
+			Audited:  true,
+			APIError: true,
+			Action:   ContentModerationActionAllow,
+		}
 	}
 
 	flagged, highestCategory, highestScore := evaluateModerationScores(result.CategoryScores, cfg.Thresholds)
@@ -1470,11 +1488,17 @@ func (s *ContentModerationService) checkSync(ctx context.Context, input ContentM
 			s.persistContentModerationLog(ctx, cfg, log, hashText, flagged, flagged)
 		}
 	}
+	inputTokens := 0
+	if result.EngineMeta != nil && result.EngineMeta.InputTokens > 0 {
+		inputTokens = result.EngineMeta.InputTokens
+	}
 	if blocked {
 		return &ContentModerationDecision{
 			Allowed:         false,
 			Blocked:         true,
 			Flagged:         true,
+			Audited:         true,
+			InputTokens:     inputTokens,
 			Message:         cfg.BlockMessage,
 			StatusCode:      cfg.BlockStatus,
 			HighestCategory: highestCategory,
@@ -1486,6 +1510,8 @@ func (s *ContentModerationService) checkSync(ctx context.Context, input ContentM
 	return &ContentModerationDecision{
 		Allowed:         true,
 		Flagged:         flagged,
+		Audited:         true,
+		InputTokens:     inputTokens,
 		Message:         "",
 		HighestCategory: highestCategory,
 		HighestScore:    highestScore,

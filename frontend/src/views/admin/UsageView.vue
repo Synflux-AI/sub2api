@@ -391,6 +391,12 @@ const loadFilterOptions = async () => {
   }
 }
 
+const normalizeModerationScore = (value: unknown): number | undefined => {
+  if (value === null || value === undefined || value === '') return undefined
+  const num = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(num) && num >= 0 && num <= 1 ? num : undefined
+}
+
 const buildUsageListParams = (
   page: number,
   pageSize: number,
@@ -403,6 +409,9 @@ const buildUsageListParams = (
     page_size: pageSize,
     exact_total: exactTotal,
     ...filters.value,
+    moderation_status: filters.value.moderation_status || undefined,
+    moderation_score_min: normalizeModerationScore(filters.value.moderation_score_min),
+    moderation_score_max: normalizeModerationScore(filters.value.moderation_score_max),
     stream: legacyStream === null ? undefined : legacyStream,
     sort_by: sortState.sort_by,
     sort_order: sortState.sort_order
@@ -427,6 +436,9 @@ const loadStats = async (force = false) => {
     const legacyStream = requestType ? requestTypeToLegacyStream(requestType) : filters.value.stream
     const s = await adminAPI.usage.getStats({
       ...filters.value,
+      moderation_status: filters.value.moderation_status || undefined,
+      moderation_score_min: normalizeModerationScore(filters.value.moderation_score_min),
+      moderation_score_max: normalizeModerationScore(filters.value.moderation_score_max),
       stream: legacyStream === null ? undefined : legacyStream,
       ...(force ? { nocache: 1 } : {}),
     })
@@ -567,7 +579,7 @@ const resetFilters = () => {
   const range = getLast24HoursRangeDates()
   startDate.value = range.start
   endDate.value = range.end
-  filters.value = { start_date: startDate.value, end_date: endDate.value, request_type: undefined, native_compaction_v2: null, billing_type: null, billing_mode: undefined }
+  filters.value = { start_date: startDate.value, end_date: endDate.value, request_type: undefined, native_compaction_v2: null, billing_type: null, billing_mode: undefined, moderation_status: null, moderation_score_min: undefined, moderation_score_max: undefined }
   granularity.value = getGranularityForRange(startDate.value, endDate.value)
   applyFilters()
 }
@@ -679,6 +691,7 @@ const allColumns = computed(() => [
   { key: 'stream', label: t('usage.type'), sortable: false },
   { key: 'billing_mode', label: t('admin.usage.billingMode'), sortable: false },
   { key: 'finish_reason', label: t('usage.finishReason'), sortable: false },
+  { key: 'moderation', label: t('admin.usage.moderation'), sortable: false },
   { key: 'tokens', label: t('usage.tokens'), sortable: false },
   { key: 'cost', label: t('usage.cost'), sortable: false },
   { key: 'latency', label: t('usage.latency'), sortable: false },

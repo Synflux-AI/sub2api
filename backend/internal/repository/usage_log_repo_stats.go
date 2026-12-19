@@ -772,6 +772,7 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 		conditions = append(conditions, upstreamModelMismatchCondition("upstream_model_mismatch", *filters.UpstreamModelMismatch))
 	}
 	conditions, args = appendFinishReasonWhereCondition(conditions, args, filters.FinishReasons)
+	conditions, args = appendModerationSummaryWhereConditions(conditions, args, filters.ModerationStatus, filters.ModerationScoreMin, filters.ModerationScoreMax)
 	if filters.StartTime != nil {
 		conditions = append(conditions, fmt.Sprintf("created_at >= $%d", len(args)+1))
 		args = append(args, *filters.StartTime)

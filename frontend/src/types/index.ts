@@ -2133,6 +2133,12 @@ export interface AdminUsageLog extends UsageLog {
   channel_id?: number | null
   billing_tier?: string | null
 
+  // 内容风控摘要（仅管理员可见）
+  moderation_status?: 'passed' | 'cache_hit' | 'error_bypass' | 'log_only_flagged' | null
+  moderation_highest_score?: number | null
+  moderation_highest_category?: string | null
+  moderation_input_tokens?: number | null
+
   // 最小账号信息（仅管理员接口返回）
   account?: UsageLogAccountSummary
 }

@@ -328,4 +328,29 @@ describe('UsageFilters — native compaction filter', () => {
     expect(filters.native_compaction_v2).toBe(true)
     expect(wrapper.emitted('change')).toBeTruthy()
   })
+
+  it('updates moderation score range filters and rejects out-of-range values', async () => {
+    const filters = {
+      ...defaultFilters(),
+      moderation_status: null as string | null,
+      moderation_score_min: undefined as number | undefined,
+      moderation_score_max: undefined as number | undefined,
+    }
+    const wrapper = mountFilters(filters)
+    const inputs = wrapper.findAll('input[type="number"]')
+    expect(inputs).toHaveLength(2)
+
+    await inputs[0].setValue('0.3')
+    await inputs[0].trigger('change')
+    await inputs[1].setValue('0.75')
+    await inputs[1].trigger('change')
+
+    expect(filters.moderation_score_min).toBe(0.3)
+    expect(filters.moderation_score_max).toBe(0.75)
+
+    // Out-of-range clears value instead of forwarding invalid param.
+    await inputs[0].setValue('1.5')
+    await inputs[0].trigger('change')
+    expect(filters.moderation_score_min).toBeUndefined()
+  })
 })
