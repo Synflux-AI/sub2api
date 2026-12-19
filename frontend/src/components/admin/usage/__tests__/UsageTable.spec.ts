@@ -25,10 +25,26 @@ const localizedMessages: Record<'en' | 'zh', Record<string, string>> = {
   en: {
     'admin.usage.longContext': en.usage.longContext,
     'admin.usage.longContextPricingTooltip': en.usage.longContextPricingTooltip,
+    'admin.usage.billingWaived': en.usage.billingWaived,
+    'admin.usage.billingWaivedTooltip': en.usage.billingWaivedTooltip,
+    'admin.usage.moderationStatusPassed': en.usage.moderationStatusPassed,
+    'admin.usage.moderationStatusCacheHit': en.usage.moderationStatusCacheHit,
+    'admin.usage.moderationStatusErrorBypass': en.usage.moderationStatusErrorBypass,
+    'admin.usage.moderationStatusLogOnlyFlagged': en.usage.moderationStatusLogOnlyFlagged,
+    'admin.usage.moderationStatusNone': en.usage.moderationStatusNone,
+    'admin.usage.moderationError': en.usage.moderationError,
   },
   zh: {
     'admin.usage.longContext': zh.usage.longContext,
     'admin.usage.longContextPricingTooltip': zh.usage.longContextPricingTooltip,
+    'admin.usage.billingWaived': zh.usage.billingWaived,
+    'admin.usage.billingWaivedTooltip': zh.usage.billingWaivedTooltip,
+    'admin.usage.moderationStatusPassed': zh.usage.moderationStatusPassed,
+    'admin.usage.moderationStatusCacheHit': zh.usage.moderationStatusCacheHit,
+    'admin.usage.moderationStatusErrorBypass': zh.usage.moderationStatusErrorBypass,
+    'admin.usage.moderationStatusLogOnlyFlagged': zh.usage.moderationStatusLogOnlyFlagged,
+    'admin.usage.moderationStatusNone': zh.usage.moderationStatusNone,
+    'admin.usage.moderationError': zh.usage.moderationError,
   },
 }
 
@@ -1188,6 +1204,13 @@ describe('admin UsageTable username column', () => {
           },
           {
             ...baseImageRow,
+            request_id: 'req-mod-error',
+            moderation_status: 'error_bypass',
+            moderation_highest_score: null,
+            moderation_error: 'typesafe API status 429',
+          },
+          {
+            ...baseImageRow,
             request_id: 'req-mod-none',
             moderation_status: null,
           },
@@ -1206,14 +1229,20 @@ describe('admin UsageTable username column', () => {
     })
 
     const passedRow = wrapper.get('[data-request-id="req-mod-passed"]')
-    expect(passedRow.find('[data-testid="moderation-status-badge"]').exists()).toBe(true)
+    expect(passedRow.get('[data-testid="moderation-status-badge"]').text()).toBe('Low-Risk Passed')
     expect(passedRow.get('[data-testid="moderation-score-value"]').text()).toBe('0.42')
+    expect(passedRow.find('[data-testid="moderation-error-text"]').exists()).toBe(false)
     expect(passedRow.get('div').attributes('title')).toContain('harassment')
     expect(passedRow.get('div').attributes('title')).toContain('512')
 
     const cacheRow = wrapper.get('[data-request-id="req-mod-cache"]')
-    expect(cacheRow.find('[data-testid="moderation-status-badge"]').exists()).toBe(true)
+    expect(cacheRow.get('[data-testid="moderation-status-badge"]').text()).toBe('Cache Hit')
     expect(cacheRow.find('[data-testid="moderation-score-value"]').exists()).toBe(false)
+
+    const errorRow = wrapper.get('[data-request-id="req-mod-error"]')
+    expect(errorRow.get('[data-testid="moderation-status-badge"]').text()).toBe('Audit Failed')
+    expect(errorRow.get('[data-testid="moderation-error-text"]').text()).toBe('typesafe API status 429')
+    expect(errorRow.get('div').attributes('title')).toContain('Failure Reason: typesafe API status 429')
 
     expect(wrapper.get('[data-request-id="req-mod-none"]').text()).toBe('-')
   })

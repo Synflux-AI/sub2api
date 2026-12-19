@@ -836,6 +836,7 @@ type AdminUsageLog struct {
 	ModerationHighestScore    *float64 `json:"moderation_highest_score,omitempty"`
 	ModerationHighestCategory *string  `json:"moderation_highest_category,omitempty"`
 	ModerationInputTokens     *int     `json:"moderation_input_tokens,omitempty"`
+	ModerationError           *string  `json:"moderation_error,omitempty"`
 
 	// Account 最小账号信息（避免泄露敏感字段）
 	Account *AccountSummary `json:"account,omitempty"`

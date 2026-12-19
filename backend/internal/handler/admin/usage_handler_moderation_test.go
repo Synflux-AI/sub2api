@@ -19,6 +19,8 @@ func TestAdminUsageList_ExposesModerationSummaryAndFilters(t *testing.T) {
 	score := 0.42
 	category := "harassment"
 	tokens := 512
+	errStatus := service.ModerationUsageStatusErrorBypass
+	modErr := "typesafe API status 429"
 
 	repo := &adminUsageRepoCaptureWithRows{
 		rows: []service.UsageLog{
@@ -43,6 +45,17 @@ func TestAdminUsageList_ExposesModerationSummaryAndFilters(t *testing.T) {
 				RequestID:      "req-mod-admin-2",
 				Model:          "gpt-5.4",
 				RequestedModel: "gpt-5.4",
+			},
+			{
+				ID:               3,
+				UserID:           10,
+				APIKeyID:         20,
+				AccountID:        30,
+				RequestID:        "req-mod-admin-3",
+				Model:            "gpt-5.4",
+				RequestedModel:   "gpt-5.4",
+				ModerationStatus: &errStatus,
+				ModerationError:  &modErr,
 			},
 		},
 	}
@@ -69,21 +82,28 @@ func TestAdminUsageList_ExposesModerationSummaryAndFilters(t *testing.T) {
 		} `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-	require.Len(t, resp.Data.Items, 2)
+	require.Len(t, resp.Data.Items, 3)
 	require.Equal(t, "passed", resp.Data.Items[0]["moderation_status"])
 	require.InDelta(t, 0.42, resp.Data.Items[0]["moderation_highest_score"], 1e-9)
 	require.Equal(t, "harassment", resp.Data.Items[0]["moderation_highest_category"])
 	require.EqualValues(t, 512, resp.Data.Items[0]["moderation_input_tokens"])
+	_, hasPassedErr := resp.Data.Items[0]["moderation_error"]
+	require.False(t, hasPassedErr)
 
 	// Legacy / unaudited row omits moderation fields cleanly.
 	_, hasStatus := resp.Data.Items[1]["moderation_status"]
 	_, hasScore := resp.Data.Items[1]["moderation_highest_score"]
 	_, hasCategory := resp.Data.Items[1]["moderation_highest_category"]
 	_, hasTokens := resp.Data.Items[1]["moderation_input_tokens"]
+	_, hasError := resp.Data.Items[1]["moderation_error"]
 	require.False(t, hasStatus)
 	require.False(t, hasScore)
 	require.False(t, hasCategory)
 	require.False(t, hasTokens)
+	require.False(t, hasError)
+
+	require.Equal(t, "error_bypass", resp.Data.Items[2]["moderation_status"])
+	require.Equal(t, "typesafe API status 429", resp.Data.Items[2]["moderation_error"])
 
 	// Stats endpoint also parses and forwards moderation filters.
 	statsRec := httptest.NewRecorder()

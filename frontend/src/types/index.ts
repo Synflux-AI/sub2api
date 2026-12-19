@@ -2138,6 +2138,7 @@ export interface AdminUsageLog extends UsageLog {
   moderation_highest_score?: number | null
   moderation_highest_category?: string | null
   moderation_input_tokens?: number | null
+  moderation_error?: string | null
 
   // 最小账号信息（仅管理员接口返回）
   account?: UsageLogAccountSummary

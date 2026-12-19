@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 )
@@ -118,6 +120,7 @@ func TestContentModeration_UsageSummaryFivePaths(t *testing.T) {
 		require.NotEmpty(t, *summary.HighestCategory)
 		require.NotNil(t, summary.InputTokens)
 		require.Equal(t, 512, *summary.InputTokens)
+		require.Nil(t, summary.Error)
 
 		// Second identical request hits clean fast-path cache without calling API again.
 		second, err := svc.Check(context.Background(), in)
@@ -133,6 +136,7 @@ func TestContentModeration_UsageSummaryFivePaths(t *testing.T) {
 		require.Nil(t, cacheSummary.HighestScore)
 		require.Nil(t, cacheSummary.HighestCategory)
 		require.Nil(t, cacheSummary.InputTokens)
+		require.Nil(t, cacheSummary.Error)
 	})
 
 	t.Run("passed with OpenAI engine leaves input_tokens nil", func(t *testing.T) {
@@ -194,6 +198,7 @@ func TestContentModeration_UsageSummaryFivePaths(t *testing.T) {
 		require.True(t, dec.Allowed)
 		require.True(t, dec.Audited)
 		require.True(t, dec.APIError)
+		require.Equal(t, "typesafe API status 500", dec.Error)
 
 		summary := dec.UsageSummary()
 		require.NotNil(t, summary)
@@ -201,6 +206,8 @@ func TestContentModeration_UsageSummaryFivePaths(t *testing.T) {
 		require.Nil(t, summary.HighestScore)
 		require.Nil(t, summary.HighestCategory)
 		require.Nil(t, summary.InputTokens)
+		require.NotNil(t, summary.Error)
+		require.Equal(t, "typesafe API status 500", *summary.Error)
 	})
 
 	t.Run("log_only_flagged for allowlisted user records score, category and input_tokens", func(t *testing.T) {
@@ -240,6 +247,7 @@ func TestContentModeration_UsageSummaryFivePaths(t *testing.T) {
 		require.NotEmpty(t, *summary.HighestCategory)
 		require.NotNil(t, summary.InputTokens)
 		require.Equal(t, 777, *summary.InputTokens)
+		require.Nil(t, summary.Error)
 	})
 
 	t.Run("skipped paths produce nil summary", func(t *testing.T) {
@@ -388,6 +396,73 @@ func TestUsageModerationSummaryContext_OverrideAndRecordUsage(t *testing.T) {
 	require.Equal(t, "self-harm", *oaCaptured.ModerationHighestCategory)
 	require.NotNil(t, oaCaptured.ModerationInputTokens)
 	require.Equal(t, 320, *oaCaptured.ModerationInputTokens)
+	require.Nil(t, oaCaptured.ModerationError)
+
+	// Verify error_bypass propagates sanitized error through context and RecordUsage.
+	errReason := "typesafe API status 429\nretry later"
+	errCtx := WithUsageModerationSummary(context.Background(), &UsageModerationSummary{
+		Status: ModerationUsageStatusErrorBypass,
+		Error:  &errReason,
+	})
+	var errCaptured *UsageLog
+	errUsageRepo := &recordingUsageLogRepo{onCreate: func(log *UsageLog) {
+		cloned := *log
+		errCaptured = &cloned
+	}}
+	gwErrSvc := &GatewayService{
+		usageLogRepo:   errUsageRepo,
+		userRepo:       userRepo,
+		billingService: NewBillingService(nil, nil),
+	}
+	err = gwErrSvc.RecordUsage(errCtx, &RecordUsageInput{
+		Result: &ForwardResult{
+			RequestID: "req-mod-gw-err-1",
+			Model:     "claude-sonnet-4-5",
+			Usage:     ClaudeUsage{InputTokens: 50, OutputTokens: 20},
+			Duration:  80 * time.Millisecond,
+		},
+		APIKey:  &APIKey{ID: 5, UserID: 7},
+		User:    &User{ID: 7},
+		Account: &Account{ID: 9, Platform: PlatformAnthropic, Type: AccountTypeAPIKey},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, errCaptured)
+	require.NotNil(t, errCaptured.ModerationStatus)
+	require.Equal(t, ModerationUsageStatusErrorBypass, *errCaptured.ModerationStatus)
+	require.NotNil(t, errCaptured.ModerationError)
+	require.Equal(t, "typesafe API status 429 retry later", *errCaptured.ModerationError)
+}
+
+func TestSanitizeModerationErrorMessage_TruncatesAndRedacts(t *testing.T) {
+	// Collapses newlines/tabs/control chars and redacts credentials.
+	raw := "moderation api status 502:\n\tBearer secret-token-123\x00 via http://alice:pw@proxy.internal:8080 with sk-abcd1234efgh5678"
+	got := sanitizeModerationErrorMessage(raw)
+	require.NotContains(t, got, "\n")
+	require.NotContains(t, got, "\t")
+	require.NotContains(t, got, "secret-token-123")
+	require.NotContains(t, got, "alice:pw")
+	require.NotContains(t, got, "sk-abcd1234efgh5678")
+	require.Contains(t, got, "Bearer [REDACTED]")
+	require.Contains(t, got, "http://[REDACTED]@proxy.internal:8080")
+
+	// Multi-byte UTF-8 string longer than 256 runes is safely truncated to <= 256 runes.
+	longUTF8 := strings.Repeat("审核超时错误原因", 50) // 400 runes
+	truncated := sanitizeModerationErrorMessage(longUTF8)
+	require.True(t, utf8.ValidString(truncated))
+	require.LessOrEqual(t, utf8.RuneCountInString(truncated), maxModerationUsageErrorRunes)
+	require.True(t, strings.HasSuffix(truncated, "..."))
+
+	// Non-error_bypass statuses must always strip Error to nil.
+	rawErr := "context deadline exceeded"
+	for _, status := range []string{
+		ModerationUsageStatusPassed,
+		ModerationUsageStatusCacheHit,
+		ModerationUsageStatusLogOnlyFlagged,
+	} {
+		cloned := (&UsageModerationSummary{Status: status, Error: &rawErr}).Clone()
+		require.NotNil(t, cloned)
+		require.Nil(t, cloned.Error, "status %s must not retain moderation error", status)
+	}
 }
 
 type moderationSummaryUserRepoStub struct {

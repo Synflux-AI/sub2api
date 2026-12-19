@@ -459,6 +459,7 @@ type ContentModerationDecision struct {
 	Audited         bool               `json:"audited,omitempty"`
 	CacheHit        bool               `json:"cache_hit,omitempty"`
 	APIError        bool               `json:"api_error,omitempty"`
+	Error           string             `json:"error,omitempty"`
 	InputTokens     int                `json:"input_tokens,omitempty"`
 	Message         string             `json:"message"`
 	StatusCode      int                `json:"status_code"`
@@ -1459,6 +1460,7 @@ func (s *ContentModerationService) checkSync(ctx context.Context, input ContentM
 			Allowed:  true,
 			Audited:  true,
 			APIError: true,
+			Error:    sanitizeModerationErrorMessage(err.Error()),
 			Action:   ContentModerationActionAllow,
 		}
 	}
