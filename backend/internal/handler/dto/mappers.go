@@ -936,6 +936,7 @@ func UsageLogFromServiceAdmin(l *service.UsageLog) *AdminUsageLog {
 		ModerationHighestScore:    l.ModerationHighestScore,
 		ModerationHighestCategory: l.ModerationHighestCategory,
 		ModerationInputTokens:     l.ModerationInputTokens,
+		ModerationError:           l.ModerationError,
 		Account:                   AccountSummaryFromService(l.Account),
 	}
 	if l.User != nil {

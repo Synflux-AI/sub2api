@@ -507,10 +507,11 @@ func TestUsageLogApplyResponseModel(t *testing.T) {
 func TestUsageLogFromService_KeepsModerationSummaryAdminOnly(t *testing.T) {
 	t.Parallel()
 
-	status := service.ModerationUsageStatusPassed
+	status := service.ModerationUsageStatusErrorBypass
 	score := 0.48
 	category := "harassment"
 	tokens := 512
+	modErr := "typesafe API status 429"
 	log := &service.UsageLog{
 		RequestID:                 "req_mod_boundary",
 		Model:                     "gpt-5.4",
@@ -518,6 +519,7 @@ func TestUsageLogFromService_KeepsModerationSummaryAdminOnly(t *testing.T) {
 		ModerationHighestScore:    &score,
 		ModerationHighestCategory: &category,
 		ModerationInputTokens:     &tokens,
+		ModerationError:           &modErr,
 	}
 
 	userJSON, err := json.Marshal(UsageLogFromService(log))
@@ -527,6 +529,7 @@ func TestUsageLogFromService_KeepsModerationSummaryAdminOnly(t *testing.T) {
 		"moderation_highest_score",
 		"moderation_highest_category",
 		"moderation_input_tokens",
+		"moderation_error",
 	} {
 		require.NotContains(t, string(userJSON), field, "regular user DTO must never expose %s", field)
 	}
@@ -540,11 +543,14 @@ func TestUsageLogFromService_KeepsModerationSummaryAdminOnly(t *testing.T) {
 	require.Equal(t, category, *adminDTO.ModerationHighestCategory)
 	require.NotNil(t, adminDTO.ModerationInputTokens)
 	require.Equal(t, tokens, *adminDTO.ModerationInputTokens)
+	require.NotNil(t, adminDTO.ModerationError)
+	require.Equal(t, modErr, *adminDTO.ModerationError)
 
 	adminJSON, err := json.Marshal(adminDTO)
 	require.NoError(t, err)
-	require.Contains(t, string(adminJSON), `"moderation_status":"passed"`)
+	require.Contains(t, string(adminJSON), `"moderation_status":"error_bypass"`)
 	require.Contains(t, string(adminJSON), `"moderation_highest_score":0.48`)
 	require.Contains(t, string(adminJSON), `"moderation_highest_category":"harassment"`)
 	require.Contains(t, string(adminJSON), `"moderation_input_tokens":512`)
+	require.Contains(t, string(adminJSON), `"moderation_error":"typesafe API status 429"`)
 }

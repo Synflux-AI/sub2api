@@ -187,21 +187,30 @@
         </template>
 
         <template #cell-moderation="{ row }">
-          <div v-if="row.moderation_status" class="flex flex-wrap items-center gap-1" :title="formatModerationTitle(row)">
-            <span
-              data-testid="moderation-status-badge"
-              class="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium"
-              :class="getModerationStatusBadgeClass(row.moderation_status)"
+          <div v-if="row.moderation_status" class="space-y-0.5" :title="formatModerationTitle(row)">
+            <div class="flex flex-wrap items-center gap-1">
+              <span
+                data-testid="moderation-status-badge"
+                class="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium"
+                :class="getModerationStatusBadgeClass(row.moderation_status)"
+              >
+                {{ getModerationStatusLabel(row.moderation_status) }}
+              </span>
+              <span
+                v-if="row.moderation_highest_score != null"
+                data-testid="moderation-score-value"
+                class="font-mono text-xs text-gray-600 dark:text-gray-300"
+              >
+                {{ row.moderation_highest_score.toFixed(2) }}
+              </span>
+            </div>
+            <div
+              v-if="row.moderation_error"
+              data-testid="moderation-error-text"
+              class="max-w-[200px] truncate text-[11px] text-amber-700 dark:text-amber-300"
             >
-              {{ getModerationStatusLabel(row.moderation_status) }}
-            </span>
-            <span
-              v-if="row.moderation_highest_score != null"
-              data-testid="moderation-score-value"
-              class="font-mono text-xs text-gray-600 dark:text-gray-300"
-            >
-              {{ row.moderation_highest_score.toFixed(2) }}
-            </span>
+              {{ row.moderation_error }}
+            </div>
           </div>
           <span v-else class="text-xs text-gray-400 dark:text-gray-500">-</span>
         </template>
@@ -880,6 +889,9 @@ const formatModerationTitle = (row: AdminUsageLog): string | undefined => {
   }
   if (row.moderation_input_tokens != null && row.moderation_input_tokens > 0) {
     parts.push(`${t('admin.usage.moderationInputTokens')}: ${row.moderation_input_tokens.toLocaleString()}`)
+  }
+  if (row.moderation_error) {
+    parts.push(`${t('admin.usage.moderationError')}: ${row.moderation_error}`)
   }
   return parts.join(' · ')
 }

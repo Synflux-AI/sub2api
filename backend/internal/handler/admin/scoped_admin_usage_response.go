@@ -95,6 +95,9 @@ func scopedAdminUsageLogResponse(record *service.UsageLog) gin.H {
 	if usage.ModerationInputTokens != nil {
 		out["moderation_input_tokens"] = usage.ModerationInputTokens
 	}
+	if usage.ModerationError != nil {
+		out["moderation_error"] = usage.ModerationError
+	}
 	return out
 }
 

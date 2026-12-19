@@ -15,10 +15,11 @@ import (
 )
 
 func TestUserUsageList_NeverExposesModerationSummaryFieldsOrFilters(t *testing.T) {
-	status := service.ModerationUsageStatusPassed
+	status := service.ModerationUsageStatusErrorBypass
 	score := 0.47
 	category := "harassment"
 	tokens := 640
+	modErr := "context deadline exceeded"
 	repo := &userUsageRepoCapture{
 		listRows: []service.UsageLog{
 			{
@@ -35,6 +36,7 @@ func TestUserUsageList_NeverExposesModerationSummaryFieldsOrFilters(t *testing.T
 				ModerationHighestScore:    &score,
 				ModerationHighestCategory: &category,
 				ModerationInputTokens:     &tokens,
+				ModerationError:           &modErr,
 			},
 		},
 	}
@@ -61,6 +63,7 @@ func TestUserUsageList_NeverExposesModerationSummaryFieldsOrFilters(t *testing.T
 		"moderation_highest_score",
 		"moderation_highest_category",
 		"moderation_input_tokens",
+		"moderation_error",
 	} {
 		require.NotContains(t, raw, forbidden, "regular user usage response must never leak %s", forbidden)
 	}

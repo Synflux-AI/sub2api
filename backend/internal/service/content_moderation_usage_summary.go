@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -18,7 +21,47 @@ const (
 	ModerationUsageStatusLogOnlyFlagged = "log_only_flagged"
 	// ModerationUsageStatusFilterNone 仅用于管理员查询筛选 moderation_status IS NULL 的记录。
 	ModerationUsageStatusFilterNone = "none"
+
+	maxModerationUsageErrorRunes = 256
 )
+
+var (
+	moderationBearerTokenPattern = regexp.MustCompile(`(?i)\bBearer\s+\S+`)
+	moderationURLAuthPattern     = regexp.MustCompile(`://[^/\s@]+@`)
+	moderationSecretKeyPattern   = regexp.MustCompile(`\b(?:sk|ts)-[A-Za-z0-9_-]{8,}\b`)
+)
+
+// sanitizeModerationErrorMessage 清洗并安全截断风控审核失败摘要，确保单行、脱敏且不超过 VARCHAR(256)。
+func sanitizeModerationErrorMessage(raw string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, raw)
+	cleaned = strings.Join(strings.Fields(cleaned), " ")
+	if cleaned == "" {
+		return ""
+	}
+	cleaned = moderationBearerTokenPattern.ReplaceAllString(cleaned, "Bearer [REDACTED]")
+	cleaned = moderationURLAuthPattern.ReplaceAllString(cleaned, "://[REDACTED]@")
+	cleaned = moderationSecretKeyPattern.ReplaceAllString(cleaned, "[REDACTED]")
+	if utf8.RuneCountInString(cleaned) <= maxModerationUsageErrorRunes {
+		return cleaned
+	}
+	const ellipsis = "..."
+	limit := maxModerationUsageErrorRunes - len(ellipsis)
+	runes := []rune(cleaned)
+	return strings.TrimRight(string(runes[:limit]), " ") + ellipsis
+}
+
+func optionalModerationErrorPtr(raw string) *string {
+	cleaned := sanitizeModerationErrorMessage(raw)
+	if cleaned == "" {
+		return nil
+	}
+	return &cleaned
+}
 
 // UsageModerationSummary 是写入 usage_logs 的轻量内容风控摘要（不含输入原文）。
 type UsageModerationSummary struct {
@@ -26,6 +69,7 @@ type UsageModerationSummary struct {
 	HighestScore    *float64
 	HighestCategory *string
 	InputTokens     *int
+	Error           *string
 }
 
 // Clone 返回摘要的深拷贝，避免并发读写共享指针。
@@ -50,6 +94,9 @@ func (s *UsageModerationSummary) Clone() *UsageModerationSummary {
 	if s.InputTokens != nil && *s.InputTokens > 0 {
 		tokens := *s.InputTokens
 		out.InputTokens = &tokens
+	}
+	if status == ModerationUsageStatusErrorBypass && s.Error != nil {
+		out.Error = optionalModerationErrorPtr(*s.Error)
 	}
 	return out
 }
@@ -88,6 +135,7 @@ func (d *ContentModerationDecision) UsageSummary() *UsageModerationSummary {
 	if d.APIError {
 		return &UsageModerationSummary{
 			Status: ModerationUsageStatusErrorBypass,
+			Error:  optionalModerationErrorPtr(d.Error),
 		}
 	}
 	status := ModerationUsageStatusPassed
@@ -142,4 +190,9 @@ func applyUsageModerationSummaryFromContext(ctx context.Context, log *UsageLog) 
 	log.ModerationHighestScore = summary.HighestScore
 	log.ModerationHighestCategory = summary.HighestCategory
 	log.ModerationInputTokens = summary.InputTokens
+	if status == ModerationUsageStatusErrorBypass {
+		log.ModerationError = summary.Error
+	} else {
+		log.ModerationError = nil
+	}
 }

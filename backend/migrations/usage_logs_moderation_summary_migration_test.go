@@ -26,3 +26,20 @@ func TestUsageLogsModerationSummaryMigration(t *testing.T) {
 	require.NotContains(t, upper, "DEFAULT", "usage_logs migration must not add defaults on new nullable columns")
 	require.NotContains(t, upper, "CREATE INDEX", "usage_logs transactional migration must not create blocking indexes")
 }
+
+func TestUsageLogsModerationErrorMigration(t *testing.T) {
+	content, err := FS.ReadFile("271_usage_logs_moderation_error.sql")
+	require.NoError(t, err)
+
+	sql := strings.Join(strings.Fields(string(content)), " ")
+	for _, want := range []string{
+		"ALTER TABLE usage_logs",
+		"ADD COLUMN IF NOT EXISTS moderation_error VARCHAR(256)",
+	} {
+		require.Contains(t, sql, want)
+	}
+	upper := strings.ToUpper(sql)
+	require.NotContains(t, upper, "NOT NULL", "usage_logs migration must keep moderation_error nullable to avoid table rewrite")
+	require.NotContains(t, upper, "DEFAULT", "usage_logs migration must not add defaults on moderation_error")
+	require.NotContains(t, upper, "CREATE INDEX", "usage_logs transactional migration must not create blocking indexes")
+}

@@ -18,6 +18,7 @@ func TestPrepareUsageLogInsert_ModerationSummaryArgWiring(t *testing.T) {
 	score := 0.42
 	category := "harassment"
 	inputTokens := 1280
+	modErr := "typesafe API status 429"
 	prepared := prepareUsageLogInsert(&service.UsageLog{
 		UserID:                    1,
 		APIKeyID:                  2,
@@ -28,22 +29,25 @@ func TestPrepareUsageLogInsert_ModerationSummaryArgWiring(t *testing.T) {
 		ModerationHighestScore:    &score,
 		ModerationHighestCategory: &category,
 		ModerationInputTokens:     &inputTokens,
+		ModerationError:           &modErr,
 		CreatedAt:                 time.Now().UTC(),
 	})
 	require.Len(t, prepared.args, len(usageLogInsertArgTypes))
 
-	// 尾序：..., moderation_status, moderation_highest_score, moderation_highest_category, moderation_input_tokens, created_at。
+	// 尾序：..., moderation_status, moderation_highest_score, moderation_highest_category, moderation_input_tokens, moderation_error, created_at。
 	n := len(prepared.args)
-	statusIdx, scoreIdx, catIdx, tokIdx := n-5, n-4, n-3, n-2
+	statusIdx, scoreIdx, catIdx, tokIdx, errIdx := n-6, n-5, n-4, n-3, n-2
 	require.Equal(t, "text", usageLogInsertArgTypes[statusIdx])
 	require.Equal(t, "double precision", usageLogInsertArgTypes[scoreIdx])
 	require.Equal(t, "text", usageLogInsertArgTypes[catIdx])
 	require.Equal(t, "integer", usageLogInsertArgTypes[tokIdx])
+	require.Equal(t, "text", usageLogInsertArgTypes[errIdx])
 
 	require.Equal(t, sql.NullString{String: status, Valid: true}, prepared.args[statusIdx])
 	require.Equal(t, sql.NullFloat64{Float64: score, Valid: true}, prepared.args[scoreIdx])
 	require.Equal(t, sql.NullString{String: category, Valid: true}, prepared.args[catIdx])
 	require.Equal(t, sql.NullInt64{Int64: 1280, Valid: true}, prepared.args[tokIdx])
+	require.Equal(t, sql.NullString{String: modErr, Valid: true}, prepared.args[errIdx])
 
 	// 零分 0.0 必须保留 Valid=true，NaN 必须退化为 NULL，未审核记录全部落 NULL。
 	zero := 0.0
@@ -76,11 +80,12 @@ func TestPrepareUsageLogInsert_ModerationSummaryArgWiring(t *testing.T) {
 	require.Equal(t, sql.NullFloat64{}, absent.args[scoreIdx])
 	require.Equal(t, sql.NullString{}, absent.args[catIdx])
 	require.Equal(t, sql.NullInt64{}, absent.args[tokIdx])
+	require.Equal(t, sql.NullString{}, absent.args[errIdx])
 
 	key := usageLogBatchKey(prepared.requestID, 2)
 	batchQuery, batchArgs := buildUsageLogBatchInsertQuery([]string{key}, map[string]usageLogInsertPrepared{key: prepared})
 	bestEffortQuery, bestEffortArgs := buildUsageLogBestEffortInsertQuery([]usageLogInsertPrepared{prepared})
-	for _, col := range []string{"moderation_status", "moderation_highest_score", "moderation_highest_category", "moderation_input_tokens"} {
+	for _, col := range []string{"moderation_status", "moderation_highest_score", "moderation_highest_category", "moderation_input_tokens", "moderation_error"} {
 		require.Contains(t, usageLogSelectColumns, col)
 		require.GreaterOrEqual(t, strings.Count(batchQuery, col), 3, "batch INSERT must include %s", col)
 		require.GreaterOrEqual(t, strings.Count(bestEffortQuery, col), 3, "best-effort INSERT must include %s", col)
@@ -94,12 +99,14 @@ func TestScanUsageLog_ModerationSummary(t *testing.T) {
 	scoreIdx := usageLogSelectColumnIndex(t, "moderation_highest_score")
 	catIdx := usageLogSelectColumnIndex(t, "moderation_highest_category")
 	tokIdx := usageLogSelectColumnIndex(t, "moderation_input_tokens")
+	errIdx := usageLogSelectColumnIndex(t, "moderation_error")
 
 	log, err := scanUsageLog(namedColumnScannerStub{overrides: map[int]any{
 		statusIdx: sql.NullString{Valid: true, String: service.ModerationUsageStatusLogOnlyFlagged},
 		scoreIdx:  sql.NullFloat64{Valid: true, Float64: 0.78},
 		catIdx:    sql.NullString{Valid: true, String: "violence"},
 		tokIdx:    sql.NullInt64{Valid: true, Int64: 950},
+		errIdx:    sql.NullString{Valid: true, String: "context deadline exceeded"},
 	}})
 	require.NoError(t, err)
 	require.NotNil(t, log.ModerationStatus)
@@ -110,6 +117,8 @@ func TestScanUsageLog_ModerationSummary(t *testing.T) {
 	require.Equal(t, "violence", *log.ModerationHighestCategory)
 	require.NotNil(t, log.ModerationInputTokens)
 	require.Equal(t, 950, *log.ModerationInputTokens)
+	require.NotNil(t, log.ModerationError)
+	require.Equal(t, "context deadline exceeded", *log.ModerationError)
 
 	legacy, err := scanUsageLog(namedColumnScannerStub{})
 	require.NoError(t, err)
@@ -117,6 +126,7 @@ func TestScanUsageLog_ModerationSummary(t *testing.T) {
 	require.Nil(t, legacy.ModerationHighestScore)
 	require.Nil(t, legacy.ModerationHighestCategory)
 	require.Nil(t, legacy.ModerationInputTokens)
+	require.Nil(t, legacy.ModerationError)
 }
 
 func TestAppendModerationSummaryWhereConditions(t *testing.T) {
