@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
+	"github.com/Wei-Shaw/sub2api/internal/securityaudit"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -815,6 +817,12 @@ func TestNormalizeOpsErrorType(t *testing.T) {
 
 		// Known type overrides conflicting code-based mapping.
 		{"known type overrides conflicting code", "rate_limit_error", "INSUFFICIENT_BALANCE", "rate_limit_error"},
+
+		// 内容风控：type 直出或 Responses 只带 code 时都保留 content_policy_violation。
+		{"content policy type", "content_policy_violation", "", "content_policy_violation"},
+		{"responses content policy code only", "api_error", "content_policy_violation", "content_policy_violation"},
+		{"empty type content policy code", "", "content_policy_violation", "content_policy_violation"},
+		{"known type keeps priority over content policy code", "invalid_request_error", "content_policy_violation", "invalid_request_error"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2244,4 +2252,123 @@ func TestOpsErrorLoggerMiddleware_RecordsClientClosedWhenIgnoreContextCanceledDi
 	require.Equal(t, int64(1), OpsErrorLogQueueLength())
 	job := <-opsErrorLogQueue
 	require.Equal(t, statusClientClosedRequest, job.entry.StatusCode)
+}
+
+func contentPolicyLegacyDecision(message string) *securityaudit.Decision {
+	return &securityaudit.Decision{
+		Kind: securityaudit.DecisionBlock, HTTPStatus: http.StatusForbidden,
+		ErrorCode: "content_policy_violation", ClientMessage: message,
+		Legacy: &securityaudit.LegacyDecision{
+			Blocked: true, StatusCode: http.StatusForbidden, ErrorCode: "content_policy_violation", Message: message,
+		},
+	}
+}
+
+// 内容风控在选号前拦截：各协议回包都必须落库为客户端请求错误，不能被降级为 api_error / internal / platform。
+func TestOpsErrorLoggerMiddleware_ContentPolicyBlockIsClientRequestError(t *testing.T) {
+	writers := map[string]func(*gin.Context, *securityaudit.Decision){
+		"anthropic":        (&GatewayHandler{}).anthropicSecurityAuditError,
+		"openai":           (&OpenAIGatewayHandler{}).openAISecurityAuditError,
+		"openai_anthropic": (&OpenAIGatewayHandler{}).anthropicSecurityAuditError,
+		"chat_completions": (&GatewayHandler{}).openAISecurityAuditError,
+		"responses":        (&GatewayHandler{}).responsesSecurityAuditError,
+		"gemini":           googleSecurityAuditError,
+	}
+	messages := map[string]string{
+		"plain": "Request blocked by content policy",
+		"hash":  "Request blocked by content policy（hash: abc123）",
+	}
+	for name, write := range writers {
+		for variant, message := range messages {
+			for _, streamed := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/stream=%v", name, variant, streamed), func(t *testing.T) {
+					setupOpsErrorLogTestQueue(t, 2)
+					gin.SetMode(gin.TestMode)
+					ops := service.NewOpsService(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+					router := gin.New()
+					router.Use(OpsErrorLoggerMiddleware(ops))
+					router.POST("/v1/test", func(c *gin.Context) {
+						if streamed {
+							c.Writer.WriteHeader(http.StatusOK)
+							c.Writer.WriteHeaderNow()
+						}
+						write(c, contentPolicyLegacyDecision(message))
+					})
+
+					router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/test", nil))
+
+					require.Equal(t, int64(1), OpsErrorLogQueueLength())
+					entry := (<-opsErrorLogQueue).entry
+					require.Equal(t, "content_policy_violation", entry.ErrorType)
+					require.Equal(t, "request", entry.ErrorPhase)
+					require.Equal(t, "client", entry.ErrorOwner)
+					require.Equal(t, "client_request", entry.ErrorSource)
+					require.Equal(t, "P3", entry.Severity)
+					require.True(t, entry.IsBusinessLimited)
+					require.Nil(t, entry.AccountID)
+				})
+			}
+		}
+	}
+}
+
+func TestOpsErrorLoggerMiddleware_ResponsesPromptGuardBlockIsPermissionError(t *testing.T) {
+	for _, streamed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%v", streamed), func(t *testing.T) {
+			setupOpsErrorLogTestQueue(t, 2)
+			gin.SetMode(gin.TestMode)
+			ops := service.NewOpsService(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+			router := gin.New()
+			router.Use(OpsErrorLoggerMiddleware(ops))
+			router.POST("/v1/responses", func(c *gin.Context) {
+				if streamed {
+					c.Writer.WriteHeader(http.StatusOK)
+					c.Writer.WriteHeaderNow()
+				}
+				(&GatewayHandler{}).responsesSecurityAuditError(c, promptGuardDecision(securityaudit.DecisionBlock))
+			})
+
+			router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/responses", nil))
+
+			require.Equal(t, int64(1), OpsErrorLogQueueLength())
+			entry := (<-opsErrorLogQueue).entry
+			require.Equal(t, "permission_error", entry.ErrorType)
+			require.Equal(t, "request", entry.ErrorPhase)
+			require.Equal(t, "client", entry.ErrorOwner)
+			require.Equal(t, "P3", entry.Severity)
+		})
+	}
+}
+
+// 调度前的 API Key 鉴权 / 限额拦截（含 Google 端点只带文案、无业务错误码的回包）。
+func TestClassifyOpsPreSchedulingClientRejections(t *testing.T) {
+	tests := []struct {
+		name      string
+		errType   string
+		code      string
+		message   string
+		status    int
+		wantPhase string
+	}{
+		{"api key 7d rate", "api_error", "API_KEY_RATE_7D_EXCEEDED", "API key 周限额已用完", http.StatusTooManyRequests, "request"},
+		{"api key 1d rate", "api_error", "API_KEY_RATE_1D_EXCEEDED", "API key 日限额已用完", http.StatusTooManyRequests, "request"},
+		{"api key 5h rate service error", "api_error", "API_KEY_RATE_5H_EXCEEDED", "api key 5小时限额已用完", http.StatusTooManyRequests, "request"},
+		{"api key 7d rate code only", "api_error", "API_KEY_RATE_7D_EXCEEDED", "", http.StatusTooManyRequests, "request"},
+		{"google api key expired", "api_error", "403", "API key 已过期", http.StatusForbidden, "auth"},
+		{"api key expired", "api_error", "API_KEY_EXPIRED", "API key 已过期", http.StatusForbidden, "auth"},
+		{"invalid auth rate limited", "api_error", "INVALID_AUTH_RATE_LIMITED", "Too many invalid authentication attempts; retry later", http.StatusTooManyRequests, "auth"},
+		{"google invalid auth rate limited", "api_error", "429", "Too many invalid authentication attempts; retry later", http.StatusTooManyRequests, "auth"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			errType := normalizeOpsErrorType(tt.errType, tt.code)
+			phase, limited, owner, source := classifyOpsErrorLog(c, errType, tt.message, tt.code, tt.status)
+			require.Equal(t, tt.wantPhase, phase)
+			require.True(t, limited)
+			require.Equal(t, "client", owner)
+			require.Equal(t, "client_request", source)
+		})
+	}
 }
