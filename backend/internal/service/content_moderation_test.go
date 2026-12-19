@@ -1960,8 +1960,8 @@ func TestModerationMailPriority(t *testing.T) {
 		{"escalate", "api_key", RoleUser, StatusActive, false, true, NotificationEmailEventContentModerationDisabled},
 		{"cyber key", "user", RoleAdmin, StatusActive, true, true, NotificationEmailEventContentModerationAPIKeyDisabled},
 		{"cyber account", "user", RoleUser, StatusActive, true, false, NotificationEmailEventContentModerationDisabled},
-		{"cyber notice", "user", RoleUser, StatusDisabled, true, false, NotificationEmailEventCyberPolicyNotice},
-		{"excluded cyber then ban", "user", RoleUser, StatusActive, true, false, NotificationEmailEventCyberPolicyNotice},
+		{"cyber notice", "user", RoleUser, StatusDisabled, true, true, NotificationEmailEventCyberPolicyNotice},
+		{"excluded cyber then ban", "user", RoleUser, StatusActive, true, true, NotificationEmailEventCyberPolicyNotice},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			settings := newNotificationEmailMemorySettingRepo()
@@ -2018,7 +2018,11 @@ func TestModerationMailPriority(t *testing.T) {
 			require.Equal(t, wantCount, smtp.messageCount())
 			if tc.cyber {
 				_, err = settings.GetValue(ctx, notificationEmailDeliveryKey(tc.want, "content_moderation", "1", log.UserEmail, ""))
-				require.NoError(t, err)
+				if isModerationAggregatedEvent(tc.want) {
+					require.ErrorIs(t, err, ErrSettingNotFound)
+				} else {
+					require.NoError(t, err)
+				}
 			}
 		})
 	}
