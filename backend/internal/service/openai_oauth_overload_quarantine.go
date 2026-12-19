@@ -1017,21 +1017,13 @@ func (s *OpenAIGatewayService) observeOpenAIOAuthOverloadSuccess(
 }
 
 func (s *OpenAIGatewayService) openAIOAuthCapacityShedScheduleFailureReported(ctx context.Context, account *Account, responseBody []byte) bool {
-	return s.openAIOAuthOverloadScheduleFailureReported(ctx, account, 0, responseBody)
-}
-
-func (s *OpenAIGatewayService) openAIOAuthOverloadScheduleFailureReported(ctx context.Context, account *Account, statusCode int, responseBody []byte) bool {
 	if s == nil || !isStrictOpenAIOAuthAccount(account) {
 		return false
 	}
-	settings := s.getOpenAIOAuthOverloadQuarantineSettings(ctx)
-	if !settings.FeedStickyEscape {
+	if !isOpenAIRequestScopedCapacityShed("", responseBody) {
 		return false
 	}
-	if isOpenAIRequestScopedCapacityShed("", responseBody) {
-		return true
-	}
-	return settings.IncludeRouteRateLimitExceeded && isOpenAIRouteRateLimitExceeded(statusCode, "", responseBody)
+	return s.getOpenAIOAuthOverloadQuarantineSettings(ctx).FeedStickyEscape
 }
 
 // observeOpenAIOAuthOverloadSignal handles Feature A (feed_sticky_escape) and

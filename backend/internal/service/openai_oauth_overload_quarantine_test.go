@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -112,7 +113,8 @@ type overloadQuarantineAccountRepoStub struct {
 		id      int64
 		updates map[string]any
 	}
-	setSchedulableErr error
+	setRateLimitedCalls int
+	setSchedulableErr   error
 }
 
 func newOverloadQuarantineAccountRepoStub(accounts ...*Account) *overloadQuarantineAccountRepoStub {
@@ -224,6 +226,13 @@ func (r *overloadQuarantineAccountRepoStub) ListSchedulableByPlatforms(_ context
 
 func (r *overloadQuarantineAccountRepoStub) ListModelAvailabilityCandidates(_ context.Context, _ *int64, _ []string, _ bool) ([]Account, error) {
 	return r.ListSchedulableByGroupIDAndPlatform(context.Background(), 0, "")
+}
+
+func (r *overloadQuarantineAccountRepoStub) SetRateLimited(_ context.Context, _ int64, _ time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.setRateLimitedCalls++
+	return nil
 }
 
 type overloadQuarantineSchedulerCacheStub struct {
@@ -2205,4 +2214,218 @@ func TestOpenAIOAuthRouteRateLimitExceeded_SlidingWindowQuarantineExcludeAndAler
 	fields, ok := divElem["fields"].([]any)
 	require.True(t, ok)
 	require.Len(t, fields, 4)
+}
+
+type wsDial429ErrorDialer struct {
+	headers http.Header
+	body    []byte
+	errText string
+}
+
+func (d *wsDial429ErrorDialer) Dial(context.Context, string, http.Header, string) (openAIWSClientConn, int, http.Header, error) {
+	msg := d.errText
+	if msg == "" {
+		msg = "websocket handshake failed: HTTP 429"
+	}
+	return nil, http.StatusTooManyRequests, cloneHeader(d.headers), &openAIWSHandshakeError{
+		Body: append([]byte(nil), d.body...),
+		Err:  errors.New(msg),
+	}
+}
+
+func TestOpenAIWSDial429_IngressAndPassthrough_RouteRateLimitExceededAndOrdinary429(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	routeLimitBody := []byte(`{"detail":"Rate limit exceeded","error":{"code":"route_rate_limit_exceeded","message":"Rate limit exceeded"}}`)
+	ordinaryQuotaBody := []byte(`{"error":{"type":"rate_limit_error","code":"rate_limit_exceeded","message":"Rate limit reached"}}`)
+	quotaHeaders := http.Header{
+		"X-Codex-Primary-Used-Percent":        []string{"100"},
+		"X-Codex-Primary-Reset-After-Seconds": []string{"600"},
+		"X-Codex-Primary-Window-Minutes":      []string{"300"},
+	}
+
+	modes := []struct {
+		name        string
+		ingressMode string
+		passthrough bool
+	}{
+		{name: "ingress_ctx_pool", ingressMode: OpenAIWSIngressModeCtxPool, passthrough: false},
+		{name: "v2_passthrough", ingressMode: OpenAIWSIngressModePassthrough, passthrough: true},
+	}
+
+	for _, mode := range modes {
+		t.Run(mode.name+"_route_rate_limit_exceeded", func(t *testing.T) {
+			wsCfg := passthroughLifecycleConfig()
+			wsCfg.Gateway.OpenAIWS.OAuthEnabled = true
+			wsCfg.Gateway.OpenAIWS.MaxConnsPerAccount = 1
+			wsCfg.Gateway.OpenAIWS.MinIdlePerAccount = 0
+			wsCfg.Gateway.OpenAIWS.MaxIdlePerAccount = 1
+			wsCfg.Gateway.OpenAIWS.QueueLimitPerConn = 8
+
+			qCfg := DefaultOpenAIOAuthOverloadQuarantineSettings()
+			qCfg.OAuthSameAccountRetryMax = 0
+			qCfg.Enabled = true
+			qCfg.ConsecutiveOverloadLimit = 1
+			qCfg.Action = OpenAIOAuthOverloadActionDisableSchedulable
+			qCfg.NotifyLarkEnabled = false
+			settingSvc := newTestSettingServiceWithOverloadQuarantine(t, qCfg, nil)
+
+			account := &Account{
+				ID:          1901,
+				Name:        "codex-ws-rrl-1901",
+				Platform:    PlatformOpenAI,
+				Type:        AccountTypeOAuth,
+				Status:      StatusActive,
+				Schedulable: true,
+				Concurrency: 1,
+				Credentials: map[string]any{"access_token": "tok-test"},
+				Extra: map[string]any{
+					"openai_oauth_responses_websockets_v2_mode": mode.ingressMode,
+				},
+			}
+			accountRepo := newOverloadQuarantineAccountRepoStub(account)
+			dialer := &wsDial429ErrorDialer{
+				headers: http.Header{"X-Request-Id": []string{"req-ws-dial-rrl"}},
+				body:    routeLimitBody,
+			}
+
+			svc := &OpenAIGatewayService{
+				cfg:              wsCfg,
+				accountRepo:      accountRepo,
+				settingService:   settingSvc,
+				rateLimitService: NewRateLimitService(accountRepo, nil, wsCfg, nil, nil),
+				httpUpstream:     &httpUpstreamRecorder{},
+				cache:            &stubGatewayCache{},
+				openaiWSResolver: NewOpenAIWSProtocolResolver(wsCfg),
+				toolCorrector:    NewCodexToolCorrector(),
+			}
+			if mode.passthrough {
+				svc.openaiWSPassthroughDialer = dialer
+			} else {
+				pool := newOpenAIWSConnPool(wsCfg)
+				pool.setClientDialerForTest(dialer)
+				svc.openaiWSPool = pool
+			}
+
+			controlCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			wsServer, serverErr := startPassthroughLifecycleServer(t, controlCtx, svc, account)
+			defer wsServer.Close()
+
+			clientConn, _, err := coderws.Dial(controlCtx, "ws"+strings.TrimPrefix(wsServer.URL, "http"), nil)
+			require.NoError(t, err)
+			defer func() { _ = clientConn.CloseNow() }()
+
+			require.NoError(t, clientConn.Write(controlCtx, coderws.MessageText, []byte(`{"type":"response.create","model":"gpt-5.4","stream":true}`)))
+
+			var proxyErr error
+			select {
+			case proxyErr = <-serverErr:
+			case <-controlCtx.Done():
+				t.Fatal("timed out waiting for WS proxy error")
+			}
+
+			var failoverErr *UpstreamFailoverError
+			require.ErrorAs(t, proxyErr, &failoverErr)
+			require.Equal(t, http.StatusTooManyRequests, failoverErr.StatusCode)
+			require.True(t, failoverErr.RequestScopedTransient)
+			require.False(t, failoverErr.RetryableOnSameAccount)
+			require.NotNil(t, failoverErr.SameAccountRetryMaxOverride)
+			require.Equal(t, 0, *failoverErr.SameAccountRetryMaxOverride)
+
+			svc.waitOpenAIOAuthOverloadQuarantineAsync()
+			require.Len(t, accountRepo.setSchedulableLog, 1)
+			require.False(t, accountRepo.setSchedulableLog[0].schedulable)
+			require.Len(t, accountRepo.updateExtraLog, 1)
+			reason, _ := accountRepo.updateExtraLog[0].updates[ExtraKeyCodexQuarantineReason].(string)
+			require.Contains(t, reason, "route_rate_limit_exceeded=1")
+			require.Zero(t, accountRepo.setRateLimitedCalls)
+		})
+
+		t.Run(mode.name+"_ordinary_quota_429_preserves_handshake_headers", func(t *testing.T) {
+			wsCfg := passthroughLifecycleConfig()
+			wsCfg.Gateway.OpenAIWS.OAuthEnabled = true
+			wsCfg.Gateway.OpenAIWS.MaxConnsPerAccount = 1
+			wsCfg.Gateway.OpenAIWS.MinIdlePerAccount = 0
+			wsCfg.Gateway.OpenAIWS.MaxIdlePerAccount = 1
+			wsCfg.Gateway.OpenAIWS.QueueLimitPerConn = 8
+
+			qCfg := DefaultOpenAIOAuthOverloadQuarantineSettings()
+			qCfg.OAuthSameAccountRetryMax = 0
+			qCfg.Enabled = true
+			qCfg.ConsecutiveOverloadLimit = 1
+			qCfg.Action = OpenAIOAuthOverloadActionDisableSchedulable
+			qCfg.NotifyLarkEnabled = false
+			settingSvc := newTestSettingServiceWithOverloadQuarantine(t, qCfg, nil)
+
+			account := &Account{
+				ID:          1902,
+				Name:        "codex-ws-quota-1902",
+				Platform:    PlatformOpenAI,
+				Type:        AccountTypeOAuth,
+				Status:      StatusActive,
+				Schedulable: true,
+				Concurrency: 1,
+				Credentials: map[string]any{"access_token": "tok-test"},
+				Extra: map[string]any{
+					"openai_oauth_responses_websockets_v2_mode": mode.ingressMode,
+				},
+			}
+			accountRepo := newOverloadQuarantineAccountRepoStub(account)
+			dialer := &wsDial429ErrorDialer{
+				headers: quotaHeaders,
+				body:    ordinaryQuotaBody,
+			}
+
+			svc := &OpenAIGatewayService{
+				cfg:              wsCfg,
+				accountRepo:      accountRepo,
+				settingService:   settingSvc,
+				rateLimitService: NewRateLimitService(accountRepo, nil, wsCfg, nil, nil),
+				httpUpstream:     &httpUpstreamRecorder{},
+				cache:            &stubGatewayCache{},
+				openaiWSResolver: NewOpenAIWSProtocolResolver(wsCfg),
+				toolCorrector:    NewCodexToolCorrector(),
+			}
+			if mode.passthrough {
+				svc.openaiWSPassthroughDialer = dialer
+			} else {
+				pool := newOpenAIWSConnPool(wsCfg)
+				pool.setClientDialerForTest(dialer)
+				svc.openaiWSPool = pool
+			}
+
+			controlCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			wsServer, serverErr := startPassthroughLifecycleServer(t, controlCtx, svc, account)
+			defer wsServer.Close()
+
+			clientConn, _, err := coderws.Dial(controlCtx, "ws"+strings.TrimPrefix(wsServer.URL, "http"), nil)
+			require.NoError(t, err)
+			defer func() { _ = clientConn.CloseNow() }()
+
+			require.NoError(t, clientConn.Write(controlCtx, coderws.MessageText, []byte(`{"type":"response.create","model":"gpt-5.4","stream":true}`)))
+
+			var proxyErr error
+			select {
+			case proxyErr = <-serverErr:
+			case <-controlCtx.Done():
+				t.Fatal("timed out waiting for WS proxy error")
+			}
+
+			var failoverErr *UpstreamFailoverError
+			require.ErrorAs(t, proxyErr, &failoverErr)
+			require.Equal(t, http.StatusTooManyRequests, failoverErr.StatusCode)
+			require.False(t, failoverErr.RequestScopedTransient)
+			require.Nil(t, failoverErr.SameAccountRetryMaxOverride)
+
+			svc.waitOpenAIOAuthOverloadQuarantineAsync()
+			require.Empty(t, accountRepo.setSchedulableLog)
+			st := svc.getOpenAIOAuthOverloadQuarantineTracker().stateFor(account.ID)
+			require.Zero(t, st.overloadedCount)
+			require.Zero(t, st.routeRateLimitCount)
+			require.True(t, svc.isOpenAIAccountRuntimeBlocked(account), "ordinary quota 429 during WS dial must preserve handshake headers and block scheduling")
+			require.Equal(t, 1, accountRepo.setRateLimitedCalls)
+		})
+	}
 }

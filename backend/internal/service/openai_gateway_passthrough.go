@@ -2246,19 +2246,12 @@ func (s *OpenAIGatewayService) newOpenAIStreamFailoverErrorWithModel(
 		},
 	})
 	oauthSameAccountRetryMax := -1
-	if isStrictOpenAIOAuthAccount(account) {
+	if isStrictOpenAIOAuthAccount(account) && isOpenAIUpstreamCapacityShedEvent(payload) {
 		policyCtx := context.Background()
 		if c != nil && c.Request != nil {
 			policyCtx = c.Request.Context()
 		}
-		if isOpenAIUpstreamCapacityShedEvent(payload) {
-			oauthSameAccountRetryMax = s.getOpenAIOAuthOverloadQuarantineSettings(policyCtx).OAuthSameAccountRetryMax
-		} else if isOpenAIRouteRateLimitExceeded(statusCode, message, payload) {
-			policy := s.getOpenAIOAuthOverloadQuarantineSettings(policyCtx)
-			if policy.IncludeRouteRateLimitExceeded {
-				oauthSameAccountRetryMax = policy.OAuthSameAccountRetryMax
-			}
-		}
+		oauthSameAccountRetryMax = s.getOpenAIOAuthOverloadQuarantineSettings(policyCtx).OAuthSameAccountRetryMax
 	}
 	retryableOnSameAccount := openAIStreamFailedEventRetryableOnSameAccountWithPolicy(account, headers, payload, message, oauthSameAccountRetryMax)
 	// 流终止事件承载在 HTTP 200 内，外层响应头描述的是成功流状态，而不是语义上的
