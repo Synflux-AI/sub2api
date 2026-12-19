@@ -1452,6 +1452,7 @@ export type OpenAIOAuthOverloadAction = "shadow" | "disable_schedulable";
 export interface OpenAIOAuthOverloadQuarantineSettings {
   oauth_same_account_retry_max: number;
   feed_sticky_escape: boolean;
+  include_route_rate_limit_exceeded: boolean;
   enabled: boolean;
   window_seconds: number;
   min_samples: number;
