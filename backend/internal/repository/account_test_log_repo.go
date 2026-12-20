@@ -34,11 +34,18 @@ func (r *accountTestLogRepository) Create(ctx context.Context, e *service.Accoun
 	return err
 }
 
-func pelicanFailedRulesJSON(rules []string) ([]byte, error) {
+// pelicanFailedRulesJSON returns untyped nil (SQL NULL) when rules is empty.
+// Returning a typed []byte(nil) causes database/sql and lib/pq to send an empty
+// string "" instead of NULL, which Postgres rejects for JSONB columns.
+func pelicanFailedRulesJSON(rules []string) (any, error) {
 	if len(rules) == 0 {
 		return nil, nil
 	}
-	return json.Marshal(rules)
+	raw, err := json.Marshal(rules)
+	if err != nil {
+		return nil, err
+	}
+	return raw, nil
 }
 
 func nullableString(value string) any {
