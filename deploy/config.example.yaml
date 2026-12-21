@@ -1338,6 +1338,38 @@ billing:
     # Env: BILLING_RETRY_QUEUE_MAX_ATTEMPTS
     # 同一条记录的最大重放次数，默认 10；全部失败后标记 failed，不再重试
     max_attempts: 10
+  # Async video task settlement (Grok / Muse / Seedance, #435): the server tracks each
+  # video task in video_tasks and settles the generation fee once it confirms success,
+  # independent of client polling or downloads. Balance is frozen at create time and
+  # released on failure / cancellation / tracking timeout. Multi-replica safe.
+  # 异步视频任务服务端结算（#435）：创建时冻结余额，后台定时查询上游，确认成功后按冻结单价结算一次；
+  # 失败 / 取消 / 到期仍无法判定时释放冻结、不扣费。多副本安全（SKIP LOCKED + 租约）。
+  video_settlement:
+    # Env: BILLING_VIDEO_SETTLEMENT_ENABLED
+    enabled: true
+    # Worker interval in seconds. 结算 worker 周期（秒）
+    interval_seconds: 15
+    # Tasks claimed per round. 每轮领取任务数
+    batch_size: 50
+    # Claim lease in seconds. 领取租约（秒）
+    lease_seconds: 120
+    # First upstream query delay after create. 创建后首次查询延迟（秒）
+    initial_delay_seconds: 5
+    # Exponential backoff bounds between upstream queries. 查询退避下限 / 上限（秒）
+    backoff_min_seconds: 10
+    backoff_max_seconds: 120
+    # Tasks still undetermined after this many hours are released as not generated.
+    # 超过该时长仍无法确认结果的任务按未生成释放冻结（小时）
+    max_tracking_hours: 24
+    # Creates that never confirmed an upstream task id are released after this. 创建确认超时（秒）
+    creating_timeout_seconds: 120
+    # Alert only on abnormal releases (not explicit upstream failures): a reason reaches
+    # alert_min_count AND alert_min_ratio in one round, or repeats for alert_consecutive_rounds.
+    # 只统计异常释放：单轮数量与比例同时达到阈值，或同一原因连续多轮出现时告警；冷却期内不重复。
+    alert_min_count: 10
+    alert_min_ratio: 0.1
+    alert_consecutive_rounds: 3
+    alert_cooldown_seconds: 1800
   # In-flight balance reservation (Redis): at admission, estimate per-request cost
   # (input estimate + output price x max_tokens) and atomically require
   # cached_balance - in-flight reservations >= estimate. Released when the request ends.

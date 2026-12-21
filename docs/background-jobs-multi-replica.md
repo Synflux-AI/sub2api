@@ -54,4 +54,5 @@
 | `SchedulerSnapshotService` | 桶锁 + epoch + 版本 CAS 防旧快照覆盖；outbox 清理已有 advisory lock；重复消费幂等 |
 | `auth_cache_invalidation_outbox`、`usage_cleanup`、prompt audit | `SKIP LOCKED` 领取 |
 | `batch_image_worker` | Redis 可靠队列 + 按任务锁 + 行锁状态流转 |
+| `VideoTaskSettlementService` | `video_tasks` 按 `FOR UPDATE SKIP LOCKED` + 租约领取；结算费用首次计算后固化，记账按 `video:<task>` 去重，冻结释放按 `video_release:<local_id>` 去重。告警冷却与连续轮次计数在进程内，多副本时同一异常最多各副本各报一次 |
 | `channel_monitor_v2_aggregator` | 先删后插幂等 + `LEAST` 水位 |
