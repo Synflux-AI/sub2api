@@ -2188,6 +2188,83 @@ var (
 			},
 		},
 	}
+	// VideoTasksColumns holds the columns for the "video_tasks" table.
+	VideoTasksColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt64, Increment: true},
+		{Name: "provider", Type: field.TypeString, Size: 32},
+		{Name: "task_key", Type: field.TypeString, Nullable: true, Size: 255},
+		{Name: "upstream_task_id", Type: field.TypeString, Nullable: true, Size: 255},
+		{Name: "local_id", Type: field.TypeString, Size: 64},
+		{Name: "user_id", Type: field.TypeInt64},
+		{Name: "api_key_id", Type: field.TypeInt64},
+		{Name: "group_id", Type: field.TypeInt64, Nullable: true},
+		{Name: "account_id", Type: field.TypeInt64, Nullable: true},
+		{Name: "subscription_id", Type: field.TypeInt64, Nullable: true},
+		{Name: "status", Type: field.TypeString, Size: 32, Default: "creating"},
+		{Name: "upstream_status", Type: field.TypeString, Nullable: true, Size: 64},
+		{Name: "model", Type: field.TypeString, Size: 128},
+		{Name: "billing_model", Type: field.TypeString, Size: 128, Default: ""},
+		{Name: "upstream_model", Type: field.TypeString, Size: 128, Default: ""},
+		{Name: "original_model", Type: field.TypeString, Size: 128, Default: ""},
+		{Name: "billing_mode", Type: field.TypeString, Size: 32, Default: "per_second"},
+		{Name: "requested_resolution", Type: field.TypeString, Size: 16, Default: ""},
+		{Name: "requested_duration_seconds", Type: field.TypeInt, Default: 0},
+		{Name: "duration_max_seconds", Type: field.TypeInt, Default: 0},
+		{Name: "price_snapshot", Type: field.TypeJSON},
+		{Name: "request_snapshot", Type: field.TypeJSON},
+		{Name: "hold_amount", Type: field.TypeFloat64, Default: 0, SchemaType: map[string]string{"postgres": "decimal(20,10)"}},
+		{Name: "hold_state", Type: field.TypeString, Size: 16, Default: "none"},
+		{Name: "observed_units", Type: field.TypeJSON, Nullable: true},
+		{Name: "settled_cost", Type: field.TypeJSON, Nullable: true},
+		{Name: "attempts", Type: field.TypeInt, Default: 0},
+		{Name: "next_attempt_at", Type: field.TypeTime, SchemaType: map[string]string{"postgres": "timestamptz"}},
+		{Name: "last_error", Type: field.TypeString, Nullable: true, SchemaType: map[string]string{"postgres": "text"}},
+		{Name: "release_reason", Type: field.TypeString, Nullable: true, Size: 64},
+		{Name: "created_at", Type: field.TypeTime, SchemaType: map[string]string{"postgres": "timestamptz"}},
+		{Name: "upstream_created_at", Type: field.TypeTime, Nullable: true, SchemaType: map[string]string{"postgres": "timestamptz"}},
+		{Name: "terminal_at", Type: field.TypeTime, Nullable: true, SchemaType: map[string]string{"postgres": "timestamptz"}},
+		{Name: "settled_at", Type: field.TypeTime, Nullable: true, SchemaType: map[string]string{"postgres": "timestamptz"}},
+		{Name: "updated_at", Type: field.TypeTime, SchemaType: map[string]string{"postgres": "timestamptz"}},
+	}
+	// VideoTasksTable holds the schema information for the "video_tasks" table.
+	VideoTasksTable = &schema.Table{
+		Name:       "video_tasks",
+		Columns:    VideoTasksColumns,
+		PrimaryKey: []*schema.Column{VideoTasksColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "videotask_provider_task_key",
+				Unique:  true,
+				Columns: []*schema.Column{VideoTasksColumns[1], VideoTasksColumns[2]},
+				Annotation: &entsql.IndexAnnotation{
+					Where: "task_key IS NOT NULL",
+				},
+			},
+			{
+				Name:    "videotask_local_id",
+				Unique:  true,
+				Columns: []*schema.Column{VideoTasksColumns[4]},
+			},
+			{
+				Name:    "videotask_next_attempt_at",
+				Unique:  false,
+				Columns: []*schema.Column{VideoTasksColumns[27]},
+				Annotation: &entsql.IndexAnnotation{
+					Where: "status IN ('creating','pending','settling')",
+				},
+			},
+			{
+				Name:    "videotask_user_id_api_key_id_provider",
+				Unique:  false,
+				Columns: []*schema.Column{VideoTasksColumns[5], VideoTasksColumns[6], VideoTasksColumns[1]},
+			},
+			{
+				Name:    "videotask_status",
+				Unique:  false,
+				Columns: []*schema.Column{VideoTasksColumns[10]},
+			},
+		},
+	}
 	// Tables holds all the tables in the schema.
 	Tables = []*schema.Table{
 		APIKeysTable,
@@ -2231,6 +2308,7 @@ var (
 		UserAttributeValuesTable,
 		UserPlatformQuotasTable,
 		UserSubscriptionsTable,
+		VideoTasksTable,
 	}
 )
 
@@ -2395,5 +2473,8 @@ func init() {
 	UserSubscriptionsTable.ForeignKeys[2].RefTable = UsersTable
 	UserSubscriptionsTable.Annotation = &entsql.Annotation{
 		Table: "user_subscriptions",
+	}
+	VideoTasksTable.Annotation = &entsql.Annotation{
+		Table: "video_tasks",
 	}
 }

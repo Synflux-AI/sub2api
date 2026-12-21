@@ -413,6 +413,7 @@ func RegisterGatewayRoutes(
 		rootRoute(http.MethodPost, prefix+"/contents/generations/tasks", bodyLimit, h.OpenAIGateway.SeedanceTasks)
 		rootRoute(http.MethodGet, prefix+"/contents/generations/tasks/:task_id", bodyLimit, h.OpenAIGateway.SeedanceTasks)
 		rootRoute(http.MethodDelete, prefix+"/contents/generations/tasks/:task_id", bodyLimit, h.OpenAIGateway.SeedanceTasks)
+		rootRoute(http.MethodGet, prefix+"/contents/generations/tasks/:task_id/content", bodyLimit, h.OpenAIGateway.SeedanceTaskContent)
 	}
 	// 方舟原生同步生图（Seedream）。不挂 /v1 与无前缀，避免与 OpenAI /v1/images 冲突。
 	for _, prefix := range []string{"/api/v3", "/v3"} {

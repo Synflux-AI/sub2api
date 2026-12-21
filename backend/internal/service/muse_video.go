@@ -432,8 +432,8 @@ func (s *OpenAIGatewayService) createMuseVideo(ctx context.Context, c *gin.Conte
 		AccountID:               account.ID,
 		CreatedAt:               started.UTC().Format(time.RFC3339Nano),
 	}
-	if err := s.storeMuseVideoTask(upstreamCtx, owner, taskID, account.ID, pending); err != nil {
-		// 上游已建任务但网关无法跟踪：如实报错，记录上游任务 ID 供人工核查。
+	if err := runVideoTaskCreatedHook(ctx, upstreamTaskID, taskID, req.UpstreamModel, account.ID); err != nil {
+		// 上游已建任务但网关无法跟踪：如实报错，记录上游任务 ID 供核查。
 		logger.L().Error("muse_video.task_tracking_failed",
 			zap.Int64("account_id", account.ID),
 			zap.String("task_id", taskID),
@@ -483,25 +483,6 @@ func isMuseVideoPreSendTransportError(err error) bool {
 	return errors.As(err, &dnsErr) && dnsErr.IsNotFound
 }
 
-func (s *OpenAIGatewayService) storeMuseVideoTask(ctx context.Context, owner VideoTaskOwner, taskID string, accountID int64, pending GrokVideoPendingBilling) error {
-	var storeErr error
-	for attempt := 0; attempt < 2; attempt++ {
-		if storeErr = s.StoreGrokVideoPendingBilling(ctx, taskID, owner.UserID, owner.APIKeyID, pending); storeErr == nil {
-			break
-		}
-	}
-	if storeErr != nil {
-		return storeErr
-	}
-	var bindErr error
-	for attempt := 0; attempt < 2; attempt++ {
-		if bindErr = s.BindGrokMediaVideoRequestAccount(ctx, owner.GroupID, taskID, owner.UserID, owner.APIKeyID, accountID); bindErr == nil {
-			break
-		}
-	}
-	return bindErr
-}
-
 func (s *OpenAIGatewayService) museVideoOutcomeUnknown(c *gin.Context, account *Account, taskID, reason string, cause error) error {
 	logger.L().Error("muse_video.create_outcome_unknown",
 		zap.Int64("account_id", account.ID),
@@ -515,16 +496,18 @@ func (s *OpenAIGatewayService) museVideoOutcomeUnknown(c *gin.Context, account *
 	return fmt.Errorf("muse video create outcome unknown (%s): %w", reason, cause)
 }
 
-// loadMuseVideoTask 读取任务映射，并确认它属于当前绑定账号。
+// loadMuseVideoTask 读取任务映射（handler 已按归属从 video_tasks 取出放入上下文），
+// 并确认它属于当前绑定账号。
 func (s *OpenAIGatewayService) loadMuseVideoTask(ctx context.Context, account *Account, owner VideoTaskOwner, taskID string) *GrokVideoPendingBilling {
-	pending, err := s.LoadGrokVideoPendingBilling(ctx, taskID, owner.UserID, owner.APIKeyID)
-	if err != nil || pending == nil || pending.Provider != museVideoProvider || strings.TrimSpace(pending.UpstreamTaskID) == "" {
+	_ = owner
+	task := VideoTaskFromContext(ctx)
+	if task == nil || task.Provider != VideoTaskProviderMuseVideo || task.TaskKey != taskID || strings.TrimSpace(task.UpstreamTaskID) == "" {
 		return nil
 	}
-	if pending.AccountID > 0 && account != nil && pending.AccountID != account.ID {
+	if task.AccountID > 0 && account != nil && task.AccountID != account.ID {
 		return nil
 	}
-	return pending
+	return videoTaskPending(task)
 }
 
 func (s *OpenAIGatewayService) lookupMuseVideo(ctx context.Context, c *gin.Context, account *Account, adapter VideoProviderAdapter, owner VideoTaskOwner, taskID string, content bool) (*OpenAIForwardResult, error) {

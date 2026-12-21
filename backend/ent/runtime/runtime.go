@@ -47,6 +47,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/ent/userattributevalue"
 	"github.com/Wei-Shaw/sub2api/ent/userplatformquota"
 	"github.com/Wei-Shaw/sub2api/ent/usersubscription"
+	"github.com/Wei-Shaw/sub2api/ent/videotask"
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 )
 
@@ -2631,6 +2632,108 @@ func init() {
 	usersubscriptionDescAssignedAt := usersubscriptionFields[12].Descriptor()
 	// usersubscription.DefaultAssignedAt holds the default value on creation for the assigned_at field.
 	usersubscription.DefaultAssignedAt = usersubscriptionDescAssignedAt.Default.(func() time.Time)
+	videotaskFields := schema.VideoTask{}.Fields()
+	_ = videotaskFields
+	// videotaskDescProvider is the schema descriptor for provider field.
+	videotaskDescProvider := videotaskFields[0].Descriptor()
+	// videotask.ProviderValidator is a validator for the "provider" field. It is called by the builders before save.
+	videotask.ProviderValidator = videotaskDescProvider.Validators[0].(func(string) error)
+	// videotaskDescTaskKey is the schema descriptor for task_key field.
+	videotaskDescTaskKey := videotaskFields[1].Descriptor()
+	// videotask.TaskKeyValidator is a validator for the "task_key" field. It is called by the builders before save.
+	videotask.TaskKeyValidator = videotaskDescTaskKey.Validators[0].(func(string) error)
+	// videotaskDescUpstreamTaskID is the schema descriptor for upstream_task_id field.
+	videotaskDescUpstreamTaskID := videotaskFields[2].Descriptor()
+	// videotask.UpstreamTaskIDValidator is a validator for the "upstream_task_id" field. It is called by the builders before save.
+	videotask.UpstreamTaskIDValidator = videotaskDescUpstreamTaskID.Validators[0].(func(string) error)
+	// videotaskDescLocalID is the schema descriptor for local_id field.
+	videotaskDescLocalID := videotaskFields[3].Descriptor()
+	// videotask.LocalIDValidator is a validator for the "local_id" field. It is called by the builders before save.
+	videotask.LocalIDValidator = videotaskDescLocalID.Validators[0].(func(string) error)
+	// videotaskDescStatus is the schema descriptor for status field.
+	videotaskDescStatus := videotaskFields[9].Descriptor()
+	// videotask.DefaultStatus holds the default value on creation for the status field.
+	videotask.DefaultStatus = videotaskDescStatus.Default.(string)
+	// videotask.StatusValidator is a validator for the "status" field. It is called by the builders before save.
+	videotask.StatusValidator = videotaskDescStatus.Validators[0].(func(string) error)
+	// videotaskDescUpstreamStatus is the schema descriptor for upstream_status field.
+	videotaskDescUpstreamStatus := videotaskFields[10].Descriptor()
+	// videotask.UpstreamStatusValidator is a validator for the "upstream_status" field. It is called by the builders before save.
+	videotask.UpstreamStatusValidator = videotaskDescUpstreamStatus.Validators[0].(func(string) error)
+	// videotaskDescModel is the schema descriptor for model field.
+	videotaskDescModel := videotaskFields[11].Descriptor()
+	// videotask.ModelValidator is a validator for the "model" field. It is called by the builders before save.
+	videotask.ModelValidator = videotaskDescModel.Validators[0].(func(string) error)
+	// videotaskDescBillingModel is the schema descriptor for billing_model field.
+	videotaskDescBillingModel := videotaskFields[12].Descriptor()
+	// videotask.DefaultBillingModel holds the default value on creation for the billing_model field.
+	videotask.DefaultBillingModel = videotaskDescBillingModel.Default.(string)
+	// videotask.BillingModelValidator is a validator for the "billing_model" field. It is called by the builders before save.
+	videotask.BillingModelValidator = videotaskDescBillingModel.Validators[0].(func(string) error)
+	// videotaskDescUpstreamModel is the schema descriptor for upstream_model field.
+	videotaskDescUpstreamModel := videotaskFields[13].Descriptor()
+	// videotask.DefaultUpstreamModel holds the default value on creation for the upstream_model field.
+	videotask.DefaultUpstreamModel = videotaskDescUpstreamModel.Default.(string)
+	// videotask.UpstreamModelValidator is a validator for the "upstream_model" field. It is called by the builders before save.
+	videotask.UpstreamModelValidator = videotaskDescUpstreamModel.Validators[0].(func(string) error)
+	// videotaskDescOriginalModel is the schema descriptor for original_model field.
+	videotaskDescOriginalModel := videotaskFields[14].Descriptor()
+	// videotask.DefaultOriginalModel holds the default value on creation for the original_model field.
+	videotask.DefaultOriginalModel = videotaskDescOriginalModel.Default.(string)
+	// videotask.OriginalModelValidator is a validator for the "original_model" field. It is called by the builders before save.
+	videotask.OriginalModelValidator = videotaskDescOriginalModel.Validators[0].(func(string) error)
+	// videotaskDescBillingMode is the schema descriptor for billing_mode field.
+	videotaskDescBillingMode := videotaskFields[15].Descriptor()
+	// videotask.DefaultBillingMode holds the default value on creation for the billing_mode field.
+	videotask.DefaultBillingMode = videotaskDescBillingMode.Default.(string)
+	// videotask.BillingModeValidator is a validator for the "billing_mode" field. It is called by the builders before save.
+	videotask.BillingModeValidator = videotaskDescBillingMode.Validators[0].(func(string) error)
+	// videotaskDescRequestedResolution is the schema descriptor for requested_resolution field.
+	videotaskDescRequestedResolution := videotaskFields[16].Descriptor()
+	// videotask.DefaultRequestedResolution holds the default value on creation for the requested_resolution field.
+	videotask.DefaultRequestedResolution = videotaskDescRequestedResolution.Default.(string)
+	// videotask.RequestedResolutionValidator is a validator for the "requested_resolution" field. It is called by the builders before save.
+	videotask.RequestedResolutionValidator = videotaskDescRequestedResolution.Validators[0].(func(string) error)
+	// videotaskDescRequestedDurationSeconds is the schema descriptor for requested_duration_seconds field.
+	videotaskDescRequestedDurationSeconds := videotaskFields[17].Descriptor()
+	// videotask.DefaultRequestedDurationSeconds holds the default value on creation for the requested_duration_seconds field.
+	videotask.DefaultRequestedDurationSeconds = videotaskDescRequestedDurationSeconds.Default.(int)
+	// videotaskDescDurationMaxSeconds is the schema descriptor for duration_max_seconds field.
+	videotaskDescDurationMaxSeconds := videotaskFields[18].Descriptor()
+	// videotask.DefaultDurationMaxSeconds holds the default value on creation for the duration_max_seconds field.
+	videotask.DefaultDurationMaxSeconds = videotaskDescDurationMaxSeconds.Default.(int)
+	// videotaskDescHoldAmount is the schema descriptor for hold_amount field.
+	videotaskDescHoldAmount := videotaskFields[21].Descriptor()
+	// videotask.DefaultHoldAmount holds the default value on creation for the hold_amount field.
+	videotask.DefaultHoldAmount = videotaskDescHoldAmount.Default.(float64)
+	// videotaskDescHoldState is the schema descriptor for hold_state field.
+	videotaskDescHoldState := videotaskFields[22].Descriptor()
+	// videotask.DefaultHoldState holds the default value on creation for the hold_state field.
+	videotask.DefaultHoldState = videotaskDescHoldState.Default.(string)
+	// videotask.HoldStateValidator is a validator for the "hold_state" field. It is called by the builders before save.
+	videotask.HoldStateValidator = videotaskDescHoldState.Validators[0].(func(string) error)
+	// videotaskDescAttempts is the schema descriptor for attempts field.
+	videotaskDescAttempts := videotaskFields[25].Descriptor()
+	// videotask.DefaultAttempts holds the default value on creation for the attempts field.
+	videotask.DefaultAttempts = videotaskDescAttempts.Default.(int)
+	// videotaskDescNextAttemptAt is the schema descriptor for next_attempt_at field.
+	videotaskDescNextAttemptAt := videotaskFields[26].Descriptor()
+	// videotask.DefaultNextAttemptAt holds the default value on creation for the next_attempt_at field.
+	videotask.DefaultNextAttemptAt = videotaskDescNextAttemptAt.Default.(func() time.Time)
+	// videotaskDescReleaseReason is the schema descriptor for release_reason field.
+	videotaskDescReleaseReason := videotaskFields[28].Descriptor()
+	// videotask.ReleaseReasonValidator is a validator for the "release_reason" field. It is called by the builders before save.
+	videotask.ReleaseReasonValidator = videotaskDescReleaseReason.Validators[0].(func(string) error)
+	// videotaskDescCreatedAt is the schema descriptor for created_at field.
+	videotaskDescCreatedAt := videotaskFields[29].Descriptor()
+	// videotask.DefaultCreatedAt holds the default value on creation for the created_at field.
+	videotask.DefaultCreatedAt = videotaskDescCreatedAt.Default.(func() time.Time)
+	// videotaskDescUpdatedAt is the schema descriptor for updated_at field.
+	videotaskDescUpdatedAt := videotaskFields[33].Descriptor()
+	// videotask.DefaultUpdatedAt holds the default value on creation for the updated_at field.
+	videotask.DefaultUpdatedAt = videotaskDescUpdatedAt.Default.(func() time.Time)
+	// videotask.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
+	videotask.UpdateDefaultUpdatedAt = videotaskDescUpdatedAt.UpdateDefault.(func() time.Time)
 }
 
 const (

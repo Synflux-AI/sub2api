@@ -1,10 +1,8 @@
 package handler
 
 import (
-	"context"
 	"mime"
 	"net/http"
-	"time"
 
 	middleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -21,8 +19,8 @@ func (h *OpenAIGatewayHandler) SeedanceTasks(c *gin.Context) {
 		}
 	}
 	key, ok := middleware.GetAPIKeyFromContext(c)
-	if !ok || key.Group == nil || (key.Group.Platform != service.PlatformOpenAI && key.Group.Platform != service.PlatformComposite) {
-		h.errorResponse(c, http.StatusForbidden, "permission_error", "Seedance requires an OpenAI or composite group")
+	if !ok || key.Group == nil || (key.Group.Platform != service.PlatformVolcengine && key.Group.Platform != service.PlatformComposite) {
+		h.errorResponse(c, http.StatusForbidden, "permission_error", "Seedance requires a volcengine or composite group")
 		return
 	}
 	endpoint := service.SeedanceEndpointCreate
@@ -38,26 +36,13 @@ func (h *OpenAIGatewayHandler) SeedanceTasks(c *gin.Context) {
 	h.handleGrokMedia(c, endpoint, taskID)
 }
 
-// Ark reports actual completion tokens. Never infer tokens from duration or use
-// Grok's per-second video tariff. Repeated polls share the durable task dedup key.
-func prepareSeedanceCompletionBilling(ctx context.Context, h *OpenAIGatewayHandler, key *service.APIKey, subject middleware.AuthSubject, taskID string, result *service.OpenAIForwardResult) *service.OpenAIForwardResult {
-	if result == nil || result.Usage.OutputTokens <= 0 {
-		return nil
+// SeedanceTaskContent 用任务绑定账号确认任务成功后拉取成片并流式转发，客户端不接触上游地址。
+func (h *OpenAIGatewayHandler) SeedanceTaskContent(c *gin.Context) {
+	key, ok := middleware.GetAPIKeyFromContext(c)
+	if !ok || key.Group == nil || (key.Group.Platform != service.PlatformVolcengine && key.Group.Platform != service.PlatformComposite) {
+		h.errorResponse(c, http.StatusForbidden, "permission_error", "Seedance requires a volcengine or composite group")
+		return
 	}
-	pending, err := h.gatewayService.LoadGrokVideoPendingBilling(ctx, taskID, subject.UserID, key.ID)
-	if err != nil || pending == nil {
-		return nil
-	}
-	claimed, err := h.gatewayService.ClaimGrokVideoBilling(ctx, taskID, subject.UserID, key.ID)
-	if err != nil || !claimed {
-		return nil
-	}
-	merged := *result
-	merged.Model = pending.Model
-	merged.BillingModel = firstNonEmptyString(pending.BillingModel, pending.Model)
-	merged.UpstreamModel = firstNonEmptyString(pending.UpstreamModel, result.UpstreamModel)
-	merged.RequestID = service.StableVideoBillingRequestID(taskID)
-	merged.ResponseID = taskID
-	merged.Duration = service.GrokVideoE2EDuration(pending.CreatedAt, time.Now())
-	return &merged
+	setActualUpstreamEndpoint(c, EndpointSeedanceTasks)
+	h.handleGrokMedia(c, service.SeedanceEndpointContent, service.SeedanceTaskKey(c.Param("task_id")))
 }

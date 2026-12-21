@@ -20,7 +20,6 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/testutil"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/zap"
 )
 
 type grokMediaSlotsCache struct {
@@ -125,6 +124,8 @@ type grokMediaSlotBindings struct {
 	key     string
 	billed  map[string]bool
 	pending map[string][]byte
+	// tasks 是 video_tasks 的内存实现：查询 / 下载按 (provider, task_key) 取绑定账号（#435）。
+	tasks *testutil.MemoryVideoTaskRepository
 }
 
 func (s *grokMediaSlotBindings) SetGrokVideoPendingBilling(_ context.Context, key string, body []byte, _ time.Duration) error {
@@ -220,9 +221,14 @@ func newGrokMediaSlotHandler(t *testing.T, oauth, mismatch bool, platforms ...st
 	slots := &grokMediaSlotsCache{accounts: map[string]int64{}, users: map[string]int64{}}
 	concurrency := service.NewConcurrencyService(slots)
 	bindings := &grokMediaSlotBindings{owner: 1}
-	upstream := &grokMediaSlotUpstream{call: func(*http.Request, int64) (*http.Response, error) {
+	upstream := &grokMediaSlotUpstream{call: func(req *http.Request, _ int64) (*http.Response, error) {
+		// 创建返回新任务 ID，避免与预置的查询任务 "task" 撞 (provider, task_key) 唯一键。
+		id := "task"
+		if req.Method == http.MethodPost {
+			id = "task-created"
+		}
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}},
-			Body: io.NopCloser(strings.NewReader(`{"request_id":"task","status":"pending"}`))}, nil
+			Body: io.NopCloser(strings.NewReader(`{"request_id":"` + id + `","status":"pending"}`))}, nil
 	}}
 	cfg := &config.Config{RunMode: config.RunModeSimple}
 	cfg.Gateway.Scheduling.StickySessionWaitTimeout = 20 * time.Millisecond
@@ -238,6 +244,12 @@ func newGrokMediaSlotHandler(t *testing.T, oauth, mismatch bool, platforms ...st
 	groupID := int64(24)
 	require.NoError(t, gateway.BindGrokMediaVideoRequestAccount(context.Background(), &groupID, "task", 10, 20, 1))
 	bindings.writes = 0
+	bindings.tasks = testutil.NewMemoryVideoTaskRepository()
+	bindings.tasks.Seed(&service.VideoTask{Provider: service.VideoTaskProviderGrok, TaskKey: "task", UpstreamTaskID: "task", LocalID: "seed-task",
+		UserID: 10, APIKeyID: 20, GroupID: groupID, AccountID: 1, Status: service.VideoTaskStatusPending,
+		Model: "grok-imagine-video", BillingModel: "grok-imagine-video", BillingMode: service.VideoTaskBillingModePerSecond,
+		RequestedResolution: "480p", RequestedDurationSeconds: 6, DurationMaxSeconds: 15})
+	gateway.SetVideoTaskRepository(bindings.tasks)
 	billing := service.NewBillingCacheService(nil, nil, nil, nil, nil, nil, cfg, nil)
 	t.Cleanup(billing.Stop)
 	handler := NewOpenAIGatewayHandler(gateway, concurrency, billing, service.NewAPIKeyService(nil, nil, nil, nil, nil, nil, cfg), nil, nil, nil, nil, cfg)
@@ -401,22 +413,21 @@ func TestGrokMediaVideoLookupOwnerIsolation(t *testing.T) {
 	}
 }
 
-func TestGrokMediaVideoCompletionStillClaimsBillingOnce(t *testing.T) {
-	h, _, bindings, _ := newGrokMediaSlotHandler(t, false, false)
-	c, _ := grokMediaSlotContext(context.Background(), false)
-	key, ok := middleware2.GetAPIKeyFromContext(c)
-	require.True(t, ok)
-	subject := middleware2.AuthSubject{UserID: 10, Concurrency: 5}
-	result := &service.OpenAIForwardResult{ResponseID: "task", Model: "grok-imagine-video",
-		VideoCount: 1, VideoDurationSeconds: 6}
-	for i := range 20 {
-		bill := prepareGrokVideoCompletionBilling(c.Request.Context(), h, zap.NewNop(), key, subject, "task", result)
-		if i == 0 {
-			require.NotNil(t, bill)
-			require.Equal(t, service.StableVideoBillingRequestID("task"), bill.RequestID)
-		} else {
-			require.Nil(t, bill)
-		}
+// 查询观测到完成态时只提示后台结算尽快处理，不在请求路径计费（#435）。
+func TestGrokMediaVideoStatusDoesNotBillInRequestPath(t *testing.T) {
+	h, _, bindings, upstream := newGrokMediaSlotHandler(t, false, false)
+	upstream.call = func(*http.Request, int64) (*http.Response, error) {
+		body := `{"request_id":"task","status":"done","video":{"url":"https://cdn.example.com/v.mp4","duration":6}}`
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 	}
-	require.Len(t, bindings.billed, 1)
+	for range 5 {
+		c, w := grokMediaSlotContext(context.Background(), false)
+		h.GrokVideoStatus(c)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	}
+	require.Empty(t, bindings.billed, "request path no longer claims video billing")
+	tasks := bindings.tasks.All()
+	require.Len(t, tasks, 1)
+	require.Equal(t, service.VideoTaskStatusPending, tasks[0].Status, "settlement is owned by the background worker")
+	require.False(t, tasks[0].NextAttemptAt.After(time.Now()), "terminal observation pulls the next worker attempt forward")
 }

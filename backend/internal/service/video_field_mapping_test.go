@@ -120,7 +120,8 @@ func TestMuseVideoCreateAppliesRequestFieldMap(t *testing.T) {
 	// 客户端用别名 ratio 也一样：先归一为 aspect_ratio，再按账号映射改回 ratio。
 	body := []byte(`{"model":"video-model","prompt":"waves","ratio":"16:9","reference_images":["https://example.com/a.png"],"input_reference":"https://example.com/f.png"}`)
 
-	_, err := svc.ForwardMuseVideo(context.Background(), c, account, MuseVideoEndpointCreate, museVideoTestOwner(), taskID, body)
+	var calls []museVideoCreatedCall
+	_, err := svc.ForwardMuseVideo(museVideoHookContext(&calls, nil), c, account, MuseVideoEndpointCreate, museVideoTestOwner(), taskID, body)
 	require.NoError(t, err)
 	forwarded, err := io.ReadAll(upstream.request.Body)
 	require.NoError(t, err)
@@ -134,9 +135,8 @@ func TestMuseVideoCreateAppliesRequestFieldMap(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, w.Code)
 	require.Equal(t, "queued", gjson.Get(w.Body.String(), "status").String())
-	pending, err := svc.LoadGrokVideoPendingBilling(context.Background(), taskID, 7, 8)
-	require.NoError(t, err)
-	require.Equal(t, "up-task-7", pending.UpstreamTaskID, "task ID is read from the mapped response path")
+	require.Len(t, calls, 1)
+	require.Equal(t, "up-task-7", calls[0].upstreamTaskID, "task ID is read from the mapped response path")
 }
 
 func TestMuseVideoStatusAppliesResponseAndStatusMaps(t *testing.T) {
@@ -163,10 +163,10 @@ func TestMuseVideoStatusAppliesResponseAndStatusMaps(t *testing.T) {
 			upstream := &grokMediaContentUpstreamStub{response: museVideoResponse(http.StatusOK, tc.body)}
 			svc := &OpenAIGatewayService{httpUpstream: upstream, cache: newMuseVideoTestCache()}
 			taskID := NewMuseVideoTaskID()
-			museVideoSeedTask(t, svc, taskID, 10)
+			taskCtx := museVideoSeedTask(t, svc, taskID, 10)
 			c, w := grokMediaContentTestContext(http.MethodGet, "/v1/videos/"+taskID, nil)
 
-			result, err := svc.ForwardMuseVideo(context.Background(), c, account, MuseVideoEndpointStatus, museVideoTestOwner(), taskID, nil)
+			result, err := svc.ForwardMuseVideo(taskCtx, c, account, MuseVideoEndpointStatus, museVideoTestOwner(), taskID, nil)
 			require.NoError(t, err)
 			out := w.Body.String()
 			require.Equal(t, tc.wantStatus, gjson.Get(out, "status").String())
@@ -190,9 +190,9 @@ func TestMuseVideoUnmappedStatusValueIsRejected(t *testing.T) {
 	upstream := &grokMediaContentUpstreamStub{response: museVideoResponse(http.StatusOK, `{"status":"WEIRD_STATE"}`)}
 	svc := &OpenAIGatewayService{httpUpstream: upstream, cache: newMuseVideoTestCache()}
 	taskID := NewMuseVideoTaskID()
-	museVideoSeedTask(t, svc, taskID, 6)
+	taskCtx := museVideoSeedTask(t, svc, taskID, 6)
 	c, _ := grokMediaContentTestContext(http.MethodGet, "/v1/videos/"+taskID, nil)
-	result, err := svc.ForwardMuseVideo(context.Background(), c, museVideoTestAccount(), MuseVideoEndpointStatus, museVideoTestOwner(), taskID, nil)
+	result, err := svc.ForwardMuseVideo(taskCtx, c, museVideoTestAccount(), MuseVideoEndpointStatus, museVideoTestOwner(), taskID, nil)
 	require.Error(t, err)
 	require.Nil(t, result)
 }

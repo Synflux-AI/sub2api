@@ -763,6 +763,48 @@ func ProvideUsageBillingRetryService(repo UsageBillingRepository, billingCacheSe
 	return svc
 }
 
+// ProvideVideoTaskSettlementService 装配视频任务结算 worker（#435），并把视频任务仓储注入网关服务。
+func ProvideVideoTaskSettlementService(gateway *OpenAIGatewayService, repo VideoTaskRepository, apiKeyService *APIKeyService, larkService *LarkService, opsService *OpsService, cfg *config.Config) *VideoTaskSettlementService {
+	gateway.SetVideoTaskRepository(repo)
+	c := DefaultVideoTaskSettlementConfig()
+	if cfg != nil {
+		vc := cfg.Billing.VideoSettlement
+		c.Enabled = vc.Enabled
+		secs := func(v int, def time.Duration) time.Duration {
+			if v > 0 {
+				return time.Duration(v) * time.Second
+			}
+			return def
+		}
+		c.Interval = secs(vc.IntervalSeconds, c.Interval)
+		c.Lease = secs(vc.LeaseSeconds, c.Lease)
+		c.InitialDelay = secs(vc.InitialDelaySeconds, c.InitialDelay)
+		c.BackoffMin = secs(vc.BackoffMinSeconds, c.BackoffMin)
+		c.BackoffMax = secs(vc.BackoffMaxSeconds, c.BackoffMax)
+		c.CreatingTimeout = secs(vc.CreatingTimeoutSeconds, c.CreatingTimeout)
+		c.AlertCooldown = secs(vc.AlertCooldownSeconds, c.AlertCooldown)
+		if vc.MaxTrackingHours > 0 {
+			c.MaxTracking = time.Duration(vc.MaxTrackingHours) * time.Hour
+		}
+		if vc.BatchSize > 0 {
+			c.BatchSize = vc.BatchSize
+		}
+		if vc.AlertMinCount > 0 {
+			c.AlertMinCount = vc.AlertMinCount
+		}
+		if vc.AlertMinRatio > 0 {
+			c.AlertMinRatio = vc.AlertMinRatio
+		}
+		if vc.AlertConsecutiveRounds > 0 {
+			c.AlertConsecutiveRounds = vc.AlertConsecutiveRounds
+		}
+	}
+	svc := NewVideoTaskSettlementService(gateway, repo, apiKeyService, c)
+	svc.SetAlertNotifier(larkService, opsService)
+	svc.Start()
+	return svc
+}
+
 // ProvideGeminiCachedContentService creates GeminiCachedContentService and starts its mutation recovery loop.
 func ProvideGeminiCachedContentService(repo GeminiCachedContentRepository, compat *GeminiMessagesCompatService, cfg *config.Config) *GeminiCachedContentService {
 	svc := NewGeminiCachedContentService(repo, compat, cfg)
@@ -1094,6 +1136,7 @@ var ProviderSet = wire.NewSet(
 	wire.Bind(new(GrokOAuthReconciler), new(*TokenRefreshService)),
 	ProvideAccountExpiryService,
 	ProvideUsageBillingRetryService,
+	ProvideVideoTaskSettlementService,
 	ProvideOpenAICodexVersionSyncService,
 	ProvideClaudeCodeVersionSyncService,
 	ProvideProxyExpiryService,

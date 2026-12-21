@@ -81,9 +81,17 @@ const (
 	OpsClientBusinessLimitedReasonLocalModelConfiguration = "local_model_configuration"
 )
 
-func MarkResponseCommitted(c *gin.Context) { c.Set(ResponseCommittedKey, true) }
+func MarkResponseCommitted(c *gin.Context) {
+	if c == nil {
+		return
+	}
+	c.Set(ResponseCommittedKey, true)
+}
 
 func IsResponseCommitted(c *gin.Context) bool {
+	if c == nil {
+		return false
+	}
 	v, ok := c.Get(ResponseCommittedKey)
 	if !ok {
 		return false

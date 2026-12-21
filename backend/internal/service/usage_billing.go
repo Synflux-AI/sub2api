@@ -185,6 +185,9 @@ type BatchImageBalanceHoldCommand struct {
 	BatchID            string
 	HoldAmount         float64
 	ActualAmount       float64
+	// HoldRequestID 是对应冻结操作的幂等键，释放前据此确认确实冻结过（防幻影释放）。
+	// 为空时按批量生图口径取 BatchImageHoldRequestID(BatchID)；视频任务为 video_hold:<local_id>。
+	HoldRequestID string
 }
 
 func (c *BatchImageBalanceHoldCommand) Normalize() {

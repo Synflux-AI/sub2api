@@ -213,6 +213,19 @@ func TestMuseVideoCapabilityRequiresExplicitOptIn(t *testing.T) {
 	require.False(t, a.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityMuseVideo))
 }
 
+// museVideoCreatedHook 记录创建钩子收到的任务信息。
+type museVideoCreatedCall struct {
+	upstreamTaskID, taskKey, upstreamModel string
+	accountID                              int64
+}
+
+func museVideoHookContext(calls *[]museVideoCreatedCall, err error) context.Context {
+	return WithVideoTaskCreatedHook(context.Background(), func(up, key, model string, accountID int64) error {
+		*calls = append(*calls, museVideoCreatedCall{up, key, model, accountID})
+		return err
+	})
+}
+
 func TestMuseVideoCreatePassesBodyThrough(t *testing.T) {
 	cache := newMuseVideoTestCache()
 	upstream := &grokMediaContentUpstreamStub{response: museVideoResponse(http.StatusAccepted, `{"id":"up-task-1","status":"queued"}`)}
@@ -224,7 +237,8 @@ func TestMuseVideoCreatePassesBodyThrough(t *testing.T) {
 		"image":"data:image/png;base64,AAAA","reference_images":["https://example.com/a.png"],
 		"last_frame":"https://example.com/last.png","future_field":{"keep":true}}`)
 
-	result, err := svc.ForwardMuseVideo(context.Background(), c, museVideoTestAccount(), MuseVideoEndpointCreate, museVideoTestOwner(), taskID, body)
+	var calls []museVideoCreatedCall
+	result, err := svc.ForwardMuseVideo(museVideoHookContext(&calls, nil), c, museVideoTestAccount(), MuseVideoEndpointCreate, museVideoTestOwner(), taskID, body)
 	require.NoError(t, err)
 	require.Equal(t, taskID, result.ResponseID)
 	require.Zero(t, result.VideoCount, "create must not bill")
@@ -253,17 +267,8 @@ func TestMuseVideoCreatePassesBodyThrough(t *testing.T) {
 	require.Equal(t, "20", gjson.GetBytes(out, "seconds").String())
 	require.NotContains(t, w.Body.String(), "up-task-1", "upstream task ID must stay internal")
 
-	pending, err := svc.LoadGrokVideoPendingBilling(context.Background(), taskID, 7, 8)
-	require.NoError(t, err)
-	require.NotNil(t, pending)
-	require.Equal(t, "up-task-1", pending.UpstreamTaskID)
-	require.Equal(t, int64(21), pending.AccountID)
-	require.Equal(t, 20, pending.VideoDurationSeconds, "must not be truncated to 15s")
-	require.Equal(t, 60, pending.VideoDurationMaxSeconds)
-	require.Equal(t, VideoBillingResolution1080P, pending.VideoResolution)
-	bound, err := svc.ResolveGrokMediaVideoRequestAccount(context.Background(), museVideoTestOwner().GroupID, taskID, 7, 8)
-	require.NoError(t, err)
-	require.Equal(t, int64(21), bound)
+	// 上游确认创建后、写响应前回填任务记录（video_tasks），不再写 Redis。
+	require.Equal(t, []museVideoCreatedCall{{"up-task-1", taskID, "upstream-video-model", 21}}, calls)
 }
 
 func TestMuseVideoCreateDefaults(t *testing.T) {
@@ -279,10 +284,6 @@ func TestMuseVideoCreateDefaults(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, gjson.GetBytes(forwarded, "duration").Exists(), "omitted duration is left to the upstream default")
 
-	pending, err := svc.LoadGrokVideoPendingBilling(context.Background(), taskID, 7, 8)
-	require.NoError(t, err)
-	require.Equal(t, 6, pending.VideoDurationSeconds)
-	require.Equal(t, VideoBillingResolution720P, pending.VideoResolution)
 }
 
 func TestMuseVideoCreateDurationLimitFromAccount(t *testing.T) {
@@ -364,24 +365,26 @@ func TestMuseVideoCreateErrorClassification(t *testing.T) {
 }
 
 func TestMuseVideoCreateFailsClosedWhenTaskCannotBeTracked(t *testing.T) {
-	cache := newMuseVideoTestCache()
-	cache.failSet = true
 	upstream := &grokMediaContentUpstreamStub{response: museVideoResponse(http.StatusOK, `{"id":"up-task-3"}`)}
-	svc := &OpenAIGatewayService{httpUpstream: upstream, cache: cache}
+	svc := &OpenAIGatewayService{httpUpstream: upstream, cache: newMuseVideoTestCache()}
 	c, w := grokMediaContentTestContext(http.MethodPost, "/v1/videos", nil)
-	_, err := svc.ForwardMuseVideo(context.Background(), c, museVideoTestAccount(), MuseVideoEndpointCreate, museVideoTestOwner(), NewMuseVideoTaskID(), []byte(`{"model":"video-model","prompt":"waves"}`))
+	var calls []museVideoCreatedCall
+	_, err := svc.ForwardMuseVideo(museVideoHookContext(&calls, errors.New("db unavailable")), c, museVideoTestAccount(), MuseVideoEndpointCreate, museVideoTestOwner(), NewMuseVideoTaskID(), []byte(`{"model":"video-model","prompt":"waves"}`))
 	require.Error(t, err)
 	require.Equal(t, http.StatusBadGateway, w.Code)
 	require.Equal(t, "video_task_tracking_failed", gjson.Get(w.Body.String(), "error.code").String())
 }
 
-func museVideoSeedTask(t *testing.T, svc *OpenAIGatewayService, taskID string, requested int) {
+// museVideoSeedTask 构造 handler 按归属取出的任务行，放入上下文。
+func museVideoSeedTask(t *testing.T, _ *OpenAIGatewayService, taskID string, requested int) context.Context {
 	t.Helper()
-	require.NoError(t, svc.StoreGrokVideoPendingBilling(context.Background(), taskID, 7, 8, GrokVideoPendingBilling{
-		Provider: museVideoProvider, Model: "video-model", BillingModel: "video-model", UpstreamModel: "upstream-video-model",
-		OriginalModel: "video-model", VideoResolution: "720p", VideoDurationSeconds: requested, VideoDurationMaxSeconds: 60,
-		UpstreamTaskID: "up-task-9", AccountID: 21, CreatedAt: time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano),
-	}))
+	return WithVideoTask(context.Background(), &VideoTask{
+		ID: 1, Provider: VideoTaskProviderMuseVideo, TaskKey: taskID, UpstreamTaskID: "up-task-9",
+		UserID: 7, APIKeyID: 8, AccountID: 21, Status: VideoTaskStatusPending,
+		Model: "video-model", BillingModel: "video-model", UpstreamModel: "upstream-video-model", OriginalModel: "video-model",
+		BillingMode: VideoTaskBillingModePerSecond, RequestedResolution: "720p", RequestedDurationSeconds: requested,
+		DurationMaxSeconds: 60, CreatedAt: time.Now().Add(-time.Minute),
+	})
 }
 
 func TestMuseVideoStatusNormalizesAndBillsActualSeconds(t *testing.T) {
@@ -405,10 +408,10 @@ func TestMuseVideoStatusNormalizesAndBillsActualSeconds(t *testing.T) {
 			upstream := &grokMediaContentUpstreamStub{response: museVideoResponse(http.StatusOK, tc.body)}
 			svc := &OpenAIGatewayService{httpUpstream: upstream, cache: newMuseVideoTestCache()}
 			taskID := NewMuseVideoTaskID()
-			museVideoSeedTask(t, svc, taskID, tc.requested)
+			taskCtx := museVideoSeedTask(t, svc, taskID, tc.requested)
 			c, w := grokMediaContentTestContext(http.MethodGet, "/v1/videos/"+taskID, nil)
 
-			result, err := svc.ForwardMuseVideo(context.Background(), c, museVideoTestAccount(), MuseVideoEndpointStatus, museVideoTestOwner(), taskID, nil)
+			result, err := svc.ForwardMuseVideo(taskCtx, c, museVideoTestAccount(), MuseVideoEndpointStatus, museVideoTestOwner(), taskID, nil)
 			require.NoError(t, err)
 			require.Equal(t, "https://upstream.example.com/v1/videos/up-task-9", upstream.request.URL.String())
 			out := w.Body.Bytes()
@@ -436,12 +439,11 @@ func TestMuseVideoLookupRequiresOwnedTask(t *testing.T) {
 	upstream := &grokMediaContentUpstreamStub{response: museVideoResponse(http.StatusOK, `{"status":"completed"}`)}
 	svc := &OpenAIGatewayService{httpUpstream: upstream, cache: newMuseVideoTestCache()}
 	taskID := NewMuseVideoTaskID()
-	museVideoSeedTask(t, svc, taskID, 6)
+	taskCtx := museVideoSeedTask(t, svc, taskID, 6)
 
-	other := museVideoTestOwner()
-	other.APIKeyID = 99
+	// 归属校验在 handler（LookupOwnedVideoTask）：没有取到任务行时服务层一律 404。
 	c, w := grokMediaContentTestContext(http.MethodGet, "/v1/videos/"+taskID, nil)
-	result, err := svc.ForwardMuseVideo(context.Background(), c, museVideoTestAccount(), MuseVideoEndpointStatus, other, taskID, nil)
+	result, err := svc.ForwardMuseVideo(context.Background(), c, museVideoTestAccount(), MuseVideoEndpointStatus, museVideoTestOwner(), taskID, nil)
 	require.NoError(t, err)
 	require.Zero(t, result.VideoCount)
 	require.Equal(t, http.StatusNotFound, w.Code)
@@ -450,7 +452,7 @@ func TestMuseVideoLookupRequiresOwnedTask(t *testing.T) {
 	wrongAccount := museVideoTestAccount()
 	wrongAccount.ID = 22
 	c, w = grokMediaContentTestContext(http.MethodGet, "/v1/videos/"+taskID, nil)
-	_, err = svc.ForwardMuseVideo(context.Background(), c, wrongAccount, MuseVideoEndpointStatus, museVideoTestOwner(), taskID, nil)
+	_, err = svc.ForwardMuseVideo(taskCtx, c, wrongAccount, MuseVideoEndpointStatus, museVideoTestOwner(), taskID, nil)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusNotFound, w.Code)
 	require.Empty(t, upstream.requests)
@@ -467,10 +469,10 @@ func TestMuseVideoContentStreamsAndBills(t *testing.T) {
 	}}
 	svc := &OpenAIGatewayService{httpUpstream: upstream, cache: newMuseVideoTestCache()}
 	taskID := NewMuseVideoTaskID()
-	museVideoSeedTask(t, svc, taskID, 6)
+	taskCtx := museVideoSeedTask(t, svc, taskID, 6)
 	c, w := grokMediaContentTestContext(http.MethodGet, "/v1/videos/"+taskID+"/content", map[string]string{"Range": "bytes=0-4"})
 
-	result, err := svc.ForwardMuseVideo(context.Background(), c, museVideoTestAccount(), MuseVideoEndpointContent, museVideoTestOwner(), taskID, nil)
+	result, err := svc.ForwardMuseVideo(taskCtx, c, museVideoTestAccount(), MuseVideoEndpointContent, museVideoTestOwner(), taskID, nil)
 	require.NoError(t, err)
 	require.Len(t, upstream.requests, 2)
 	require.Equal(t, "/v1/videos/up-task-9/content", upstream.requests[1].URL.Path)
@@ -488,10 +490,10 @@ func TestMuseVideoContentPassesThroughExpiry(t *testing.T) {
 	}}
 	svc := &OpenAIGatewayService{httpUpstream: upstream, cache: newMuseVideoTestCache()}
 	taskID := NewMuseVideoTaskID()
-	museVideoSeedTask(t, svc, taskID, 6)
+	taskCtx := museVideoSeedTask(t, svc, taskID, 6)
 	c, w := grokMediaContentTestContext(http.MethodGet, "/v1/videos/"+taskID+"/content", nil)
 
-	_, err := svc.ForwardMuseVideo(context.Background(), c, museVideoTestAccount(), MuseVideoEndpointContent, museVideoTestOwner(), taskID, nil)
+	_, err := svc.ForwardMuseVideo(taskCtx, c, museVideoTestAccount(), MuseVideoEndpointContent, museVideoTestOwner(), taskID, nil)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusGone, w.Code)
 }
@@ -502,7 +504,7 @@ func TestVideoUsageResultUsesResultMarker(t *testing.T) {
 	require.False(t, isVideoUsageResult(nil))
 }
 
-// 下载必须先确认完成态：状态查询失败或未完成时不放行成片，避免没抢占计费权就交付（漏扣）。
+// 下载必须先确认完成态：状态查询失败或未完成时不放行成片。
 func TestMuseVideoContentRequiresConfirmedCompletion(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -521,10 +523,10 @@ func TestMuseVideoContentRequiresConfirmedCompletion(t *testing.T) {
 			}}
 			svc := &OpenAIGatewayService{httpUpstream: upstream, cache: newMuseVideoTestCache()}
 			taskID := NewMuseVideoTaskID()
-			museVideoSeedTask(t, svc, taskID, 6)
+			taskCtx := museVideoSeedTask(t, svc, taskID, 6)
 			c, w := grokMediaContentTestContext(http.MethodGet, "/v1/videos/"+taskID+"/content", nil)
 
-			result, _ := svc.ForwardMuseVideo(context.Background(), c, museVideoTestAccount(), MuseVideoEndpointContent, museVideoTestOwner(), taskID, nil)
+			result, _ := svc.ForwardMuseVideo(taskCtx, c, museVideoTestAccount(), MuseVideoEndpointContent, museVideoTestOwner(), taskID, nil)
 			require.Len(t, upstream.requests, 1, "content must not be fetched")
 			require.Equal(t, tc.wantCode, w.Code)
 			require.NotContains(t, w.Body.String(), "vid01")

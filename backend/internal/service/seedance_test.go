@@ -13,10 +13,9 @@ import (
 )
 
 func seedanceTestAccount() *Account {
-	return &Account{ID: 9, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{
+	return &Account{ID: 9, Platform: PlatformVolcengine, Type: AccountTypeAPIKey, Credentials: map[string]any{
 		"api_key": "ark-secret", "base_url": "https://ark.cn-beijing.volces.com/api/v3",
-		"openai_capabilities": []string{"seedance"},
-		"model_mapping":       map[string]any{"video": "ep-seedance"},
+		"model_mapping": map[string]any{"video": "ep-seedance"},
 	}}
 }
 
@@ -25,7 +24,7 @@ func TestSeedanceNativeForwarding(t *testing.T) {
 	upstream := &grokMediaContentUpstreamStub{response: grokMediaContentStatusResponse(`{"id":"task-1"}`)}
 	svc := &OpenAIGatewayService{httpUpstream: upstream}
 	c, w := grokMediaContentTestContext(http.MethodPost, "/api/v3/contents/generations/tasks", nil)
-	result, err := svc.ForwardSeedance(context.Background(), c, seedanceTestAccount(), SeedanceEndpointCreate, "", body)
+	result, err := svc.ForwardSeedance(context.Background(), c, seedanceTestAccount(), SeedanceEndpointCreate, VideoTaskOwner{}, "", body)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"id":"task-1"}`, w.Body.String())
 	require.Equal(t, "seedance:task-1", result.ResponseID)
@@ -49,23 +48,27 @@ func TestSeedanceStatusAndDelete(t *testing.T) {
 			upstream := &grokMediaContentUpstreamStub{response: grokMediaContentStatusResponse(body)}
 			svc := &OpenAIGatewayService{httpUpstream: upstream}
 			c, w := grokMediaContentTestContext(http.MethodGet, "/api/v3/contents/generations/tasks/task-1", nil)
-			result, err := svc.ForwardSeedance(context.Background(), c, seedanceTestAccount(), SeedanceEndpointStatus, "seedance:task-1", nil)
+			result, err := svc.ForwardSeedance(context.Background(), c, seedanceTestAccount(), SeedanceEndpointStatus, VideoTaskOwner{}, "seedance:task-1", nil)
 			require.NoError(t, err)
-			require.JSONEq(t, body, w.Body.String())
+			require.NotContains(t, w.Body.String(), "cdn.example", "upstream video URL must not leak")
+			require.Equal(t, "http://example.com/api/v3/contents/generations/tasks/task-1/content", gjson.Get(w.Body.String(), "content.video_url").String())
+			require.Equal(t, status, gjson.Get(w.Body.String(), "status").String())
 			require.Equal(t, "/api/v3/contents/generations/tasks/task-1", upstream.request.URL.Path)
 			if status == "succeeded" {
 				require.Equal(t, 12345, result.Usage.OutputTokens)
+				require.True(t, result.VideoTaskSucceeded)
 			} else {
 				require.Zero(t, result.Usage.OutputTokens)
+				require.False(t, result.VideoTaskSucceeded)
 			}
-			require.Zero(t, result.VideoCount, "must use token billing, not Grok seconds")
+			require.Zero(t, result.VideoCount, "without a per-second snapshot Seedance stays on token billing")
 		})
 	}
 	upstream := &grokMediaContentUpstreamStub{response: grokMediaContentStatusResponse("")}
 	upstream.response.StatusCode = http.StatusNoContent
 	svc := &OpenAIGatewayService{httpUpstream: upstream}
 	c, w := grokMediaContentTestContext(http.MethodDelete, "/api/v3/contents/generations/tasks/task-1", nil)
-	_, err := svc.ForwardSeedance(context.Background(), c, seedanceTestAccount(), SeedanceEndpointDelete, "seedance:task-1", nil)
+	_, err := svc.ForwardSeedance(context.Background(), c, seedanceTestAccount(), SeedanceEndpointDelete, VideoTaskOwner{}, "seedance:task-1", nil)
 	require.NoError(t, err)
 	require.Equal(t, http.MethodDelete, upstream.request.Method)
 	require.Equal(t, http.StatusNoContent, w.Code)
@@ -95,8 +98,22 @@ func TestSeedanceValidationAndCapability(t *testing.T) {
 	a.Type = AccountTypeOAuth
 	require.False(t, a.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySeedance))
 	a.Type = AccountTypeAPIKey
-	delete(a.Credentials, "openai_capabilities")
+	delete(a.Credentials, "base_url")
 	require.False(t, a.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySeedance))
+}
+
+// Seedance 只由 volcengine 账号承接：OpenAI 账号即便勾选了 seedance 能力也不再选中。
+func TestSeedanceRequiresVolcenginePlatform(t *testing.T) {
+	openai := &Account{ID: 10, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{
+		"api_key": "sk-test", "base_url": "https://upstream.example.com/api/v3",
+		"openai_capabilities": []string{"seedance"},
+	}}
+	require.False(t, openai.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySeedance))
+
+	svc := &OpenAIGatewayService{httpUpstream: &grokMediaContentUpstreamStub{}}
+	c, _ := grokMediaContentTestContext(http.MethodPost, "/api/v3/contents/generations/tasks", nil)
+	_, err := svc.ForwardSeedance(context.Background(), c, openai, SeedanceEndpointCreate, VideoTaskOwner{}, "", []byte(`{"model":"video","content":[{"type":"text","text":"waves"}]}`))
+	require.Error(t, err)
 }
 
 func TestSeedancePreservesUpstreamErrorsWithoutRetry(t *testing.T) {
@@ -104,7 +121,7 @@ func TestSeedancePreservesUpstreamErrorsWithoutRetry(t *testing.T) {
 	upstream.response.StatusCode = 429
 	svc := &OpenAIGatewayService{httpUpstream: upstream}
 	c, w := grokMediaContentTestContext(http.MethodPost, "/api/v3/contents/generations/tasks", nil)
-	_, err := svc.ForwardSeedance(context.Background(), c, seedanceTestAccount(), SeedanceEndpointCreate, "", []byte(`{"model":"video","content":[{"type":"text","text":"waves"}]}`))
+	_, err := svc.ForwardSeedance(context.Background(), c, seedanceTestAccount(), SeedanceEndpointCreate, VideoTaskOwner{}, "", []byte(`{"model":"video","content":[{"type":"text","text":"waves"}]}`))
 	require.Error(t, err)
 	require.Equal(t, 429, w.Code)
 	require.Contains(t, w.Body.String(), "QuotaExceeded")

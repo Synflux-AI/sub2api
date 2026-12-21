@@ -197,7 +197,7 @@ type VideoProviderAdapter interface {
 - 本地只拒绝无法计费的请求：`duration` 非正整数或为 `"auto"`、超过时长上限（默认 60 秒）、`n` 不为 1、分辨率无法识别。
 - 返回对外任务 ID `vid_<32 位十六进制>`。客户端带 `Idempotency-Key` 时，同一 API Key 下同一键映射到同一任务 ID；任务已存在则直接返回当前状态，不再向上游提交。
 - `GET /v1/videos/{vid_...}`：返回 `id`、`object=video`、`model`（客户端请求名）、`status`（`queued` / `in_progress` / `completed` / `failed`）、`progress`、`seconds`、`created_at`；完成时带 `url` 与 `video.url`（指向本站 `/v1/videos/{vid_...}/content`）和 `video.duration`；失败时带 `error.code`（`video_not_generated` / `task_outcome_unknown` / `video_generation_failed` 或上游错误码）。不透传上游原始响应。
-- `GET /v1/videos/{vid_...}/content`：用绑定账号拉取并流式转发，先向上游确认任务已完成（并据此计费）才拉取：未完成或失败返回 409 `video_not_ready`，状态查询失败按上游错误返回，不放行成片；支持 `Range`；410 等上游错误原样返回状态码。
+- `GET /v1/videos/{vid_...}/content`：用绑定账号拉取并流式转发，先向上游确认任务已完成才拉取（不参与计费）：未完成或失败返回 409 `video_not_ready`，状态查询失败按上游错误返回，不放行成片；支持 `Range`；410 等上游错误原样返回状态码。
 
 ### 9.3 路由分流
 
@@ -232,6 +232,8 @@ type VideoProviderAdapter interface {
 
 ### 9.5 计费配置
 
+计费由后台结算任务完成：创建时冻结单价与余额，确认 `completed` 后按成片秒数（以请求时长封顶）结算，与查询、下载无关（#435，见 [视频异步任务服务端结算](video-async-settlement.md)）。
+
 在分组 `video_model_prices` 中为公开模型名配置每秒单价，例如 `{"<model>": {"720p": 0.1}}`，或使用渠道 `video` 计费模式。计费档位取客户端请求的分辨率，未指定按 720p。
 
 注意：同一模型可能被调度到不同上游，有的上游不支持 1080p、实际只出 720p。客户端请求 1080p 时，仍按 1080p 档计费。如果有这样的上游，建议给该模型的 720p 与 1080p 配同一单价，或只配置 720p 一档。某档位在模型价、分组通用视频价（`video_price_720p` 等）和渠道价里都查不到时，该分辨率的创建请求会被拒绝（403）。分组和渠道都没有该模型价格时，创建请求返回 403，避免按 0 元或其他模型的默认价计费。
@@ -244,7 +246,7 @@ type VideoProviderAdapter interface {
 | 其他 4xx | 原样返回客户端，不换号 |
 | 5xx、超时、连接中断、2xx 但缺任务 ID | 结果未知：返回 502 `video_task_outcome_unknown`，不换号；客户端应带同一 `Idempotency-Key` 查询或重试 |
 | 上游已建任务但网关无法写入任务映射 | 返回 502 `video_task_tracking_failed`，error 日志记录上游任务 ID 供人工核查 |
-| 状态为 `task_outcome_unknown` | 不计费，记录 error 日志并写入 ops 上游错误 |
+| 状态为 `task_outcome_unknown` | 后台结算持续重查，到跟踪时限仍未知则按未生成释放冻结、不计费 |
 
 创建时客户端断开不会中断对上游的提交与任务映射写入，客户端可用同一 `Idempotency-Key` 取回任务。
 
@@ -254,7 +256,7 @@ type VideoProviderAdapter interface {
 - `backend/internal/service/video_provider_openai_videos.go`：`openai_videos` 适配器（请求构造、状态归一、错误分类）。
 - `backend/internal/service/video_field_mapping.go`：别名归一、账号级请求 / 响应 / 状态值映射及其保存时校验。
 - `backend/internal/service/muse_video.go`：请求解析、任务 ID、创建 / 查询 / 下载编排、统一响应。
-- `backend/internal/handler/muse_video.go`：入口与一次性计费；复用 `handler/grok_media.go` 的鉴权、并发槽位、换号循环。
+- `backend/internal/handler/muse_video.go`：入口；复用 `handler/grok_media.go` 的鉴权、并发槽位、换号循环。计费由后台结算完成，见 [视频异步任务服务端结算](video-async-settlement.md)（#435）。
 - `backend/internal/server/routes/gateway.go`：`/videos` 分流。
 - `backend/internal/service/video_billing_resolution.go`：`NormalizeVideoBillingDurationSecondsWithMax`，按模型上限收敛时长，Grok 维持 15 秒。
 - `backend/internal/service/openai_gateway_usage.go`：视频计费改为按 `VideoCount > 0` 判断。

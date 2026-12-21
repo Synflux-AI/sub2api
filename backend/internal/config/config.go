@@ -1117,6 +1117,25 @@ type BillingConfig struct {
 	InflightReservation InflightReservationConfig `mapstructure:"inflight_reservation"`
 	// RetryQueue 计费补扣队列：扣费事务失败的请求落到 usage_billing_retry_queue，定时重放直到结清。
 	RetryQueue BillingRetryQueueConfig `mapstructure:"retry_queue"`
+	// VideoSettlement 异步视频任务服务端结算（#435）：后台跟踪上游任务状态并结算生成费。
+	VideoSettlement VideoSettlementConfig `mapstructure:"video_settlement"`
+}
+
+// VideoSettlementConfig 异步视频任务结算 worker 配置。时长类字段单位为秒。
+type VideoSettlementConfig struct {
+	Enabled                bool    `mapstructure:"enabled"`
+	IntervalSeconds        int     `mapstructure:"interval_seconds"`
+	BatchSize              int     `mapstructure:"batch_size"`
+	LeaseSeconds           int     `mapstructure:"lease_seconds"`
+	InitialDelaySeconds    int     `mapstructure:"initial_delay_seconds"`
+	BackoffMinSeconds      int     `mapstructure:"backoff_min_seconds"`
+	BackoffMaxSeconds      int     `mapstructure:"backoff_max_seconds"`
+	MaxTrackingHours       int     `mapstructure:"max_tracking_hours"`
+	CreatingTimeoutSeconds int     `mapstructure:"creating_timeout_seconds"`
+	AlertMinCount          int     `mapstructure:"alert_min_count"`
+	AlertMinRatio          float64 `mapstructure:"alert_min_ratio"`
+	AlertConsecutiveRounds int     `mapstructure:"alert_consecutive_rounds"`
+	AlertCooldownSeconds   int     `mapstructure:"alert_cooldown_seconds"`
 }
 
 // BillingRetryQueueConfig 计费补扣队列配置。
@@ -2505,6 +2524,19 @@ func setDefaults() {
 	viper.SetDefault("billing.user_platform_quota_sentinel_ttl_seconds", 3600)
 	viper.SetDefault("billing.retry_queue.interval_seconds", 1800)
 	viper.SetDefault("billing.retry_queue.max_attempts", 10)
+	viper.SetDefault("billing.video_settlement.enabled", true)
+	viper.SetDefault("billing.video_settlement.interval_seconds", 15)
+	viper.SetDefault("billing.video_settlement.batch_size", 50)
+	viper.SetDefault("billing.video_settlement.lease_seconds", 120)
+	viper.SetDefault("billing.video_settlement.initial_delay_seconds", 5)
+	viper.SetDefault("billing.video_settlement.backoff_min_seconds", 10)
+	viper.SetDefault("billing.video_settlement.backoff_max_seconds", 120)
+	viper.SetDefault("billing.video_settlement.max_tracking_hours", 24)
+	viper.SetDefault("billing.video_settlement.creating_timeout_seconds", 120)
+	viper.SetDefault("billing.video_settlement.alert_min_count", 10)
+	viper.SetDefault("billing.video_settlement.alert_min_ratio", 0.1)
+	viper.SetDefault("billing.video_settlement.alert_consecutive_rounds", 3)
+	viper.SetDefault("billing.video_settlement.alert_cooldown_seconds", 1800)
 	viper.SetDefault("billing.inflight_reservation.enabled", true)
 	viper.SetDefault("billing.inflight_reservation.ttl_seconds", 900)
 	viper.SetDefault("billing.inflight_reservation.default_max_tokens", 8192)
