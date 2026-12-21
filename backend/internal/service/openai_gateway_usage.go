@@ -34,6 +34,11 @@ type OpenAIRecordUsageInput struct {
 	RequestPayloadHash string
 	APIKeyService      APIKeyQuotaUpdater
 	QuotaPlatform      string // user×platform quota platform resolved by the handler before async billing.
+	// FixedCost 非空时直接使用该费用（计价在创建时冻结、首次计算后固化），
+	// 不再重新解析价格与倍率；用于异步视频任务的服务端结算重放。
+	FixedCost *CostBreakdown
+	// FixedMultiplier 配合 FixedCost 写入 usage_logs.rate_multiplier；为 0 时取 1。
+	FixedMultiplier float64
 	// PricingAt 是请求级定价时刻（请求开始捕获，与利润门的 D 同源）：高峰因子
 	// 按该时刻计算，保证同一请求从准入到扣费不中途变价。零值回退记录时刻
 	//（既有行为），供未装配的路径（图片/异步/cyber 等）沿用。
@@ -354,6 +359,17 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	longContextBillingGate := openAILongContextBillingGate(billingAccount)
 	modelLongContextExempt := openAISubscriptionLongContextExempt(billingAccount, result)
 	var matchedBillingModel string
+	if input.FixedCost != nil {
+		// 冻结费用路径：跳过价格解析与倍率重算，费用即固化的结算结果。
+		cost = input.FixedCost
+		if input.FixedMultiplier > 0 {
+			videoMultiplier = input.FixedMultiplier
+			multiplier = input.FixedMultiplier
+			imageMultiplier = input.FixedMultiplier
+		}
+		// 跳过后续按当前价格 / 倍率的重算分支。
+		goto fixedCostResolved
+	}
 	cost, matchedBillingModel, err = s.calculateOpenAIRecordUsageCostResolved(
 		ctx,
 		result,
@@ -448,6 +464,8 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 			cost.ActualCost = standardCost.ActualCost
 		}
 	}
+
+fixedCostResolved:
 
 	// Determine billing type
 	isSubscriptionBilling := subscription != nil && apiKey.Group != nil && apiKey.Group.IsSubscriptionType()

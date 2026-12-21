@@ -314,6 +314,9 @@ type OpenAIForwardResult struct {
 	// VideoTaskSucceeded 标记本次查询观测到异步视频任务的成功终态（Seedance），
 	// 用于发现「已成功但没有可计费单位」的任务并告警。
 	VideoTaskSucceeded bool
+	// VideoUpstreamTaskID 是上游返回的任务 ID（Grok request id / Muse 上游 id / Seedance Ark id），
+	// 创建成功后写入 video_tasks 供后台结算查询。
+	VideoUpstreamTaskID string
 	// WebSearchCalls 是 Codex alpha/search 网页搜索调用次数（每次成功请求为 1）。
 	// 上游不返回 usage 字段，>0 时走按次计费（分组单价 × 次数 × 倍率）。
 	WebSearchCalls int
@@ -496,6 +499,7 @@ type OpenAIGatewayService struct {
 	balanceNotifyService  *BalanceNotifyService
 	settingService        *SettingService
 	userPlatformQuotaRepo UserPlatformQuotaRepository
+	videoTaskRepo         VideoTaskRepository
 	liveAttestation       liveattestation.Provider
 	liveAttestationCipher SecretEncryptor
 

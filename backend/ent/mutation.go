@@ -54,6 +54,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/ent/userattributevalue"
 	"github.com/Wei-Shaw/sub2api/ent/userplatformquota"
 	"github.com/Wei-Shaw/sub2api/ent/usersubscription"
+	"github.com/Wei-Shaw/sub2api/ent/videotask"
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 )
 
@@ -107,6 +108,7 @@ const (
 	TypeUserAttributeValue            = "UserAttributeValue"
 	TypeUserPlatformQuota             = "UserPlatformQuota"
 	TypeUserSubscription              = "UserSubscription"
+	TypeVideoTask                     = "VideoTask"
 )
 
 // APIKeyMutation represents an operation that mutates the APIKey nodes in the graph.
@@ -60600,4 +60602,2665 @@ func (m *UserSubscriptionMutation) ResetEdge(name string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown UserSubscription edge %s", name)
+}
+
+// VideoTaskMutation represents an operation that mutates the VideoTask nodes in the graph.
+type VideoTaskMutation struct {
+	config
+	op                            Op
+	typ                           string
+	id                            *int64
+	provider                      *string
+	task_key                      *string
+	upstream_task_id              *string
+	local_id                      *string
+	user_id                       *int64
+	adduser_id                    *int64
+	api_key_id                    *int64
+	addapi_key_id                 *int64
+	group_id                      *int64
+	addgroup_id                   *int64
+	account_id                    *int64
+	addaccount_id                 *int64
+	subscription_id               *int64
+	addsubscription_id            *int64
+	status                        *string
+	upstream_status               *string
+	model                         *string
+	billing_model                 *string
+	upstream_model                *string
+	original_model                *string
+	billing_mode                  *string
+	requested_resolution          *string
+	requested_duration_seconds    *int
+	addrequested_duration_seconds *int
+	duration_max_seconds          *int
+	addduration_max_seconds       *int
+	price_snapshot                *map[string]interface{}
+	request_snapshot              *map[string]interface{}
+	hold_amount                   *float64
+	addhold_amount                *float64
+	hold_state                    *string
+	observed_units                *map[string]interface{}
+	settled_cost                  *map[string]interface{}
+	attempts                      *int
+	addattempts                   *int
+	next_attempt_at               *time.Time
+	last_error                    *string
+	release_reason                *string
+	created_at                    *time.Time
+	upstream_created_at           *time.Time
+	terminal_at                   *time.Time
+	settled_at                    *time.Time
+	updated_at                    *time.Time
+	clearedFields                 map[string]struct{}
+	done                          bool
+	oldValue                      func(context.Context) (*VideoTask, error)
+	predicates                    []predicate.VideoTask
+}
+
+var _ ent.Mutation = (*VideoTaskMutation)(nil)
+
+// videotaskOption allows management of the mutation configuration using functional options.
+type videotaskOption func(*VideoTaskMutation)
+
+// newVideoTaskMutation creates new mutation for the VideoTask entity.
+func newVideoTaskMutation(c config, op Op, opts ...videotaskOption) *VideoTaskMutation {
+	m := &VideoTaskMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeVideoTask,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withVideoTaskID sets the ID field of the mutation.
+func withVideoTaskID(id int64) videotaskOption {
+	return func(m *VideoTaskMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *VideoTask
+		)
+		m.oldValue = func(ctx context.Context) (*VideoTask, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().VideoTask.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withVideoTask sets the old VideoTask of the mutation.
+func withVideoTask(node *VideoTask) videotaskOption {
+	return func(m *VideoTaskMutation) {
+		m.oldValue = func(context.Context) (*VideoTask, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m VideoTaskMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m VideoTaskMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *VideoTaskMutation) ID() (id int64, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *VideoTaskMutation) IDs(ctx context.Context) ([]int64, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int64{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().VideoTask.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetProvider sets the "provider" field.
+func (m *VideoTaskMutation) SetProvider(s string) {
+	m.provider = &s
+}
+
+// Provider returns the value of the "provider" field in the mutation.
+func (m *VideoTaskMutation) Provider() (r string, exists bool) {
+	v := m.provider
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldProvider returns the old "provider" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldProvider(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldProvider is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldProvider requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldProvider: %w", err)
+	}
+	return oldValue.Provider, nil
+}
+
+// ResetProvider resets all changes to the "provider" field.
+func (m *VideoTaskMutation) ResetProvider() {
+	m.provider = nil
+}
+
+// SetTaskKey sets the "task_key" field.
+func (m *VideoTaskMutation) SetTaskKey(s string) {
+	m.task_key = &s
+}
+
+// TaskKey returns the value of the "task_key" field in the mutation.
+func (m *VideoTaskMutation) TaskKey() (r string, exists bool) {
+	v := m.task_key
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTaskKey returns the old "task_key" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldTaskKey(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTaskKey is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTaskKey requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTaskKey: %w", err)
+	}
+	return oldValue.TaskKey, nil
+}
+
+// ClearTaskKey clears the value of the "task_key" field.
+func (m *VideoTaskMutation) ClearTaskKey() {
+	m.task_key = nil
+	m.clearedFields[videotask.FieldTaskKey] = struct{}{}
+}
+
+// TaskKeyCleared returns if the "task_key" field was cleared in this mutation.
+func (m *VideoTaskMutation) TaskKeyCleared() bool {
+	_, ok := m.clearedFields[videotask.FieldTaskKey]
+	return ok
+}
+
+// ResetTaskKey resets all changes to the "task_key" field.
+func (m *VideoTaskMutation) ResetTaskKey() {
+	m.task_key = nil
+	delete(m.clearedFields, videotask.FieldTaskKey)
+}
+
+// SetUpstreamTaskID sets the "upstream_task_id" field.
+func (m *VideoTaskMutation) SetUpstreamTaskID(s string) {
+	m.upstream_task_id = &s
+}
+
+// UpstreamTaskID returns the value of the "upstream_task_id" field in the mutation.
+func (m *VideoTaskMutation) UpstreamTaskID() (r string, exists bool) {
+	v := m.upstream_task_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpstreamTaskID returns the old "upstream_task_id" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldUpstreamTaskID(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpstreamTaskID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpstreamTaskID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpstreamTaskID: %w", err)
+	}
+	return oldValue.UpstreamTaskID, nil
+}
+
+// ClearUpstreamTaskID clears the value of the "upstream_task_id" field.
+func (m *VideoTaskMutation) ClearUpstreamTaskID() {
+	m.upstream_task_id = nil
+	m.clearedFields[videotask.FieldUpstreamTaskID] = struct{}{}
+}
+
+// UpstreamTaskIDCleared returns if the "upstream_task_id" field was cleared in this mutation.
+func (m *VideoTaskMutation) UpstreamTaskIDCleared() bool {
+	_, ok := m.clearedFields[videotask.FieldUpstreamTaskID]
+	return ok
+}
+
+// ResetUpstreamTaskID resets all changes to the "upstream_task_id" field.
+func (m *VideoTaskMutation) ResetUpstreamTaskID() {
+	m.upstream_task_id = nil
+	delete(m.clearedFields, videotask.FieldUpstreamTaskID)
+}
+
+// SetLocalID sets the "local_id" field.
+func (m *VideoTaskMutation) SetLocalID(s string) {
+	m.local_id = &s
+}
+
+// LocalID returns the value of the "local_id" field in the mutation.
+func (m *VideoTaskMutation) LocalID() (r string, exists bool) {
+	v := m.local_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLocalID returns the old "local_id" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldLocalID(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLocalID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLocalID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLocalID: %w", err)
+	}
+	return oldValue.LocalID, nil
+}
+
+// ResetLocalID resets all changes to the "local_id" field.
+func (m *VideoTaskMutation) ResetLocalID() {
+	m.local_id = nil
+}
+
+// SetUserID sets the "user_id" field.
+func (m *VideoTaskMutation) SetUserID(i int64) {
+	m.user_id = &i
+	m.adduser_id = nil
+}
+
+// UserID returns the value of the "user_id" field in the mutation.
+func (m *VideoTaskMutation) UserID() (r int64, exists bool) {
+	v := m.user_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUserID returns the old "user_id" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldUserID(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUserID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUserID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUserID: %w", err)
+	}
+	return oldValue.UserID, nil
+}
+
+// AddUserID adds i to the "user_id" field.
+func (m *VideoTaskMutation) AddUserID(i int64) {
+	if m.adduser_id != nil {
+		*m.adduser_id += i
+	} else {
+		m.adduser_id = &i
+	}
+}
+
+// AddedUserID returns the value that was added to the "user_id" field in this mutation.
+func (m *VideoTaskMutation) AddedUserID() (r int64, exists bool) {
+	v := m.adduser_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetUserID resets all changes to the "user_id" field.
+func (m *VideoTaskMutation) ResetUserID() {
+	m.user_id = nil
+	m.adduser_id = nil
+}
+
+// SetAPIKeyID sets the "api_key_id" field.
+func (m *VideoTaskMutation) SetAPIKeyID(i int64) {
+	m.api_key_id = &i
+	m.addapi_key_id = nil
+}
+
+// APIKeyID returns the value of the "api_key_id" field in the mutation.
+func (m *VideoTaskMutation) APIKeyID() (r int64, exists bool) {
+	v := m.api_key_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAPIKeyID returns the old "api_key_id" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldAPIKeyID(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAPIKeyID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAPIKeyID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAPIKeyID: %w", err)
+	}
+	return oldValue.APIKeyID, nil
+}
+
+// AddAPIKeyID adds i to the "api_key_id" field.
+func (m *VideoTaskMutation) AddAPIKeyID(i int64) {
+	if m.addapi_key_id != nil {
+		*m.addapi_key_id += i
+	} else {
+		m.addapi_key_id = &i
+	}
+}
+
+// AddedAPIKeyID returns the value that was added to the "api_key_id" field in this mutation.
+func (m *VideoTaskMutation) AddedAPIKeyID() (r int64, exists bool) {
+	v := m.addapi_key_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetAPIKeyID resets all changes to the "api_key_id" field.
+func (m *VideoTaskMutation) ResetAPIKeyID() {
+	m.api_key_id = nil
+	m.addapi_key_id = nil
+}
+
+// SetGroupID sets the "group_id" field.
+func (m *VideoTaskMutation) SetGroupID(i int64) {
+	m.group_id = &i
+	m.addgroup_id = nil
+}
+
+// GroupID returns the value of the "group_id" field in the mutation.
+func (m *VideoTaskMutation) GroupID() (r int64, exists bool) {
+	v := m.group_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldGroupID returns the old "group_id" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldGroupID(ctx context.Context) (v *int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldGroupID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldGroupID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldGroupID: %w", err)
+	}
+	return oldValue.GroupID, nil
+}
+
+// AddGroupID adds i to the "group_id" field.
+func (m *VideoTaskMutation) AddGroupID(i int64) {
+	if m.addgroup_id != nil {
+		*m.addgroup_id += i
+	} else {
+		m.addgroup_id = &i
+	}
+}
+
+// AddedGroupID returns the value that was added to the "group_id" field in this mutation.
+func (m *VideoTaskMutation) AddedGroupID() (r int64, exists bool) {
+	v := m.addgroup_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearGroupID clears the value of the "group_id" field.
+func (m *VideoTaskMutation) ClearGroupID() {
+	m.group_id = nil
+	m.addgroup_id = nil
+	m.clearedFields[videotask.FieldGroupID] = struct{}{}
+}
+
+// GroupIDCleared returns if the "group_id" field was cleared in this mutation.
+func (m *VideoTaskMutation) GroupIDCleared() bool {
+	_, ok := m.clearedFields[videotask.FieldGroupID]
+	return ok
+}
+
+// ResetGroupID resets all changes to the "group_id" field.
+func (m *VideoTaskMutation) ResetGroupID() {
+	m.group_id = nil
+	m.addgroup_id = nil
+	delete(m.clearedFields, videotask.FieldGroupID)
+}
+
+// SetAccountID sets the "account_id" field.
+func (m *VideoTaskMutation) SetAccountID(i int64) {
+	m.account_id = &i
+	m.addaccount_id = nil
+}
+
+// AccountID returns the value of the "account_id" field in the mutation.
+func (m *VideoTaskMutation) AccountID() (r int64, exists bool) {
+	v := m.account_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAccountID returns the old "account_id" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldAccountID(ctx context.Context) (v *int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAccountID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAccountID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAccountID: %w", err)
+	}
+	return oldValue.AccountID, nil
+}
+
+// AddAccountID adds i to the "account_id" field.
+func (m *VideoTaskMutation) AddAccountID(i int64) {
+	if m.addaccount_id != nil {
+		*m.addaccount_id += i
+	} else {
+		m.addaccount_id = &i
+	}
+}
+
+// AddedAccountID returns the value that was added to the "account_id" field in this mutation.
+func (m *VideoTaskMutation) AddedAccountID() (r int64, exists bool) {
+	v := m.addaccount_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearAccountID clears the value of the "account_id" field.
+func (m *VideoTaskMutation) ClearAccountID() {
+	m.account_id = nil
+	m.addaccount_id = nil
+	m.clearedFields[videotask.FieldAccountID] = struct{}{}
+}
+
+// AccountIDCleared returns if the "account_id" field was cleared in this mutation.
+func (m *VideoTaskMutation) AccountIDCleared() bool {
+	_, ok := m.clearedFields[videotask.FieldAccountID]
+	return ok
+}
+
+// ResetAccountID resets all changes to the "account_id" field.
+func (m *VideoTaskMutation) ResetAccountID() {
+	m.account_id = nil
+	m.addaccount_id = nil
+	delete(m.clearedFields, videotask.FieldAccountID)
+}
+
+// SetSubscriptionID sets the "subscription_id" field.
+func (m *VideoTaskMutation) SetSubscriptionID(i int64) {
+	m.subscription_id = &i
+	m.addsubscription_id = nil
+}
+
+// SubscriptionID returns the value of the "subscription_id" field in the mutation.
+func (m *VideoTaskMutation) SubscriptionID() (r int64, exists bool) {
+	v := m.subscription_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSubscriptionID returns the old "subscription_id" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldSubscriptionID(ctx context.Context) (v *int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSubscriptionID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSubscriptionID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSubscriptionID: %w", err)
+	}
+	return oldValue.SubscriptionID, nil
+}
+
+// AddSubscriptionID adds i to the "subscription_id" field.
+func (m *VideoTaskMutation) AddSubscriptionID(i int64) {
+	if m.addsubscription_id != nil {
+		*m.addsubscription_id += i
+	} else {
+		m.addsubscription_id = &i
+	}
+}
+
+// AddedSubscriptionID returns the value that was added to the "subscription_id" field in this mutation.
+func (m *VideoTaskMutation) AddedSubscriptionID() (r int64, exists bool) {
+	v := m.addsubscription_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearSubscriptionID clears the value of the "subscription_id" field.
+func (m *VideoTaskMutation) ClearSubscriptionID() {
+	m.subscription_id = nil
+	m.addsubscription_id = nil
+	m.clearedFields[videotask.FieldSubscriptionID] = struct{}{}
+}
+
+// SubscriptionIDCleared returns if the "subscription_id" field was cleared in this mutation.
+func (m *VideoTaskMutation) SubscriptionIDCleared() bool {
+	_, ok := m.clearedFields[videotask.FieldSubscriptionID]
+	return ok
+}
+
+// ResetSubscriptionID resets all changes to the "subscription_id" field.
+func (m *VideoTaskMutation) ResetSubscriptionID() {
+	m.subscription_id = nil
+	m.addsubscription_id = nil
+	delete(m.clearedFields, videotask.FieldSubscriptionID)
+}
+
+// SetStatus sets the "status" field.
+func (m *VideoTaskMutation) SetStatus(s string) {
+	m.status = &s
+}
+
+// Status returns the value of the "status" field in the mutation.
+func (m *VideoTaskMutation) Status() (r string, exists bool) {
+	v := m.status
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStatus returns the old "status" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldStatus(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStatus is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStatus requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStatus: %w", err)
+	}
+	return oldValue.Status, nil
+}
+
+// ResetStatus resets all changes to the "status" field.
+func (m *VideoTaskMutation) ResetStatus() {
+	m.status = nil
+}
+
+// SetUpstreamStatus sets the "upstream_status" field.
+func (m *VideoTaskMutation) SetUpstreamStatus(s string) {
+	m.upstream_status = &s
+}
+
+// UpstreamStatus returns the value of the "upstream_status" field in the mutation.
+func (m *VideoTaskMutation) UpstreamStatus() (r string, exists bool) {
+	v := m.upstream_status
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpstreamStatus returns the old "upstream_status" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldUpstreamStatus(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpstreamStatus is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpstreamStatus requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpstreamStatus: %w", err)
+	}
+	return oldValue.UpstreamStatus, nil
+}
+
+// ClearUpstreamStatus clears the value of the "upstream_status" field.
+func (m *VideoTaskMutation) ClearUpstreamStatus() {
+	m.upstream_status = nil
+	m.clearedFields[videotask.FieldUpstreamStatus] = struct{}{}
+}
+
+// UpstreamStatusCleared returns if the "upstream_status" field was cleared in this mutation.
+func (m *VideoTaskMutation) UpstreamStatusCleared() bool {
+	_, ok := m.clearedFields[videotask.FieldUpstreamStatus]
+	return ok
+}
+
+// ResetUpstreamStatus resets all changes to the "upstream_status" field.
+func (m *VideoTaskMutation) ResetUpstreamStatus() {
+	m.upstream_status = nil
+	delete(m.clearedFields, videotask.FieldUpstreamStatus)
+}
+
+// SetModel sets the "model" field.
+func (m *VideoTaskMutation) SetModel(s string) {
+	m.model = &s
+}
+
+// Model returns the value of the "model" field in the mutation.
+func (m *VideoTaskMutation) Model() (r string, exists bool) {
+	v := m.model
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldModel returns the old "model" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldModel(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldModel is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldModel requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldModel: %w", err)
+	}
+	return oldValue.Model, nil
+}
+
+// ResetModel resets all changes to the "model" field.
+func (m *VideoTaskMutation) ResetModel() {
+	m.model = nil
+}
+
+// SetBillingModel sets the "billing_model" field.
+func (m *VideoTaskMutation) SetBillingModel(s string) {
+	m.billing_model = &s
+}
+
+// BillingModel returns the value of the "billing_model" field in the mutation.
+func (m *VideoTaskMutation) BillingModel() (r string, exists bool) {
+	v := m.billing_model
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldBillingModel returns the old "billing_model" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldBillingModel(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldBillingModel is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldBillingModel requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldBillingModel: %w", err)
+	}
+	return oldValue.BillingModel, nil
+}
+
+// ResetBillingModel resets all changes to the "billing_model" field.
+func (m *VideoTaskMutation) ResetBillingModel() {
+	m.billing_model = nil
+}
+
+// SetUpstreamModel sets the "upstream_model" field.
+func (m *VideoTaskMutation) SetUpstreamModel(s string) {
+	m.upstream_model = &s
+}
+
+// UpstreamModel returns the value of the "upstream_model" field in the mutation.
+func (m *VideoTaskMutation) UpstreamModel() (r string, exists bool) {
+	v := m.upstream_model
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpstreamModel returns the old "upstream_model" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldUpstreamModel(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpstreamModel is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpstreamModel requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpstreamModel: %w", err)
+	}
+	return oldValue.UpstreamModel, nil
+}
+
+// ResetUpstreamModel resets all changes to the "upstream_model" field.
+func (m *VideoTaskMutation) ResetUpstreamModel() {
+	m.upstream_model = nil
+}
+
+// SetOriginalModel sets the "original_model" field.
+func (m *VideoTaskMutation) SetOriginalModel(s string) {
+	m.original_model = &s
+}
+
+// OriginalModel returns the value of the "original_model" field in the mutation.
+func (m *VideoTaskMutation) OriginalModel() (r string, exists bool) {
+	v := m.original_model
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOriginalModel returns the old "original_model" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldOriginalModel(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOriginalModel is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOriginalModel requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOriginalModel: %w", err)
+	}
+	return oldValue.OriginalModel, nil
+}
+
+// ResetOriginalModel resets all changes to the "original_model" field.
+func (m *VideoTaskMutation) ResetOriginalModel() {
+	m.original_model = nil
+}
+
+// SetBillingMode sets the "billing_mode" field.
+func (m *VideoTaskMutation) SetBillingMode(s string) {
+	m.billing_mode = &s
+}
+
+// BillingMode returns the value of the "billing_mode" field in the mutation.
+func (m *VideoTaskMutation) BillingMode() (r string, exists bool) {
+	v := m.billing_mode
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldBillingMode returns the old "billing_mode" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldBillingMode(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldBillingMode is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldBillingMode requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldBillingMode: %w", err)
+	}
+	return oldValue.BillingMode, nil
+}
+
+// ResetBillingMode resets all changes to the "billing_mode" field.
+func (m *VideoTaskMutation) ResetBillingMode() {
+	m.billing_mode = nil
+}
+
+// SetRequestedResolution sets the "requested_resolution" field.
+func (m *VideoTaskMutation) SetRequestedResolution(s string) {
+	m.requested_resolution = &s
+}
+
+// RequestedResolution returns the value of the "requested_resolution" field in the mutation.
+func (m *VideoTaskMutation) RequestedResolution() (r string, exists bool) {
+	v := m.requested_resolution
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRequestedResolution returns the old "requested_resolution" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldRequestedResolution(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRequestedResolution is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRequestedResolution requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRequestedResolution: %w", err)
+	}
+	return oldValue.RequestedResolution, nil
+}
+
+// ResetRequestedResolution resets all changes to the "requested_resolution" field.
+func (m *VideoTaskMutation) ResetRequestedResolution() {
+	m.requested_resolution = nil
+}
+
+// SetRequestedDurationSeconds sets the "requested_duration_seconds" field.
+func (m *VideoTaskMutation) SetRequestedDurationSeconds(i int) {
+	m.requested_duration_seconds = &i
+	m.addrequested_duration_seconds = nil
+}
+
+// RequestedDurationSeconds returns the value of the "requested_duration_seconds" field in the mutation.
+func (m *VideoTaskMutation) RequestedDurationSeconds() (r int, exists bool) {
+	v := m.requested_duration_seconds
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRequestedDurationSeconds returns the old "requested_duration_seconds" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldRequestedDurationSeconds(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRequestedDurationSeconds is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRequestedDurationSeconds requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRequestedDurationSeconds: %w", err)
+	}
+	return oldValue.RequestedDurationSeconds, nil
+}
+
+// AddRequestedDurationSeconds adds i to the "requested_duration_seconds" field.
+func (m *VideoTaskMutation) AddRequestedDurationSeconds(i int) {
+	if m.addrequested_duration_seconds != nil {
+		*m.addrequested_duration_seconds += i
+	} else {
+		m.addrequested_duration_seconds = &i
+	}
+}
+
+// AddedRequestedDurationSeconds returns the value that was added to the "requested_duration_seconds" field in this mutation.
+func (m *VideoTaskMutation) AddedRequestedDurationSeconds() (r int, exists bool) {
+	v := m.addrequested_duration_seconds
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetRequestedDurationSeconds resets all changes to the "requested_duration_seconds" field.
+func (m *VideoTaskMutation) ResetRequestedDurationSeconds() {
+	m.requested_duration_seconds = nil
+	m.addrequested_duration_seconds = nil
+}
+
+// SetDurationMaxSeconds sets the "duration_max_seconds" field.
+func (m *VideoTaskMutation) SetDurationMaxSeconds(i int) {
+	m.duration_max_seconds = &i
+	m.addduration_max_seconds = nil
+}
+
+// DurationMaxSeconds returns the value of the "duration_max_seconds" field in the mutation.
+func (m *VideoTaskMutation) DurationMaxSeconds() (r int, exists bool) {
+	v := m.duration_max_seconds
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDurationMaxSeconds returns the old "duration_max_seconds" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldDurationMaxSeconds(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDurationMaxSeconds is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDurationMaxSeconds requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDurationMaxSeconds: %w", err)
+	}
+	return oldValue.DurationMaxSeconds, nil
+}
+
+// AddDurationMaxSeconds adds i to the "duration_max_seconds" field.
+func (m *VideoTaskMutation) AddDurationMaxSeconds(i int) {
+	if m.addduration_max_seconds != nil {
+		*m.addduration_max_seconds += i
+	} else {
+		m.addduration_max_seconds = &i
+	}
+}
+
+// AddedDurationMaxSeconds returns the value that was added to the "duration_max_seconds" field in this mutation.
+func (m *VideoTaskMutation) AddedDurationMaxSeconds() (r int, exists bool) {
+	v := m.addduration_max_seconds
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetDurationMaxSeconds resets all changes to the "duration_max_seconds" field.
+func (m *VideoTaskMutation) ResetDurationMaxSeconds() {
+	m.duration_max_seconds = nil
+	m.addduration_max_seconds = nil
+}
+
+// SetPriceSnapshot sets the "price_snapshot" field.
+func (m *VideoTaskMutation) SetPriceSnapshot(value map[string]interface{}) {
+	m.price_snapshot = &value
+}
+
+// PriceSnapshot returns the value of the "price_snapshot" field in the mutation.
+func (m *VideoTaskMutation) PriceSnapshot() (r map[string]interface{}, exists bool) {
+	v := m.price_snapshot
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPriceSnapshot returns the old "price_snapshot" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldPriceSnapshot(ctx context.Context) (v map[string]interface{}, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPriceSnapshot is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPriceSnapshot requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPriceSnapshot: %w", err)
+	}
+	return oldValue.PriceSnapshot, nil
+}
+
+// ResetPriceSnapshot resets all changes to the "price_snapshot" field.
+func (m *VideoTaskMutation) ResetPriceSnapshot() {
+	m.price_snapshot = nil
+}
+
+// SetRequestSnapshot sets the "request_snapshot" field.
+func (m *VideoTaskMutation) SetRequestSnapshot(value map[string]interface{}) {
+	m.request_snapshot = &value
+}
+
+// RequestSnapshot returns the value of the "request_snapshot" field in the mutation.
+func (m *VideoTaskMutation) RequestSnapshot() (r map[string]interface{}, exists bool) {
+	v := m.request_snapshot
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRequestSnapshot returns the old "request_snapshot" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldRequestSnapshot(ctx context.Context) (v map[string]interface{}, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRequestSnapshot is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRequestSnapshot requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRequestSnapshot: %w", err)
+	}
+	return oldValue.RequestSnapshot, nil
+}
+
+// ResetRequestSnapshot resets all changes to the "request_snapshot" field.
+func (m *VideoTaskMutation) ResetRequestSnapshot() {
+	m.request_snapshot = nil
+}
+
+// SetHoldAmount sets the "hold_amount" field.
+func (m *VideoTaskMutation) SetHoldAmount(f float64) {
+	m.hold_amount = &f
+	m.addhold_amount = nil
+}
+
+// HoldAmount returns the value of the "hold_amount" field in the mutation.
+func (m *VideoTaskMutation) HoldAmount() (r float64, exists bool) {
+	v := m.hold_amount
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldHoldAmount returns the old "hold_amount" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldHoldAmount(ctx context.Context) (v float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldHoldAmount is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldHoldAmount requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldHoldAmount: %w", err)
+	}
+	return oldValue.HoldAmount, nil
+}
+
+// AddHoldAmount adds f to the "hold_amount" field.
+func (m *VideoTaskMutation) AddHoldAmount(f float64) {
+	if m.addhold_amount != nil {
+		*m.addhold_amount += f
+	} else {
+		m.addhold_amount = &f
+	}
+}
+
+// AddedHoldAmount returns the value that was added to the "hold_amount" field in this mutation.
+func (m *VideoTaskMutation) AddedHoldAmount() (r float64, exists bool) {
+	v := m.addhold_amount
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetHoldAmount resets all changes to the "hold_amount" field.
+func (m *VideoTaskMutation) ResetHoldAmount() {
+	m.hold_amount = nil
+	m.addhold_amount = nil
+}
+
+// SetHoldState sets the "hold_state" field.
+func (m *VideoTaskMutation) SetHoldState(s string) {
+	m.hold_state = &s
+}
+
+// HoldState returns the value of the "hold_state" field in the mutation.
+func (m *VideoTaskMutation) HoldState() (r string, exists bool) {
+	v := m.hold_state
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldHoldState returns the old "hold_state" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldHoldState(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldHoldState is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldHoldState requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldHoldState: %w", err)
+	}
+	return oldValue.HoldState, nil
+}
+
+// ResetHoldState resets all changes to the "hold_state" field.
+func (m *VideoTaskMutation) ResetHoldState() {
+	m.hold_state = nil
+}
+
+// SetObservedUnits sets the "observed_units" field.
+func (m *VideoTaskMutation) SetObservedUnits(value map[string]interface{}) {
+	m.observed_units = &value
+}
+
+// ObservedUnits returns the value of the "observed_units" field in the mutation.
+func (m *VideoTaskMutation) ObservedUnits() (r map[string]interface{}, exists bool) {
+	v := m.observed_units
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldObservedUnits returns the old "observed_units" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldObservedUnits(ctx context.Context) (v map[string]interface{}, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldObservedUnits is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldObservedUnits requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldObservedUnits: %w", err)
+	}
+	return oldValue.ObservedUnits, nil
+}
+
+// ClearObservedUnits clears the value of the "observed_units" field.
+func (m *VideoTaskMutation) ClearObservedUnits() {
+	m.observed_units = nil
+	m.clearedFields[videotask.FieldObservedUnits] = struct{}{}
+}
+
+// ObservedUnitsCleared returns if the "observed_units" field was cleared in this mutation.
+func (m *VideoTaskMutation) ObservedUnitsCleared() bool {
+	_, ok := m.clearedFields[videotask.FieldObservedUnits]
+	return ok
+}
+
+// ResetObservedUnits resets all changes to the "observed_units" field.
+func (m *VideoTaskMutation) ResetObservedUnits() {
+	m.observed_units = nil
+	delete(m.clearedFields, videotask.FieldObservedUnits)
+}
+
+// SetSettledCost sets the "settled_cost" field.
+func (m *VideoTaskMutation) SetSettledCost(value map[string]interface{}) {
+	m.settled_cost = &value
+}
+
+// SettledCost returns the value of the "settled_cost" field in the mutation.
+func (m *VideoTaskMutation) SettledCost() (r map[string]interface{}, exists bool) {
+	v := m.settled_cost
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSettledCost returns the old "settled_cost" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldSettledCost(ctx context.Context) (v map[string]interface{}, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSettledCost is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSettledCost requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSettledCost: %w", err)
+	}
+	return oldValue.SettledCost, nil
+}
+
+// ClearSettledCost clears the value of the "settled_cost" field.
+func (m *VideoTaskMutation) ClearSettledCost() {
+	m.settled_cost = nil
+	m.clearedFields[videotask.FieldSettledCost] = struct{}{}
+}
+
+// SettledCostCleared returns if the "settled_cost" field was cleared in this mutation.
+func (m *VideoTaskMutation) SettledCostCleared() bool {
+	_, ok := m.clearedFields[videotask.FieldSettledCost]
+	return ok
+}
+
+// ResetSettledCost resets all changes to the "settled_cost" field.
+func (m *VideoTaskMutation) ResetSettledCost() {
+	m.settled_cost = nil
+	delete(m.clearedFields, videotask.FieldSettledCost)
+}
+
+// SetAttempts sets the "attempts" field.
+func (m *VideoTaskMutation) SetAttempts(i int) {
+	m.attempts = &i
+	m.addattempts = nil
+}
+
+// Attempts returns the value of the "attempts" field in the mutation.
+func (m *VideoTaskMutation) Attempts() (r int, exists bool) {
+	v := m.attempts
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAttempts returns the old "attempts" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldAttempts(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAttempts is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAttempts requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAttempts: %w", err)
+	}
+	return oldValue.Attempts, nil
+}
+
+// AddAttempts adds i to the "attempts" field.
+func (m *VideoTaskMutation) AddAttempts(i int) {
+	if m.addattempts != nil {
+		*m.addattempts += i
+	} else {
+		m.addattempts = &i
+	}
+}
+
+// AddedAttempts returns the value that was added to the "attempts" field in this mutation.
+func (m *VideoTaskMutation) AddedAttempts() (r int, exists bool) {
+	v := m.addattempts
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetAttempts resets all changes to the "attempts" field.
+func (m *VideoTaskMutation) ResetAttempts() {
+	m.attempts = nil
+	m.addattempts = nil
+}
+
+// SetNextAttemptAt sets the "next_attempt_at" field.
+func (m *VideoTaskMutation) SetNextAttemptAt(t time.Time) {
+	m.next_attempt_at = &t
+}
+
+// NextAttemptAt returns the value of the "next_attempt_at" field in the mutation.
+func (m *VideoTaskMutation) NextAttemptAt() (r time.Time, exists bool) {
+	v := m.next_attempt_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldNextAttemptAt returns the old "next_attempt_at" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldNextAttemptAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldNextAttemptAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldNextAttemptAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldNextAttemptAt: %w", err)
+	}
+	return oldValue.NextAttemptAt, nil
+}
+
+// ResetNextAttemptAt resets all changes to the "next_attempt_at" field.
+func (m *VideoTaskMutation) ResetNextAttemptAt() {
+	m.next_attempt_at = nil
+}
+
+// SetLastError sets the "last_error" field.
+func (m *VideoTaskMutation) SetLastError(s string) {
+	m.last_error = &s
+}
+
+// LastError returns the value of the "last_error" field in the mutation.
+func (m *VideoTaskMutation) LastError() (r string, exists bool) {
+	v := m.last_error
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastError returns the old "last_error" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldLastError(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastError is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastError requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastError: %w", err)
+	}
+	return oldValue.LastError, nil
+}
+
+// ClearLastError clears the value of the "last_error" field.
+func (m *VideoTaskMutation) ClearLastError() {
+	m.last_error = nil
+	m.clearedFields[videotask.FieldLastError] = struct{}{}
+}
+
+// LastErrorCleared returns if the "last_error" field was cleared in this mutation.
+func (m *VideoTaskMutation) LastErrorCleared() bool {
+	_, ok := m.clearedFields[videotask.FieldLastError]
+	return ok
+}
+
+// ResetLastError resets all changes to the "last_error" field.
+func (m *VideoTaskMutation) ResetLastError() {
+	m.last_error = nil
+	delete(m.clearedFields, videotask.FieldLastError)
+}
+
+// SetReleaseReason sets the "release_reason" field.
+func (m *VideoTaskMutation) SetReleaseReason(s string) {
+	m.release_reason = &s
+}
+
+// ReleaseReason returns the value of the "release_reason" field in the mutation.
+func (m *VideoTaskMutation) ReleaseReason() (r string, exists bool) {
+	v := m.release_reason
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldReleaseReason returns the old "release_reason" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldReleaseReason(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldReleaseReason is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldReleaseReason requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldReleaseReason: %w", err)
+	}
+	return oldValue.ReleaseReason, nil
+}
+
+// ClearReleaseReason clears the value of the "release_reason" field.
+func (m *VideoTaskMutation) ClearReleaseReason() {
+	m.release_reason = nil
+	m.clearedFields[videotask.FieldReleaseReason] = struct{}{}
+}
+
+// ReleaseReasonCleared returns if the "release_reason" field was cleared in this mutation.
+func (m *VideoTaskMutation) ReleaseReasonCleared() bool {
+	_, ok := m.clearedFields[videotask.FieldReleaseReason]
+	return ok
+}
+
+// ResetReleaseReason resets all changes to the "release_reason" field.
+func (m *VideoTaskMutation) ResetReleaseReason() {
+	m.release_reason = nil
+	delete(m.clearedFields, videotask.FieldReleaseReason)
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *VideoTaskMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *VideoTaskMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *VideoTaskMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// SetUpstreamCreatedAt sets the "upstream_created_at" field.
+func (m *VideoTaskMutation) SetUpstreamCreatedAt(t time.Time) {
+	m.upstream_created_at = &t
+}
+
+// UpstreamCreatedAt returns the value of the "upstream_created_at" field in the mutation.
+func (m *VideoTaskMutation) UpstreamCreatedAt() (r time.Time, exists bool) {
+	v := m.upstream_created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpstreamCreatedAt returns the old "upstream_created_at" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldUpstreamCreatedAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpstreamCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpstreamCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpstreamCreatedAt: %w", err)
+	}
+	return oldValue.UpstreamCreatedAt, nil
+}
+
+// ClearUpstreamCreatedAt clears the value of the "upstream_created_at" field.
+func (m *VideoTaskMutation) ClearUpstreamCreatedAt() {
+	m.upstream_created_at = nil
+	m.clearedFields[videotask.FieldUpstreamCreatedAt] = struct{}{}
+}
+
+// UpstreamCreatedAtCleared returns if the "upstream_created_at" field was cleared in this mutation.
+func (m *VideoTaskMutation) UpstreamCreatedAtCleared() bool {
+	_, ok := m.clearedFields[videotask.FieldUpstreamCreatedAt]
+	return ok
+}
+
+// ResetUpstreamCreatedAt resets all changes to the "upstream_created_at" field.
+func (m *VideoTaskMutation) ResetUpstreamCreatedAt() {
+	m.upstream_created_at = nil
+	delete(m.clearedFields, videotask.FieldUpstreamCreatedAt)
+}
+
+// SetTerminalAt sets the "terminal_at" field.
+func (m *VideoTaskMutation) SetTerminalAt(t time.Time) {
+	m.terminal_at = &t
+}
+
+// TerminalAt returns the value of the "terminal_at" field in the mutation.
+func (m *VideoTaskMutation) TerminalAt() (r time.Time, exists bool) {
+	v := m.terminal_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTerminalAt returns the old "terminal_at" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldTerminalAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTerminalAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTerminalAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTerminalAt: %w", err)
+	}
+	return oldValue.TerminalAt, nil
+}
+
+// ClearTerminalAt clears the value of the "terminal_at" field.
+func (m *VideoTaskMutation) ClearTerminalAt() {
+	m.terminal_at = nil
+	m.clearedFields[videotask.FieldTerminalAt] = struct{}{}
+}
+
+// TerminalAtCleared returns if the "terminal_at" field was cleared in this mutation.
+func (m *VideoTaskMutation) TerminalAtCleared() bool {
+	_, ok := m.clearedFields[videotask.FieldTerminalAt]
+	return ok
+}
+
+// ResetTerminalAt resets all changes to the "terminal_at" field.
+func (m *VideoTaskMutation) ResetTerminalAt() {
+	m.terminal_at = nil
+	delete(m.clearedFields, videotask.FieldTerminalAt)
+}
+
+// SetSettledAt sets the "settled_at" field.
+func (m *VideoTaskMutation) SetSettledAt(t time.Time) {
+	m.settled_at = &t
+}
+
+// SettledAt returns the value of the "settled_at" field in the mutation.
+func (m *VideoTaskMutation) SettledAt() (r time.Time, exists bool) {
+	v := m.settled_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSettledAt returns the old "settled_at" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldSettledAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSettledAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSettledAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSettledAt: %w", err)
+	}
+	return oldValue.SettledAt, nil
+}
+
+// ClearSettledAt clears the value of the "settled_at" field.
+func (m *VideoTaskMutation) ClearSettledAt() {
+	m.settled_at = nil
+	m.clearedFields[videotask.FieldSettledAt] = struct{}{}
+}
+
+// SettledAtCleared returns if the "settled_at" field was cleared in this mutation.
+func (m *VideoTaskMutation) SettledAtCleared() bool {
+	_, ok := m.clearedFields[videotask.FieldSettledAt]
+	return ok
+}
+
+// ResetSettledAt resets all changes to the "settled_at" field.
+func (m *VideoTaskMutation) ResetSettledAt() {
+	m.settled_at = nil
+	delete(m.clearedFields, videotask.FieldSettledAt)
+}
+
+// SetUpdatedAt sets the "updated_at" field.
+func (m *VideoTaskMutation) SetUpdatedAt(t time.Time) {
+	m.updated_at = &t
+}
+
+// UpdatedAt returns the value of the "updated_at" field in the mutation.
+func (m *VideoTaskMutation) UpdatedAt() (r time.Time, exists bool) {
+	v := m.updated_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpdatedAt returns the old "updated_at" field's value of the VideoTask entity.
+// If the VideoTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *VideoTaskMutation) OldUpdatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpdatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpdatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpdatedAt: %w", err)
+	}
+	return oldValue.UpdatedAt, nil
+}
+
+// ResetUpdatedAt resets all changes to the "updated_at" field.
+func (m *VideoTaskMutation) ResetUpdatedAt() {
+	m.updated_at = nil
+}
+
+// Where appends a list predicates to the VideoTaskMutation builder.
+func (m *VideoTaskMutation) Where(ps ...predicate.VideoTask) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the VideoTaskMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *VideoTaskMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.VideoTask, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *VideoTaskMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *VideoTaskMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (VideoTask).
+func (m *VideoTaskMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *VideoTaskMutation) Fields() []string {
+	fields := make([]string, 0, 34)
+	if m.provider != nil {
+		fields = append(fields, videotask.FieldProvider)
+	}
+	if m.task_key != nil {
+		fields = append(fields, videotask.FieldTaskKey)
+	}
+	if m.upstream_task_id != nil {
+		fields = append(fields, videotask.FieldUpstreamTaskID)
+	}
+	if m.local_id != nil {
+		fields = append(fields, videotask.FieldLocalID)
+	}
+	if m.user_id != nil {
+		fields = append(fields, videotask.FieldUserID)
+	}
+	if m.api_key_id != nil {
+		fields = append(fields, videotask.FieldAPIKeyID)
+	}
+	if m.group_id != nil {
+		fields = append(fields, videotask.FieldGroupID)
+	}
+	if m.account_id != nil {
+		fields = append(fields, videotask.FieldAccountID)
+	}
+	if m.subscription_id != nil {
+		fields = append(fields, videotask.FieldSubscriptionID)
+	}
+	if m.status != nil {
+		fields = append(fields, videotask.FieldStatus)
+	}
+	if m.upstream_status != nil {
+		fields = append(fields, videotask.FieldUpstreamStatus)
+	}
+	if m.model != nil {
+		fields = append(fields, videotask.FieldModel)
+	}
+	if m.billing_model != nil {
+		fields = append(fields, videotask.FieldBillingModel)
+	}
+	if m.upstream_model != nil {
+		fields = append(fields, videotask.FieldUpstreamModel)
+	}
+	if m.original_model != nil {
+		fields = append(fields, videotask.FieldOriginalModel)
+	}
+	if m.billing_mode != nil {
+		fields = append(fields, videotask.FieldBillingMode)
+	}
+	if m.requested_resolution != nil {
+		fields = append(fields, videotask.FieldRequestedResolution)
+	}
+	if m.requested_duration_seconds != nil {
+		fields = append(fields, videotask.FieldRequestedDurationSeconds)
+	}
+	if m.duration_max_seconds != nil {
+		fields = append(fields, videotask.FieldDurationMaxSeconds)
+	}
+	if m.price_snapshot != nil {
+		fields = append(fields, videotask.FieldPriceSnapshot)
+	}
+	if m.request_snapshot != nil {
+		fields = append(fields, videotask.FieldRequestSnapshot)
+	}
+	if m.hold_amount != nil {
+		fields = append(fields, videotask.FieldHoldAmount)
+	}
+	if m.hold_state != nil {
+		fields = append(fields, videotask.FieldHoldState)
+	}
+	if m.observed_units != nil {
+		fields = append(fields, videotask.FieldObservedUnits)
+	}
+	if m.settled_cost != nil {
+		fields = append(fields, videotask.FieldSettledCost)
+	}
+	if m.attempts != nil {
+		fields = append(fields, videotask.FieldAttempts)
+	}
+	if m.next_attempt_at != nil {
+		fields = append(fields, videotask.FieldNextAttemptAt)
+	}
+	if m.last_error != nil {
+		fields = append(fields, videotask.FieldLastError)
+	}
+	if m.release_reason != nil {
+		fields = append(fields, videotask.FieldReleaseReason)
+	}
+	if m.created_at != nil {
+		fields = append(fields, videotask.FieldCreatedAt)
+	}
+	if m.upstream_created_at != nil {
+		fields = append(fields, videotask.FieldUpstreamCreatedAt)
+	}
+	if m.terminal_at != nil {
+		fields = append(fields, videotask.FieldTerminalAt)
+	}
+	if m.settled_at != nil {
+		fields = append(fields, videotask.FieldSettledAt)
+	}
+	if m.updated_at != nil {
+		fields = append(fields, videotask.FieldUpdatedAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *VideoTaskMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case videotask.FieldProvider:
+		return m.Provider()
+	case videotask.FieldTaskKey:
+		return m.TaskKey()
+	case videotask.FieldUpstreamTaskID:
+		return m.UpstreamTaskID()
+	case videotask.FieldLocalID:
+		return m.LocalID()
+	case videotask.FieldUserID:
+		return m.UserID()
+	case videotask.FieldAPIKeyID:
+		return m.APIKeyID()
+	case videotask.FieldGroupID:
+		return m.GroupID()
+	case videotask.FieldAccountID:
+		return m.AccountID()
+	case videotask.FieldSubscriptionID:
+		return m.SubscriptionID()
+	case videotask.FieldStatus:
+		return m.Status()
+	case videotask.FieldUpstreamStatus:
+		return m.UpstreamStatus()
+	case videotask.FieldModel:
+		return m.Model()
+	case videotask.FieldBillingModel:
+		return m.BillingModel()
+	case videotask.FieldUpstreamModel:
+		return m.UpstreamModel()
+	case videotask.FieldOriginalModel:
+		return m.OriginalModel()
+	case videotask.FieldBillingMode:
+		return m.BillingMode()
+	case videotask.FieldRequestedResolution:
+		return m.RequestedResolution()
+	case videotask.FieldRequestedDurationSeconds:
+		return m.RequestedDurationSeconds()
+	case videotask.FieldDurationMaxSeconds:
+		return m.DurationMaxSeconds()
+	case videotask.FieldPriceSnapshot:
+		return m.PriceSnapshot()
+	case videotask.FieldRequestSnapshot:
+		return m.RequestSnapshot()
+	case videotask.FieldHoldAmount:
+		return m.HoldAmount()
+	case videotask.FieldHoldState:
+		return m.HoldState()
+	case videotask.FieldObservedUnits:
+		return m.ObservedUnits()
+	case videotask.FieldSettledCost:
+		return m.SettledCost()
+	case videotask.FieldAttempts:
+		return m.Attempts()
+	case videotask.FieldNextAttemptAt:
+		return m.NextAttemptAt()
+	case videotask.FieldLastError:
+		return m.LastError()
+	case videotask.FieldReleaseReason:
+		return m.ReleaseReason()
+	case videotask.FieldCreatedAt:
+		return m.CreatedAt()
+	case videotask.FieldUpstreamCreatedAt:
+		return m.UpstreamCreatedAt()
+	case videotask.FieldTerminalAt:
+		return m.TerminalAt()
+	case videotask.FieldSettledAt:
+		return m.SettledAt()
+	case videotask.FieldUpdatedAt:
+		return m.UpdatedAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *VideoTaskMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case videotask.FieldProvider:
+		return m.OldProvider(ctx)
+	case videotask.FieldTaskKey:
+		return m.OldTaskKey(ctx)
+	case videotask.FieldUpstreamTaskID:
+		return m.OldUpstreamTaskID(ctx)
+	case videotask.FieldLocalID:
+		return m.OldLocalID(ctx)
+	case videotask.FieldUserID:
+		return m.OldUserID(ctx)
+	case videotask.FieldAPIKeyID:
+		return m.OldAPIKeyID(ctx)
+	case videotask.FieldGroupID:
+		return m.OldGroupID(ctx)
+	case videotask.FieldAccountID:
+		return m.OldAccountID(ctx)
+	case videotask.FieldSubscriptionID:
+		return m.OldSubscriptionID(ctx)
+	case videotask.FieldStatus:
+		return m.OldStatus(ctx)
+	case videotask.FieldUpstreamStatus:
+		return m.OldUpstreamStatus(ctx)
+	case videotask.FieldModel:
+		return m.OldModel(ctx)
+	case videotask.FieldBillingModel:
+		return m.OldBillingModel(ctx)
+	case videotask.FieldUpstreamModel:
+		return m.OldUpstreamModel(ctx)
+	case videotask.FieldOriginalModel:
+		return m.OldOriginalModel(ctx)
+	case videotask.FieldBillingMode:
+		return m.OldBillingMode(ctx)
+	case videotask.FieldRequestedResolution:
+		return m.OldRequestedResolution(ctx)
+	case videotask.FieldRequestedDurationSeconds:
+		return m.OldRequestedDurationSeconds(ctx)
+	case videotask.FieldDurationMaxSeconds:
+		return m.OldDurationMaxSeconds(ctx)
+	case videotask.FieldPriceSnapshot:
+		return m.OldPriceSnapshot(ctx)
+	case videotask.FieldRequestSnapshot:
+		return m.OldRequestSnapshot(ctx)
+	case videotask.FieldHoldAmount:
+		return m.OldHoldAmount(ctx)
+	case videotask.FieldHoldState:
+		return m.OldHoldState(ctx)
+	case videotask.FieldObservedUnits:
+		return m.OldObservedUnits(ctx)
+	case videotask.FieldSettledCost:
+		return m.OldSettledCost(ctx)
+	case videotask.FieldAttempts:
+		return m.OldAttempts(ctx)
+	case videotask.FieldNextAttemptAt:
+		return m.OldNextAttemptAt(ctx)
+	case videotask.FieldLastError:
+		return m.OldLastError(ctx)
+	case videotask.FieldReleaseReason:
+		return m.OldReleaseReason(ctx)
+	case videotask.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	case videotask.FieldUpstreamCreatedAt:
+		return m.OldUpstreamCreatedAt(ctx)
+	case videotask.FieldTerminalAt:
+		return m.OldTerminalAt(ctx)
+	case videotask.FieldSettledAt:
+		return m.OldSettledAt(ctx)
+	case videotask.FieldUpdatedAt:
+		return m.OldUpdatedAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown VideoTask field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *VideoTaskMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case videotask.FieldProvider:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetProvider(v)
+		return nil
+	case videotask.FieldTaskKey:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTaskKey(v)
+		return nil
+	case videotask.FieldUpstreamTaskID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpstreamTaskID(v)
+		return nil
+	case videotask.FieldLocalID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLocalID(v)
+		return nil
+	case videotask.FieldUserID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUserID(v)
+		return nil
+	case videotask.FieldAPIKeyID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAPIKeyID(v)
+		return nil
+	case videotask.FieldGroupID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetGroupID(v)
+		return nil
+	case videotask.FieldAccountID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAccountID(v)
+		return nil
+	case videotask.FieldSubscriptionID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSubscriptionID(v)
+		return nil
+	case videotask.FieldStatus:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStatus(v)
+		return nil
+	case videotask.FieldUpstreamStatus:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpstreamStatus(v)
+		return nil
+	case videotask.FieldModel:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetModel(v)
+		return nil
+	case videotask.FieldBillingModel:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetBillingModel(v)
+		return nil
+	case videotask.FieldUpstreamModel:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpstreamModel(v)
+		return nil
+	case videotask.FieldOriginalModel:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOriginalModel(v)
+		return nil
+	case videotask.FieldBillingMode:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetBillingMode(v)
+		return nil
+	case videotask.FieldRequestedResolution:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRequestedResolution(v)
+		return nil
+	case videotask.FieldRequestedDurationSeconds:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRequestedDurationSeconds(v)
+		return nil
+	case videotask.FieldDurationMaxSeconds:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDurationMaxSeconds(v)
+		return nil
+	case videotask.FieldPriceSnapshot:
+		v, ok := value.(map[string]interface{})
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPriceSnapshot(v)
+		return nil
+	case videotask.FieldRequestSnapshot:
+		v, ok := value.(map[string]interface{})
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRequestSnapshot(v)
+		return nil
+	case videotask.FieldHoldAmount:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetHoldAmount(v)
+		return nil
+	case videotask.FieldHoldState:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetHoldState(v)
+		return nil
+	case videotask.FieldObservedUnits:
+		v, ok := value.(map[string]interface{})
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetObservedUnits(v)
+		return nil
+	case videotask.FieldSettledCost:
+		v, ok := value.(map[string]interface{})
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSettledCost(v)
+		return nil
+	case videotask.FieldAttempts:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAttempts(v)
+		return nil
+	case videotask.FieldNextAttemptAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetNextAttemptAt(v)
+		return nil
+	case videotask.FieldLastError:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastError(v)
+		return nil
+	case videotask.FieldReleaseReason:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetReleaseReason(v)
+		return nil
+	case videotask.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	case videotask.FieldUpstreamCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpstreamCreatedAt(v)
+		return nil
+	case videotask.FieldTerminalAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTerminalAt(v)
+		return nil
+	case videotask.FieldSettledAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSettledAt(v)
+		return nil
+	case videotask.FieldUpdatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpdatedAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown VideoTask field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *VideoTaskMutation) AddedFields() []string {
+	var fields []string
+	if m.adduser_id != nil {
+		fields = append(fields, videotask.FieldUserID)
+	}
+	if m.addapi_key_id != nil {
+		fields = append(fields, videotask.FieldAPIKeyID)
+	}
+	if m.addgroup_id != nil {
+		fields = append(fields, videotask.FieldGroupID)
+	}
+	if m.addaccount_id != nil {
+		fields = append(fields, videotask.FieldAccountID)
+	}
+	if m.addsubscription_id != nil {
+		fields = append(fields, videotask.FieldSubscriptionID)
+	}
+	if m.addrequested_duration_seconds != nil {
+		fields = append(fields, videotask.FieldRequestedDurationSeconds)
+	}
+	if m.addduration_max_seconds != nil {
+		fields = append(fields, videotask.FieldDurationMaxSeconds)
+	}
+	if m.addhold_amount != nil {
+		fields = append(fields, videotask.FieldHoldAmount)
+	}
+	if m.addattempts != nil {
+		fields = append(fields, videotask.FieldAttempts)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *VideoTaskMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case videotask.FieldUserID:
+		return m.AddedUserID()
+	case videotask.FieldAPIKeyID:
+		return m.AddedAPIKeyID()
+	case videotask.FieldGroupID:
+		return m.AddedGroupID()
+	case videotask.FieldAccountID:
+		return m.AddedAccountID()
+	case videotask.FieldSubscriptionID:
+		return m.AddedSubscriptionID()
+	case videotask.FieldRequestedDurationSeconds:
+		return m.AddedRequestedDurationSeconds()
+	case videotask.FieldDurationMaxSeconds:
+		return m.AddedDurationMaxSeconds()
+	case videotask.FieldHoldAmount:
+		return m.AddedHoldAmount()
+	case videotask.FieldAttempts:
+		return m.AddedAttempts()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *VideoTaskMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case videotask.FieldUserID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddUserID(v)
+		return nil
+	case videotask.FieldAPIKeyID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddAPIKeyID(v)
+		return nil
+	case videotask.FieldGroupID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddGroupID(v)
+		return nil
+	case videotask.FieldAccountID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddAccountID(v)
+		return nil
+	case videotask.FieldSubscriptionID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddSubscriptionID(v)
+		return nil
+	case videotask.FieldRequestedDurationSeconds:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddRequestedDurationSeconds(v)
+		return nil
+	case videotask.FieldDurationMaxSeconds:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddDurationMaxSeconds(v)
+		return nil
+	case videotask.FieldHoldAmount:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddHoldAmount(v)
+		return nil
+	case videotask.FieldAttempts:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddAttempts(v)
+		return nil
+	}
+	return fmt.Errorf("unknown VideoTask numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *VideoTaskMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(videotask.FieldTaskKey) {
+		fields = append(fields, videotask.FieldTaskKey)
+	}
+	if m.FieldCleared(videotask.FieldUpstreamTaskID) {
+		fields = append(fields, videotask.FieldUpstreamTaskID)
+	}
+	if m.FieldCleared(videotask.FieldGroupID) {
+		fields = append(fields, videotask.FieldGroupID)
+	}
+	if m.FieldCleared(videotask.FieldAccountID) {
+		fields = append(fields, videotask.FieldAccountID)
+	}
+	if m.FieldCleared(videotask.FieldSubscriptionID) {
+		fields = append(fields, videotask.FieldSubscriptionID)
+	}
+	if m.FieldCleared(videotask.FieldUpstreamStatus) {
+		fields = append(fields, videotask.FieldUpstreamStatus)
+	}
+	if m.FieldCleared(videotask.FieldObservedUnits) {
+		fields = append(fields, videotask.FieldObservedUnits)
+	}
+	if m.FieldCleared(videotask.FieldSettledCost) {
+		fields = append(fields, videotask.FieldSettledCost)
+	}
+	if m.FieldCleared(videotask.FieldLastError) {
+		fields = append(fields, videotask.FieldLastError)
+	}
+	if m.FieldCleared(videotask.FieldReleaseReason) {
+		fields = append(fields, videotask.FieldReleaseReason)
+	}
+	if m.FieldCleared(videotask.FieldUpstreamCreatedAt) {
+		fields = append(fields, videotask.FieldUpstreamCreatedAt)
+	}
+	if m.FieldCleared(videotask.FieldTerminalAt) {
+		fields = append(fields, videotask.FieldTerminalAt)
+	}
+	if m.FieldCleared(videotask.FieldSettledAt) {
+		fields = append(fields, videotask.FieldSettledAt)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *VideoTaskMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *VideoTaskMutation) ClearField(name string) error {
+	switch name {
+	case videotask.FieldTaskKey:
+		m.ClearTaskKey()
+		return nil
+	case videotask.FieldUpstreamTaskID:
+		m.ClearUpstreamTaskID()
+		return nil
+	case videotask.FieldGroupID:
+		m.ClearGroupID()
+		return nil
+	case videotask.FieldAccountID:
+		m.ClearAccountID()
+		return nil
+	case videotask.FieldSubscriptionID:
+		m.ClearSubscriptionID()
+		return nil
+	case videotask.FieldUpstreamStatus:
+		m.ClearUpstreamStatus()
+		return nil
+	case videotask.FieldObservedUnits:
+		m.ClearObservedUnits()
+		return nil
+	case videotask.FieldSettledCost:
+		m.ClearSettledCost()
+		return nil
+	case videotask.FieldLastError:
+		m.ClearLastError()
+		return nil
+	case videotask.FieldReleaseReason:
+		m.ClearReleaseReason()
+		return nil
+	case videotask.FieldUpstreamCreatedAt:
+		m.ClearUpstreamCreatedAt()
+		return nil
+	case videotask.FieldTerminalAt:
+		m.ClearTerminalAt()
+		return nil
+	case videotask.FieldSettledAt:
+		m.ClearSettledAt()
+		return nil
+	}
+	return fmt.Errorf("unknown VideoTask nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *VideoTaskMutation) ResetField(name string) error {
+	switch name {
+	case videotask.FieldProvider:
+		m.ResetProvider()
+		return nil
+	case videotask.FieldTaskKey:
+		m.ResetTaskKey()
+		return nil
+	case videotask.FieldUpstreamTaskID:
+		m.ResetUpstreamTaskID()
+		return nil
+	case videotask.FieldLocalID:
+		m.ResetLocalID()
+		return nil
+	case videotask.FieldUserID:
+		m.ResetUserID()
+		return nil
+	case videotask.FieldAPIKeyID:
+		m.ResetAPIKeyID()
+		return nil
+	case videotask.FieldGroupID:
+		m.ResetGroupID()
+		return nil
+	case videotask.FieldAccountID:
+		m.ResetAccountID()
+		return nil
+	case videotask.FieldSubscriptionID:
+		m.ResetSubscriptionID()
+		return nil
+	case videotask.FieldStatus:
+		m.ResetStatus()
+		return nil
+	case videotask.FieldUpstreamStatus:
+		m.ResetUpstreamStatus()
+		return nil
+	case videotask.FieldModel:
+		m.ResetModel()
+		return nil
+	case videotask.FieldBillingModel:
+		m.ResetBillingModel()
+		return nil
+	case videotask.FieldUpstreamModel:
+		m.ResetUpstreamModel()
+		return nil
+	case videotask.FieldOriginalModel:
+		m.ResetOriginalModel()
+		return nil
+	case videotask.FieldBillingMode:
+		m.ResetBillingMode()
+		return nil
+	case videotask.FieldRequestedResolution:
+		m.ResetRequestedResolution()
+		return nil
+	case videotask.FieldRequestedDurationSeconds:
+		m.ResetRequestedDurationSeconds()
+		return nil
+	case videotask.FieldDurationMaxSeconds:
+		m.ResetDurationMaxSeconds()
+		return nil
+	case videotask.FieldPriceSnapshot:
+		m.ResetPriceSnapshot()
+		return nil
+	case videotask.FieldRequestSnapshot:
+		m.ResetRequestSnapshot()
+		return nil
+	case videotask.FieldHoldAmount:
+		m.ResetHoldAmount()
+		return nil
+	case videotask.FieldHoldState:
+		m.ResetHoldState()
+		return nil
+	case videotask.FieldObservedUnits:
+		m.ResetObservedUnits()
+		return nil
+	case videotask.FieldSettledCost:
+		m.ResetSettledCost()
+		return nil
+	case videotask.FieldAttempts:
+		m.ResetAttempts()
+		return nil
+	case videotask.FieldNextAttemptAt:
+		m.ResetNextAttemptAt()
+		return nil
+	case videotask.FieldLastError:
+		m.ResetLastError()
+		return nil
+	case videotask.FieldReleaseReason:
+		m.ResetReleaseReason()
+		return nil
+	case videotask.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	case videotask.FieldUpstreamCreatedAt:
+		m.ResetUpstreamCreatedAt()
+		return nil
+	case videotask.FieldTerminalAt:
+		m.ResetTerminalAt()
+		return nil
+	case videotask.FieldSettledAt:
+		m.ResetSettledAt()
+		return nil
+	case videotask.FieldUpdatedAt:
+		m.ResetUpdatedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown VideoTask field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *VideoTaskMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *VideoTaskMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *VideoTaskMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *VideoTaskMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *VideoTaskMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *VideoTaskMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *VideoTaskMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown VideoTask unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *VideoTaskMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown VideoTask edge %s", name)
 }
