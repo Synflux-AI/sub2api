@@ -829,9 +829,9 @@
                 class="space-y-3 rounded-lg border border-gray-200 p-4 dark:border-dark-700"
               >
                 <div class="flex items-center gap-2">
-                  <button
+                  <div
                     v-if="rules.length > 1"
-                    type="button"
+                    role="img"
                     class="scope-rule-drag-handle btn btn-secondary shrink-0 cursor-grab px-2 text-gray-400 hover:text-gray-600 active:cursor-grabbing dark:text-gray-500 dark:hover:text-gray-300"
                     :title="t('admin.riskControl.dragToReorder')"
                     :aria-label="t('admin.riskControl.dragToReorder')"
@@ -840,7 +840,7 @@
                     <svg class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
                       <path d="M7 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM13 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM7 8a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM13 8a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM7 14a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM13 14a2 2 0 1 0 0 4 2 2 0 0 0 0-4z" />
                     </svg>
-                  </button>
+                  </div>
                   <input v-model.trim="rule.name" class="input" maxlength="80" :placeholder="t('admin.riskControl.ruleName')" />
                   <button v-if="rules.length > 1" type="button" class="btn btn-secondary" :title="t('common.delete')" :aria-label="t('common.delete')" @click="rules.splice(index, 1)">
                     <Icon name="trash" size="sm" />

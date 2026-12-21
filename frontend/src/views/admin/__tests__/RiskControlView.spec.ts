@@ -1039,6 +1039,7 @@ describe('admin RiskControlView', () => {
         modelValue: { type: Array, default: () => [] },
         disabled: { type: Boolean, default: false },
         handle: { type: String, default: '' },
+        ghostClass: { type: String, default: '' },
       },
       emits: ['update:modelValue'],
       setup(props, { emit, slots }) {
@@ -1047,7 +1048,12 @@ describe('admin RiskControlView', () => {
           capturedRules = props.modelValue as Array<Record<string, unknown>>
           return h(
             'div',
-            { 'data-test': 'scope-draggable', 'data-handle': props.handle, 'data-disabled': String(props.disabled) },
+            {
+              'data-test': 'scope-draggable',
+              'data-handle': props.handle,
+              'data-disabled': String(props.disabled),
+              'data-ghost-class': props.ghostClass,
+            },
             slots.default?.()
           )
         }
@@ -1102,9 +1108,14 @@ describe('admin RiskControlView', () => {
     await findButtonByText(wrapper, 'admin.riskControl.openSettings').trigger('click')
     await findButtonByText(wrapper, 'admin.riskControl.tabs.scope').trigger('click')
 
-    // 确认每条规则拥有独立稳定的本地 key，且搜索框状态随规则对象移动
+    // 确认 VueDraggable 属性透传、非 button 拖拽手柄以及每条规则拥有独立稳定的本地 key
+    expect(wrapper.get('[data-test="scope-draggable"]').attributes('data-ghost-class')).toBe('opacity-60')
+    expect(wrapper.get('[data-test="scope-draggable"]').attributes('data-handle')).toBe('.scope-rule-drag-handle')
+    expect(wrapper.get('[data-test="scope-rule-drag-handle"]').element.tagName).not.toBe('BUTTON')
     expect(capturedRules).toHaveLength(2)
     expect(capturedRules[0].key).not.toBe(capturedRules[1].key)
+    const cardsBefore = wrapper.findAll('[data-test="scope-rule-card"]').map((card) => card.element)
+    expect(cardsBefore).toHaveLength(2)
     const searchInputs = wrapper.findAll('[data-test="scope-rule-card"] input[type="search"]')
     expect(searchInputs).toHaveLength(2)
     await searchInputs[0].setValue('group-a')
@@ -1118,6 +1129,9 @@ describe('admin RiskControlView', () => {
 
     expect(capturedRules[0].key).toBe(originalSecondKey)
     expect(capturedRules[1].key).toBe(originalFirstKey)
+    const cardsAfter = wrapper.findAll('[data-test="scope-rule-card"]').map((card) => card.element)
+    expect(cardsAfter[0]).toBe(cardsBefore[1])
+    expect(cardsAfter[1]).toBe(cardsBefore[0])
     const reorderedNameInputs = wrapper.findAll<HTMLInputElement>('input[placeholder="admin.riskControl.ruleName"]')
     expect(reorderedNameInputs.map((el) => el.element.value)).toEqual(['second-rule', 'first-rule'])
     const reorderedSearchInputs = wrapper.findAll<HTMLInputElement>('[data-test="scope-rule-card"] input[type="search"]')
