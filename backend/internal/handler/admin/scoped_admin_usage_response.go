@@ -98,6 +98,12 @@ func scopedAdminUsageLogResponse(record *service.UsageLog) gin.H {
 	if usage.ModerationError != nil {
 		out["moderation_error"] = usage.ModerationError
 	}
+	if usage.IngressHost != nil {
+		out["ingress_host"] = usage.IngressHost
+	}
+	if usage.IngressNode != nil {
+		out["ingress_node"] = usage.IngressNode
+	}
 	return out
 }
 

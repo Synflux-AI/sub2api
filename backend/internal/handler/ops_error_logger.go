@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ingresssource"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/traceid"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
@@ -239,6 +240,18 @@ func enqueueOpsErrorLog(ctx context.Context, ops *service.OpsService, entry *ser
 		entry.TraceID = ""
 	}
 	entry.UserAgent = normalizeOpsPersistentUserAgent(entry.UserAgent)
+	ingressHost := entry.IngressHost
+	ingressNode := entry.IngressNode
+	if ctx != nil {
+		if ingressHost == "" {
+			ingressHost = ingresssource.HostFromContext(ctx)
+		}
+		if ingressNode == "" {
+			ingressNode = ingresssource.NodeFromContext(ctx)
+		}
+	}
+	entry.IngressHost = ingresssource.Normalize(ingressHost)
+	entry.IngressNode = ingresssource.Normalize(ingressNode)
 	if entry.ErrorBody != "" {
 		originalBody := entry.ErrorBody
 		body, truncated := service.SanitizeOpsErrorBodyForQueue(originalBody)
@@ -300,6 +313,22 @@ func enqueueOpsErrorLog(ctx context.Context, ops *service.OpsService, entry *ser
 
 func normalizeOpsPersistentUserAgent(value string) string {
 	return truncateString(strings.TrimSpace(strings.ToValidUTF8(value, "")), opsErrorLogMaxUserAgentBytes)
+}
+
+func ingressSourceFromGin(c *gin.Context) (string, string) {
+	if c == nil || c.Request == nil {
+		return "", ""
+	}
+	ctx := c.Request.Context()
+	host := ingresssource.HostFromContext(ctx)
+	if host == "" {
+		host = ingresssource.Normalize(c.GetHeader(ingresssource.HostHeader))
+	}
+	node := ingresssource.NodeFromContext(ctx)
+	if node == "" {
+		node = ingresssource.Normalize(c.GetHeader(ingresssource.NodeHeader))
+	}
+	return host, node
 }
 
 func StopOpsErrorLogWorkers() bool {
@@ -437,6 +466,7 @@ func estimateOpsErrorLogJobBytes(entry *service.OpsInsertErrorLogInput) int64 {
 		len(entry.Platform) + len(entry.Model) + len(entry.RequestPath) +
 		len(entry.InboundEndpoint) + len(entry.UpstreamEndpoint) +
 		len(entry.RequestedModel) + len(entry.UpstreamModel) + len(entry.UserAgent) +
+		len(entry.IngressHost) + len(entry.IngressNode) +
 		len(entry.ErrorPhase) + len(entry.ErrorType) + len(entry.Severity) +
 		len(entry.ErrorMessage) + len(entry.ErrorBody) + len(entry.ErrorSource) +
 		len(entry.ErrorOwner) + len(entry.APIKeyPrefix) +
@@ -1259,6 +1289,7 @@ func OpsErrorLoggerMiddleware(ops *service.OpsService) gin.HandlerFunc {
 		normalizedType := normalizeOpsErrorType(parsed.ErrorType, parsed.Code)
 
 		phase, isBusinessLimited, errorOwner, errorSource := classifyOpsErrorLog(c, normalizedType, parsed.Message, parsed.Code, status)
+		ingressHost, ingressNode := ingressSourceFromGin(c)
 
 		entry := &service.OpsInsertErrorLogInput{
 			RequestID:       requestID,
@@ -1297,7 +1328,9 @@ func OpsErrorLoggerMiddleware(ops *service.OpsService) gin.HandlerFunc {
 				}
 				return nil
 			}(),
-			UserAgent: c.GetHeader("User-Agent"),
+			UserAgent:   c.GetHeader("User-Agent"),
+			IngressHost: ingressHost,
+			IngressNode: ingressNode,
 
 			ErrorPhase:        phase,
 			ErrorType:         normalizedType,
@@ -1422,6 +1455,7 @@ func logOpsRecoveredUpstream(c *gin.Context, ops *service.OpsService, finalStatu
 
 	if c.Request != nil {
 		entry.UserAgent = c.GetHeader("User-Agent")
+		entry.IngressHost, entry.IngressNode = ingressSourceFromGin(c)
 		if c.Request.URL != nil {
 			entry.RequestPath = c.Request.URL.Path
 		}
@@ -1576,6 +1610,8 @@ func logOpsStreamErrorValue(c *gin.Context, ops *service.OpsService, wireStatus 
 		}
 	}
 
+	ingressHost, ingressNode := ingressSourceFromGin(c)
+
 	entry := &service.OpsInsertErrorLogInput{
 		RequestID:       requestID,
 		ClientRequestID: clientRequestID,
@@ -1614,7 +1650,9 @@ func logOpsStreamErrorValue(c *gin.Context, ops *service.OpsService, wireStatus 
 			}
 			return nil
 		}(),
-		UserAgent: c.GetHeader("User-Agent"),
+		UserAgent:   c.GetHeader("User-Agent"),
+		IngressHost: ingressHost,
+		IngressNode: ingressNode,
 
 		ErrorPhase:        phase,
 		ErrorType:         normalizedType,

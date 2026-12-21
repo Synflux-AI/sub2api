@@ -830,6 +830,9 @@ type AdminUsageLog struct {
 
 	// IPAddress 用户请求 IP
 	IPAddress *string `json:"ip_address,omitempty"`
+	// IngressHost / IngressNode 入站来源域名与节点标识（仅管理员接口暴露，严禁出现在普通用户 DTO 中）
+	IngressHost *string `json:"ingress_host,omitempty"`
+	IngressNode *string `json:"ingress_node,omitempty"`
 
 	// 内容风控摘要（仅管理员接口暴露，严禁出现在普通用户 UsageLog DTO 中）
 	ModerationStatus          *string  `json:"moderation_status,omitempty"`

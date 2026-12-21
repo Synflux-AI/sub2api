@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ingresssource"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -91,6 +92,8 @@ func emitOpsErrorBusinessEvent(ctx context.Context, entry *service.OpsInsertErro
 	// idempotent and repeated here so the projection's own bound does not depend
 	// on which caller reached it first.
 	appendNonEmpty(&fields, "user_agent", normalizeOpsPersistentUserAgent(entry.UserAgent))
+	appendNonEmpty(&fields, "ingress_host", ingresssource.Normalize(entry.IngressHost))
+	appendNonEmpty(&fields, "ingress_node", ingresssource.Normalize(entry.IngressNode))
 
 	// Classification
 	appendNonEmpty(&fields, "error_phase", entry.ErrorPhase)

@@ -25,13 +25,15 @@ func TestOpsInsertErrorLogArgsPreservesExplicitZeroUpstreamStatus(t *testing.T) 
 func TestOpsInsertErrorLogArgsRequestAttributes(t *testing.T) {
 	zeroMs := 0
 	args := opsInsertErrorLogArgs(&service.OpsInsertErrorLogInput{
-		DurationMs: &zeroMs,
+		DurationMs:  &zeroMs,
+		IngressHost: "edge.example.com",
+		IngressNode: "edge-node-1",
 		OpsRequestAttributes: service.OpsRequestAttributes{
 			ReasoningEffort: "high", ServiceTier: "priority",
 			ImageSize: "2K", ImageInputSize: "1536x1024", ImageResponseFormat: "url", ImageCount: 2,
 		},
 	})
-	require.Len(t, args, 46)
+	require.Len(t, args, 48)
 	require.Equal(t, []any{
 		sql.NullInt64{Int64: 0, Valid: true}, // 测到的 0ms 不是 NULL
 		sql.NullString{String: "high", Valid: true},
@@ -40,6 +42,8 @@ func TestOpsInsertErrorLogArgsRequestAttributes(t *testing.T) {
 		sql.NullString{String: "1536x1024", Valid: true},
 		sql.NullString{String: "url", Valid: true},
 		sql.NullInt64{Int64: 2, Valid: true},
+		sql.NullString{String: "edge.example.com", Valid: true},
+		sql.NullString{String: "edge-node-1", Valid: true},
 	}, args[39:])
 
 	for i, arg := range opsInsertErrorLogArgs(&service.OpsInsertErrorLogInput{})[39:] {

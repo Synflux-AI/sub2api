@@ -16,12 +16,16 @@ func TestUsageRecordContextCarriesAllCorrelationIDs(t *testing.T) {
 	parent := context.WithValue(context.Background(), ctxkey.TraceID, "trace-abc")
 	parent = context.WithValue(parent, ctxkey.RequestID, "req-def")
 	parent = context.WithValue(parent, ctxkey.ClientRequestID, "client-ghi")
+	parent = context.WithValue(parent, ctxkey.IngressHost, "Edge.Example.COM")
+	parent = context.WithValue(parent, ctxkey.IngressNode, "Edge-Node-1")
 
 	got := usageRecordContext(parent, context.Background())
 
 	require.Equal(t, "trace-abc", got.Value(ctxkey.TraceID))
 	require.Equal(t, "req-def", got.Value(ctxkey.RequestID))
 	require.Equal(t, "client-ghi", got.Value(ctxkey.ClientRequestID))
+	require.Equal(t, "edge.example.com", got.Value(ctxkey.IngressHost))
+	require.Equal(t, "edge-node-1", got.Value(ctxkey.IngressNode))
 }
 
 func TestUsageRecordContextTrimsAndSkipsBlankIDs(t *testing.T) {
@@ -42,6 +46,8 @@ func TestUsageRecordContextWithNilParentStaysBare(t *testing.T) {
 	require.Nil(t, got.Value(ctxkey.TraceID))
 	require.Nil(t, got.Value(ctxkey.RequestID))
 	require.Nil(t, got.Value(ctxkey.ClientRequestID))
+	require.Nil(t, got.Value(ctxkey.IngressHost))
+	require.Nil(t, got.Value(ctxkey.IngressNode))
 }
 
 func TestWrapUsageRecordTaskContextPropagatesToTask(t *testing.T) {

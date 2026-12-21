@@ -47,6 +47,8 @@ func fullOpsErrorEntry() *service.OpsInsertErrorLogInput {
 		UpstreamModel:    "gpt-5",
 		RequestType:      i16(2),
 		UserAgent:        "claude-cli/1.2.3",
+		IngressHost:      "edge.example.com",
+		IngressNode:      "edge-node-1",
 
 		ErrorPhase:        "upstream",
 		ErrorType:         "stream_read_error",
@@ -129,6 +131,8 @@ func TestOpsErrorBusinessEventProjectsSearchDimensions(t *testing.T) {
 		"request_path":           "/v1/chat/completions",
 		"inbound_endpoint":       "/v1/chat/completions",
 		"upstream_endpoint":      "/v1/responses",
+		"ingress_host":           "edge.example.com",
+		"ingress_node":           "edge-node-1",
 		"request_type":           float64(2),
 		"stream":                 true,
 		"error_phase":            "upstream",
@@ -172,6 +176,7 @@ var opsErrorEventSchemaV1 = []string{
 	// request shape
 	"platform", "model", "requested_model", "upstream_model", "request_path",
 	"inbound_endpoint", "upstream_endpoint", "request_type", "stream", "user_agent",
+	"ingress_host", "ingress_node",
 	// classification
 	"error_phase", "error_type", "severity", "status_code", "upstream_status_code",
 	"is_business_limited", "is_count_tokens", "error_source", "error_owner", "error_message",
@@ -248,7 +253,7 @@ func TestOpsErrorBusinessEventOmitsEmptyOptionalFields(t *testing.T) {
 	for _, key := range []string{
 		"user_id", "api_key_id", "account_id", "group_id", "api_key_prefix",
 		"client_ip", "platform", "model", "requested_model", "upstream_model",
-		"user_agent", "severity", "upstream_status_code", "auth_latency_ms",
+		"user_agent", "ingress_host", "ingress_node", "severity", "upstream_status_code", "auth_latency_ms",
 		"trace_id", "request_id", "client_request_id",
 	} {
 		require.NotContains(t, event, key, "empty %q must be omitted, not emitted as a zero value", key)

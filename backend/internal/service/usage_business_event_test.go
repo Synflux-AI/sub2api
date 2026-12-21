@@ -76,6 +76,8 @@ func fullUsageLog() *UsageLog {
 		FirstTokenMs: usageInt(450),
 		UserAgent:    usageStr("claude-cli/1.2.3"),
 		IPAddress:    usageStr("203.0.113.7"),
+		IngressHost:  usageStr("edge.example.com"),
+		IngressNode:  usageStr("edge-node-1"),
 		SessionID:    usageStr("sess-xyz"),
 
 		CacheTTLOverridden: true,
@@ -178,6 +180,8 @@ func TestUsageBusinessEventProjectsSearchDimensions(t *testing.T) {
 		"upstream_endpoint":        "/v1/responses",
 		"duration_ms":              float64(1200),
 		"first_token_ms":           float64(450),
+		"ingress_host":             "edge.example.com",
+		"ingress_node":             "edge-node-1",
 		"session_id":               "sess-xyz",
 		"image_count":              float64(2),
 		"image_size":               "1024x1024",
@@ -217,7 +221,7 @@ func TestUsageBusinessEventSchemaSnapshot(t *testing.T) {
 		"duration_ms", "first_token_ms", "group_id", "image_count",
 		"image_input_cost", "image_input_size", "image_input_tokens",
 		"image_output_cost", "image_output_size", "image_output_tokens",
-		"image_size", "image_size_source", "inbound_endpoint", "input_cost",
+		"image_size", "image_size_source", "inbound_endpoint", "ingress_host", "ingress_node", "input_cost",
 		"input_tokens", "ip_address", "long_context_billing_applied", "model",
 		"model_mapping_chain", "output_cost", "output_tokens",
 		"rate_multiplier", "reasoning_effort", "request_type",
@@ -257,7 +261,7 @@ func TestUsageBusinessEventOmitsEmptyOptionalFields(t *testing.T) {
 
 	for _, key := range []string{
 		"trace_id", "request_id", "client_request_id", "db_id",
-		"user_agent", "ip_address", "session_id", "group_id", "subscription_id",
+		"user_agent", "ip_address", "ingress_host", "ingress_node", "session_id", "group_id", "subscription_id",
 		"channel_id", "upstream_model", "model_mapping_chain", "billing_tier",
 		"billing_mode", "service_tier", "reasoning_effort", "inbound_endpoint",
 		"upstream_endpoint", "duration_ms", "first_token_ms",

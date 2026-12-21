@@ -554,3 +554,32 @@ func TestUsageLogFromService_KeepsModerationSummaryAdminOnly(t *testing.T) {
 	require.Contains(t, string(adminJSON), `"moderation_input_tokens":512`)
 	require.Contains(t, string(adminJSON), `"moderation_error":"typesafe API status 429"`)
 }
+
+func TestUsageLogFromService_KeepsIngressSourceAdminOnly(t *testing.T) {
+	t.Parallel()
+
+	host := "edge.example.com"
+	node := "edge-node-1"
+	log := &service.UsageLog{
+		RequestID:   "req_ingress_boundary",
+		Model:       "gpt-5.4",
+		IngressHost: &host,
+		IngressNode: &node,
+	}
+
+	userJSON, err := json.Marshal(UsageLogFromService(log))
+	require.NoError(t, err)
+	require.NotContains(t, string(userJSON), "ingress_host")
+	require.NotContains(t, string(userJSON), "ingress_node")
+
+	adminDTO := UsageLogFromServiceAdmin(log)
+	require.NotNil(t, adminDTO.IngressHost)
+	require.Equal(t, host, *adminDTO.IngressHost)
+	require.NotNil(t, adminDTO.IngressNode)
+	require.Equal(t, node, *adminDTO.IngressNode)
+
+	adminJSON, err := json.Marshal(adminDTO)
+	require.NoError(t, err)
+	require.Contains(t, string(adminJSON), `"ingress_host":"edge.example.com"`)
+	require.Contains(t, string(adminJSON), `"ingress_node":"edge-node-1"`)
+}

@@ -113,6 +113,8 @@ func emitUsageBusinessEvent(ctx context.Context, log *UsageLog) {
 	// Client identity
 	usageAppendStringPtr(&fields, "user_agent", log.UserAgent)
 	usageAppendStringPtr(&fields, "ip_address", log.IPAddress)
+	usageAppendStringPtr(&fields, "ingress_host", log.IngressHost)
+	usageAppendStringPtr(&fields, "ingress_node", log.IngressNode)
 	usageAppendStringPtr(&fields, "session_id", log.SessionID)
 
 	// Media

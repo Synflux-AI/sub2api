@@ -932,6 +932,8 @@ func UsageLogFromServiceAdmin(l *service.UsageLog) *AdminUsageLog {
 		AccountRateMultiplier:     l.AccountRateMultiplier,
 		AccountStatsCost:          l.AccountStatsCost,
 		IPAddress:                 l.IPAddress,
+		IngressHost:               l.IngressHost,
+		IngressNode:               l.IngressNode,
 		ModerationStatus:          l.ModerationStatus,
 		ModerationHighestScore:    l.ModerationHighestScore,
 		ModerationHighestCategory: l.ModerationHighestCategory,
