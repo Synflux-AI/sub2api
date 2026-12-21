@@ -15,10 +15,12 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
+	"go.uber.org/zap"
 )
 
 type GrokMediaEndpoint string
@@ -802,6 +804,22 @@ func (s *OpenAIGatewayService) ForwardGrokMedia(
 				ResponseBody:    respBody,
 				ResponseHeaders: resp.Header.Clone(),
 			}
+		}
+	}
+	if endpoint == GrokMediaEndpointVideosGenerations || endpoint == GrokMediaEndpointVideosEdits || endpoint == GrokMediaEndpointVideosExtensions {
+		upstreamTaskID := extractGrokMediaVideoRequestID(respBody)
+		if upstreamTaskID == "" {
+			return nil, fmt.Errorf("grok video create response missing request id")
+		}
+		if err := runVideoTaskCreatedHook(ctx, upstreamTaskID, upstreamTaskID, upstreamModel, account.ID); err != nil {
+			logger.L().Error("grok_media.video_task_tracking_failed",
+				zap.Int64("account_id", account.ID),
+				zap.String("request_id", upstreamTaskID),
+				zap.Error(err))
+			MarkResponseCommitted(c)
+			writeGrokMediaErrorResponse(c, http.StatusBadGateway, "upstream_error",
+				"Video task was submitted but could not be tracked; contact support with this request ID before retrying", "video_task_tracking_failed")
+			return nil, fmt.Errorf("grok video task tracking failed: %w", err)
 		}
 	}
 	if endpoint == GrokMediaEndpointVideoStatus {

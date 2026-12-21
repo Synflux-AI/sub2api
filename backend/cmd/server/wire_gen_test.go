@@ -79,6 +79,7 @@ func TestProvideCleanup_WithMinimalDependencies_NoPanic(t *testing.T) {
 		nil, // accountOAuthUsageHistory
 		idempotencyCleanupSvc,
 		service.NewUsageBillingRetryService(nil, nil, nil, time.Second, 10),
+		nil, // videoTaskSettlement
 		service.NewGeminiCachedContentService(nil, nil, cfg),
 		&service.BatchImageCleanupService{},
 		nil, // batchImageWorker

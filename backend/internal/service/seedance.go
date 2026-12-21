@@ -179,14 +179,21 @@ func (s *OpenAIGatewayService) PlanSeedanceBilling(ctx context.Context, apiKey *
 	}
 	if plan.DurationSeconds == 0 && draftTaskID != "" {
 		// 成片继承样片时长：取同一 API Key 下样片任务的计费快照。
-		var draft *GrokVideoPendingBilling
+		var draft *VideoTask
 		if apiKey != nil {
-			draft, _ = s.LoadGrokVideoPendingBilling(ctx, SeedanceTaskKey(draftTaskID), userID, apiKey.ID)
+			draft, _ = s.LookupOwnedVideoTask(ctx, VideoTaskProviderSeedance, SeedanceTaskKey(draftTaskID), userID, apiKey.ID)
 		}
-		if draft == nil || draft.VideoDurationSeconds <= 0 {
+		draftSeconds := 0
+		if draft != nil {
+			draftSeconds = draft.RequestedDurationSeconds
+			if v, ok := numberFromAny(draft.ObservedUnits["duration_seconds"]); ok && v > 0 {
+				draftSeconds = int(v)
+			}
+		}
+		if draftSeconds <= 0 {
 			return plan, seedancePlanBadRequest("draft task %q was not found or has expired; generate the draft again", draftTaskID)
 		}
-		plan.DurationSeconds = draft.VideoDurationSeconds
+		plan.DurationSeconds = draftSeconds
 	}
 	if plan.DurationSeconds == 0 {
 		plan.DurationSeconds = SeedanceDefaultDurationSeconds
@@ -367,6 +374,8 @@ func (s *OpenAIGatewayService) ForwardSeedance(ctx context.Context, c *gin.Conte
 	case SeedanceEndpointDelete:
 		method = http.MethodDelete
 		body = nil
+		// 删除前先确认任务状态：已成功的任务先进入结算再删除，避免删除后再也查不到而漏收。
+		s.beforeSeedanceDelete(ctx, account)
 	default:
 		body = nil
 	}
@@ -398,8 +407,22 @@ func (s *OpenAIGatewayService) ForwardSeedance(ctx context.Context, c *gin.Conte
 			return nil, fmt.Errorf("seedance create response missing task ID")
 		}
 		result.ResponseID = SeedanceTaskKey(id)
+		result.VideoUpstreamTaskID = id
+		if err := runVideoTaskCreatedHook(ctx, id, SeedanceTaskKey(id), upstreamModel, account.ID); err != nil {
+			logger.L().Error("seedance.task_tracking_failed",
+				zap.Int64("account_id", account.ID),
+				zap.String("upstream_task_id", id),
+				zap.Error(err))
+			MarkResponseCommitted(c)
+			writeGrokMediaErrorResponse(c, http.StatusBadGateway, "upstream_error",
+				"Video task was submitted but could not be tracked; contact support with this request ID before retrying", "video_task_tracking_failed")
+			return nil, fmt.Errorf("seedance task tracking failed: %w", err)
+		}
+	case SeedanceEndpointDelete:
+		result.ResponseID = taskID
+		s.afterSeedanceDelete(ctx, account)
 	case SeedanceEndpointStatus, SeedanceEndpointContent:
-		pending, _ := s.LoadGrokVideoPendingBilling(ctx, taskID, owner.UserID, owner.APIKeyID)
+		pending := videoTaskPending(VideoTaskFromContext(ctx))
 		result.ResponseID = taskID
 		result.UpstreamModel = gjson.GetBytes(responseBody, "model").String()
 		seedanceCompletionResult(result, responseBody, pending)
@@ -473,4 +496,53 @@ func (s *OpenAIGatewayService) streamSeedanceContent(ctx context.Context, c *gin
 		return nil, err
 	}
 	return result, nil
+}
+
+// beforeSeedanceDelete 删除 / 取消前查询一次上游状态：已成功则先固化计费单位进入 settling。
+func (s *OpenAIGatewayService) beforeSeedanceDelete(ctx context.Context, account *Account) {
+	task := VideoTaskFromContext(ctx)
+	if task == nil || task.IsTerminal() || task.Status == VideoTaskStatusSettling || s.videoTaskRepo == nil {
+		return
+	}
+	q, err := s.QueryVideoTaskStatus(context.WithoutCancel(ctx), account, task)
+	if err != nil || q == nil || q.State != VideoObsStateSucceeded {
+		return
+	}
+	obs := s.videoTaskObservationFromQuery(task, q, task.Attempts+1, time.Now(), DefaultVideoTaskMaxTracking, time.Now())
+	if obs == nil || obs.Status != VideoTaskStatusSettling {
+		return
+	}
+	if err := s.videoTaskRepo.RecordObservation(context.WithoutCancel(ctx), task.ID, obs); err != nil {
+		logger.L().Warn("seedance.pre_delete_observation_failed", zap.Int64("task_id", task.ID), zap.Error(err))
+		return
+	}
+	task.Status = VideoTaskStatusSettling
+}
+
+// afterSeedanceDelete 上游确认删除 / 取消后：未成功的任务标记取消并释放冻结；
+// 已进入 settling 的任务保持，由结算 worker 完成记账。
+func (s *OpenAIGatewayService) afterSeedanceDelete(ctx context.Context, account *Account) {
+	_ = account
+	task := VideoTaskFromContext(ctx)
+	if task == nil || task.IsTerminal() || task.Status == VideoTaskStatusSettling || s.videoTaskRepo == nil {
+		return
+	}
+	dctx := context.WithoutCancel(ctx)
+	obs := &VideoTaskObservation{
+		Status:         VideoTaskStatusCancelled,
+		UpstreamStatus: "deleted",
+		ReleaseReason:  "cancelled",
+		Attempts:       task.Attempts,
+		NextAttemptAt:  time.Now(),
+	}
+	if err := s.videoTaskRepo.RecordObservation(dctx, task.ID, obs); err != nil {
+		logger.L().Warn("seedance.delete_mark_cancelled_failed", zap.Int64("task_id", task.ID), zap.Error(err))
+		return
+	}
+	task.Status = VideoTaskStatusCancelled
+	if task.HoldState == VideoTaskHoldHeld {
+		if err := releaseVideoHold(dctx, s.usageBillingRepo, task); err == nil {
+			_ = s.videoTaskRepo.UpdateHoldState(dctx, task.ID, VideoTaskHoldReleased)
+		}
+	}
 }

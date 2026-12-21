@@ -109,6 +109,7 @@ func provideCleanup(
 	accountOAuthUsageHistory *service.AccountOAuthUsageHistoryService,
 	idempotencyCleanup *service.IdempotencyCleanupService,
 	usageBillingRetry *service.UsageBillingRetryService,
+	videoTaskSettlement *service.VideoTaskSettlementService,
 	geminiCachedContent *service.GeminiCachedContentService,
 	batchImageCleanup *service.BatchImageCleanupService,
 	batchImageWorker *service.BatchImageWorkerRuntime,
@@ -300,6 +301,12 @@ func provideCleanup(
 			{"UsageBillingRetryService", func() error {
 				if usageBillingRetry != nil {
 					usageBillingRetry.Stop()
+				}
+				return nil
+			}},
+			{"VideoTaskSettlementService", func() error {
+				if videoTaskSettlement != nil {
+					videoTaskSettlement.Stop()
 				}
 				return nil
 			}},

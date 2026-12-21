@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"mime"
 	"net/http"
 	"strings"
@@ -9,7 +8,6 @@ import (
 	middleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
-	"go.uber.org/zap"
 )
 
 // MuseVideoCreate 处理 Muse 视频接入（OpenAI Videos 协议）的任务创建。
@@ -42,7 +40,7 @@ func (h *OpenAIGatewayHandler) MuseVideoCreate(c *gin.Context) {
 	taskID := service.NewMuseVideoTaskID()
 	if idemKey != "" {
 		taskID = service.MuseVideoTaskIDForIdempotencyKey(subject.UserID, apiKey.ID, idemKey)
-		if pending, err := h.gatewayService.LoadGrokVideoPendingBilling(c.Request.Context(), taskID, subject.UserID, apiKey.ID); err == nil && pending != nil {
+		if existing, err := h.gatewayService.LookupOwnedVideoTaskInGroup(c.Request.Context(), service.VideoTaskProviderMuseVideo, taskID, subject.UserID, apiKey.ID, apiKey.GroupID); err == nil && existing != nil {
 			h.handleGrokMedia(c, service.MuseVideoEndpointStatus, taskID)
 			return
 		}
@@ -60,29 +58,4 @@ func (h *OpenAIGatewayHandler) MuseVideoStatus(c *gin.Context) {
 func (h *OpenAIGatewayHandler) MuseVideoContent(c *gin.Context) {
 	setActualUpstreamEndpoint(c, EndpointVideos)
 	h.handleGrokMedia(c, service.MuseVideoEndpointContent, c.Param("request_id"))
-}
-
-// prepareMuseVideoCompletionBilling 在查询或下载首次观测到完成态时抢占一次性计费权。
-// 计费单位（秒数、分辨率档、时长上限）已由 service 按创建时快照算好。
-func prepareMuseVideoCompletionBilling(ctx context.Context, h *OpenAIGatewayHandler, reqLog *zap.Logger, key *service.APIKey, subject middleware.AuthSubject, taskID string, result *service.OpenAIForwardResult) *service.OpenAIForwardResult {
-	if h == nil || h.gatewayService == nil || key == nil || result == nil || result.VideoCount <= 0 {
-		return nil
-	}
-	taskID = strings.TrimSpace(taskID)
-	if taskID == "" {
-		return nil
-	}
-	claimed, err := h.gatewayService.ClaimGrokVideoBilling(ctx, taskID, subject.UserID, key.ID)
-	if err != nil {
-		reqLog.Warn("muse_video.billing_claim_failed", zap.String("task_id", taskID), zap.Error(err))
-		return nil
-	}
-	if !claimed {
-		return nil
-	}
-	merged := *result
-	merged.ResponseID = taskID
-	merged.RequestID = service.StableVideoBillingRequestID(taskID)
-	merged.ImageCount = 0
-	return &merged
 }

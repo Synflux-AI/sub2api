@@ -4,7 +4,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +14,6 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/zap"
 )
 
 func TestSeedanceHandlerLifecycleAndOwnership(t *testing.T) {
@@ -34,6 +32,7 @@ func TestSeedanceHandlerLifecycleAndOwnership(t *testing.T) {
 		c, w := grokMediaSlotContext(context.Background(), method == http.MethodPost)
 		key, _ := middleware.GetAPIKeyFromContext(c)
 		key.Group.Platform = service.PlatformVolcengine
+		key.Group.VideoModelPrices = map[string]map[string]float64{"doubao-seedance": {"720p": 0.2}}
 		body := ""
 		if method == http.MethodPost {
 			body = `{"model":"doubao-seedance","content":[{"type":"text","text":"waves"}]}`
@@ -46,7 +45,13 @@ func TestSeedanceHandlerLifecycleAndOwnership(t *testing.T) {
 	h.SeedanceTasks(c)
 	require.Equal(t, 200, w.Code, w.Body.String())
 	require.Positive(t, owner)
-	require.Len(t, bindings.pending, 1)
+	created, err := bindings.tasks.GetByProviderTaskKey(context.Background(), service.VideoTaskProviderSeedance, "seedance:task-ark")
+	require.NoError(t, err)
+	require.NotNil(t, created, "create must persist the task for server-side settlement")
+	require.Equal(t, owner, created.AccountID)
+	require.Equal(t, "task-ark", created.UpstreamTaskID)
+	require.Equal(t, service.VideoTaskStatusPending, created.Status)
+	require.Empty(t, bindings.pending, "no Redis pending snapshot is written")
 	slots.assertReleased(t)
 	for _, method := range []string{http.MethodGet, http.MethodDelete} {
 		c, w = newContext(method)
@@ -80,25 +85,10 @@ func TestSeedanceHandlerLifecycleAndOwnership(t *testing.T) {
 		require.Equal(t, before, upstream.calls)
 		slots.assertReleased(t)
 	}
-	c, _ = newContext(http.MethodGet)
-	key, _ := middleware.GetAPIKeyFromContext(c)
-	subject, _ := middleware.GetAuthSubjectFromContext(c)
-	result := &service.OpenAIForwardResult{Usage: service.OpenAIUsage{OutputTokens: 12345}, ResponseID: "seedance:task-ark", VideoTaskSucceeded: true}
-	for i := range 20 {
-		billed := prepareSeedanceCompletionBilling(context.Background(), h, nil, c, key, subject, result.ResponseID, result)
-		if i == 0 {
-			require.NotNil(t, billed)
-			require.Equal(t, "doubao-seedance", billed.BillingModel)
-			require.Equal(t, 12345, billed.Usage.OutputTokens)
-			require.Zero(t, billed.VideoCount)
-		} else {
-			require.Nil(t, billed)
-		}
-	}
-	require.Len(t, bindings.billed, 1)
+	require.Empty(t, bindings.billed, "request path never claims video billing")
 }
 
-func TestSeedancePerSecondLifecycleBillsOnceAndProxiesContent(t *testing.T) {
+func TestSeedancePerSecondLifecycleFreezesPriceAndProxiesContent(t *testing.T) {
 	h, slots, bindings, upstream := newGrokMediaSlotHandler(t, false, false, service.PlatformVolcengine)
 	upstream.call = func(req *http.Request, _ int64) (*http.Response, error) {
 		switch {
@@ -134,13 +124,15 @@ func TestSeedancePerSecondLifecycleBillsOnceAndProxiesContent(t *testing.T) {
 	h.SeedanceTasks(c)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	slots.assertReleased(t)
-	var snapshot service.GrokVideoPendingBilling
-	for _, raw := range bindings.pending {
-		require.NoError(t, json.Unmarshal(raw, &snapshot))
-	}
-	require.Equal(t, service.SeedanceBillingModePerSecond, snapshot.VideoBillingMode)
-	require.Equal(t, 6, snapshot.VideoDurationSeconds)
-	require.Equal(t, "720p", snapshot.VideoResolution)
+	task, err := bindings.tasks.GetByProviderTaskKey(context.Background(), service.VideoTaskProviderSeedance, "seedance:task-ps")
+	require.NoError(t, err)
+	require.NotNil(t, task)
+	require.Equal(t, service.VideoTaskBillingModePerSecond, task.BillingMode)
+	require.Equal(t, 6, task.RequestedDurationSeconds)
+	require.Equal(t, "720p", task.RequestedResolution)
+	snap := service.PriceSnapshotFromMap(task.PriceSnapshot)
+	require.NotNil(t, snap)
+	require.InDelta(t, 0.2, snap.PerSecond["720p"], 1e-12, "720p price is frozen at create time")
 
 	c, w = newContext(http.MethodGet, "/api/v3/contents/generations/tasks/task-ps", "")
 	h.SeedanceTasks(c)
@@ -148,27 +140,34 @@ func TestSeedancePerSecondLifecycleBillsOnceAndProxiesContent(t *testing.T) {
 	require.NotContains(t, w.Body.String(), "upstream.example.com")
 	require.NotContains(t, w.Body.String(), "ep-upstream")
 	require.Contains(t, w.Body.String(), "/api/v3/contents/generations/tasks/task-ps/content")
-	require.Len(t, bindings.billed, 1)
+	require.Empty(t, bindings.billed, "status polling does not bill")
 
 	c, w = newContext(http.MethodGet, "/api/v3/contents/generations/tasks/task-ps/content", "")
 	h.SeedanceTaskContent(c)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Equal(t, "mp4", w.Body.String())
-	require.Len(t, bindings.billed, 1, "status and content share one billing claim")
+	require.Empty(t, bindings.billed, "content download does not bill")
+	task, _ = bindings.tasks.GetByProviderTaskKey(context.Background(), service.VideoTaskProviderSeedance, "seedance:task-ps")
+	require.Equal(t, service.VideoTaskStatusPending, task.Status, "settlement is left to the background worker")
 	slots.assertReleased(t)
 }
 
-func TestSeedanceSucceededWithoutUsageIsClaimedOnceAndNotBilled(t *testing.T) {
-	h, _, bindings, _ := newGrokMediaSlotHandler(t, false, false, service.PlatformVolcengine)
-	c, _ := grokMediaSlotContext(context.Background(), false)
+// 按 token 计费但模型没有可用的输出 token 单价时创建被拒，不会到达上游（避免按 0 元记账，#435）。
+func TestSeedanceTokenModeWithoutPricingIsRejected(t *testing.T) {
+	h, _, bindings, upstream := newGrokMediaSlotHandler(t, false, false, service.PlatformVolcengine)
+	c, w := grokMediaSlotContext(context.Background(), true)
 	key, _ := middleware.GetAPIKeyFromContext(c)
-	subject, _ := middleware.GetAuthSubjectFromContext(c)
-	require.NoError(t, h.gatewayService.StoreGrokVideoPendingBilling(context.Background(), "seedance:task-nousage", subject.UserID, key.ID, service.GrokVideoPendingBilling{Model: "doubao-seedance"}))
-	result := &service.OpenAIForwardResult{ResponseID: "seedance:task-nousage", VideoTaskSucceeded: true}
-	for range 5 {
-		require.Nil(t, prepareSeedanceCompletionBilling(context.Background(), h, zap.NewNop(), c, key, subject, "seedance:task-nousage", result))
+	key.Group.Platform = service.PlatformVolcengine
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks",
+		strings.NewReader(`{"model":"doubao-seedance","content":[{"type":"text","text":"waves"}]}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	before := upstream.calls
+	h.SeedanceTasks(c)
+	require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+	require.Equal(t, before, upstream.calls)
+	for _, task := range bindings.tasks.All() {
+		require.NotEqual(t, service.VideoTaskProviderSeedance, task.Provider)
 	}
-	require.Len(t, bindings.billed, 1, "missing usage is claimed once so it is reported once")
 }
 
 // Seedance 入口只接受 volcengine 或组合分组；OpenAI 分组在选号前即被拒绝。
@@ -209,6 +208,7 @@ func TestSeedanceCompositeGroupRoutesToVolcengine(t *testing.T) {
 	key, _ := middleware.GetAPIKeyFromContext(c)
 	key.Group.Platform = service.PlatformComposite
 	key.Group.AllowVideoGeneration = true
+	key.Group.VideoModelPrices = map[string]map[string]float64{"doubao-seedance": {"720p": 0.2}}
 	c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks",
 		strings.NewReader(`{"model":"doubao-seedance","content":[{"type":"text","text":"waves"}]}`))
 
@@ -216,6 +216,9 @@ func TestSeedanceCompositeGroupRoutesToVolcengine(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Positive(t, selected)
-	require.Len(t, bindings.pending, 1)
+	task, err := bindings.tasks.GetByProviderTaskKey(context.Background(), service.VideoTaskProviderSeedance, "seedance:task-ark")
+	require.NoError(t, err)
+	require.NotNil(t, task)
+	require.Equal(t, selected, task.AccountID)
 	slots.assertReleased(t)
 }

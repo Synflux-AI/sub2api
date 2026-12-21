@@ -81,12 +81,12 @@ func TestPlanSeedanceBillingRejectsUnpricedResolution(t *testing.T) {
 }
 
 func TestPlanSeedanceBillingDraftTaskInheritsDraftDuration(t *testing.T) {
-	cache := newMuseVideoTestCache()
-	svc := &OpenAIGatewayService{cache: cache}
+	repo := NewMemoryVideoTaskRepository()
+	svc := &OpenAIGatewayService{cache: newMuseVideoTestCache(), videoTaskRepo: repo}
 	key := seedancePerSecondAPIKey(map[string]map[string]float64{"seedance-video": {"480p": 0.1, "1080p": 0.4}})
-	require.NoError(t, svc.StoreGrokVideoPendingBilling(context.Background(), SeedanceTaskKey("task-draft"), 1, key.ID, GrokVideoPendingBilling{
-		Model: "seedance-video", VideoBillingMode: SeedanceBillingModePerSecond, VideoResolution: "480p", VideoDurationSeconds: 8,
-	}))
+	repo.Seed(&VideoTask{Provider: VideoTaskProviderSeedance, TaskKey: SeedanceTaskKey("task-draft"), LocalID: "draft",
+		UserID: 1, APIKeyID: key.ID, Model: "seedance-video", BillingMode: VideoTaskBillingModePerSecond,
+		RequestedResolution: "480p", RequestedDurationSeconds: 8, Status: VideoTaskStatusPending})
 	plan, err := svc.PlanSeedanceBilling(context.Background(), key, 1, "seedance-video", []byte(`{"content":[{"type":"draft_task","draft_task":{"id":"task-draft"}}]}`))
 	require.NoError(t, err)
 	require.Equal(t, SeedanceBillingPlan{PerSecond: true, Resolution: "1080p", DurationSeconds: 8}, plan)
@@ -142,14 +142,13 @@ func TestRewriteSeedanceStatusBodyHidesUpstream(t *testing.T) {
 }
 
 func TestSeedanceStatusRewritesModelFromSnapshot(t *testing.T) {
-	cache := newMuseVideoTestCache()
-	svc := &OpenAIGatewayService{httpUpstream: &grokMediaContentUpstreamStub{response: grokMediaContentStatusResponse(`{"id":"task-1","model":"ep-seedance","status":"succeeded","content":{"video_url":"https://upstream.example.com/v.mp4"},"duration":6,"resolution":"720p"}`)}, cache: cache}
+	svc := &OpenAIGatewayService{httpUpstream: &grokMediaContentUpstreamStub{response: grokMediaContentStatusResponse(`{"id":"task-1","model":"ep-seedance","status":"succeeded","content":{"video_url":"https://upstream.example.com/v.mp4"},"duration":6,"resolution":"720p"}`)}, cache: newMuseVideoTestCache()}
 	owner := VideoTaskOwner{UserID: 1, APIKeyID: 21}
-	require.NoError(t, svc.StoreGrokVideoPendingBilling(context.Background(), "seedance:task-1", owner.UserID, owner.APIKeyID, GrokVideoPendingBilling{
-		Model: "seedance-video", OriginalModel: "public-seedance", VideoBillingMode: SeedanceBillingModePerSecond, VideoResolution: "720p", VideoDurationSeconds: 5,
-	}))
+	taskCtx := WithVideoTask(context.Background(), &VideoTask{Provider: VideoTaskProviderSeedance, TaskKey: "seedance:task-1", UpstreamTaskID: "task-1",
+		UserID: 1, APIKeyID: 21, Model: "seedance-video", OriginalModel: "public-seedance", BillingMode: VideoTaskBillingModePerSecond,
+		RequestedResolution: "720p", RequestedDurationSeconds: 5, DurationMaxSeconds: SeedanceMaxBillingDurationSeconds, Status: VideoTaskStatusPending})
 	c, w := grokMediaContentTestContext(http.MethodGet, "/v1/contents/generations/tasks/task-1", nil)
-	result, err := svc.ForwardSeedance(context.Background(), c, seedanceTestAccount(), SeedanceEndpointStatus, owner, "seedance:task-1", nil)
+	result, err := svc.ForwardSeedance(taskCtx, c, seedanceTestAccount(), SeedanceEndpointStatus, owner, "seedance:task-1", nil)
 	require.NoError(t, err)
 	require.Equal(t, "public-seedance", gjson.Get(w.Body.String(), "model").String())
 	require.Equal(t, "http://example.com/v1/contents/generations/tasks/task-1/content", gjson.Get(w.Body.String(), "content.video_url").String())
