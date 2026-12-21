@@ -63,7 +63,7 @@ create 请求 ──► 冻结额度 ──► 写 video_tasks(creating) ──�
 
 ## 4. 数据模型
 
-新增迁移 `backend/migrations/260_video_tasks.sql` 与 Ent schema `backend/ent/schema/video_task.go`。
+新增迁移 `backend/migrations/272_video_tasks.sql` 与 Ent schema `backend/ent/schema/video_task.go`。
 
 ### 4.1 表 `video_tasks`
 
@@ -259,5 +259,5 @@ settling ──记账失败──► 保持 settling 退避重试（金额已固
 - **计价快照**：逐分辨率档位冻结。渠道 `per_request` / `image` 定价档位按次计价（不乘秒数），与原 `calculateOpenAIVideoCost` 一致；非 Grok 模型不使用兜底价。实际分辨率没有冻结价时按已冻结档位中的最高价计。
 - **记账**：worker 直接同步调用 `RecordUsage`（新增 `FixedCost` / `FixedMultiplier`，跳过价格解析），不经 usage 队列；`PricingAt` 取任务创建时间。
 - **冻结**：复用 `ReserveBatchImageBalance` / `ReleaseBatchImageBalance`，幂等键 `video_hold:<local_id>` / `video_release:<local_id>`；释放失败的失败类终态行每轮补释放。
-- **代码位置**：`service/video_task.go`（类型、计价、费用、冻结）、`service/video_task_provider.go`（三家无 `gin.Context` 状态查询与观测映射）、`service/video_task_lifecycle.go`（创建 / 确认 / 中止 / 查询辅助、上下文钩子）、`service/video_task_settlement.go`（worker、告警、心跳）、`repository/video_task_repo.go`、`migrations/260_video_tasks.sql`。
+- **代码位置**：`service/video_task.go`（类型、计价、费用、冻结）、`service/video_task_provider.go`（三家无 `gin.Context` 状态查询与观测映射）、`service/video_task_lifecycle.go`（创建 / 确认 / 中止 / 查询辅助、上下文钩子）、`service/video_task_settlement.go`（worker、告警、心跳）、`repository/video_task_repo.go`、`migrations/272_video_tasks.sql`。
 - **已移除**：handler 中的 `prepare*CompletionBilling` 与 Redis pending / claim / 绑定读写；`MarkResponseCommitted` / `IsResponseCommitted` / `openAITooLargeError` 对 `nil` 的 `gin.Context` 不再 panic。

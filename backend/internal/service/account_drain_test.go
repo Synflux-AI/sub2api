@@ -481,11 +481,11 @@ func TestOpenAIGatewayService_LegacyAndPreviousResponseDrain(t *testing.T) {
 	require.Equal(t, int64(2), newAcc.ID)
 
 	// Load-aware legacy path: sticky hits 1, new session picks 2.
-	selSticky, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "old-legacy", "gpt-5", nil, false, "", false)
+	selSticky, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "old-legacy", "gpt-5", nil, false, "", false, OpenAIUpstreamTransportAny)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), selSticky.Account.ID)
 
-	selNew, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "new-loadaware", "gpt-5", nil, false, "", false)
+	selNew, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "new-loadaware", "gpt-5", nil, false, "", false, OpenAIUpstreamTransportAny)
 	require.NoError(t, err)
 	require.Equal(t, int64(2), selNew.Account.ID)
 
@@ -628,6 +628,59 @@ func TestGeminiMessagesCompatService_DrainBehavior(t *testing.T) {
 	require.Equal(t, int64(2), gotAfterLimit.ID)
 }
 
+func TestAccountDrain_IgnoresReturnedSnapshots(t *testing.T) {
+	ctx := context.Background()
+	past := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	for _, tc := range []struct {
+		name, key string
+		value     any
+	}{
+		{"deadline", AccountExtraDrainUntilKey, past},
+		{"action", AccountExtraDrainAfterActionKey, DrainAfterPause},
+		{"null deadline", AccountExtraDrainUntilKey, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			maintenance := &Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+				Extra: map[string]any{AccountExtraDrainingKey: true, AccountExtraDrainUntilKey: past, AccountExtraDrainAfterActionKey: DrainAfterPause}}
+			active := &Account{ID: 2, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true}
+			repo := &drainTestAccountRepo{accounts: map[int64]*Account{1: maintenance, 2: active}}
+			svc := &adminServiceImpl{accountRepo: repo}
+			snapshot := func() map[string]any {
+				return map[string]any{AccountExtraDrainingKey: true, tc.key: tc.value, "custom_key": "updated"}
+			}
+			_, err := svc.BulkUpdateAccounts(ctx, &BulkUpdateAccountsInput{AccountIDs: []int64{1, 2}, Extra: snapshot()})
+			require.NoError(t, err)
+			require.Nil(t, repo.lastBulkUpdate.Draining)
+			require.Equal(t, map[string]any{"custom_key": "updated"}, repo.lastBulkUpdate.Extra)
+			require.True(t, maintenance.IsDrainExpired())
+			require.False(t, maintenance.IsSchedulable())
+			require.True(t, active.CanAcceptNewSessions())
+
+			edited, err := svc.UpdateAccount(ctx, 2, &UpdateAccountInput{Extra: snapshot()})
+			require.NoError(t, err)
+			require.True(t, edited.CanAcceptNewSessions())
+			_, err = svc.BulkUpdateAccounts(ctx, &BulkUpdateAccountsInput{AccountIDs: []int64{1}, Draining: boolPtr(true), Extra: snapshot()})
+			require.NoError(t, err)
+			require.Equal(t, DrainAfterResume, maintenance.Extra[AccountExtraDrainAfterActionKey])
+			require.True(t, maintenance.GetDrainUntil().After(time.Now()))
+			cleared, err := svc.UpdateAccount(ctx, 1, &UpdateAccountInput{Draining: boolPtr(false), Extra: snapshot()})
+			require.NoError(t, err)
+			require.False(t, cleared.IsDraining())
+		})
+	}
+}
+
+func TestAccountDrain_WhitespaceDeadline(t *testing.T) {
+	past := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	account := &Account{Extra: map[string]any{
+		AccountExtraDrainingKey:         true,
+		AccountExtraDrainUntilKey:       " \t\u3000" + past.Format(time.RFC3339) + "\r\n ",
+		AccountExtraDrainAfterActionKey: DrainAfterResume,
+	}}
+	require.Equal(t, &past, account.GetDrainUntil())
+	require.False(t, account.IsDraining())
+}
+
 func TestAdminService_AccountDrainPassThrough(t *testing.T) {
 	ctx := context.Background()
 	repo := &drainTestAccountRepo{
@@ -659,9 +712,10 @@ func TestAdminService_AccountDrainPassThrough(t *testing.T) {
 
 	// SetAccountDraining toggles extra["draining"] via UpdateExtra and applies default 15m deadline.
 	before := time.Now().UTC()
-	updated, err := svc.SetAccountDraining(ctx, 1, true, nil)
+	updated, err := svc.SetAccountDraining(ctx, 1, true, nil, nil)
 	require.NoError(t, err)
 	require.True(t, updated.IsDraining())
+	require.Equal(t, DrainAfterResume, updated.Extra[AccountExtraDrainAfterActionKey])
 	require.True(t, updated.Schedulable, "enabling drain must not alter schedulable")
 	require.Equal(t, int64(1), repo.lastExtraID)
 	require.Equal(t, true, repo.lastExtraPatch[AccountExtraDrainingKey])
@@ -688,16 +742,29 @@ func TestAdminService_AccountDrainPassThrough(t *testing.T) {
 	require.NotNil(t, stayDraining.GetDrainUntil())
 	require.Equal(t, originalUntil, *stayDraining.GetDrainUntil())
 
+	pause, resume := DrainAfterPause, DrainAfterResume
+	changed, err := svc.UpdateAccount(ctx, 1, &UpdateAccountInput{DrainAfterAction: &pause})
+	require.NoError(t, err)
+	require.Equal(t, originalUntil, *changed.GetDrainUntil())
+	require.Equal(t, pause, changed.Extra[AccountExtraDrainAfterActionKey])
+
 	// SetAccountDraining with duration=0 means unlimited (clears drain_until).
 	zero := 0
-	unlimited, err := svc.SetAccountDraining(ctx, 1, true, &zero)
+	unlimited, err := svc.SetAccountDraining(ctx, 1, true, &zero, nil)
 	require.NoError(t, err)
 	require.True(t, unlimited.IsDraining())
 	require.Nil(t, unlimited.GetDrainUntil())
+	require.Equal(t, pause, unlimited.Extra[AccountExtraDrainAfterActionKey])
+	_, err = svc.SetAccountDraining(ctx, 1, true, &zero, &resume)
+	require.Error(t, err)
+	_, err = svc.UpdateAccount(ctx, 1, &UpdateAccountInput{DrainAfterAction: &resume})
+	require.Error(t, err)
+	_, err = svc.BulkUpdateAccounts(ctx, &BulkUpdateAccountsInput{AccountIDs: []int64{1}, Draining: boolPtr(true), DrainDurationMinutes: &zero, DrainAfterAction: &resume})
+	require.Error(t, err)
 
 	// Invalid negative duration is rejected.
 	neg := -5
-	_, err = svc.SetAccountDraining(ctx, 1, true, &neg)
+	_, err = svc.SetAccountDraining(ctx, 1, true, &neg, nil)
 	require.Error(t, err)
 
 	// Explicit top-level Draining=false overrides stale cloned extra["draining"]=true and clears drain_until.
@@ -708,7 +775,17 @@ func TestAdminService_AccountDrainPassThrough(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, cleared.IsDraining())
 	require.Nil(t, cleared.GetDrainUntil())
+	require.NotContains(t, cleared.Extra, AccountExtraDrainingKey)
+	require.NotContains(t, cleared.Extra, AccountExtraDrainAfterActionKey)
 	require.Equal(t, "final", cleared.Extra["custom_key"])
+
+	// An edit opened before expiry may echo the old extra after automatic recovery.
+	past := time.Now().Add(-time.Minute)
+	repo.accounts[1].SetDrain(true, &past)
+	repo.accounts[1].Extra[AccountExtraDrainAfterActionKey] = resume
+	edited, err := svc.UpdateAccount(ctx, 1, &UpdateAccountInput{Extra: repo.accounts[1].Extra})
+	require.NoError(t, err)
+	require.False(t, edited.IsDraining())
 
 	// BulkUpdateAccounts defaults to 15m drain_until when draining=true and duration omitted.
 	bulkRes, err := svc.BulkUpdateAccounts(ctx, &BulkUpdateAccountsInput{
@@ -719,6 +796,7 @@ func TestAdminService_AccountDrainPassThrough(t *testing.T) {
 	require.Equal(t, 2, bulkRes.Success)
 	require.NotNil(t, repo.lastBulkUpdate.Draining)
 	require.True(t, *repo.lastBulkUpdate.Draining)
+	require.Equal(t, resume, repo.lastBulkUpdate.Extra[AccountExtraDrainAfterActionKey])
 	require.NotNil(t, repo.lastBulkUpdate.DrainUntil)
 	require.False(t, repo.lastBulkUpdate.ClearDrainUntil)
 	require.Equal(t, true, repo.lastBulkUpdate.Extra[AccountExtraDrainingKey])
@@ -747,6 +825,25 @@ func TestAdminService_AccountDrainPassThrough(t *testing.T) {
 	require.True(t, repo.lastBulkUpdate.ClearDrainUntil)
 	require.False(t, repo.accounts[1].IsDraining())
 	require.Nil(t, repo.accounts[1].GetDrainUntil())
+}
+
+func TestAccount_DrainResumeBoundary(t *testing.T) {
+	until := time.Now().UTC().Truncate(time.Second)
+	account := Account{Status: StatusActive, Schedulable: true}
+	account.SetDrain(true, &until)
+	for _, action := range []string{"", DrainAfterPause, "unknown", DrainAfterResume} {
+		if action != "" {
+			account.Extra[AccountExtraDrainAfterActionKey] = action
+		}
+		before, _, _ := account.DrainStateAt(until.Add(-time.Nanosecond))
+		require.True(t, before)
+		resume := action == DrainAfterResume
+		require.Equal(t, !resume, account.IsDrainExpiredAt(until))
+		require.Equal(t, !resume, account.IsDraining())
+		require.Equal(t, resume, account.CanAcceptNewSessions())
+	}
+	account.Schedulable = false
+	require.False(t, account.IsSchedulable())
 }
 
 func TestAccount_DrainDeadlineAndExpiry(t *testing.T) {
@@ -942,6 +1039,10 @@ func TestAccountDrain_NoStickyTTLRefreshWhileDraining_NormalRefreshWhenNotDraini
 			Status: StatusActive, Schedulable: true, Priority: 1, Concurrency: 5, GroupIDs: []int64{groupID},
 		}
 
+		past := time.Now().Add(-time.Minute)
+		normalAcc.SetDrain(true, &past)
+		normalAcc.Extra[AccountExtraDrainAfterActionKey] = DrainAfterResume
+
 		cache := newDrainTrackingGatewayCache(map[string]int64{
 			"openai:sess-drain":  1,
 			"openai:sess-normal": 2,
@@ -1055,7 +1156,7 @@ func TestAccountDrain_NoStickyTTLRefreshWhileDraining_NormalRefreshWhenNotDraini
 		require.Equal(t, int64(1), acc.ID)
 		require.Equal(t, 0, cache.refreshCounts["openai:legacy-drain"])
 
-		sel, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "legacy-drain", "gpt-5", nil, false, "", false)
+		sel, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "legacy-drain", "gpt-5", nil, false, "", false, OpenAIUpstreamTransportAny)
 		require.NoError(t, err)
 		require.Equal(t, int64(1), sel.Account.ID)
 		require.Equal(t, 0, cache.refreshCounts["openai:legacy-drain"])
@@ -1066,7 +1167,7 @@ func TestAccountDrain_NoStickyTTLRefreshWhileDraining_NormalRefreshWhenNotDraini
 		require.Equal(t, int64(2), accNorm.ID)
 		require.Equal(t, 1, cache.refreshCounts["openai:legacy-normal"])
 
-		selNorm, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "legacy-normal", "gpt-5", nil, false, "", false)
+		selNorm, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "legacy-normal", "gpt-5", nil, false, "", false, OpenAIUpstreamTransportAny)
 		require.NoError(t, err)
 		require.Equal(t, int64(2), selNorm.Account.ID)
 		require.Equal(t, 2, cache.refreshCounts["openai:legacy-normal"])

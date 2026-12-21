@@ -256,3 +256,54 @@ func TestNonStreamingTerminalFailureFailover_NilAccountProposesNothing(t *testin
 		c, newNonStreamingSSEResponse(), nil, false, "response.failed", payload,
 		"Selected model is at capacity. Please try a different model."))
 }
+
+func TestNonStreamingSSEToJSONMarksPolicyBeforeCompactFallback(t *testing.T) {
+	for _, passthrough := range []bool{false, true} {
+		for _, kind := range []string{"response.failed", "error"} {
+			c, w := newNonStreamingFailoverContext(t)
+			c.Request = httptest.NewRequest("POST", "/v1/responses/compact", nil)
+			svc := newNonStreamingFailoverService()
+			data := `{"type":"` + kind + `","error":{"code":"moderation_blocked","type":"server_error","message":"model not found"}}`
+			if kind == "response.failed" {
+				data = `{"type":"response.failed","response":{"error":{"code":"moderation_blocked","type":"server_error","message":"model not found"},"usage":{"input_tokens":9,"output_tokens":2}}}`
+			}
+			require.NotNil(t, newOpenAICompactFallbackSignal(c, []byte(data), "model not found"))
+			body := sseTerminalBody(kind, data)
+			var err error
+			if passthrough {
+				_, err = svc.handlePassthroughSSEToJSON(newNonStreamingSSEResponse(), c, newNonStreamingFailoverAccount(), body, "model", "model")
+			} else {
+				_, err = svc.handleSSEToJSON(newNonStreamingSSEResponse(), c, newNonStreamingFailoverAccount(), body, "model", "model")
+			}
+			require.Error(t, err)
+			require.True(t, w.Body.Len() > 0)
+			var failover *UpstreamFailoverError
+			require.NotErrorAs(t, err, &failover)
+			_, compact := asOpenAICompactFallbackSignal(err)
+			require.False(t, compact)
+			mark := GetOpsCyberPolicy(c)
+			require.NotNil(t, mark)
+			require.Equal(t, "content_policy", mark.Code)
+			if kind == "error" {
+				require.Zero(t, mark.UpstreamInTok)
+				require.Zero(t, mark.UpstreamOutTok)
+				continue
+			}
+			logs := &openAIRecordUsageLogRepoStub{inserted: true}
+			users := &openAIRecordUsageUserRepoStub{}
+			billing := newOpenAIRecordUsageServiceForTest(logs, users, &openAIRecordUsageSubRepoStub{}, nil)
+			billing.RecordCyberPolicyUsageLog(c.Request.Context(), CyberPolicyUsageInput{
+				APIKey: &APIKey{ID: 2, User: &User{ID: 1}}, Account: &Account{ID: 3},
+				RequestID: "nonstream-failed", Model: "gpt-5.1",
+				InputTokens: mark.UpstreamInTok, OutputTokens: mark.UpstreamOutTok,
+			})
+			require.NotNil(t, logs.lastLog)
+			require.Equal(t, 9, logs.lastLog.InputTokens)
+			require.Equal(t, 2, logs.lastLog.OutputTokens)
+			require.False(t, logs.lastLog.Stream)
+			expected := expectedOpenAICost(t, billing, "gpt-5.1", OpenAIUsage{InputTokens: 9, OutputTokens: 2}, 1.1)
+			require.Equal(t, 1, users.deductCalls)
+			require.InDelta(t, expected.ActualCost, users.lastAmount, 1e-12)
+		}
+	}
+}

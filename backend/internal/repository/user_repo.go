@@ -29,6 +29,7 @@ import (
 )
 
 type userRepository struct {
+	*NotificationEmailRepository
 	client *dbent.Client
 	sql    sqlExecutor
 }
@@ -40,7 +41,8 @@ func NewUserRepository(client *dbent.Client, sqlDB *sql.DB) service.UserReposito
 }
 
 func newUserRepositoryWithSQL(client *dbent.Client, sqlq sqlExecutor) *userRepository {
-	return &userRepository{client: client, sql: sqlq}
+	db, _ := sqlq.(*sql.DB)
+	return &userRepository{client: client, sql: sqlq, NotificationEmailRepository: NewNotificationEmailRepository(db)}
 }
 
 func (r *userRepository) Create(ctx context.Context, userIn *service.User) error {
@@ -294,6 +296,9 @@ func (r *userRepository) Update(ctx context.Context, userIn *service.User, field
 	oldEmail := existing.Email
 
 	updateOp := txClient.User.UpdateOneID(userIn.ID)
+	if fields.ModerationBan {
+		updateOp.Where(dbuser.StatusEQ(service.StatusActive), dbuser.RoleNEQ(service.RoleAdmin))
+	}
 	if fields.Email {
 		updateOp = updateOp.SetEmail(userIn.Email)
 	}

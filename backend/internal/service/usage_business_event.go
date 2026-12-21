@@ -97,6 +97,7 @@ func emitUsageBusinessEvent(ctx context.Context, log *UsageLog) {
 	usageAppendStringPtr(&fields, "billing_mode", log.BillingMode)
 	appendIf(zap.Bool("cache_ttl_overridden", log.CacheTTLOverridden), log.CacheTTLOverridden)
 	appendIf(zap.Bool("long_context_billing_applied", log.LongContextBillingApplied), log.LongContextBillingApplied)
+	usageAppendStringPtr(&fields, "billing_waived_reason", log.BillingWaivedReason)
 
 	// Request shape. request_type is the normalized enum; stream / openai_ws_mode
 	// are its legacy projections and are only emitted when actually set.

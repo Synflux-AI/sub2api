@@ -1464,6 +1464,7 @@ export interface Account {
   concurrency: number
   load_factor?: number | null
   current_concurrency?: number // Real-time concurrency count from Redis
+  concurrency_unknown?: boolean
   scheduler_score?: {
     base_score: number
     sticky_score?: number
@@ -1487,6 +1488,7 @@ export interface Account {
   // Rate limit & scheduling fields
   schedulable: boolean
   draining?: boolean
+  drain_after_action?: DrainAfterAction
   drain_until?: string | null
   rate_limited_at: string | null
   rate_limit_reset_at: string | null
@@ -1573,6 +1575,8 @@ export interface Account {
 
 // The admin account list may return this compact shape when lite=1. Detail
 // operations still use Account from /admin/accounts/:id.
+export type DrainAfterAction = 'resume' | 'pause'
+
 export type AccountListItem = Omit<Account, 'groups'>
 
 export interface AccountSchedulerGroupScore {
@@ -1801,6 +1805,7 @@ export interface UpdateAccountRequest {
   rate_multiplier?: number // Account billing multiplier (>=0, 0 means free)
   schedulable?: boolean
   draining?: boolean
+  drain_after_action?: DrainAfterAction
   drain_duration_minutes?: number | null
   status?: 'active' | 'inactive' | 'error'
   group_ids?: number[]
@@ -1946,6 +1951,7 @@ export interface CodexSessionImportRequest {
   skip_default_group_bind?: boolean
   confirm_mixed_channel_risk?: boolean
   sync_upstream_models?: boolean
+  schedulable?: boolean
   item_overrides?: CodexSessionImportItemOverride[]
 }
 
@@ -2038,6 +2044,8 @@ export interface UsageLog {
   actual_cost: number
   rate_multiplier: number
   long_context_billing_applied: boolean
+  /** 非空表示请求以错误结束、免收客户费用（actual_cost=0），如 stream_error_before_content */
+  billing_waived_reason?: string | null
   billing_type: number
 
   request_type?: UsageRequestType
@@ -2099,6 +2107,7 @@ export interface UsageResponseOutcome {
   error_type?: string
   refusal?: boolean
   tool_call?: boolean
+  content_block?: boolean
   has_output: boolean
   terminal: boolean
   missing_finish_reason?: boolean
@@ -2123,6 +2132,13 @@ export interface AdminUsageLog extends UsageLog {
   // 渠道 ID 和计费等级（仅管理员可见）
   channel_id?: number | null
   billing_tier?: string | null
+
+  // 内容风控摘要（仅管理员可见）
+  moderation_status?: 'passed' | 'cache_hit' | 'error_bypass' | 'log_only_flagged' | null
+  moderation_highest_score?: number | null
+  moderation_highest_category?: string | null
+  moderation_input_tokens?: number | null
+  moderation_error?: string | null
 
   // 最小账号信息（仅管理员接口返回）
   account?: UsageLogAccountSummary
@@ -2766,6 +2782,12 @@ export interface ScheduledTestResult {
   started_at: string
   finished_at: string
   created_at: string
+  verdict?: 'normal' | 'suspect' | 'degraded' | 'invalid'
+  failed_rules?: string[]
+  svg_bytes?: number
+  curve_commands?: number
+  primitive_count?: number
+  group_count?: number
 }
 
 export interface CreateScheduledTestPlanRequest {

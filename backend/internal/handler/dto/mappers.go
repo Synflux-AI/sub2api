@@ -83,6 +83,10 @@ func APIKeyFromService(k *service.APIKey) *APIKey {
 		return nil
 	}
 	out := &APIKey{
+		ModerationBanned:    k.ModerationBannedAt != nil,
+		ModerationBannedAt:  k.ModerationBannedAt,
+		ModerationBanReason: k.ModerationBanReason,
+
 		ID:                 k.ID,
 		UserID:             k.UserID,
 		Key:                k.Key,
@@ -243,6 +247,12 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 	}
 	redactedCreds, credsStatus := RedactCredentials(a.Credentials)
 	extra := redactAccountManagedExtra(a.Extra)
+	draining, until, action := a.DrainStateAt(time.Now())
+	if !draining {
+		delete(extra, service.AccountExtraDrainingKey)
+		delete(extra, service.AccountExtraDrainUntilKey)
+		delete(extra, service.AccountExtraDrainAfterActionKey)
+	}
 	var ollamaCloudUsage *service.OllamaCloudUsageState
 	// platform=ollama_cloud 一律下发 state：不合格账号（反代 base_url、oauth
 	// 类型）也要把 EligibleReason 送到前端用量格做可解释提示。legacy 宿主
@@ -283,8 +293,9 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 		CreatedAt:               a.CreatedAt,
 		UpdatedAt:               a.UpdatedAt,
 		Schedulable:             a.Schedulable,
-		Draining:                a.IsDraining(),
-		DrainUntil:              a.GetDrainUntil(),
+		Draining:                draining,
+		DrainUntil:              until,
+		DrainAfterAction:        action,
 		RateLimitedAt:           a.RateLimitedAt,
 		RateLimitResetAt:        a.RateLimitResetAt,
 		OverloadUntil:           a.OverloadUntil,
@@ -491,7 +502,7 @@ func AccountListItemFromAccount(a *Account) *AccountListItem {
 		Concurrency: a.Concurrency, LoadFactor: a.LoadFactor, Priority: a.Priority, RateMultiplier: a.RateMultiplier,
 		Status: a.Status, ErrorMessage: a.ErrorMessage, LastUsedAt: a.LastUsedAt, ExpiresAt: a.ExpiresAt,
 		AutoPauseOnExpired: a.AutoPauseOnExpired, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
-		Schedulable: a.Schedulable, Draining: a.Draining, DrainUntil: a.DrainUntil, RateLimitedAt: a.RateLimitedAt, RateLimitResetAt: a.RateLimitResetAt,
+		Schedulable: a.Schedulable, Draining: a.Draining, DrainUntil: a.DrainUntil, DrainAfterAction: a.DrainAfterAction, RateLimitedAt: a.RateLimitedAt, RateLimitResetAt: a.RateLimitResetAt,
 		OverloadUntil: a.OverloadUntil, TempUnschedulableUntil: a.TempUnschedulableUntil,
 		TempUnschedulableReason: a.TempUnschedulableReason, SessionWindowStart: a.SessionWindowStart,
 		SessionWindowEnd: a.SessionWindowEnd, SessionWindowStatus: a.SessionWindowStatus,
@@ -827,6 +838,7 @@ func usageLogFromServiceUser(l *service.UsageLog) UsageLog {
 		ActualCost:                l.ActualCost,
 		RateMultiplier:            l.RateMultiplier,
 		LongContextBillingApplied: l.LongContextBillingApplied,
+		BillingWaivedReason:       l.BillingWaivedReason,
 		BillingType:               l.BillingType,
 		RequestType:               requestType.String(),
 		Stream:                    stream,
@@ -907,20 +919,25 @@ func UsageLogFromServiceAdmin(l *service.UsageLog) *AdminUsageLog {
 	usageLog := usageLogFromServiceUser(l)
 	usageLog.UpstreamEndpoint = l.UpstreamEndpoint
 	out := &AdminUsageLog{
-		UsageLog:                usageLog,
-		UpstreamModel:           l.UpstreamModel,
-		UpstreamReasoningEffort: adminUpstreamReasoningEffort(l),
-		UpstreamResponseModel:   l.UpstreamResponseModel,
-		UpstreamModelMismatch:   l.UpstreamModelMismatch,
-		ChannelID:               l.ChannelID,
-		ModelMappingChain:       l.ModelMappingChain,
-		UpstreamRequestID:       l.UpstreamRequestID,
-		ResponseOutcome:         l.ResponseOutcome,
-		BillingTier:             l.BillingTier,
-		AccountRateMultiplier:   l.AccountRateMultiplier,
-		AccountStatsCost:        l.AccountStatsCost,
-		IPAddress:               l.IPAddress,
-		Account:                 AccountSummaryFromService(l.Account),
+		UsageLog:                  usageLog,
+		UpstreamModel:             l.UpstreamModel,
+		UpstreamReasoningEffort:   adminUpstreamReasoningEffort(l),
+		UpstreamResponseModel:     l.UpstreamResponseModel,
+		UpstreamModelMismatch:     l.UpstreamModelMismatch,
+		ChannelID:                 l.ChannelID,
+		ModelMappingChain:         l.ModelMappingChain,
+		UpstreamRequestID:         l.UpstreamRequestID,
+		ResponseOutcome:           l.ResponseOutcome,
+		BillingTier:               l.BillingTier,
+		AccountRateMultiplier:     l.AccountRateMultiplier,
+		AccountStatsCost:          l.AccountStatsCost,
+		IPAddress:                 l.IPAddress,
+		ModerationStatus:          l.ModerationStatus,
+		ModerationHighestScore:    l.ModerationHighestScore,
+		ModerationHighestCategory: l.ModerationHighestCategory,
+		ModerationInputTokens:     l.ModerationInputTokens,
+		ModerationError:           l.ModerationError,
+		Account:                   AccountSummaryFromService(l.Account),
 	}
 	if l.User != nil {
 		out.UserEmail = l.User.Email

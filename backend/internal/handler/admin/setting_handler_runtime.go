@@ -250,20 +250,21 @@ func toDTOOpenAIOAuthOverloadQuarantineSettings(settings *service.OpenAIOAuthOve
 		patterns = []string{}
 	}
 	return dto.OpenAIOAuthOverloadQuarantineSettings{
-		OAuthSameAccountRetryMax:    settings.OAuthSameAccountRetryMax,
-		FeedStickyEscape:            settings.FeedStickyEscape,
-		Enabled:                     settings.Enabled,
-		WindowSeconds:               settings.WindowSeconds,
-		MinSamples:                  settings.MinSamples,
-		OverloadRateThreshold:       settings.OverloadRateThreshold,
-		ConsecutiveOverloadLimit:    settings.ConsecutiveOverloadLimit,
-		ExcludeModelPatterns:        patterns,
-		QuarantineHours:             settings.QuarantineHours,
-		Action:                      settings.Action,
-		NotifyLarkEnabled:           settings.NotifyLarkEnabled,
-		NotifyLarkWebhookURL:        service.MaskLarkWebhookURL(settings.NotifyLarkWebhookURL),
-		NotifyLarkWebhookConfigured: strings.TrimSpace(settings.NotifyLarkWebhookURL) != "",
-		AlertCooldownMinutes:        settings.AlertCooldownMinutes,
+		OAuthSameAccountRetryMax:      settings.OAuthSameAccountRetryMax,
+		FeedStickyEscape:              settings.FeedStickyEscape,
+		IncludeRouteRateLimitExceeded: settings.IncludeRouteRateLimitExceeded,
+		Enabled:                       settings.Enabled,
+		WindowSeconds:                 settings.WindowSeconds,
+		MinSamples:                    settings.MinSamples,
+		OverloadRateThreshold:         settings.OverloadRateThreshold,
+		ConsecutiveOverloadLimit:      settings.ConsecutiveOverloadLimit,
+		ExcludeModelPatterns:          patterns,
+		QuarantineHours:               settings.QuarantineHours,
+		Action:                        settings.Action,
+		NotifyLarkEnabled:             settings.NotifyLarkEnabled,
+		NotifyLarkWebhookURL:          service.MaskLarkWebhookURL(settings.NotifyLarkWebhookURL),
+		NotifyLarkWebhookConfigured:   strings.TrimSpace(settings.NotifyLarkWebhookURL) != "",
+		AlertCooldownMinutes:          settings.AlertCooldownMinutes,
 	}
 }
 
@@ -280,19 +281,20 @@ func (h *SettingHandler) GetOpenAIOAuthOverloadQuarantineSettings(c *gin.Context
 
 // UpdateOpenAIOAuthOverloadQuarantineSettingsRequest 更新 OpenAI OAuth 过载重试与滑窗熔断配置请求
 type UpdateOpenAIOAuthOverloadQuarantineSettingsRequest struct {
-	OAuthSameAccountRetryMax *int      `json:"oauth_same_account_retry_max"`
-	FeedStickyEscape         *bool     `json:"feed_sticky_escape"`
-	Enabled                  *bool     `json:"enabled"`
-	WindowSeconds            *int      `json:"window_seconds"`
-	MinSamples               *int      `json:"min_samples"`
-	OverloadRateThreshold    *float64  `json:"overload_rate_threshold"`
-	ConsecutiveOverloadLimit *int      `json:"consecutive_overload_limit"`
-	ExcludeModelPatterns     *[]string `json:"exclude_model_patterns"`
-	QuarantineHours          *int      `json:"quarantine_hours"`
-	Action                   *string   `json:"action"`
-	NotifyLarkEnabled        *bool     `json:"notify_lark_enabled"`
-	NotifyLarkWebhookURL     *string   `json:"notify_lark_webhook_url"`
-	AlertCooldownMinutes     *int      `json:"alert_cooldown_minutes"`
+	OAuthSameAccountRetryMax      *int      `json:"oauth_same_account_retry_max"`
+	FeedStickyEscape              *bool     `json:"feed_sticky_escape"`
+	IncludeRouteRateLimitExceeded *bool     `json:"include_route_rate_limit_exceeded"`
+	Enabled                       *bool     `json:"enabled"`
+	WindowSeconds                 *int      `json:"window_seconds"`
+	MinSamples                    *int      `json:"min_samples"`
+	OverloadRateThreshold         *float64  `json:"overload_rate_threshold"`
+	ConsecutiveOverloadLimit      *int      `json:"consecutive_overload_limit"`
+	ExcludeModelPatterns          *[]string `json:"exclude_model_patterns"`
+	QuarantineHours               *int      `json:"quarantine_hours"`
+	Action                        *string   `json:"action"`
+	NotifyLarkEnabled             *bool     `json:"notify_lark_enabled"`
+	NotifyLarkWebhookURL          *string   `json:"notify_lark_webhook_url"`
+	AlertCooldownMinutes          *int      `json:"alert_cooldown_minutes"`
 }
 
 // UpdateOpenAIOAuthOverloadQuarantineSettings 更新 OpenAI OAuth 过载重试与滑窗熔断配置
@@ -317,6 +319,9 @@ func (h *SettingHandler) UpdateOpenAIOAuthOverloadQuarantineSettings(c *gin.Cont
 	}
 	if req.FeedStickyEscape != nil {
 		settings.FeedStickyEscape = *req.FeedStickyEscape
+	}
+	if req.IncludeRouteRateLimitExceeded != nil {
+		settings.IncludeRouteRateLimitExceeded = *req.IncludeRouteRateLimitExceeded
 	}
 	if req.Enabled != nil {
 		settings.Enabled = *req.Enabled

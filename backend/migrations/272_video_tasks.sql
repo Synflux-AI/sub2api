@@ -1,4 +1,4 @@
--- 260_video_tasks.sql
+-- 272_video_tasks.sql
 -- 异步视频任务的服务端结算记录（#435）：Grok / Muse / Seedance 共用。
 -- 取代原先存放在 Redis 的计费快照（grok_video_pending）、一次性计费抢占（grok_video_billed）
 -- 与任务账号绑定（openai:grok-video），由后台 worker 独立跟踪上游状态并结算，与客户端查询 / 下载无关。

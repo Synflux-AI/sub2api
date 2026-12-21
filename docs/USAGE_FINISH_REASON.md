@@ -1,18 +1,40 @@
 # 用量结束原因（finish_reason）
 
-用量明细记录每次上游响应"怎么结束的"，用于排查 HTTP 200 但内容异常的请求（拒答、内容过滤、截断等）。观测结果**只用于展示与筛选**，不参与计费、换号、SLA 或账号健康度判断，也不保存任何响应正文。
+用量明细记录每次上游响应"怎么结束的"，用于排查 HTTP 200 但内容异常的请求（拒答、内容过滤、截断等）。观测结果主要用于展示与筛选，不参与换号、SLA 或账号健康度判断，也不保存任何响应正文；唯一参与计费的是下文「报错免收」一节的判定。
 
 ## 存储
 
 | 列 | 说明 |
 | --- | --- |
 | `usage_logs.finish_reason` | 按固定优先级汇总的标准化原因，用于列表展示与筛选（迁移 246） |
-| `usage_logs.response_outcome` | JSONB，保留上游原始事实：协议、Responses `status`、原始 `stop_reason` / `finish_reason`、多 choice 原因、`incomplete_details.reason`、Anthropic `stop_details`、错误类型，以及 `refusal` / `tool_call` / `has_output` / `terminal` / `missing_finish_reason` / `client_disconnected` 标记 |
+| `usage_logs.billing_waived_reason` | 非空表示该请求免收客户费用（`actual_cost=0`），见下文「报错免收」（迁移 263） |
+| `usage_logs.response_outcome` | JSONB，保留上游原始事实：协议、Responses `status`、原始 `stop_reason` / `finish_reason`、多 choice 原因、`incomplete_details.reason`、Anthropic `stop_details`、错误类型，以及 `refusal` / `tool_call` / `content_block` / `has_output` / `terminal` / `missing_finish_reason` / `client_disconnected` 标记 |
 
 - `finish_reason` 为 `NULL` 表示历史行或未采集路径，**不能**视为 `stop`。
 - `response_outcome` 只在非正常结束时写入：`stop` / `tool_use` 的事实几乎都能由 `finish_reason` 推出，为控制热表体积不写；但客户端中途断开的行仍会写入。
 - `response_outcome` 仅管理端可见，用户侧只返回 `finish_reason`。
 - 迁移 247 的部分索引只覆盖异常结束集合与 `unknown`（字面量谓词，需与代码中的 `AbnormalReasons` 保持一致，有集成测试守护）；按 `stop` 等正常原因筛选不走该索引。
+
+## 报错免收（billing_waived_reason）
+
+Anthropic 上游先回 HTTP 200 并下发 `message_start`（其中已带 `input_tokens`），随后在流里补一帧 `event: error` 或直接断流时，客户端看到的是一次失败。这类请求不再按 `message_start` 的 input 向客户收费（#409）。
+
+判定条件（全部满足才免收，`streamErrorBillingWaivedReason`）：
+
+- 协议为 Anthropic Messages，且是流式请求；
+- 流以错误结束，且有正面证据：观察到流内 `error` 事件；或既没有终态（`message_stop` 或 `data: [DONE]`，与网关判定流正常结束的口径一致），也没有在 `message_delta` 里拿到 `stop_reason`（上游已回报 `stop_reason`、只是缺 `message_stop` 时照常计费）；
+- 没有交付任何 content block（`response_outcome.content_block=false`，thinking 块也算已交付）；
+- 不是客户端先行断开（`client_disconnected=false`）。
+
+免收时：
+
+- `actual_cost` 置 0，不扣余额 / 订阅用量 / API Key 配额与限速；
+- token、各分项成本与 `total_cost` 照常落库，账号成本统计（`account_stats_cost`）与账号配额照常计算——上游是否向我们收费与是否向客户收费是两回事；
+- `billing_waived_reason` 写 `stream_error_before_content`，管理端用量明细在费用旁显示「报错未计费」标记；同时打一条 `billing.stream_error_waived` 结构化日志，便于按账号统计免收量。
+
+`billing_waived_reason` 只是免收原因枚举，管理端与用户侧用量接口都会返回，用于解释 `actual_cost=0`；`response_outcome` 仍仅管理端可见。池委派到 OpenAI 网关计费链（如 Anthropic 原生上游）的请求同样适用本判定。
+
+已交付任何 content block 后再报错的请求仍按已观测的 usage 计费；观测缺失（`response_outcome` 为空）的路径保持原有计费口径。
 
 ## 标准化取值
 

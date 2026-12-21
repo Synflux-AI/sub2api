@@ -316,7 +316,7 @@ func (r *usageLogRepository) GetUsageTrendWithUsageFilters(ctx context.Context, 
 }
 
 func (r *usageLogRepository) getUsageTrendWithUsageFilters(ctx context.Context, startTime, endTime time.Time, granularity string, filters UsageLogFilters) (results []TrendDataPoint, err error) {
-	if filters.OutputTokens == nil && !filters.IncludeLatency && shouldUsePreaggregatedTrend(granularity, filters.UserID, filters.APIKeyID, filters.AccountID, filters.GroupID, filters.Model, filters.RequestType, filters.Stream, filters.BillingType, filters.BillingMode, filters.UpstreamModelMismatch, filters.NativeCompactionV2) && len(filters.UserIDs) == 0 && len(filters.APIKeyIDs) == 0 && len(filters.AccountIDs) == 0 && len(filters.GroupIDs) == 0 && len(filters.Models) == 0 {
+	if filters.OutputTokens == nil && filters.ModerationStatus == "" && filters.ModerationScoreMin == nil && filters.ModerationScoreMax == nil && !filters.IncludeLatency && shouldUsePreaggregatedTrend(granularity, filters.UserID, filters.APIKeyID, filters.AccountID, filters.GroupID, filters.Model, filters.RequestType, filters.Stream, filters.BillingType, filters.BillingMode, filters.UpstreamModelMismatch, filters.NativeCompactionV2) && len(filters.UserIDs) == 0 && len(filters.APIKeyIDs) == 0 && len(filters.AccountIDs) == 0 && len(filters.GroupIDs) == 0 && len(filters.Models) == 0 {
 		aggregated, aggregatedErr := r.getUsageTrendFromAggregates(ctx, startTime, endTime, granularity)
 		if aggregatedErr == nil && len(aggregated) > 0 {
 			return aggregated, nil

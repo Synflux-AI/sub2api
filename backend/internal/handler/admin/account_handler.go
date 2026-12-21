@@ -169,6 +169,7 @@ type UpdateAccountRequest struct {
 	Status                  string            `json:"status" binding:"omitempty,oneof=active inactive error"`
 	Draining                *bool             `json:"draining"`
 	DrainDurationMinutes    *int              `json:"drain_duration_minutes"`
+	DrainAfterAction        *string           `json:"drain_after_action" binding:"omitempty,oneof=resume pause"`
 	GroupIDs                *[]int64          `json:"group_ids"`
 	ExpiresAt               *int64            `json:"expires_at"`
 	AutoPauseOnExpired      *bool             `json:"auto_pause_on_expired"`
@@ -193,6 +194,7 @@ type BulkUpdateAccountsRequest struct {
 	Schedulable             *bool                     `json:"schedulable"`
 	Draining                *bool                     `json:"draining"`
 	DrainDurationMinutes    *int                      `json:"drain_duration_minutes"`
+	DrainAfterAction        *string                   `json:"drain_after_action" binding:"omitempty,oneof=resume pause"`
 	GroupIDs                *[]int64                  `json:"group_ids"`
 	Credentials             map[string]any            `json:"credentials"`
 	Extra                   map[string]any            `json:"extra"`
@@ -221,6 +223,7 @@ type AccountWithConcurrency struct {
 	*dto.Account
 	simpleMode         bool                         `json:"-"`
 	CurrentConcurrency int                          `json:"current_concurrency"`
+	ConcurrencyUnknown bool                         `json:"concurrency_unknown,omitempty"`
 	SchedulerScore     *AccountSchedulerScore       `json:"scheduler_score,omitempty"`
 	SchedulerScores    []AccountSchedulerGroupScore `json:"scheduler_scores,omitempty"`
 	// 以下字段仅对 Anthropic OAuth/SetupToken 账号有效，且仅在启用相应功能时返回
@@ -242,6 +245,7 @@ type AccountWithConcurrency struct {
 type AccountListItemWithConcurrency struct {
 	*dto.AccountListItem
 	CurrentConcurrency int                          `json:"current_concurrency"`
+	ConcurrencyUnknown bool                         `json:"concurrency_unknown,omitempty"`
 	SchedulerScore     *AccountSchedulerScore       `json:"scheduler_score,omitempty"`
 	SchedulerScores    []AccountSchedulerGroupScore `json:"scheduler_scores,omitempty"`
 	CurrentWindowCost  *float64                     `json:"current_window_cost,omitempty"`
@@ -696,6 +700,10 @@ func (h *AccountHandler) listAccountSchedulerScoreFilterPool(
 	return accounts
 }
 
+func (h *AccountHandler) newAccountListMetrics() *service.AccountListMetrics {
+	return &service.AccountListMetrics{Concurrency: h.concurrencyService, Ollama: h.ollamaCloudUsage, OpenCode: h.opencodeGoUsage}
+}
+
 // List handles listing all accounts with pagination
 // GET /api/v1/admin/accounts
 func (h *AccountHandler) List(c *gin.Context) {
@@ -740,7 +748,8 @@ func (h *AccountHandler) List(c *gin.Context) {
 		return
 	}
 
-	accounts, total, err := h.adminService.ListAccounts(c.Request.Context(), page, pageSize, platform, accountType, status, search, groupID, privacyMode, sortBy, sortOrder, proxyID)
+	metrics := h.newAccountListMetrics()
+	accounts, total, err := h.adminService.ListAccounts(metrics.WithContext(c.Request.Context()), page, pageSize, platform, accountType, status, search, groupID, privacyMode, sortBy, sortOrder, proxyID)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -750,17 +759,9 @@ func (h *AccountHandler) List(c *gin.Context) {
 		for index := range accounts {
 			accountPointers[index] = &accounts[index]
 		}
-		if h.ollamaCloudUsage != nil {
-			if err := h.ollamaCloudUsage.ResolveAccounts(c.Request.Context(), accountPointers); err != nil {
-				response.ErrorFrom(c, err)
-				return
-			}
-		}
-		if h.opencodeGoUsage != nil {
-			if err := h.opencodeGoUsage.ResolveOpenCodeGoUsageAccounts(c.Request.Context(), accountPointers); err != nil {
-				response.ErrorFrom(c, err)
-				return
-			}
+		if err := metrics.ResolveUsage(c.Request.Context(), accountPointers); err != nil {
+			response.ErrorFrom(c, err)
+			return
 		}
 	}
 
@@ -770,7 +771,7 @@ func (h *AccountHandler) List(c *gin.Context) {
 		accountIDs[i] = acc.ID
 	}
 
-	concurrencyCounts := make(map[int64]int)
+	concurrencyCounts := metrics.Counts
 	var windowCosts map[int64]float64
 	var activeSessions map[int64]int
 	var rpmCounts map[int64]int
@@ -789,11 +790,9 @@ func (h *AccountHandler) List(c *gin.Context) {
 		schedulerScores, schedulerGroupScores = h.buildOpenAIAccountSchedulerScores(c.Request.Context(), accounts, schedulerFilterPool)
 	}
 
-	// 始终获取并发数（Redis ZCARD，极低开销）
-	if h.concurrencyService != nil {
-		if cc, ccErr := h.concurrencyService.GetAccountConcurrencyBatch(c.Request.Context(), accountIDs); ccErr == nil && cc != nil {
-			concurrencyCounts = cc
-		}
+	if concurrencyCounts == nil {
+		metrics.LoadCounts(c.Request.Context(), accountIDs)
+		concurrencyCounts = metrics.Counts
 	}
 
 	// 账号健康分（开启健康度调度时返回；Redis pipeline 批量读，低开销）
@@ -889,10 +888,12 @@ func (h *AccountHandler) List(c *gin.Context) {
 				accountResponse.GroupIDs = filterSimpleModeGroupIDs(accountResponse.GroupIDs, simpleModeCompositeServiceGroupIDs(acc))
 			}
 		}
+		count, known := concurrencyCounts[acc.ID]
 		item := AccountWithConcurrency{
 			Account:            accountResponse,
 			simpleMode:         h.isSimpleMode(),
-			CurrentConcurrency: concurrencyCounts[acc.ID],
+			CurrentConcurrency: count,
+			ConcurrencyUnknown: !known,
 			SchedulerScore:     schedulerScores[acc.ID],
 			SchedulerScores:    schedulerGroupScores[acc.ID],
 		}
@@ -949,6 +950,7 @@ func (h *AccountHandler) List(c *gin.Context) {
 			compact[i] = AccountListItemWithConcurrency{
 				AccountListItem:    dto.AccountListItemFromAccount(item.Account),
 				CurrentConcurrency: item.CurrentConcurrency,
+				ConcurrencyUnknown: item.ConcurrencyUnknown,
 				SchedulerScore:     item.SchedulerScore,
 				SchedulerScores:    item.SchedulerScores,
 				CurrentWindowCost:  item.CurrentWindowCost,
@@ -1329,6 +1331,7 @@ func (h *AccountHandler) Update(c *gin.Context) {
 		Status:                req.Status,
 		Draining:              req.Draining,
 		DrainDurationMinutes:  req.DrainDurationMinutes,
+		DrainAfterAction:      req.DrainAfterAction,
 		GroupIDs:              req.GroupIDs,
 		ExpiresAt:             req.ExpiresAt,
 		AutoPauseOnExpired:    req.AutoPauseOnExpired,
@@ -2550,6 +2553,7 @@ func (h *AccountHandler) BulkUpdate(c *gin.Context) {
 		Schedulable:           req.Schedulable,
 		Draining:              req.Draining,
 		DrainDurationMinutes:  req.DrainDurationMinutes,
+		DrainAfterAction:      req.DrainAfterAction,
 		GroupIDs:              req.GroupIDs,
 		Credentials:           req.Credentials,
 		Extra:                 req.Extra,
@@ -2987,8 +2991,9 @@ func (h *AccountHandler) SetSchedulable(c *gin.Context) {
 
 // SetDrainingRequest represents the request body for setting draining status
 type SetDrainingRequest struct {
-	Draining             bool `json:"draining"`
-	DrainDurationMinutes *int `json:"drain_duration_minutes"`
+	Draining             *bool   `json:"draining" binding:"required"`
+	DrainDurationMinutes *int    `json:"drain_duration_minutes"`
+	DrainAfterAction     *string `json:"drain_after_action" binding:"omitempty,oneof=resume pause"`
 }
 
 // SetDraining handles toggling account draining status (pause new sessions, keep sticky sessions)
@@ -3006,7 +3011,7 @@ func (h *AccountHandler) SetDraining(c *gin.Context) {
 		return
 	}
 
-	account, err := h.adminService.SetAccountDraining(c.Request.Context(), accountID, req.Draining, req.DrainDurationMinutes)
+	account, err := h.adminService.SetAccountDraining(c.Request.Context(), accountID, *req.Draining, req.DrainDurationMinutes, req.DrainAfterAction)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

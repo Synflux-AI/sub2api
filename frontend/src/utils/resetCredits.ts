@@ -5,14 +5,14 @@ export function readCachedResetCredits(account: Pick<Account, 'extra'>, now = Da
   const cached = account.extra?.codex_reset_credit_snapshot
   if (!cached || typeof cached !== 'object' || Array.isArray(cached)) return null
   const { available_count: count, credits: rawCredits } = cached
-  if (typeof count !== 'number' || !Number.isFinite(count)) return null
+  if (typeof count !== 'number' || !Number.isFinite(count) || count < 0) return null
 
   const credits: { expires_at: string }[] = []
   if (Array.isArray(rawCredits)) {
     for (const credit of rawCredits) {
       const expiresAt = credit?.expires_at
       if (typeof expiresAt !== 'string' || !expiresAt.trim()) continue
-      if (new Date(expiresAt).getTime() <= now) continue
+      if (!(Date.parse(expiresAt) > now)) continue
       credits.push({ expires_at: expiresAt })
     }
   }

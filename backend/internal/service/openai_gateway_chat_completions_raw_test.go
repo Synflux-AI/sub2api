@@ -777,6 +777,23 @@ func TestForwardAsRawChatCompletions_TruncationFailoverAttributesManagedProxy(t 
 	require.Equal(t, proxy.Name, events[0].ProxyName)
 }
 
+func TestOpenAIContentPolicyRawStream(t *testing.T) {
+	payload := `{"error":{"code":"moderation_blocked"}}`
+	upstream := &httpUpstreamRecorder{resp: &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader("data: " + payload + "\n\n"))}}
+	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)
+	body := []byte(`{"model":"deepseek-v4-pro","messages":[{"role":"user","content":"hi"}],"stream":true}`)
+	result, err := svc.forwardAsRawChatCompletions(context.Background(), c, rawChatCompletionsTestAccount(), body, "")
+	require.ErrorIs(t, err, errOpenAICyberPolicyForwarded)
+	require.Nil(t, result)
+	require.Len(t, upstream.requests, 1)
+	require.NotNil(t, GetOpsCyberPolicy(c))
+	require.Equal(t, "content_policy", GetOpsCyberPolicy(c).Code)
+	require.Equal(t, 400, w.Code)
+}
+
 // 上游 200 但一个 SSE 字节都没发：响应头尚未提交，应换号重试而不是回 200 空流。
 func TestForwardAsRawChatCompletions_EmptyStreamBeforeOutputTriggersFailover(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -1490,4 +1507,148 @@ func TestStreamRawChatCompletions_FlushesBeforeWaitingForUpstream(t *testing.T) 
 	require.NoError(t, <-writerErr)
 	require.Contains(t, w.Body.String(), `"content":"second"`)
 	require.Contains(t, w.Body.String(), "data: [DONE]")
+}
+
+// 上游 200 后一个字节都不发也不断连：间隔超时后响应头仍未提交，应换号重试。
+func TestForwardAsRawChatCompletions_StreamIdleBeforeOutputTriggersFailover(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	body := []byte(`{"model":"deepseek-v4-pro","messages":[{"role":"user","content":"hello"}],"stream":true}`)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	upstream := &httpUpstreamRecorder{resp: &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"text/event-stream"}, "x-request-id": []string{"rid_idle_pre"}},
+		Body:       newHangingUpstreamBody(t, ""),
+	}}
+	svc := &OpenAIGatewayService{cfg: ccIdleTimeoutTestConfig(1), httpUpstream: upstream}
+
+	var result *OpenAIForwardResult
+	var err error
+	elapsed := requireReturnsWithin(t, 10*time.Second, func() {
+		result, err = svc.forwardAsRawChatCompletions(context.Background(), c, rawChatCompletionsTestAccount(), body, "")
+	})
+
+	require.GreaterOrEqual(t, elapsed, 900*time.Millisecond, "do not shorten the configured idle interval")
+	require.Nil(t, result)
+	var failoverErr *UpstreamFailoverError
+	require.ErrorAs(t, err, &failoverErr)
+	require.Equal(t, http.StatusBadGateway, failoverErr.StatusCode)
+	require.True(t, failoverErr.ShouldRetryNextAccount())
+	require.False(t, c.Writer.Written(), "换号重试前不得提交 200 响应头")
+	require.Empty(t, rec.Body.String())
+}
+
+// 已向客户端写出内容后上游挂住：不能再 failover，按带类型的上游读错误结束，
+// handler 据此补发 SSE error 帧；已写出的内容与首 token 时延保留。
+func TestForwardAsRawChatCompletions_StreamIdleAfterOutputFailsRequest(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	body := []byte(`{"model":"deepseek-v4-pro","messages":[{"role":"user","content":"hello"}],"stream":true}`)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	frames := `data: {"id":"chatcmpl_idle","object":"chat.completion.chunk","model":"deepseek-v4-pro","choices":[{"index":0,"delta":{"content":"half an ans"},"finish_reason":null}]}` + "\n\n"
+	upstream := &httpUpstreamRecorder{resp: &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"text/event-stream"}, "x-request-id": []string{"rid_idle_post"}},
+		Body:       newHangingUpstreamBody(t, frames),
+	}}
+	svc := &OpenAIGatewayService{cfg: ccIdleTimeoutTestConfig(1), httpUpstream: upstream}
+
+	var result *OpenAIForwardResult
+	var err error
+	requireReturnsWithin(t, 10*time.Second, func() {
+		result, err = svc.forwardAsRawChatCompletions(context.Background(), c, rawChatCompletionsTestAccount(), body, "")
+	})
+
+	require.Error(t, err)
+	require.ErrorIs(t, err, errAnthropicNativeStreamIdle)
+	var failoverErr *UpstreamFailoverError
+	require.False(t, errors.As(err, &failoverErr), "已写出语义字节后不得再 failover")
+	_, _, ok := OpenAIUpstreamStreamReadErrorDetails(err)
+	require.True(t, ok)
+	require.NotNil(t, result)
+	require.NotNil(t, result.FirstTokenMs)
+	require.Contains(t, rec.Body.String(), `"content":"half an ans"`)
+	require.NotContains(t, rec.Body.String(), "data: [DONE]")
+}
+
+// 终止信号（finish_reason + usage）已到、上游只是不关连接：间隔超时后按正常收流计费。
+func TestForwardAsRawChatCompletions_StreamIdleAfterTerminalChunkKeepsUsage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	body := []byte(`{"model":"deepseek-v4-pro","messages":[{"role":"user","content":"hello"}],"stream":true}`)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	frames := `data: {"id":"chatcmpl_idle","object":"chat.completion.chunk","model":"deepseek-v4-pro","choices":[{"index":0,"delta":{"content":"done"},"finish_reason":"stop"}]}` + "\n\n" +
+		`data: {"id":"chatcmpl_idle","object":"chat.completion.chunk","model":"deepseek-v4-pro","choices":[],"usage":{"prompt_tokens":4,"completion_tokens":3,"total_tokens":7}}` + "\n\n"
+	upstream := &httpUpstreamRecorder{resp: &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"text/event-stream"}, "x-request-id": []string{"rid_idle_terminal"}},
+		Body:       newHangingUpstreamBody(t, frames),
+	}}
+	svc := &OpenAIGatewayService{cfg: ccIdleTimeoutTestConfig(1), httpUpstream: upstream}
+
+	var result *OpenAIForwardResult
+	var err error
+	requireReturnsWithin(t, 10*time.Second, func() {
+		result, err = svc.forwardAsRawChatCompletions(context.Background(), c, rawChatCompletionsTestAccount(), body, "")
+	})
+
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.Equal(t, 4, result.Usage.InputTokens)
+	require.Equal(t, 3, result.Usage.OutputTokens)
+	require.Contains(t, rec.Body.String(), `"content":"done"`)
+}
+
+// 启用间隔上限时，数据持续到达的慢流不得被截断，且已到达的事件照常 flush 给客户端。
+func TestForwardAsRawChatCompletions_StreamIdleTimeoutResetsOnData(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	body := []byte(`{"model":"gpt-5.4","messages":[{"role":"user","content":"hello"}],"stream":true}`)
+	w := &flushCountingRecorder{ResponseRecorder: httptest.NewRecorder()}
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+
+	pr, pw := io.Pipe()
+	go func() {
+		defer func() { _ = pw.Close() }()
+		for _, part := range []string{"a", "b", "c", "d"} {
+			if _, err := io.WriteString(pw, rawStreamFlushTestEvent(part)); err != nil {
+				return
+			}
+			time.Sleep(400 * time.Millisecond)
+		}
+		_, _ = io.WriteString(pw, `data: {"id":"chatcmpl_f","object":"chat.completion.chunk","model":"gpt-5.4","choices":[],"usage":{"prompt_tokens":3,"completion_tokens":4,"total_tokens":7}}`+"\n\n"+"data: [DONE]\n\n")
+	}()
+	upstream := &httpUpstreamRecorder{resp: &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+		Body:       pr,
+	}}
+	svc := &OpenAIGatewayService{cfg: ccIdleTimeoutTestConfig(1), httpUpstream: upstream}
+
+	var result *OpenAIForwardResult
+	var err error
+	requireReturnsWithin(t, 10*time.Second, func() {
+		result, err = svc.forwardAsRawChatCompletions(context.Background(), c, rawChatCompletionsTestAccount(), body, "")
+	})
+
+	require.NoError(t, err)
+	require.Equal(t, 4, result.Usage.OutputTokens)
+	for _, part := range []string{"a", "b", "c", "d"} {
+		require.Contains(t, w.Body.String(), `"content":"`+part+`"`)
+	}
+	require.Contains(t, w.Body.String(), "data: [DONE]")
+	require.GreaterOrEqual(t, w.flushes, 4, "each event must be flushed before waiting for the next upstream read")
 }

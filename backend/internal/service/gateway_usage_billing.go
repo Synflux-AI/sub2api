@@ -12,6 +12,7 @@ import (
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
+	"github.com/shopspring/decimal"
 )
 
 func (s *GatewayService) getUserGroupRateMultiplier(ctx context.Context, userID, groupID int64, groupDefaultMultiplier float64) float64 {
@@ -569,26 +570,34 @@ func notifyBalanceLow(ctx context.Context, p *postUsageBillingParams, deps *bill
 		return
 	}
 
-	oldBalance := resolveOldBalance(p, result)
+	oldBalance, newBalance := resolveBalanceTransition(p, result)
 	slog.Debug("notifyBalanceLow: calling CheckBalanceAfterDeduction",
 		"user_id", p.User.ID,
 		"old_balance", oldBalance,
+		"new_balance", newBalance,
 		"cost", p.Cost.ActualCost,
 		"notify_enabled", p.User.BalanceNotifyEnabled,
 		"threshold", p.User.BalanceNotifyThreshold,
 		"result_has_new_balance", result != nil && result.NewBalance != nil,
 	)
-	deps.balanceNotifyService.CheckBalanceAfterDeductionWithKey(ctx, p.User, oldBalance, p.Cost.ActualCost, p.DeductionKey)
+	deps.balanceNotifyService.checkBalanceTransitionWithKey(ctx, p.User, oldBalance, newBalance, p.DeductionKey)
 }
 
-// resolveOldBalance returns the pre-deduction balance.
-// Prefers the DB transaction result (newBalance + cost) over snapshot.
-func resolveOldBalance(p *postUsageBillingParams, result *UsageBillingApplyResult) float64 {
+// resolveBalanceTransition returns the balance before and after this deduction.
+// With the DB transaction result, the new balance is the committed value and the
+// old balance adds back the same 8-decimal quantized amount the transaction
+// deducted (UsageBillingCommand.Normalize), in decimal, so old - new equals the
+// real deduction. Re-deriving either side from the unquantized float cost can
+// put a balance that actually crossed the threshold on the wrong side of it.
+func resolveBalanceTransition(p *postUsageBillingParams, result *UsageBillingApplyResult) (oldBalance, newBalance float64) {
 	if result != nil && result.NewBalance != nil {
-		return *result.NewBalance + p.Cost.ActualCost
+		newBalance = *result.NewBalance
+		deducted := decimal.NewFromFloat(QuantizeUsageBillingAmount(p.Cost.ActualCost))
+		oldBalance, _ = decimal.NewFromFloat(newBalance).Add(deducted).Round(UsageBillingMonetaryScale).Float64()
+		return oldBalance, newBalance
 	}
 	// Legacy fallback: snapshot balance from request context
-	return p.User.Balance
+	return p.User.Balance, p.User.Balance - p.Cost.ActualCost
 }
 
 // notifyAccountQuota sends account quota threshold notification after increment.
@@ -640,6 +649,10 @@ func detachStreamUpstreamContext(ctx context.Context, stream bool) (context.Cont
 		return context.Background(), func() {}
 	}
 	if !stream {
+		// 非流式默认随客户端取消；入口显式开启后台等待时改为解绑，并用其专属上限。
+		if drain := NonStreamDisconnectDrainFromContext(ctx); drain != nil {
+			return pkghttputil.DetachUpstreamContext(ctx, drain.Timeout), func() {}
+		}
 		return ctx, func() {}
 	}
 	return pkghttputil.DetachUpstreamContext(ctx), func() {}
@@ -949,6 +962,14 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 		}
 	}
 
+	// #409：流在交付任何 content block 之前以错误结束时，客户看到的是失败，
+	// 不能再按 message_start 里的 input 收费。只清零客户实付，标准价与 token 照常落库。
+	waivedReason := streamErrorBillingWaivedReason(result.Stream, result.ResponseOutcome)
+	if waivedReason != "" {
+		logStreamErrorBillingWaived("service.gateway", account, result.RequestID, waivedReason, result.ResponseOutcome, cost)
+		cost = waiveCustomerCost(cost)
+	}
+
 	// 判断计费方式：订阅模式 vs 余额模式
 	isSubscriptionBilling := subscription != nil && apiKey.Group != nil && apiKey.Group.IsSubscriptionType()
 	billingType := BillingTypeBalance
@@ -960,6 +981,7 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 	accountRateMultiplier := account.BillingRateMultiplier()
 	usageLog := s.buildRecordUsageLog(ctx, input, result, apiKey, user, account, subscription,
 		requestedModel, multiplier, imageMultiplier, accountRateMultiplier, billingType, cacheTTLOverridden, cost)
+	usageLog.BillingWaivedReason = optionalTrimmedStringPtr(waivedReason)
 
 	// 计算账号统计定价费用（使用最终上游模型匹配自定义规则）。纯存储费不是一次模型请求，
 	// 账号统计成本回落 total_cost（官方存储价）。
@@ -1611,6 +1633,7 @@ func (s *GatewayService) buildRecordUsageLog(
 		SubscriptionID:           optionalSubscriptionID(subscription),
 		CreatedAt:                time.Now(),
 	}
+	applyUsageModerationSummaryFromContext(ctx, usageLog)
 	if result.ImageCount > 0 && (cost == nil || cost.BillingMode != string(BillingModeToken)) {
 		usageLog.RateMultiplier = imageMultiplier
 	}

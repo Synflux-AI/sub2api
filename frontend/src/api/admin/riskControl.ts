@@ -7,9 +7,17 @@ export interface ModerationEngineMeta {
   model: string
   rules_version: string
   skipped_images: number
+  input_tokens?: number
+  output_tokens?: number
+  cost_usd?: number
 }
 export type KeywordBlockingMode = 'keyword_only' | 'keyword_and_api' | 'api_only'
 export type ContentModerationModelFilterType = 'all' | 'include' | 'exclude'
+
+export interface ContentModerationUserFilter {
+  mode: 'all' | 'include' | 'exclude'
+  user_ids: number[]
+}
 
 export interface ContentModerationModelFilter {
   type: ContentModerationModelFilterType
@@ -30,7 +38,33 @@ export interface SearchContentModerationAccountsParams {
   limit?: number
 }
 
-export interface ContentModerationConfig {
+export interface ModerationUser {
+  id: number
+  email: string
+  username: string
+}
+
+export interface ModerationScopeRule {
+  name?: string
+  all_groups: boolean
+  group_ids: number[]
+  model_filter: ContentModerationModelFilter
+  user_filter: ContentModerationUserFilter
+}
+
+interface ModerationPolicy {
+  scope_rules?: ModerationScopeRule[]
+  excluded_user_ids?: number[]
+  ban_scope?: 'user' | 'api_key'
+  burst_window_minutes?: number
+  burst_ban_threshold?: number
+  severe_ban_threshold?: number
+  multi_key_escalation_threshold?: number
+}
+
+export interface ContentModerationConfig extends ModerationPolicy {
+  scope_rule_users?: ModerationUser[]
+  excluded_users?: ModerationUser[]
   engine?: ModerationEngine
   engine_configs?: Record<ModerationEngine, ContentModerationConfig>
   enabled: boolean
@@ -56,7 +90,11 @@ export interface ContentModerationConfig {
   block_status: number
   block_message: string
   email_on_hit: boolean
+  email_cooldown_minutes?: number
+  email_daily_limit?: number
   auto_ban_enabled: boolean
+  session_cooldown_enabled?: boolean
+  session_cooldown_ttl_seconds?: number
   ban_threshold: number
   violation_window_hours: number
   retry_count: number
@@ -65,6 +103,8 @@ export interface ContentModerationConfig {
   pre_hash_check_enabled: boolean
   blocked_keywords: string[]
   keyword_blocking_mode: KeywordBlockingMode
+  user_filter?: ContentModerationUserFilter
+  user_filter_users?: ModerationUser[]
   model_filter: ContentModerationModelFilter
   cyber_policy_exclude_from_ban_count: boolean
 }
@@ -87,6 +127,55 @@ export interface ContentModerationAPIKeyStatus {
   configured: boolean
 }
 
+export interface ContentModerationRuleOverride {
+  common_prefix: string
+  rules: Record<string, string>
+  enabled_categories?: string[]
+}
+
+export interface ContentModerationRuleVersion {
+  id: number
+  engine: string
+  version_code: string
+  common_prefix: string
+  rules: Record<string, string>
+  enabled_categories?: string[]
+  note: string
+  created_by: string
+  is_active: boolean
+  is_builtin: boolean
+  created_at: string | null
+}
+
+export interface ContentModerationRuleVersionsResponse {
+  engine: string
+  active_version: string
+  builtin_version: string
+  versions: ContentModerationRuleVersion[]
+}
+
+export interface CreateContentModerationRuleVersionPayload {
+  engine?: ModerationEngine
+  version_code?: string
+  common_prefix: string
+  rules: Record<string, string>
+  enabled_categories?: string[]
+  note?: string
+  activate?: boolean
+  clear_flagged_hashes?: boolean
+}
+
+export interface ActivateContentModerationRuleVersionPayload {
+  engine?: ModerationEngine
+  clear_flagged_hashes?: boolean
+}
+
+export interface ContentModerationRuleVersionMutationResponse {
+  version: ContentModerationRuleVersion
+  active_version: string
+  cleared_flagged_hashes: number
+}
+
 export interface TestContentModerationAPIKeysPayload {
   engine?: ModerationEngine
   thresholds?: Record<string, number>
@@ -98,16 +187,22 @@ export interface TestContentModerationAPIKeysPayload {
   proxy_id?: number
   prompt?: string
   images?: string[]
+  rule_override?: ContentModerationRuleOverride
+  compare_with_active?: boolean
 }
 
 export interface TestContentModerationAPIKeysResponse {
   items: ContentModerationAPIKeyStatus[]
   audit_result?: ContentModerationTestAuditResult
+  active_result?: ContentModerationTestAuditResult
   image_count: number
 }
 
 export interface ContentModerationTestAuditResult {
   engine_meta?: ModerationEngineMeta
+  rules_version?: string
+  enabled_categories?: string[]
+  input_tokens?: number
   flagged: boolean
   highest_category: string
   highest_score: number
@@ -116,7 +211,7 @@ export interface ContentModerationTestAuditResult {
   thresholds: Record<string, number>
 }
 
-export interface UpdateContentModerationConfig {
+export interface UpdateContentModerationConfig extends ModerationPolicy {
   engine?: ModerationEngine
   engine_configs?: Partial<Record<ModerationEngine, UpdateModerationEngineConfig>>
   enabled?: boolean
@@ -142,7 +237,11 @@ export interface UpdateContentModerationConfig {
   block_status?: number
   block_message?: string
   email_on_hit?: boolean
+  email_cooldown_minutes?: number
+  email_daily_limit?: number
   auto_ban_enabled?: boolean
+  session_cooldown_enabled?: boolean
+  session_cooldown_ttl_seconds?: number
   ban_threshold?: number
   violation_window_hours?: number
   retry_count?: number
@@ -151,8 +250,16 @@ export interface UpdateContentModerationConfig {
   pre_hash_check_enabled?: boolean
   blocked_keywords?: string[]
   keyword_blocking_mode?: KeywordBlockingMode
+  user_filter?: ContentModerationUserFilter
   model_filter?: ContentModerationModelFilter
   cyber_policy_exclude_from_ban_count?: boolean
+}
+
+export type ContentModerationStatsScope = 'process' | 'range'
+
+export interface GetContentModerationStatusParams {
+  from?: string
+  to?: string
 }
 
 export interface ContentModerationRuntimeStatus {
@@ -177,6 +284,11 @@ export interface ContentModerationRuntimeStatus {
   pre_block_blocked: number
   pre_block_errors: number
   pre_block_avg_latency_ms: number
+  audit_api_calls: number
+  audit_cache_hits: number
+  audit_input_tokens: number
+  audit_output_tokens: number
+  audit_cost_usd: number
   pre_block_api_key_active: number
   pre_block_api_key_available_count: number
   pre_block_api_key_total_calls: number
@@ -186,6 +298,9 @@ export interface ContentModerationRuntimeStatus {
   last_cleanup_at?: string
   last_cleanup_deleted_hit: number
   last_cleanup_deleted_non_hit: number
+  stats_scope?: ContentModerationStatsScope
+  stats_from?: string
+  stats_to?: string
 }
 
 export interface ContentModerationAPIKeyLoad {
@@ -205,6 +320,7 @@ export interface ContentModerationAPIKeyLoad {
 export interface ContentModerationLog {
   engine_meta?: ModerationEngineMeta | null
   id: number
+  trace_id?: string
   request_id: string
   user_id: number | null
   user_email: string
@@ -239,6 +355,7 @@ export type UpdateModerationEngineConfig = Pick<UpdateContentModerationConfig,
   'clear_api_key' | 'timeout_ms' | 'retry_count' | 'thresholds'>
 
 export interface ListContentModerationLogsParams {
+  trace_id?: string
   page?: number
   page_size?: number
   result?: string
@@ -300,8 +417,16 @@ export async function updateConfig(
   return data
 }
 
-export async function getStatus(): Promise<ContentModerationRuntimeStatus> {
-  const { data } = await apiClient.get<ContentModerationRuntimeStatus>('/admin/risk-control/status')
+export async function getStatus(
+  params: GetContentModerationStatusParams = {}
+): Promise<ContentModerationRuntimeStatus> {
+  const query: Record<string, string> = {}
+  if (params.from) query.from = params.from
+  if (params.to) query.to = params.to
+  const { data } = await apiClient.get<ContentModerationRuntimeStatus>(
+    '/admin/risk-control/status',
+    Object.keys(query).length > 0 ? { params: query } : undefined
+  )
   return data
 }
 
@@ -340,6 +465,37 @@ export async function clearFlaggedHashes(): Promise<ClearFlaggedHashesResponse> 
   return data
 }
 
+export async function listRuleVersions(
+  engine: ModerationEngine = 'typesafe'
+): Promise<ContentModerationRuleVersionsResponse> {
+  const { data } = await apiClient.get<ContentModerationRuleVersionsResponse>(
+    '/admin/risk-control/rule-versions',
+    { params: { engine } }
+  )
+  return data
+}
+
+export async function createRuleVersion(
+  payload: CreateContentModerationRuleVersionPayload
+): Promise<ContentModerationRuleVersionMutationResponse> {
+  const { data } = await apiClient.post<ContentModerationRuleVersionMutationResponse>(
+    '/admin/risk-control/rule-versions',
+    payload
+  )
+  return data
+}
+
+export async function activateRuleVersion(
+  versionCode: string,
+  payload: ActivateContentModerationRuleVersionPayload = {}
+): Promise<ContentModerationRuleVersionMutationResponse> {
+  const { data } = await apiClient.post<ContentModerationRuleVersionMutationResponse>(
+    `/admin/risk-control/rule-versions/${encodeURIComponent(versionCode)}/activate`,
+    payload
+  )
+  return data
+}
+
 export const riskControlAPI = {
   getConfig,
   updateConfig,
@@ -350,6 +506,9 @@ export const riskControlAPI = {
   unbanUser,
   deleteFlaggedHash,
   clearFlaggedHashes,
+  listRuleVersions,
+  createRuleVersion,
+  activateRuleVersion,
 }
 
 export default riskControlAPI

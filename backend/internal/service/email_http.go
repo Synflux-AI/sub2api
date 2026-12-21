@@ -124,7 +124,7 @@ func (s *EmailService) testHTTPEmailConfig(config *SMTPConfig) error {
 	return err
 }
 
-func (s *EmailService) sendEmailViaHTTP(config *SMTPConfig, to, subject, body string) error {
+func (s *EmailService) sendEmailViaHTTP(parent context.Context, config *SMTPConfig, to, subject string, body emailBody) error {
 	baseURL, accountID, token, fromAddr, err := validateHTTPEmailConfig(config, true)
 	if err != nil {
 		return err
@@ -141,7 +141,10 @@ func (s *EmailService) sendEmailViaHTTP(config *SMTPConfig, to, subject, body st
 	}
 
 	cleanSubject := sanitizeEmailHeader(subject)
-	plainText := htmlToPlainText(body, cleanSubject)
+	plainText := body.Text
+	if plainText == "" {
+		plainText = htmlToPlainText(body.HTML, cleanSubject)
+	}
 
 	payload := httpEmailSendRequest{
 		To: recipientAddr.Address,
@@ -151,7 +154,7 @@ func (s *EmailService) sendEmailViaHTTP(config *SMTPConfig, to, subject, body st
 		},
 		Subject: cleanSubject,
 		Text:    plainText,
-		HTML:    body,
+		HTML:    body.HTML,
 	}
 
 	payloadBytes, err := json.Marshal(payload)
@@ -160,7 +163,7 @@ func (s *EmailService) sendEmailViaHTTP(config *SMTPConfig, to, subject, body st
 	}
 
 	endpointURL := strings.TrimRight(baseURL, "/") + "/accounts/" + url.PathEscape(accountID) + "/email/sending/send"
-	ctx, cancel := context.WithTimeout(context.Background(), emailHTTPTimeout)
+	ctx, cancel := context.WithTimeout(parent, emailHTTPTimeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpointURL, bytes.NewReader(payloadBytes))

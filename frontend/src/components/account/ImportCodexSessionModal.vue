@@ -263,6 +263,14 @@
         />
       </div>
 
+      <div class="flex items-center justify-between gap-3">
+        <div class="text-sm text-gray-700 dark:text-dark-200">
+          {{ t('admin.accounts.codexJsonImport.startScheduling') }}
+          <p class="text-xs text-gray-500 dark:text-dark-400">{{ t('admin.accounts.codexJsonImport.startSchedulingHint') }}</p>
+        </div>
+        <Toggle v-model="prefs.schedulable" data-testid="codex-import-schedulable" />
+      </div>
+
       <GroupSelector v-model="prefs.group_ids" :groups="groups" platform="openai" />
     </form>
 
@@ -318,6 +326,7 @@ interface ImportPrefs {
   codex_fingerprint_mode: FingerprintMode
   group_ids: number[]
   sync_upstream_models: boolean
+  schedulable: boolean
 }
 
 interface BatchItemConfig {
@@ -341,7 +350,8 @@ const DEFAULT_PREFS: ImportPrefs = {
   priority: 1,
   codex_fingerprint_mode: 'device',
   group_ids: [],
-  sync_upstream_models: true
+  sync_upstream_models: true,
+  schedulable: false
 }
 
 const props = defineProps<{ show: boolean; proxies: Proxy[]; groups: AdminGroup[] }>()
@@ -457,6 +467,8 @@ const loadPrefs = () => {
     : []
   prefs.sync_upstream_models =
     typeof saved.sync_upstream_models === 'boolean' ? saved.sync_upstream_models : DEFAULT_PREFS.sync_upstream_models
+  prefs.schedulable =
+    typeof saved.schedulable === 'boolean' ? saved.schedulable : DEFAULT_PREFS.schedulable
   priorityInput.value = String(prefs.priority)
   priorityError.value = false
   dropStaleIds()
@@ -588,7 +600,11 @@ const handleImport = async () => {
   prefs.concurrency = validConcurrency
   prefs.priority = validPriority
   priorityInput.value = String(validPriority)
-  localStorage.setItem(PREFS_KEY, JSON.stringify({ ...prefs, prefs_version: PREFS_VERSION }))
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ ...prefs, prefs_version: PREFS_VERSION }))
+  } catch {
+    // 忽略存储不可用
+  }
   const modelMapping = Object.fromEntries(manualModels.value.map((model) => [model, model]))
   importing.value = true
   try {
@@ -602,6 +618,7 @@ const handleImport = async () => {
         extra: { codex_fingerprint_mode: prefs.codex_fingerprint_mode },
         credential_extras: !prefs.sync_upstream_models && manualModels.value.length > 0 ? { model_mapping: modelMapping } : undefined,
         sync_upstream_models: prefs.sync_upstream_models,
+        schedulable: prefs.schedulable,
         update_existing: true,
         item_overrides: itemOverrides
       },

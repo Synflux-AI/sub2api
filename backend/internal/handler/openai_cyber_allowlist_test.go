@@ -16,6 +16,22 @@ import (
 )
 
 func TestCyberAllowlistedUserBypassesExistingBlocksAndContinuesWebSocket(t *testing.T) {
+	for name, settings := range map[string]map[string]string{
+		"allowlisted": {service.SettingKeyCyberPolicyUserAllowlist: "1751"},
+		"excluded":    {service.SettingKeyContentModerationConfig: `{"user_filter":{"mode":"exclude","user_ids":[1751]}}`},
+		"excluded and allowlisted": {
+			service.SettingKeyContentModerationConfig:  `{"user_filter":{"mode":"exclude","user_ids":[1751]}}`,
+			service.SettingKeyCyberPolicyUserAllowlist: "1751",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testCyberLogOnlySession(t, settings)
+		})
+	}
+}
+
+func testCyberLogOnlySession(t *testing.T, settings map[string]string) {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := coderws.Accept(w, r, nil)
@@ -40,9 +56,7 @@ func TestCyberAllowlistedUserBypassesExistingBlocksAndContinuesWebSocket(t *test
 		_, _, _ = conn.Read(ctx)
 	}))
 	defer upstream.Close()
-	harness := newOpenAIWSPassthroughHandlerHarness(t, upstream.URL, map[string]string{
-		service.SettingKeyCyberPolicyUserAllowlist: "1751",
-	})
+	harness := newOpenAIWSPassthroughHandlerHarness(t, upstream.URL, settings)
 	payload := []byte(`{"type":"response.create","model":"gpt-5.1","prompt_cache_key":"trusted-session","input":"test"}`)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/openai/v1/responses", strings.NewReader(string(payload)))

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/stretchr/testify/require"
 )
@@ -77,6 +78,7 @@ func (r *contentModerationTestSettingRepo) Delete(ctx context.Context, key strin
 }
 
 type contentModerationTestRepo struct {
+	ModerationKeyRepository
 	mu   sync.Mutex
 	logs []ContentModerationLog
 }
@@ -94,15 +96,26 @@ func (r *contentModerationTestRepo) ListLogs(ctx context.Context, filter Content
 	return nil, nil, nil
 }
 
-func (r *contentModerationTestRepo) CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool) (int, error) {
+func (r *contentModerationTestRepo) CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool, currentPenaltyID string) (int, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	count := 0
+	seen := make(map[string]bool)
 	for _, log := range r.logs {
-		if log.UserID == nil || *log.UserID != userID || !log.Flagged || log.Action == ContentModerationActionHashBlock {
+		if log.UserID == nil || *log.UserID != userID || !log.Flagged || log.Action == ContentModerationActionHashBlock || log.Action == ContentModerationActionSessionBlock {
 			continue
 		}
 		if excludeCyberPolicy && log.Action == ContentModerationActionCyberPolicy {
+			continue
+		}
+		if log.PenaltyID != "" {
+			if seen[log.PenaltyID] {
+				continue
+			}
+			seen[log.PenaltyID] = true
+		}
+		if log.AutoBanned && log.AutoBannedScope != "api_key" {
+			count = 0
 			continue
 		}
 		if log.CreatedAt.IsZero() || log.CreatedAt.Before(since) {
@@ -110,7 +123,7 @@ func (r *contentModerationTestRepo) CountFlaggedByUserSince(ctx context.Context,
 		}
 		count++
 	}
-	return count, nil
+	return count, seen[currentPenaltyID], nil
 }
 
 func (r *contentModerationTestRepo) CleanupExpiredLogs(ctx context.Context, hitBefore time.Time, nonHitBefore time.Time) (*ContentModerationCleanupResult, error) {
@@ -127,6 +140,18 @@ func (r *contentModerationTestRepo) SearchModerationAccounts(context.Context, Co
 
 func (r *contentModerationTestRepo) ListModerationAccountsByIDs(context.Context, []int64) ([]ContentModerationExcludedAccount, error) {
 	return []ContentModerationExcludedAccount{}, nil
+}
+
+func (r *contentModerationTestRepo) UpsertMetricBuckets(context.Context, []ContentModerationMetricBucket) error {
+	return nil
+}
+
+func (r *contentModerationTestRepo) AggregateMetricBuckets(context.Context, time.Time, time.Time) (*ContentModerationMetricTotals, error) {
+	return &ContentModerationMetricTotals{}, nil
+}
+
+func (r *contentModerationTestRepo) CleanupExpiredMetricBuckets(context.Context, time.Time) (int64, error) {
+	return 0, nil
 }
 
 func (r *contentModerationTestRepo) snapshotLogs() []ContentModerationLog {
@@ -158,6 +183,7 @@ func requireRecordedHashCount(t *testing.T, cache *contentModerationTestHashCach
 }
 
 type contentModerationTestHashCache struct {
+	cooldowns     map[string]time.Duration
 	mu            sync.Mutex
 	hashes        map[string]struct{}
 	recorded      []string
@@ -318,10 +344,12 @@ func (r *contentModerationTestUserRepo) GetByIDIncludeDeleted(ctx context.Contex
 }
 
 type contentModerationTestAuthCacheInvalidator struct {
+	keys    []string
 	userIDs []int64
 }
 
 func (i *contentModerationTestAuthCacheInvalidator) InvalidateAuthCacheByKey(ctx context.Context, key string) {
+	i.keys = append(i.keys, key)
 }
 
 func (i *contentModerationTestAuthCacheInvalidator) InvalidateAuthCacheByUserID(ctx context.Context, userID int64) {
@@ -758,6 +786,7 @@ func TestContentModerationLoadConfig_LegacyConfigDefaultsModelFilterToAll(t *tes
 	require.NoError(t, err)
 	require.Equal(t, ContentModerationModelFilterAll, cfg.ModelFilter.Type)
 	require.Empty(t, cfg.ModelFilter.Models)
+	require.Equal(t, ContentModerationUserFilter{Mode: "all", UserIDs: []int64{}}, cfg.UserFilter)
 	require.True(t, cfg.includesModel("gpt-5.5"))
 	require.True(t, cfg.includesModel("gpt-5.4"))
 }
@@ -1556,6 +1585,7 @@ func TestContentModerationAutoBanSkipsAdminAccount(t *testing.T) {
 	})
 
 	cfg := defaultContentModerationConfig()
+	cfg.AutoBanEnabled = true
 	cfg.BanThreshold = 2
 	cfg.ViolationWindowHours = 24
 
@@ -1583,6 +1613,7 @@ func TestContentModerationAutoBanSkipsAdminAccount(t *testing.T) {
 
 func TestContentModerationAutoBanDisablesRegularUserAtThreshold(t *testing.T) {
 	cfg := defaultContentModerationConfig()
+	cfg.AutoBanEnabled = true
 	cfg.BanThreshold = 2
 	cfg.ViolationWindowHours = 24
 
@@ -1603,8 +1634,37 @@ func TestContentModerationAutoBanDisablesRegularUserAtThreshold(t *testing.T) {
 	require.Equal(t, []int64{userID}, invalidator.userIDs)
 }
 
+func TestContentModerationDelayedObserveAfterUserBan(t *testing.T) {
+	cfg := defaultContentModerationConfig()
+	cfg.BanScope = "user"
+	cfg.AutoBanEnabled = true
+	cfg.BanThreshold = 2
+	userID := int64(1001)
+	repo := &contentModerationTestRepo{}
+	users := &contentModerationTestUserRepo{user: &User{ID: userID, Role: RoleUser, Status: StatusActive}}
+	svc := NewContentModerationService(nil, repo, nil, nil, users, nil, nil, nil)
+	hit := func(id, action string) *ContentModerationLog {
+		log := newContentModerationFlaggedLog(userID)
+		log.PenaltyID, log.Action = id, action
+		svc.persistContentModerationLog(context.Background(), cfg, log, "", false, true)
+		return log
+	}
+	require.Equal(t, 1, hit("first", "block").ViolationCount)
+	require.True(t, hit("second", "upstream_block").AutoBanned)
+	require.Equal(t, StatusDisabled, users.user.Status)
+	users.user.Status = StatusActive
+	delayed := hit("second", "observe")
+	require.Zero(t, delayed.ViolationCount)
+	require.False(t, delayed.AutoBanned)
+	require.Equal(t, 1, hit("third", "block").ViolationCount)
+	require.Equal(t, StatusActive, users.user.Status)
+	require.Len(t, users.updated, 1)
+	requireContentModerationLogCount(t, repo, 4)
+}
+
 func TestContentModerationAdminBelowBanThresholdRecordsViolationOnly(t *testing.T) {
 	cfg := defaultContentModerationConfig()
+	cfg.AutoBanEnabled = true
 	cfg.BanThreshold = 2
 	cfg.ViolationWindowHours = 24
 
@@ -1676,7 +1736,7 @@ func TestContentModerationCheck_PreBlockFlaggedWritesRedisHashCache(t *testing.T
 	t.Cleanup(svc.Stop)
 
 	body := []byte(`{"messages":[{"role":"user","content":"repeat blocked prompt"}]}`)
-	decision, err := svc.Check(context.Background(), ContentModerationCheckInput{
+	decision, err := svc.Check(context.WithValue(context.Background(), ctxkey.TraceID, "trace-block"), ContentModerationCheckInput{
 		Protocol: ContentModerationProtocolOpenAIChat,
 		Body:     body,
 	})
@@ -1687,7 +1747,7 @@ func TestContentModerationCheck_PreBlockFlaggedWritesRedisHashCache(t *testing.T
 	recorded := requireRecordedHashCount(t, hashCache, 1)
 	requireContentModerationLogCount(t, repo, 1)
 
-	decision, err = svc.Check(context.Background(), ContentModerationCheckInput{
+	decision, err = svc.Check(context.WithValue(context.Background(), ctxkey.TraceID, "trace-hash"), ContentModerationCheckInput{
 		Protocol: ContentModerationProtocolOpenAIChat,
 		Body:     body,
 	})
@@ -1697,6 +1757,8 @@ func TestContentModerationCheck_PreBlockFlaggedWritesRedisHashCache(t *testing.T
 	require.Equal(t, recorded[0], decision.InputHash)
 	require.Equal(t, 1, requestCount)
 	logs := requireContentModerationLogCount(t, repo, 2)
+	require.Equal(t, "trace-block", logs[0].TraceID)
+	require.Equal(t, "trace-hash", logs[1].TraceID)
 	require.Equal(t, ContentModerationActionBlock, logs[0].Action)
 	require.Equal(t, ContentModerationActionHashBlock, logs[1].Action)
 }
@@ -1790,35 +1852,180 @@ func TestContentModerationCheck_AsyncFlaggedWritesRedisHashCache(t *testing.T) {
 	)
 	t.Cleanup(svc.Stop)
 
-	decision := svc.checkSync(context.Background(), ContentModerationCheckInput{
+	decision, err := svc.Check(context.WithValue(context.Background(), ctxkey.TraceID, "trace-observe"), ContentModerationCheckInput{
 		Protocol: ContentModerationProtocolOpenAIChat,
 		Body:     []byte(`{"messages":[{"role":"user","content":"bad prompt"}]}`),
-	}, cfg, ContentModerationInput{Text: "bad prompt"}, strings.Repeat("b", 64), contentModerationIntPtr(25), false)
+	})
+	require.NoError(t, err)
 
 	require.False(t, decision.Blocked)
 	requireRecordedHashCount(t, hashCache, 1)
-	requireContentModerationLogCount(t, repo, 1)
+	logs := requireContentModerationLogCount(t, repo, 1)
+	require.Equal(t, "trace-observe", logs[0].TraceID)
 }
 
-func TestBuildContentModerationAccountDisabledEmailBody_ContainsBanDetails(t *testing.T) {
-	userID := int64(1001)
+func TestModerationMailVariables(t *testing.T) {
 	cfg := defaultContentModerationConfig()
-	cfg.BanThreshold = 10
-	body := buildContentModerationAccountDisabledEmailBody("Sub2API <Admin>", &ContentModerationLog{
-		UserID:          &userID,
-		UserEmail:       "user@example.com",
-		GroupName:       "vip_2",
-		HighestCategory: "sexual",
-		HighestScore:    0.926,
-		ViolationCount:  10,
-	}, cfg)
+	log := &ContentModerationLog{CreatedAt: time.Date(2025, 1, 1, 18, 0, 0, 0, time.UTC), APIKeyName: "Test", HighestCategory: "violence", HighestScore: 0.926, Model: "model-a", Trigger: ModerationTrigger{"burst", 2, 5, 10 * time.Minute}}
+	v := moderationVariables(log, cfg, "zh", "sk-•••1234")
+	require.Equal(t, "Test (sk-•••1234)", v["api_key_display"])
+	require.Equal(t, "model-a", v["model_group_display"])
+	require.Equal(t, "2025-01-02 02:00:00", v["triggered_at_cst"])
+	require.Equal(t, "0.926", v["moderation_score"])
+	require.Contains(t, v["trigger_reason"], "达到 5 次")
+	require.Equal(t, "仅审计", v["notice_badge"])
+	log.Action = ContentModerationActionBlock
+	require.Equal(t, "Blocked", moderationVariables(log, cfg, "en", "")["notice_badge"])
+	log.Trigger.Rule = "account"
+	log.mailStatus.Admin = true
+	require.Contains(t, moderationVariables(log, cfg, "zh", "")["trigger_reason"], "停用此 Key")
+	require.NotContains(t, moderationVariables(log, cfg, "zh", "")["notice_lead"], "正常使用")
+	log.mailStatus.AccountDisabled = true
+	require.Contains(t, moderationVariables(log, cfg, "zh", "")["notice_lead"], "已处于停用状态")
+	log.Mode = ContentModerationModeRiskControlLogOnly
+	require.Equal(t, "Audit only", moderationVariables(log, cfg, "en", "")["notice_badge"])
+	for _, event := range []string{NotificationEmailEventContentModerationAPIKeyDisabled, NotificationEmailEventContentModerationDisabled, NotificationEmailEventContentModerationViolation, NotificationEmailEventCyberPolicyNotice} {
+		for _, locale := range notificationEmailLocales {
+			tmpl := notificationEmailOfficialTemplates[event][locale]
+			v["site_name"] = "Test <Admin>"
+			mail, err := renderNotificationEmail(event, tmpl.Subject, tmpl.HTML, v, nil)
+			require.NoError(t, err)
+			require.Contains(t, mail.HTML, "Test &lt;Admin&gt;")
+			require.NotContains(t, mail.HTML, "0.926")
+			if event == NotificationEmailEventContentModerationAPIKeyDisabled {
+				require.NotContains(t, mail.HTML, "账号已停用")
+				require.Contains(t, mail.Subject, "API")
+			}
+		}
+	}
+}
 
-	require.Contains(t, body, "账户已被自动禁用")
-	require.Contains(t, body, "封禁详情")
-	require.Contains(t, body, "账户当前处于封禁状态，所有 API 请求将被拒绝")
-	require.Contains(t, body, "10 次（阈值 10）")
-	require.Contains(t, body, "sexual / 0.926")
-	require.Contains(t, body, "Sub2API &lt;Admin&gt;")
+type racingModerationUsers struct {
+	UserRepository
+	winner chan struct{}
+}
+
+func (r *racingModerationUsers) GetByID(context.Context, int64) (*User, error) {
+	return &User{ID: 1, Status: StatusActive}, nil
+}
+
+func (r *racingModerationUsers) Update(_ context.Context, _ *User, fields UserUpdateFields) error {
+	if fields.ModerationBan && fields.Status {
+		select {
+		case r.winner <- struct{}{}:
+		default:
+			return ErrUserNotFound
+		}
+	}
+	return nil
+}
+
+func TestModerationConcurrentDirectBan(t *testing.T) {
+	ctx := context.Background()
+	settings := newNotificationEmailMemorySettingRepo()
+	smtp := startNotificationEmailTestSMTPServer(t)
+	require.NoError(t, settings.SetMultiple(ctx, smtp.settings()))
+	svc := &ContentModerationService{userRepo: &racingModerationUsers{winner: make(chan struct{}, 1)}, emailService: NewEmailService(settings, nil)}
+	cfg := &ContentModerationConfig{BanScope: "user", AutoBanEnabled: true, BanThreshold: 1}
+	logs := []*ContentModerationLog{newContentModerationFlaggedLog(1), newContentModerationFlaggedLog(1)}
+	var wg sync.WaitGroup
+	for _, log := range logs {
+		log.UserEmail = "test@example.com"
+		wg.Go(func() { svc.persistContentModerationLog(ctx, cfg, log, "", false, true) })
+	}
+	wg.Wait()
+	require.NotEqual(t, logs[0].AutoBanned, logs[1].AutoBanned)
+	require.Equal(t, int64(1), smtp.messageCount())
+}
+
+type moderationMailRepo struct{ keyBanTestRepo }
+
+func (r *moderationMailRepo) CreateLog(ctx context.Context, log *ContentModerationLog) error {
+	log.ID = 1
+	return r.contentModerationTestRepo.CreateLog(ctx, log)
+}
+func TestModerationMailPriority(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, scope, role, status string
+		cyber, on                 bool
+		want                      string
+	}{
+		{"off", "user", RoleUser, StatusActive, false, false, ""},
+		{"on", "user", RoleUser, StatusActive, false, true, NotificationEmailEventContentModerationViolation},
+		{"disabled", "user", RoleUser, StatusDisabled, false, true, NotificationEmailEventContentModerationViolation},
+		{"direct", "user", RoleUser, StatusActive, false, true, NotificationEmailEventContentModerationDisabled},
+		{"admin", "user", RoleAdmin, StatusActive, false, false, NotificationEmailEventContentModerationAPIKeyDisabled},
+		{"fallback", "user", RoleAdmin, StatusActive, false, true, NotificationEmailEventContentModerationAPIKeyDisabled},
+		{"escalate", "api_key", RoleUser, StatusActive, false, true, NotificationEmailEventContentModerationDisabled},
+		{"cyber key", "user", RoleAdmin, StatusActive, true, true, NotificationEmailEventContentModerationAPIKeyDisabled},
+		{"cyber account", "user", RoleUser, StatusActive, true, false, NotificationEmailEventContentModerationDisabled},
+		{"cyber notice", "user", RoleUser, StatusDisabled, true, true, NotificationEmailEventCyberPolicyNotice},
+		{"excluded cyber then ban", "user", RoleUser, StatusActive, true, true, NotificationEmailEventCyberPolicyNotice},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings := newNotificationEmailMemorySettingRepo()
+			smtp := startNotificationEmailTestSMTPServer(t)
+			require.NoError(t, settings.SetMultiple(ctx, smtp.settings()))
+			email := NewEmailService(settings, nil)
+			if tc.name != "fallback" {
+				NewNotificationEmailService(settings, email)
+			}
+			cfg := defaultContentModerationConfig()
+			cfg.CyberPolicyExcludeFromBanCount = tc.name == "excluded cyber then ban"
+			cfg.AutoBanEnabled = tc.name != "on" && tc.name != "off"
+			cfg.BanScope, cfg.BanThreshold, cfg.EmailOnHit = tc.scope, 1, tc.on
+			raw, err := json.Marshal(cfg)
+			require.NoError(t, err)
+			require.NoError(t, settings.SetMultiple(ctx, map[string]string{SettingKeyRiskControlEnabled: "true", SettingKeyContentModerationConfig: string(raw)}))
+			users := &contentModerationTestUserRepo{user: &User{ID: 1, Role: tc.role, Status: tc.status}}
+			svc := NewContentModerationService(settings, &moderationMailRepo{}, nil, nil, users, nil, nil, email)
+			t.Cleanup(svc.Stop)
+			log := newContentModerationFlaggedLog(1)
+			id := int64(2)
+			log.APIKeyID = &id
+			log.UserEmail = "test@example.com"
+			log.PenaltyID = t.Name()
+			t.Cleanup(func() { moderationMailClaims.Delete(log.PenaltyID) })
+			upstream := CyberPolicyRecordInput{UserID: 1, APIKeyID: id, UserEmail: log.UserEmail, PenaltyID: log.PenaltyID}
+			if tc.cyber {
+				svc.RecordCyberPolicyEvent(ctx, upstream)
+				cfg.EmailOnHit = true
+				svc.persistContentModerationLog(ctx, cfg, log, "", false, true)
+			} else {
+				svc.persistContentModerationLog(ctx, cfg, log, "", false, true)
+				require.Equal(t, tc.want, moderationEvent(cfg, log))
+				if tc.want != "" {
+					svc.RecordCyberPolicyEvent(ctx, upstream)
+				}
+				if tc.name == "disabled" {
+					require.Contains(t, moderationVariables(log, cfg, "zh", "")["notice_lead"], "已处于停用状态")
+				}
+			}
+			if tc.want == "" {
+				require.Zero(t, smtp.messageCount())
+				return
+			}
+			wantCount := int64(1)
+			if cfg.CyberPolicyExcludeFromBanCount {
+				require.Equal(t, NotificationEmailEventContentModerationDisabled, moderationEvent(cfg, log))
+				require.True(t, log.EmailSent)
+				require.False(t, claimModerationMail(log.PenaltyID, NotificationEmailEventContentModerationDisabled))
+				require.False(t, claimModerationMail(log.PenaltyID, NotificationEmailEventContentModerationAPIKeyDisabled))
+				require.False(t, claimModerationMail(log.PenaltyID, NotificationEmailEventCyberPolicyNotice))
+				wantCount++
+			}
+			require.Equal(t, wantCount, smtp.messageCount())
+			if tc.cyber {
+				_, err = settings.GetValue(ctx, notificationEmailDeliveryKey(tc.want, "content_moderation", "1", log.UserEmail, ""))
+				if isModerationAggregatedEvent(tc.want) {
+					require.ErrorIs(t, err, ErrSettingNotFound)
+				} else {
+					require.NoError(t, err)
+				}
+			}
+		})
+	}
 }
 
 func TestContentModerationUnbanUser_ActivatesUserAndInvalidatesAuthCache(t *testing.T) {
@@ -1849,10 +2056,6 @@ func TestContentModerationUnbanUser_ActiveUserOnlyInvalidatesAuthCache(t *testin
 	require.Equal(t, StatusActive, result.Status)
 	require.Empty(t, userRepo.updated)
 	require.Equal(t, []int64{1001}, invalidator.userIDs)
-}
-
-func contentModerationIntPtr(v int) *int {
-	return &v
 }
 
 func TestContentModerationUpdateConfig_CyberPolicyExcludeFromBanCount(t *testing.T) {
@@ -1894,4 +2097,165 @@ func TestContentModerationUpdateConfig_CyberPolicyExcludeFromBanCount(t *testing
 	})
 	require.NoError(t, err)
 	require.False(t, view.CyberPolicyExcludeFromBanCount)
+}
+
+func (r *contentModerationTestRepo) ListModerationUsersByIDs(context.Context, []int64) ([]ContentModerationUser, error) {
+	return []ContentModerationUser{}, nil
+}
+
+func TestContentModerationScopeRules(t *testing.T) {
+	cfg := defaultContentModerationModelFilterTestConfig()
+	cfg.UserFilter = ContentModerationUserFilter{Mode: "include", UserIDs: []int64{99}}
+	cfg.ExcludedUserIDs = []int64{2}
+	cfg.ExcludedAccountIDs = []int64{42}
+	require.NoError(t, json.Unmarshal([]byte(`[
+ {"user_filter":{"mode":"include","user_ids":[1]}},
+ {"model_filter":{"type":"include","models":["model-a"]}},
+ {"name":"group-a","all_groups":false,"group_ids":[7]},
+ {"all_groups":false,"group_ids":[8],"user_filter":{"mode":"exclude","user_ids":[3]},"model_filter":{"type":"include","models":["other"]}}
+ ]`), &cfg.ScopeRules))
+	svc, _ := newContentModerationModelFilterTestService(t, cfg)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		user, group int64
+		model       string
+		hit         bool
+	}{
+		{1, 9, "other", true}, {3, 9, " MODEL-A ", true}, {3, 7, "other", true}, {2, 7, "model-a", false},
+		{99, 9, "other", false}, {3, 8, "other", false}, {4, 8, "other", true}, {4, 8, "x", false},
+	} {
+		in := ContentModerationCheckInput{UserID: tc.user, GroupID: &tc.group, Model: tc.model, Protocol: ContentModerationProtocolOpenAIChat, Body: []byte(`{"messages":[{"role":"user","content":"secret-token"}]}`)}
+		require.Equal(t, tc.hit, svc.ShouldDeferForAccountExclusion(ctx, in))
+		in.AccountID = 43
+		decision, err := svc.Check(ctx, in)
+		require.NoError(t, err)
+		require.Equal(t, tc.hit, decision.Blocked)
+	}
+}
+
+func TestContentModerationScopeEvidence(t *testing.T) {
+	cfg := defaultContentModerationModelFilterTestConfig()
+	cfg.ScopeRules = []ContentModerationScopeRule{{AllGroups: true, ModelFilter: ContentModerationModelFilter{Type: "include", Models: []string{"gpt"}}}}
+	cfg.ExcludedUserIDs = []int64{2}
+	cfg.AutoBanEnabled = true
+	cfg.BanThreshold = 1
+	svc, repo := newContentModerationModelFilterTestService(t, cfg)
+	ctx := context.Background()
+	for _, in := range []CyberPolicyRecordInput{{UserID: 2, Model: "gpt"}, {UserID: 3, Model: "other"}} {
+		in.TraceID = "trace-scope"
+		in.ContentBlocked = true
+		require.True(t, svc.UpstreamLogOnly(ctx, in.UserID, nil, in.Model))
+		svc.RecordCyberPolicyEvent(ctx, in)
+	}
+	for _, log := range requireContentModerationLogCount(t, repo, 2) {
+		require.Equal(t, "trace-scope", log.TraceID)
+		require.Equal(t, ContentModerationModeRiskControlLogOnly, log.Mode)
+		require.Zero(t, log.ViolationCount)
+		require.False(t, log.AutoBanned)
+	}
+}
+
+func TestContentModerationScopeValidationAndCache(t *testing.T) {
+	cfg := defaultContentModerationConfig()
+	svc := &ContentModerationService{}
+	for _, rules := range [][]ContentModerationScopeRule{
+		make([]ContentModerationScopeRule, 51), {{AllGroups: true, UserFilter: ContentModerationUserFilter{Mode: "include"}}},
+		{{AllGroups: true, ModelFilter: ContentModerationModelFilter{Type: "include"}}}, {{AllGroups: true, ModelFilter: ContentModerationModelFilter{Type: "invalid"}}},
+		{{AllGroups: false}},
+	} {
+		cfg.ScopeRules = rules
+		require.Error(t, svc.validateConfig(context.Background(), cfg))
+	}
+	cfg.ScopeRules = nil
+	digest := computeModerationEvalDigest(cfg)
+	svc.storeCleanInputCache("same", digest)
+	require.True(t, svc.lookupCleanInputCache("same", digest))
+	cfg.ScopeRules = []ContentModerationScopeRule{{AllGroups: true}}
+	digest = computeModerationEvalDigest(cfg)
+	require.False(t, svc.lookupCleanInputCache("same", digest))
+	svc.storeCleanInputCache("same", digest)
+	cfg.ExcludedUserIDs = []int64{2}
+	require.False(t, svc.lookupCleanInputCache("same", computeModerationEvalDigest(cfg)))
+}
+
+func TestContentModerationUserScope(t *testing.T) {
+	for _, mode := range []string{"all", "include", "exclude"} {
+		t.Run(mode, func(t *testing.T) {
+			cfg := defaultContentModerationModelFilterTestConfig()
+			cfg.AllGroups = false
+			cfg.GroupIDs = []int64{7}
+			cfg.ModelFilter = ContentModerationModelFilter{Type: "include", Models: []string{"gpt"}}
+			cfg.UserFilter = ContentModerationUserFilter{Mode: mode, UserIDs: []int64{12}}
+			svc, repo := newContentModerationModelFilterTestService(t, cfg)
+			ctx := context.WithValue(context.Background(), ctxkey.TraceID, "trace-keyword")
+			for _, tc := range []struct {
+				user, group int64
+				model       string
+				blocked     bool
+			}{
+				{12, 7, "gpt", mode != "exclude"}, {13, 7, "gpt", mode != "include"},
+				{12, 9, "gpt", false}, {13, 9, "gpt", false}, {12, 7, "other", false}, {13, 7, "other", false},
+			} {
+				decision, err := svc.Check(ctx, ContentModerationCheckInput{
+					UserID: tc.user, GroupID: &tc.group, Model: tc.model, RequestID: "request",
+					Protocol: ContentModerationProtocolOpenAIChat,
+					Body:     []byte(`{"messages":[{"role":"user","content":"secret-token"}]}`),
+				})
+				require.NoError(t, err)
+				require.Equal(t, tc.blocked, decision.Blocked)
+			}
+			count := 1
+			if mode == "all" {
+				count = 2
+			}
+			for _, log := range requireContentModerationLogCount(t, repo, count) {
+				require.Equal(t, "trace-keyword", log.TraceID)
+			}
+		})
+	}
+}
+
+func TestContentModerationUserFilterUpdate(t *testing.T) {
+	cfg := defaultContentModerationModelFilterTestConfig()
+	raw, err := json.Marshal(cfg)
+	require.NoError(t, err)
+	settings := &contentModerationRuntimeSettingRepo{values: map[string]string{
+		SettingKeyContentModerationConfig: string(raw), SettingKeyRiskControlEnabled: "true", SettingKeyCyberPolicyUserAllowlist: "12",
+	}}
+	repo := &contentModerationTestRepo{}
+	svc := NewContentModerationService(settings, repo, nil, nil, nil, nil, nil, nil)
+	t.Cleanup(svc.Stop)
+	ctx := context.Background()
+	_, err = svc.loadRuntimeSnapshot(ctx)
+	require.NoError(t, err)
+	for _, mode := range []string{"include", "exclude", "bad"} {
+		_, err := svc.UpdateConfig(ctx, UpdateContentModerationConfigInput{UserFilter: &ContentModerationUserFilter{Mode: mode, UserIDs: []int64{0, -1}}})
+		require.Error(t, err)
+	}
+	input := ContentModerationCheckInput{UserID: 12, Protocol: ContentModerationProtocolOpenAIChat, Body: []byte(`{"messages":[{"role":"user","content":"secret-token"}]}`)}
+	for _, mode := range []string{"include", "exclude"} {
+		view, err := svc.UpdateConfig(ctx, UpdateContentModerationConfigInput{UserFilter: &ContentModerationUserFilter{Mode: mode, UserIDs: []int64{12, 12, -1, 0}}})
+		require.NoError(t, err)
+		require.Equal(t, []int64{12}, view.UserFilter.UserIDs)
+		snap, err := svc.loadRuntimeSnapshot(ctx)
+		require.NoError(t, err)
+		require.Equal(t, mode == "include", snap.matchesScope(12, nil, ""))
+		require.NotEqual(t, computeModerationEvalDigest(cfg), snap.evalDigest)
+		decision, err := svc.Check(ctx, input)
+		require.NoError(t, err)
+		require.True(t, decision.Allowed)
+		require.False(t, decision.Blocked)
+		require.Equal(t, mode == "include", decision.Flagged)
+	}
+	logs := requireContentModerationLogCount(t, repo, 1)
+	require.Equal(t, ContentModerationModeRiskControlLogOnly, logs[0].Mode)
+}
+
+func TestModerationTraceFallback(t *testing.T) {
+	ctx := context.WithValue(context.Background(), ctxkey.ClientRequestID, "client")
+	require.Equal(t, "client", ModerationTraceID(ctx, "", ""))
+	ctx = context.WithValue(ctx, ctxkey.RequestID, "request")
+	require.Equal(t, "request", ModerationTraceID(ctx, "", ""))
+	ctx = context.WithValue(ctx, ctxkey.TraceID, strings.Repeat("a", 65))
+	require.Equal(t, "request", ModerationTraceID(ctx, "", ""))
 }

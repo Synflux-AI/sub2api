@@ -165,3 +165,21 @@ WHERE a.deleted_at IS NULL AND a.id = ANY($1)`,
 	}
 	return out, nil
 }
+
+func (r *contentModerationRepository) ListModerationUsersByIDs(ctx context.Context, ids []int64) ([]service.ContentModerationUser, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT id,email,COALESCE(username,'') FROM users
+ WHERE deleted_at IS NULL AND id=ANY($1) ORDER BY id`, pq.Array(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	users := make([]service.ContentModerationUser, 0, len(ids))
+	for rows.Next() {
+		var user service.ContentModerationUser
+		if err := rows.Scan(&user.ID, &user.Email, &user.Username); err != nil {
+			return nil, err
+		}
+		users = append(users, user)
+	}
+	return users, rows.Err()
+}

@@ -413,3 +413,13 @@ func prepareMigrationsBootstrapExpectations(mock sqlmock.Sqlmock) {
 	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM atlas_schema_revisions").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 }
+
+func TestContentModerationTraceIndexRetry(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	mock.ExpectQuery("SELECT EXISTS").WithArgs(moderationTraceIDIndex).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
+	mock.ExpectExec("DROP INDEX CONCURRENTLY IF EXISTS idx_content_moderation_logs_trace_id").WillReturnResult(sqlmock.NewResult(0, 0))
+	require.NoError(t, prepareNonTransactionalMigration(context.Background(), db, moderationTraceIDIndexMigration))
+	require.NoError(t, mock.ExpectationsWereMet())
+}

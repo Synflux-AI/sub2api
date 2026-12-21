@@ -43,6 +43,8 @@ func (r testLogAccountRepo) GetByID(_ context.Context, id int64) (*Account, erro
 	return r.account, nil
 }
 
+func (r testLogAccountRepo) SetError(context.Context, int64, string) error { return nil }
+
 func newTestLogImageAccount() *Account {
 	return &Account{
 		ID:       71,

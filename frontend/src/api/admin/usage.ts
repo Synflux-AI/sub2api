@@ -89,6 +89,9 @@ export interface AdminUsageQueryParams extends UsageQueryParams {
   exact_total?: boolean
   billing_mode?: string
   upstream_model_mismatch?: boolean
+  moderation_status?: string | null
+  moderation_score_min?: number | null
+  moderation_score_max?: number | null
   sort_by?: string
   sort_order?: 'asc' | 'desc'
   // 错误请求 tab 专属筛选(仅传给错误列表接口;共用同一 filters 对象)
@@ -131,6 +134,9 @@ export async function getStats(params: {
   native_compaction_v2?: boolean | null
   upstream_model_mismatch?: boolean
   finish_reason?: string | null
+  moderation_status?: string | null
+  moderation_score_min?: number | null
+  moderation_score_max?: number | null
   period?: string
   start_date?: string
   end_date?: string

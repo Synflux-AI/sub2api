@@ -206,4 +206,12 @@ func TestInflightEstimate_SeedreamUsesReferencePlusOneOutput(t *testing.T) {
 	})
 	require.True(t, priced)
 	require.InDelta(t, 0.021, est, 1e-9, "unknown size estimates the default 2K output")
+
+	pixels4K, ok := SeedreamRequestedPixels("4K")
+	require.True(t, ok)
+	est, priced = svc.EstimateInflightReservation(context.Background(), apiKey, InflightEstimateRequest{
+		Model: seedreamTestModel, Kind: InflightEstimateSeedreamImage, SeedreamPixels: pixels4K,
+	})
+	require.True(t, priced)
+	require.InDelta(t, 0.047, est, 1e-9, "4K preset estimates the 4K tier instead of falling back to 2K")
 }

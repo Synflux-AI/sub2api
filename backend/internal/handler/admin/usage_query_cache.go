@@ -32,6 +32,9 @@ type usageStatsCacheKeyData struct {
 	BillingType           *int8    `json:"billing_type"`
 	UpstreamModelMismatch *bool    `json:"upstream_model_mismatch"`
 	FinishReasons         []string `json:"finish_reasons,omitempty"`
+	ModerationStatus      string   `json:"moderation_status,omitempty"`
+	ModerationScoreMin    *float64 `json:"moderation_score_min,omitempty"`
+	ModerationScoreMax    *float64 `json:"moderation_score_max,omitempty"`
 }
 
 func usageStatsCacheKey(filters usagestats.UsageLogFilters) string {
@@ -64,6 +67,9 @@ func usageStatsCacheKey(filters usagestats.UsageLogFilters) string {
 		BillingType:           filters.BillingType,
 		UpstreamModelMismatch: filters.UpstreamModelMismatch,
 		FinishReasons:         normalizeStringList(filters.FinishReasons),
+		ModerationStatus:      filters.ModerationStatus,
+		ModerationScoreMin:    filters.ModerationScoreMin,
+		ModerationScoreMax:    filters.ModerationScoreMax,
 	})
 }
 

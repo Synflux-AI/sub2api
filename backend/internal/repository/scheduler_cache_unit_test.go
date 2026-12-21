@@ -1353,8 +1353,9 @@ func TestSchedulerMetadataAccount_PreservesDrainingFlag(t *testing.T) {
 		Status:      service.StatusActive,
 		Schedulable: true,
 		Extra: map[string]any{
-			service.AccountExtraDrainingKey:   true,
-			service.AccountExtraDrainUntilKey: drainUntil.Format(time.RFC3339),
+			service.AccountExtraDrainingKey:         true,
+			service.AccountExtraDrainAfterActionKey: service.DrainAfterResume,
+			service.AccountExtraDrainUntilKey:       drainUntil.Format(time.RFC3339),
 		},
 	}
 
@@ -1372,6 +1373,8 @@ func TestSchedulerMetadataAccount_PreservesDrainingFlag(t *testing.T) {
 	require.True(t, restored.IsDraining())
 	require.NotNil(t, restored.GetDrainUntil())
 	require.Equal(t, drainUntil, *restored.GetDrainUntil())
+	draining, _, _ := restored.DrainStateAt(drainUntil)
+	require.False(t, draining)
 	require.True(t, restored.IsSchedulable())
 }
 

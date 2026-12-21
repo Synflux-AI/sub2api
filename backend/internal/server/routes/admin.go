@@ -183,9 +183,13 @@ func registerContentModerationRoutes(admin *gin.RouterGroup, h *handler.Handlers
 		risk.POST("/api-keys/test", h.Admin.ContentModeration.TestAPIKeys)
 		risk.GET("/status", h.Admin.ContentModeration.GetStatus)
 		risk.GET("/logs", h.Admin.ContentModeration.ListLogs)
+		risk.POST("/api-keys/:api_key_id/unban", h.Admin.ContentModeration.UnbanKey)
 		risk.POST("/users/:user_id/unban", h.Admin.ContentModeration.UnbanUser)
 		risk.DELETE("/hashes", h.Admin.ContentModeration.DeleteFlaggedHash)
 		risk.DELETE("/hashes/all", h.Admin.ContentModeration.ClearFlaggedHashes)
+		risk.GET("/rule-versions", h.Admin.ContentModeration.ListRuleVersions)
+		risk.POST("/rule-versions", h.Admin.ContentModeration.CreateRuleVersion)
+		risk.POST("/rule-versions/:version_code/activate", h.Admin.ContentModeration.ActivateRuleVersion)
 	}
 }
 
@@ -621,8 +625,15 @@ func registerSettingsRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpA
 	{
 		adminSettings.GET("", h.Admin.Setting.GetSettings)
 		adminSettings.PUT("", h.Admin.Setting.UpdateSettings)
+		adminSettings.GET("/notification-email-limit", h.Admin.Setting.GetNotificationEmailLimit)
+		adminSettings.PUT("/notification-email-limit", h.Admin.Setting.UpdateNotificationEmailLimit)
 		adminSettings.POST("/test-smtp", h.Admin.Setting.TestSMTPConnection)
 		adminSettings.POST("/send-test-email", h.Admin.Setting.SendTestEmail)
+		confirmation := adminSettings.Group("/confirmation-page/:locale")
+		confirmation.GET("", h.Admin.Setting.ConfirmationTemplate)
+		confirmation.PUT("", h.Admin.Setting.ConfirmationTemplate)
+		confirmation.POST("/preview/:state", h.Admin.Setting.ConfirmationTemplate)
+		confirmation.POST("/restore-official", h.Admin.Setting.ConfirmationTemplate)
 		adminSettings.GET("/email-templates", h.Admin.Setting.ListEmailTemplates)
 		adminSettings.POST("/email-template-preview", h.Admin.Setting.PreviewEmailTemplate)
 		adminSettings.GET("/email-templates/:event/:locale", h.Admin.Setting.GetEmailTemplate)

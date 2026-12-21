@@ -1,0 +1,68 @@
+name: Linky Frontend Candidate
+
+on:
+  push:
+    branches: [release]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'Synflux-AI/sub2api' && github.ref == 'refs/heads/release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '20'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+      - run: |
+          test -s backend/internal/web/dist/index.html
+          tar -C backend/internal/web/dist -czf frontend.tar.gz .
+      - uses: actions/upload-artifact@v7
+        id: upload
+        with:
+          name: linky-frontend-${{ github.sha }}
+          path: frontend.tar.gz
+          overwrite: true
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  # 签名作业不检出代码，不运行项目依赖。局部重跑时按原始制品 ID 签名。
+  sign:
+    needs: build
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require a single artifact ID
+        env:
+          ARTIFACT: ${{ needs.build.outputs.artifact }}
+        run: '[[ "$ARTIFACT" =~ ^[0-9]+$ ]]'
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          digest-mismatch: error
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: frontend.tar.gz

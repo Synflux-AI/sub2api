@@ -159,6 +159,8 @@ type UpdateSettingsRequest struct {
 	// OEM设置
 	SiteName                    string                `json:"site_name"`
 	SiteLogo                    string                `json:"site_logo"`
+	ConfirmationWordmark        string                `json:"confirmation_wordmark"`
+	ConfirmationColor           string                `json:"confirmation_color"`
 	SiteSubtitle                string                `json:"site_subtitle"`
 	APIBaseURL                  string                `json:"api_base_url"`
 	ContactInfo                 string                `json:"contact_info"`
@@ -525,6 +527,14 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	var req UpdateSettingsRequest
 	if err := c.ShouldBindBodyWith(&req, binding.JSON); err != nil {
 		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	if req.ConfirmationColor != "" && !service.ValidConfirmationColor(req.ConfirmationColor) {
+		response.BadRequest(c, "Use #RRGGBB with at least 4.5:1 contrast against white")
+		return
+	}
+	if req.ConfirmationWordmark != "" && !service.ValidConfirmationWordmark(req.ConfirmationWordmark) {
+		response.BadRequest(c, "Upload a PNG, JPEG, GIF, WebP or SVG image up to 300 KB")
 		return
 	}
 	auditReq := settingsAuditRequest(req)
@@ -1701,6 +1711,8 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		GoogleOAuthFrontendRedirectURL:         req.GoogleOAuthFrontendRedirectURL,
 		SiteName:                               req.SiteName,
 		SiteLogo:                               req.SiteLogo,
+		ConfirmationWordmark:                   req.ConfirmationWordmark,
+		ConfirmationColor:                      req.ConfirmationColor,
 		SiteSubtitle:                           req.SiteSubtitle,
 		APIBaseURL:                             req.APIBaseURL,
 		ContactInfo:                            req.ContactInfo,
@@ -2469,6 +2481,8 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		GoogleOAuthFrontendRedirectURL:                         updatedSettings.GoogleOAuthFrontendRedirectURL,
 		SiteName:                                               updatedSettings.SiteName,
 		SiteLogo:                                               updatedSettings.SiteLogo,
+		ConfirmationWordmark:                                   updatedSettings.ConfirmationWordmark,
+		ConfirmationColor:                                      updatedSettings.ConfirmationColor,
 		SiteSubtitle:                                           updatedSettings.SiteSubtitle,
 		APIBaseURL:                                             updatedSettings.APIBaseURL,
 		ContactInfo:                                            updatedSettings.ContactInfo,

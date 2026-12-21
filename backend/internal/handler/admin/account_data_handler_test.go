@@ -317,4 +317,49 @@ func TestImportDataReusesProxyAndSkipsDefaultGroup(t *testing.T) {
 	require.Len(t, adminSvc.createdProxies, 0)
 	require.Len(t, adminSvc.createdAccounts, 1)
 	require.True(t, adminSvc.createdAccounts[0].SkipDefaultGroupBind)
+	require.Nil(t, adminSvc.createdAccounts[0].Schedulable)
+}
+
+func TestImportDataForwardsSchedulableOption(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		schedulable bool
+	}{
+		{name: "false", schedulable: false},
+		{name: "true", schedulable: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router, adminSvc := setupAccountDataRouter()
+			dataPayload := map[string]any{
+				"data": map[string]any{
+					"type":    dataType,
+					"version": dataVersion,
+					"proxies": []map[string]any{},
+					"accounts": []map[string]any{
+						{
+							"name":        "acc",
+							"platform":    service.PlatformOpenAI,
+							"type":        service.AccountTypeOAuth,
+							"credentials": map[string]any{"token": "x"},
+							"concurrency": 3,
+							"priority":    50,
+						},
+					},
+				},
+				"skip_default_group_bind": true,
+				"schedulable":             tc.schedulable,
+			}
+
+			body, _ := json.Marshal(dataPayload)
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/data", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			router.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code)
+
+			require.Len(t, adminSvc.createdAccounts, 1)
+			require.NotNil(t, adminSvc.createdAccounts[0].Schedulable)
+			require.Equal(t, tc.schedulable, *adminSvc.createdAccounts[0].Schedulable)
+		})
+	}
 }

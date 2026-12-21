@@ -471,7 +471,13 @@ func compositePoolDelegatedForwardErrorAlreadyCommunicated(c *gin.Context, deleg
 // generic 计费会把缓存 token 重复计费并按公开别名计价。
 func (h *GatewayHandler) submitDelegatedOpenAIUsage(c *gin.Context, in delegatedOpenAIUsage) {
 	res := in.Result
-	if res == nil || in.APIKey == nil || in.Account == nil || h.openAIGatewayService == nil {
+	if res == nil {
+		return
+	}
+	// 与 OpenAI handler 直连入口同口径补齐结束原因观测：缺了它 #409 的报错免收判定
+	// 拿不到 outcome，池委派到 Anthropic 原生上游的请求会照常全额扣费。
+	stampOpenAIResponseOutcome(c, res)
+	if in.APIKey == nil || in.Account == nil || h.openAIGatewayService == nil {
 		return
 	}
 	stampOpenAIRequestedReasoningEffort(res, c)

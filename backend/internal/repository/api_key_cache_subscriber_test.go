@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
@@ -46,4 +47,30 @@ func TestAPIKeyCacheSubscriber_BlocksUntilContextCancellation(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("subscriber did not stop after context cancellation")
 	}
+}
+
+func TestAuthCacheGenerationRejectsLateWriter(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	defer func() { _ = client.Close() }()
+	ctx := context.Background()
+	reader, writer := &apiKeyCache{rdb: client}, &apiKeyCache{rdb: client}
+	before, err := reader.AuthCacheGeneration(ctx, "abcd")
+	require.NoError(t, err)
+	require.NoError(t, writer.DeleteAuthCache(ctx, "abcd"))
+	entry := &service.APIKeyAuthCacheEntry{Snapshot: &service.APIKeyAuthSnapshot{Status: service.StatusActive}}
+	stored, err := reader.SetAuthCacheIfCurrent(ctx, "abcd", entry, time.Minute, before)
+	require.NoError(t, err)
+	require.False(t, stored)
+	_, err = reader.GetAuthCache(ctx, "abcd")
+	require.ErrorIs(t, err, redis.Nil)
+	current, err := reader.AuthCacheGeneration(ctx, "abcd")
+	require.NoError(t, err)
+	entry.Snapshot.Status = "inactive"
+	stored, err = reader.SetAuthCacheIfCurrent(ctx, "abcd", entry, time.Minute, current)
+	require.NoError(t, err)
+	require.True(t, stored)
+	cached, err := reader.GetAuthCache(ctx, "abcd")
+	require.NoError(t, err)
+	require.Equal(t, "inactive", cached.Snapshot.Status)
 }

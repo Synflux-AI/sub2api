@@ -142,6 +142,7 @@ func provideCleanup(
 	pluginManager *service.PluginManager,
 	settingService *service.SettingService,
 	payloadCapture *service.PayloadCaptureService,
+	contentModeration *service.ContentModerationService,
 ) func() {
 	return func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -163,6 +164,12 @@ func provideCleanup(
 			{"PayloadCaptureService", func() error {
 				if payloadCapture != nil {
 					payloadCapture.Stop()
+				}
+				return nil
+			}},
+			{"ContentModerationService", func() error {
+				if contentModeration != nil {
+					contentModeration.Stop()
 				}
 				return nil
 			}},

@@ -195,6 +195,45 @@ func isOpenAIRequestScopedCapacityShed(upstreamMsg string, upstreamBody []byte) 
 		(!gjson.ValidBytes(upstreamBody) && isOpenAICapacityShedMessage(string(upstreamBody)))
 }
 
+const openAIRouteRateLimitExceededCode = "route_rate_limit_exceeded"
+
+func isOpenAIRouteRateLimitExceededBody(upstreamMsg string, upstreamBody []byte) bool {
+	if strings.Contains(strings.ToLower(strings.TrimSpace(upstreamMsg)), openAIRouteRateLimitExceededCode) {
+		return true
+	}
+	if len(upstreamBody) == 0 {
+		return false
+	}
+	if gjson.ValidBytes(upstreamBody) {
+		for _, path := range []string{
+			"error.code",
+			"response.error.code",
+			"detail.code",
+			"code",
+		} {
+			if strings.EqualFold(strings.TrimSpace(gjson.GetBytes(upstreamBody, path).String()), openAIRouteRateLimitExceededCode) {
+				return true
+			}
+		}
+		for _, path := range []string{
+			"error.message",
+			"response.error.message",
+			"detail",
+			"message",
+		} {
+			if strings.Contains(strings.ToLower(strings.TrimSpace(gjson.GetBytes(upstreamBody, path).String())), openAIRouteRateLimitExceededCode) {
+				return true
+			}
+		}
+		return false
+	}
+	return strings.Contains(strings.ToLower(string(upstreamBody)), openAIRouteRateLimitExceededCode)
+}
+
+func isOpenAIRouteRateLimitExceeded(statusCode int, upstreamMsg string, upstreamBody []byte) bool {
+	return statusCode == http.StatusTooManyRequests && isOpenAIRouteRateLimitExceededBody(upstreamMsg, upstreamBody)
+}
+
 const openAIRequestScopedRetryMaxDelay = 8 * time.Second
 
 func openAICapacityShedAllowsSameAccountRetry(upstreamRetryAfter time.Duration) bool {
@@ -273,7 +312,7 @@ func (s *OpenAIGatewayService) shouldFailoverOpenAIUpstreamResponse(account *Acc
 	// cyber_policy is request-scoped even when an intermediary wraps the
 	// provider response in a retryable 5xx status. Never punish or rotate the
 	// selected credential for it.
-	if hit, _, _ := detectOpenAICyberPolicy(upstreamBody); hit {
+	if hit, _, _ := detectOpenAIBlockingPolicy(upstreamBody); hit {
 		return false
 	}
 	if isOpenAIContextWindowError(upstreamMsg, upstreamBody) {
@@ -414,14 +453,17 @@ func (s *OpenAIGatewayService) newOpenAIAccountFailoverErrorWithClassificationHe
 	retryableOnSameAccount bool,
 ) *UpstreamFailoverError {
 	requestScopedCapacity := isOpenAIRequestScopedCapacityShed(upstreamMsg, responseBody)
-	strictOAuthCapacity := requestScopedCapacity && isStrictOpenAIOAuthAccount(account)
+	strictOAuth := isStrictOpenAIOAuthAccount(account)
+	routeRateLimitCandidate := strictOAuth && isOpenAIRouteRateLimitExceeded(statusCode, upstreamMsg, responseBody)
 	var oauthCapacityPolicy OpenAIOAuthOverloadQuarantineSettings
-	if strictOAuthCapacity {
+	if strictOAuth && (requestScopedCapacity || routeRateLimitCandidate) {
 		oauthCapacityPolicy = s.getOpenAIOAuthOverloadQuarantineSettings(context.Background())
 	}
+	oauthRouteRateLimit := routeRateLimitCandidate && oauthCapacityPolicy.IncludeRouteRateLimitExceeded
+	strictOAuthOverload := strictOAuth && (requestScopedCapacity || oauthRouteRateLimit)
 	oauth429Retry := s.shouldRetryOpenAIOAuth429OnSameAccountWithResponse(account, statusCode, shouldDisable, classificationHeaders, responseBody)
-	if oauth429Retry && requestScopedCapacity {
-		if strictOAuthCapacity && oauthCapacityPolicy.OAuthSameAccountRetryMax == 0 {
+	if oauth429Retry && (requestScopedCapacity || oauthRouteRateLimit) {
+		if strictOAuthOverload && oauthCapacityPolicy.OAuthSameAccountRetryMax == 0 {
 			oauth429Retry = false
 		} else if upstreamRetryAfter, ok := parseUpstreamRetryAfterDelay(responseHeaders, responseBody); ok && !openAICapacityShedAllowsSameAccountRetry(upstreamRetryAfter) {
 			oauth429Retry = false
@@ -434,7 +476,7 @@ func (s *OpenAIGatewayService) newOpenAIAccountFailoverErrorWithClassificationHe
 		upstreamMsg,
 		retryableOnSameAccount || oauth429Retry,
 	)
-	if shouldDisable && account != nil && account.Platform == PlatformOpenAI && failoverErr.RequestScopedTransient {
+	if shouldDisable && account != nil && account.Platform == PlatformOpenAI && (failoverErr.RequestScopedTransient || oauthRouteRateLimit) {
 		// A configured model cooldown takes precedence over capacity-shed replay.
 		failoverErr.RetryableOnSameAccount = false
 	}
@@ -448,7 +490,10 @@ func (s *OpenAIGatewayService) newOpenAIAccountFailoverErrorWithClassificationHe
 		// SameAccountRetryMax 只向下夹，不会覆盖账号显式设成 0（禁用原地重试）。
 		failoverErr.SameAccountRetryMax = openAIOAuth429MaxAccountAttempts
 	}
-	if strictOAuthCapacity && failoverErr.RequestScopedTransient {
+	if strictOAuthOverload && (failoverErr.RequestScopedTransient || oauthRouteRateLimit) {
+		if oauthRouteRateLimit {
+			failoverErr.RequestScopedTransient = true
+		}
 		switch {
 		case oauthCapacityPolicy.OAuthSameAccountRetryMax == 0:
 			failoverErr.RetryableOnSameAccount = false
@@ -599,7 +644,7 @@ func (s *OpenAIGatewayService) handleErrorResponse(
 	// cyber_policy 硬阻断：透传上游原始错误体给客户端（不重包成通用 502），不冷却账号。
 	// 当前请求恒透传（需求1）；标记供 handler 事后写风控/邮件。400 cyber 不可 failover
 	// （shouldFailoverUpstreamError(400)=false），故走到此处即可安全早返回。
-	if hit, code, cyberMsg := detectOpenAICyberPolicy(body); hit {
+	if hit, code, cyberMsg := detectOpenAIBlockingPolicy(body); hit && (code == "cyber_policy" || account == nil || account.Platform != PlatformGrok) {
 		MarkOpsCyberPolicy(c, CyberPolicyMark{
 			Code:           code,
 			Message:        cyberMsg,
@@ -869,7 +914,7 @@ func (s *OpenAIGatewayService) handleCompatErrorResponse(
 	// 不原样透传 responses 格式的 cyber body（否则对下游格式不合法）。cyber 是上游网络
 	// 安全策略拦截，不冷却账号，故标记后直接以兼容格式回写错误并返回，跳过下方
 	// handleOpenAIAccountUpstreamError（避免自定义 temp-unschedulable 规则误冷却）。
-	if hit, code, cyberMsg := detectOpenAICyberPolicy(body); hit {
+	if hit, code, cyberMsg := detectOpenAIBlockingPolicy(body); hit && (code == "cyber_policy" || account == nil || account.Platform != PlatformGrok) {
 		MarkOpsCyberPolicy(c, CyberPolicyMark{
 			Code:           code,
 			Message:        cyberMsg,
@@ -879,7 +924,7 @@ func (s *OpenAIGatewayService) handleCompatErrorResponse(
 		setOpsUpstreamError(c, resp.StatusCode, cyberMsg, truncateString(string(body), 2048))
 		clientMsg := cyberMsg
 		if clientMsg == "" {
-			clientMsg = "Request blocked by upstream cyber-security policy"
+			clientMsg = "Request blocked by upstream policy"
 		}
 		writeError(c, resp.StatusCode, "invalid_request_error", clientMsg)
 		if cyberMsg == "" {

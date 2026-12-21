@@ -113,7 +113,7 @@ describe('admin AccountsView priority column preferences', () => {
     const rows = [
       { available_count: 2, credits: [{ expires_at: '2000-01-01' }, { expires_at: '2099-01-01' }] },
       { available_count: 0 },
-      { available_count: 1, credits: [{ expires_at: '2000-01-01' }] },
+      { available_count: 1, credits: [{ expires_at: '2000-01-01' }, { expires_at: 'invalid' }] },
       undefined
     ].map((snapshot, index) => ({
       id: index + 1, name: 'Demo', status: 'active', platform: 'openai', type: 'oauth',
@@ -177,7 +177,7 @@ describe('admin AccountsView priority column preferences', () => {
     await toggle.trigger('click')
     expect(listAccounts).toHaveBeenCalledTimes(1)
     expect(wrapper.get<HTMLInputElement>('[data-account] input').element.checked).toBe(true)
-    expect(wrapper.find('[data-column="five_hour"] .sort').exists()).toBe(false)
+    expect(wrapper.find('[data-column="five_hour"] .sort').exists()).toBe(true)
     expect(wrapper.findAll('.sort icon-stub')).toHaveLength(1)
     expect(wrapper.get('[data-column="name"] .sort icon-stub').attributes('name')).toBe('arrowUp')
     await wrapper.get('[data-column="priority"] .sort').trigger('click')
@@ -189,6 +189,40 @@ describe('admin AccountsView priority column preferences', () => {
     await toggle.trigger('click')
     expect(wrapper.get('th[aria-sort="ascending"]').text()).toContain('admin.accounts.columns.priority')
     expect(listAccounts).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('shares six server sort keys and one active arrow across desktop layouts', async () => {
+    localStorage.setItem('account-hidden-columns', '[]')
+    listAccounts.mockResolvedValue({
+      items: [{ id: 1, name: 'Demo', status: 'active', platform: 'openai', type: 'apikey' }],
+      total: 1, page: 1, page_size: 20, pages: 1
+    })
+    const wrapper = mountView(true)
+    await flushPromises()
+    const toggle = wrapper.get('[data-testid="compact-list"]')
+    for (const key of ['five_hour', 'seven_day', 'reset_count', 'capacity', 'platform_type', 'groups']) {
+      const option = wrapper.find(`[data-sort="${key}"]`)
+      const header = option.exists() ? option : wrapper.findAll('th').find(th => th.text().includes(
+        'admin.accounts.columns.' + (key === 'platform_type' ? 'platformType' : key)
+      ))!
+      await header.trigger('click')
+      await flushPromises()
+      expect(listAccounts).toHaveBeenLastCalledWith(1, 20,
+        expect.objectContaining({ sort_by: key, sort_order: 'asc' }), expect.anything())
+      await toggle.trigger('click')
+      const button = wrapper.get(`[data-column="${key}"] .sort`)
+      expect(button.get('icon-stub').attributes('name')).toBe('arrowUp')
+      await button.trigger('click')
+      await flushPromises()
+      expect(wrapper.findAll('.sort icon-stub')).toHaveLength(1)
+      expect(button.get('icon-stub').attributes('name')).toBe('arrowDown')
+      expect(listAccounts).toHaveBeenLastCalledWith(1, 20,
+        expect.objectContaining({ sort_by: key, sort_order: 'desc' }), expect.anything())
+      expect(JSON.parse(localStorage.getItem('account-table-sort')!)).toEqual({ key, order: 'desc' })
+      await toggle.trigger('click')
+      if (option.exists()) expect(wrapper.get(`[data-sort="${key}"] icon-stub`).attributes('name')).toBe('arrowDown')
+    }
     wrapper.unmount()
   })
 

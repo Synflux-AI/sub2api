@@ -5,11 +5,15 @@ import (
 	"strings"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/typesafe"
 )
 
 const (
 	ContentModerationEngineOpenAI   = "openai"
 	ContentModerationEngineTypeSafe = "typesafe"
+
+	nanoUSDPerUSD                   int64 = 1_000_000_000
+	typeSafeJevInputNanoUSDPerToken int64 = 42 // $0.042 / 1M input tokens (output $0), matches billing_service.go
 )
 
 type ContentModerationEngineConfig struct {
@@ -37,10 +41,38 @@ type UpdateContentModerationEngineInput struct {
 }
 
 type ContentModerationEngineMeta struct {
-	Engine        string `json:"engine"`
-	Model         string `json:"model"`
-	RulesVersion  string `json:"rules_version"`
-	SkippedImages int    `json:"skipped_images"`
+	Engine        string  `json:"engine"`
+	Model         string  `json:"model"`
+	RulesVersion  string  `json:"rules_version"`
+	SkippedImages int     `json:"skipped_images"`
+	InputTokens   int     `json:"input_tokens,omitempty"`
+	OutputTokens  int     `json:"output_tokens,omitempty"`
+	CostUSD       float64 `json:"cost_usd,omitempty"`
+}
+
+// moderationAuditCostNanoUSD returns the audit engine cost in nano-USD (1 USD = 1e9 nano-USD).
+// TypeSafe Jev bills input tokens only at $0.042 / 1M input tokens (42 nano-USD / token, output $0).
+// OpenAI moderation and unknown non-Jev models return 0.
+func moderationAuditCostNanoUSD(engine, model string, inputTokens, outputTokens int) int64 {
+	_ = outputTokens
+	if inputTokens <= 0 {
+		return 0
+	}
+	if strings.ToLower(strings.TrimSpace(engine)) != ContentModerationEngineTypeSafe {
+		return 0
+	}
+	normalizedModel := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(model)), "typesafe/")
+	if normalizedModel == typesafe.JevLatestModel || strings.HasPrefix(normalizedModel, "jev-") {
+		return int64(inputTokens) * typeSafeJevInputNanoUSDPerToken
+	}
+	return 0
+}
+
+func nanoUSDToUSD(nano int64) float64 {
+	if nano <= 0 {
+		return 0
+	}
+	return float64(nano) / float64(nanoUSDPerUSD)
 }
 
 func moderationEngine(engine string) string {
@@ -163,11 +195,44 @@ func (s *ContentModerationService) engineConfigViewWithContext(ctx context.Conte
 	if err != nil {
 		return nil, err
 	}
+	ruleIDs := []int64{}
+	for _, rule := range cfg.ScopeRules {
+		ruleIDs = append(ruleIDs, rule.UserFilter.UserIDs...)
+	}
+	ruleIDs = normalizeInt64IDs(ruleIDs)
+	ids := append([]int64{}, ruleIDs...)
+	ids = append(ids, cfg.UserFilter.UserIDs...)
+	ids = append(ids, cfg.ExcludedUserIDs...)
+	byID := map[int64]ContentModerationUser{}
+	if len(ids) > 0 && s.repo != nil {
+		users, err := s.repo.ListModerationUsersByIDs(ctx, normalizeInt64IDs(ids))
+		if err != nil {
+			return nil, err
+		}
+		for _, u := range users {
+			byID[u.ID] = u
+		}
+	}
+	resolve := func(ids []int64) []ContentModerationUser {
+		users := make([]ContentModerationUser, 0, len(ids))
+		for _, id := range ids {
+			if user, ok := byID[id]; ok {
+				users = append(users, user)
+			}
+		}
+		return users
+	}
 	view := s.configView(cfg.effectiveEngine(cfg.Engine))
+	view.UserFilterUsers = resolve(cfg.UserFilter.UserIDs)
+	view.ScopeRuleUsers = resolve(ruleIDs)
+	view.ExcludedUsers = resolve(cfg.ExcludedUserIDs)
 	view.ExcludedAccounts = excludedAccounts
 	view.EngineConfigs = map[string]*ContentModerationConfigView{}
 	for _, engine := range []string{ContentModerationEngineOpenAI, ContentModerationEngineTypeSafe} {
 		subView := s.configView(cfg.effectiveEngine(engine))
+		subView.UserFilterUsers = view.UserFilterUsers
+		subView.ScopeRuleUsers = view.ScopeRuleUsers
+		subView.ExcludedUsers = view.ExcludedUsers
 		subView.ExcludedAccounts = excludedAccounts
 		view.EngineConfigs[engine] = subView
 	}

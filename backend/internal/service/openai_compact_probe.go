@@ -13,12 +13,17 @@ const (
 	// AccountTestModeCompact drives the remote-compaction probe test
 	// (native v2: streaming /responses with a compaction_trigger input item).
 	AccountTestModeCompact = "compact"
+	// AccountTestModePelican drives the standard "pelican riding a bicycle" SVG
+	// test for OpenAI accounts so admins can visually inspect model output quality.
+	AccountTestModePelican = "pelican"
 )
 
 func normalizeAccountTestMode(mode string) string {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case AccountTestModeCompact:
 		return AccountTestModeCompact
+	case AccountTestModePelican:
+		return AccountTestModePelican
 	default:
 		return AccountTestModeDefault
 	}

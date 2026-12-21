@@ -248,3 +248,81 @@ func TestScopedCodexImportLooksUpOnlyValidatedEntryIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestScopedCodexImportForwardsSchedulable(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	existingToken := buildCodexAccessToken(t, "scoped-existing-sched", "scoped-user-existing", time.Now().Add(time.Hour))
+	newToken := buildCodexAccessToken(t, "scoped-new-sched", "scoped-user-new", time.Now().Add(time.Hour))
+
+	boolPtr := func(v bool) *bool { return &v }
+	for _, tc := range []struct {
+		name string
+		want *bool
+	}{
+		{name: "explicit false", want: boolPtr(false)},
+		{name: "explicit true", want: boolPtr(true)},
+		{name: "omitted", want: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			existing := service.Account{
+				ID:          81,
+				Name:        "scoped-existing",
+				Platform:    service.PlatformOpenAI,
+				Type:        service.AccountTypeOAuth,
+				Schedulable: true,
+				Credentials: map[string]any{"access_token": existingToken, "refresh_token": "rt-old"},
+			}
+			memory := &scopedCodexMemoryService{codexImportMemoryAdminService: newCodexImportMemoryAdminService([]service.Account{existing})}
+			h := &AccountHandler{adminService: memory}
+			ctx := adminaccess.WithPrincipal(context.Background(), &adminaccess.Principal{
+				KeyID: "scoped-sched-key",
+				Policy: adminaccess.Policy{
+					Rules: []adminaccess.Rule{{
+						Permissions:  []string{"accounts.create", "accounts.credentials", "accounts.schedule", "accounts.groups"},
+						AllGroups:    true,
+						AccountTypes: []string{"oauth"},
+					}},
+				},
+			})
+			r := gin.New()
+			r.Use(func(c *gin.Context) { c.Request = c.Request.WithContext(ctx) })
+			r.Use(h.ScopedAdminKeyAccounts)
+			r.POST("/api/v1/admin/accounts/import/codex-session", func(c *gin.Context) { t.Fatal("不能回退到完整管理员导入") })
+
+			batch, err := json.Marshal([]map[string]any{
+				{"access_token": existingToken, "refresh_token": "rt-existing", "email": "existing@example.com"},
+				{"access_token": newToken, "refresh_token": "rt-new", "email": "new@example.com"},
+			})
+			require.NoError(t, err)
+			payload := map[string]any{
+				"content":   string(batch),
+				"group_ids": []int64{2},
+			}
+			if tc.want != nil {
+				payload["schedulable"] = *tc.want
+			}
+			raw, err := json.Marshal(payload)
+			require.NoError(t, err)
+
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest("POST", "/api/v1/admin/accounts/import/codex-session", strings.NewReader(string(raw)))
+			req.Header.Set("Content-Type", "application/json")
+			r.ServeHTTP(w, req)
+
+			require.Equal(t, 200, w.Code, w.Body.String())
+			require.Contains(t, w.Body.String(), `"created":1`)
+			require.Contains(t, w.Body.String(), `"updated":1`)
+			require.Len(t, memory.createdAccounts, 1)
+			if tc.want == nil {
+				require.Nil(t, memory.createdAccounts[0].Schedulable)
+			} else {
+				require.NotNil(t, memory.createdAccounts[0].Schedulable)
+				require.Equal(t, *tc.want, *memory.createdAccounts[0].Schedulable)
+			}
+			updatedExisting, getErr := memory.GetAccount(context.Background(), 81)
+			require.NoError(t, getErr)
+			require.NotNil(t, updatedExisting)
+			require.True(t, updatedExisting.Schedulable)
+		})
+	}
+}

@@ -1,12 +1,16 @@
 package admin
 
 import (
+	"errors"
+	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 )
@@ -26,28 +30,41 @@ type contentModerationConfigRequest struct {
 	Mode          *string                                               `json:"mode"`
 	BaseURL       *string                                               `json:"base_url"`
 	Model         *string                                               `json:"model"`
+
+	SessionCooldownEnabled      *bool   `json:"session_cooldown_enabled"`
+	SessionCooldownTTLSeconds   *int    `json:"session_cooldown_ttl_seconds"`
+	MultiKeyEscalationThreshold *int    `json:"multi_key_escalation_threshold"`
+	SevereBanThreshold          *int    `json:"severe_ban_threshold"`
+	BurstBanThreshold           *int    `json:"burst_ban_threshold"`
+	BurstWindowMinutes          *int    `json:"burst_window_minutes"`
+	BanScope                    *string `json:"ban_scope"`
+
 	// 审计请求使用的代理服务器：null 不修改；0 清除（直连）；>0 指定代理。
-	ProxyID              *int64              `json:"proxy_id"`
-	APIKey               *string             `json:"api_key"`
-	APIKeys              *[]string           `json:"api_keys"`
-	APIKeysMode          string              `json:"api_keys_mode"`
-	DeleteAPIKeyHashes   *[]string           `json:"delete_api_key_hashes"`
-	ClearAPIKey          bool                `json:"clear_api_key"`
-	TimeoutMS            *int                `json:"timeout_ms"`
-	SampleRate           *int                `json:"sample_rate"`
-	AllGroups            *bool               `json:"all_groups"`
-	GroupIDs             *[]int64            `json:"group_ids"`
-	ExcludedAccountIDs   *[]int64            `json:"excluded_account_ids"`
-	RecordNonHits        *bool               `json:"record_non_hits"`
-	Thresholds           *map[string]float64 `json:"thresholds"`
-	WorkerCount          *int                `json:"worker_count"`
-	QueueSize            *int                `json:"queue_size"`
-	BlockStatus          *int                `json:"block_status"`
-	BlockMessage         *string             `json:"block_message"`
-	EmailOnHit           *bool               `json:"email_on_hit"`
-	AutoBanEnabled       *bool               `json:"auto_ban_enabled"`
-	BanThreshold         *int                `json:"ban_threshold"`
-	ViolationWindowHours *int                `json:"violation_window_hours"`
+	ProxyID              *int64                                `json:"proxy_id"`
+	APIKey               *string                               `json:"api_key"`
+	APIKeys              *[]string                             `json:"api_keys"`
+	APIKeysMode          string                                `json:"api_keys_mode"`
+	DeleteAPIKeyHashes   *[]string                             `json:"delete_api_key_hashes"`
+	ClearAPIKey          bool                                  `json:"clear_api_key"`
+	TimeoutMS            *int                                  `json:"timeout_ms"`
+	SampleRate           *int                                  `json:"sample_rate"`
+	AllGroups            *bool                                 `json:"all_groups"`
+	GroupIDs             *[]int64                              `json:"group_ids"`
+	ScopeRules           *[]service.ContentModerationScopeRule `json:"scope_rules"`
+	ExcludedUserIDs      *[]int64                              `json:"excluded_user_ids"`
+	ExcludedAccountIDs   *[]int64                              `json:"excluded_account_ids"`
+	RecordNonHits        *bool                                 `json:"record_non_hits"`
+	Thresholds           *map[string]float64                   `json:"thresholds"`
+	WorkerCount          *int                                  `json:"worker_count"`
+	QueueSize            *int                                  `json:"queue_size"`
+	BlockStatus          *int                                  `json:"block_status"`
+	BlockMessage         *string                               `json:"block_message"`
+	EmailOnHit           *bool                                 `json:"email_on_hit"`
+	EmailCooldownMinutes *int                                  `json:"email_cooldown_minutes"`
+	EmailDailyLimit      *int                                  `json:"email_daily_limit"`
+	AutoBanEnabled       *bool                                 `json:"auto_ban_enabled"`
+	BanThreshold         *int                                  `json:"ban_threshold"`
+	ViolationWindowHours *int                                  `json:"violation_window_hours"`
 	// cyber_policy 命中是否排除出自动封号计数；前端 RiskControlView 已发送该字段，
 	// service.UpdateContentModerationConfigInput 已支持，此前 handler 层缺透传导致开关静默失效。
 	CyberPolicyExcludeFromBanCount *bool                                 `json:"cyber_policy_exclude_from_ban_count"`
@@ -57,19 +74,38 @@ type contentModerationConfigRequest struct {
 	PreHashCheckEnabled            *bool                                 `json:"pre_hash_check_enabled"`
 	BlockedKeywords                *[]string                             `json:"blocked_keywords"`
 	KeywordBlockingMode            *string                               `json:"keyword_blocking_mode"`
+	UserFilter                     *service.ContentModerationUserFilter  `json:"user_filter"`
 	ModelFilter                    *service.ContentModerationModelFilter `json:"model_filter"`
 }
 
 type contentModerationAPIKeyTestRequest struct {
-	Engine     string              `json:"engine"`
-	Thresholds *map[string]float64 `json:"thresholds"`
-	APIKeys    []string            `json:"api_keys"`
-	BaseURL    string              `json:"base_url"`
-	Model      string              `json:"model"`
-	TimeoutMS  int                 `json:"timeout_ms"`
-	ProxyID    *int64              `json:"proxy_id"`
-	Prompt     string              `json:"prompt"`
-	Images     []string            `json:"images"`
+	Engine            string                                 `json:"engine"`
+	Thresholds        *map[string]float64                    `json:"thresholds"`
+	APIKeys           []string                               `json:"api_keys"`
+	BaseURL           string                                 `json:"base_url"`
+	Model             string                                 `json:"model"`
+	TimeoutMS         int                                    `json:"timeout_ms"`
+	ProxyID           *int64                                 `json:"proxy_id"`
+	Prompt            string                                 `json:"prompt"`
+	Images            []string                               `json:"images"`
+	RuleOverride      *service.ContentModerationRuleOverride `json:"rule_override"`
+	CompareWithActive bool                                   `json:"compare_with_active"`
+}
+
+type createContentModerationRuleVersionRequest struct {
+	Engine             string            `json:"engine"`
+	VersionCode        string            `json:"version_code"`
+	CommonPrefix       string            `json:"common_prefix"`
+	Rules              map[string]string `json:"rules"`
+	EnabledCategories  []string          `json:"enabled_categories"`
+	Note               string            `json:"note"`
+	Activate           *bool             `json:"activate"`
+	ClearFlaggedHashes bool              `json:"clear_flagged_hashes"`
+}
+
+type activateContentModerationRuleVersionRequest struct {
+	Engine             string `json:"engine"`
+	ClearFlaggedHashes bool   `json:"clear_flagged_hashes"`
 }
 
 type contentModerationHashRequest struct {
@@ -107,6 +143,8 @@ func (h *ContentModerationHandler) UpdateConfig(c *gin.Context) {
 		SampleRate:                     req.SampleRate,
 		AllGroups:                      req.AllGroups,
 		GroupIDs:                       req.GroupIDs,
+		ScopeRules:                     req.ScopeRules,
+		ExcludedUserIDs:                req.ExcludedUserIDs,
 		ExcludedAccountIDs:             req.ExcludedAccountIDs,
 		RecordNonHits:                  req.RecordNonHits,
 		Thresholds:                     req.Thresholds,
@@ -115,6 +153,15 @@ func (h *ContentModerationHandler) UpdateConfig(c *gin.Context) {
 		BlockStatus:                    req.BlockStatus,
 		BlockMessage:                   req.BlockMessage,
 		EmailOnHit:                     req.EmailOnHit,
+		EmailCooldownMinutes:           req.EmailCooldownMinutes,
+		EmailDailyLimit:                req.EmailDailyLimit,
+		BanScope:                       req.BanScope,
+		BurstWindowMinutes:             req.BurstWindowMinutes,
+		BurstBanThreshold:              req.BurstBanThreshold,
+		SevereBanThreshold:             req.SevereBanThreshold,
+		SessionCooldownEnabled:         req.SessionCooldownEnabled,
+		SessionCooldownTTLSeconds:      req.SessionCooldownTTLSeconds,
+		MultiKeyEscalationThreshold:    req.MultiKeyEscalationThreshold,
 		AutoBanEnabled:                 req.AutoBanEnabled,
 		BanThreshold:                   req.BanThreshold,
 		ViolationWindowHours:           req.ViolationWindowHours,
@@ -125,6 +172,7 @@ func (h *ContentModerationHandler) UpdateConfig(c *gin.Context) {
 		PreHashCheckEnabled:            req.PreHashCheckEnabled,
 		BlockedKeywords:                req.BlockedKeywords,
 		KeywordBlockingMode:            req.KeywordBlockingMode,
+		UserFilter:                     req.UserFilter,
 		ModelFilter:                    req.ModelFilter,
 	})
 	if err != nil {
@@ -141,14 +189,17 @@ func (h *ContentModerationHandler) TestAPIKeys(c *gin.Context) {
 		return
 	}
 	result, err := h.service.TestAPIKeys(c.Request.Context(), service.TestContentModerationAPIKeysInput{
-		Engine: req.Engine, Thresholds: req.Thresholds,
-		APIKeys:   req.APIKeys,
-		BaseURL:   req.BaseURL,
-		Model:     req.Model,
-		TimeoutMS: req.TimeoutMS,
-		ProxyID:   req.ProxyID,
-		Prompt:    req.Prompt,
-		Images:    req.Images,
+		Engine:            req.Engine,
+		Thresholds:        req.Thresholds,
+		APIKeys:           req.APIKeys,
+		BaseURL:           req.BaseURL,
+		Model:             req.Model,
+		TimeoutMS:         req.TimeoutMS,
+		ProxyID:           req.ProxyID,
+		Prompt:            req.Prompt,
+		Images:            req.Images,
+		RuleOverride:      req.RuleOverride,
+		CompareWithActive: req.CompareWithActive,
 	})
 	if err != nil {
 		response.ErrorFrom(c, err)
@@ -158,7 +209,38 @@ func (h *ContentModerationHandler) TestAPIKeys(c *gin.Context) {
 }
 
 func (h *ContentModerationHandler) GetStatus(c *gin.Context) {
-	status, err := h.service.GetStatus(c.Request.Context())
+	rawFrom := strings.TrimSpace(c.Query("from"))
+	rawTo := strings.TrimSpace(c.Query("to"))
+
+	var fromPtr, toPtr *time.Time
+	if rawFrom != "" || rawTo != "" {
+		if rawFrom == "" || rawTo == "" {
+			response.BadRequest(c, "Both from and to are required")
+			return
+		}
+		fromTime, err := time.Parse(time.RFC3339Nano, rawFrom)
+		if err != nil {
+			response.BadRequest(c, "Invalid from")
+			return
+		}
+		toTime, err := time.Parse(time.RFC3339Nano, rawTo)
+		if err != nil {
+			response.BadRequest(c, "Invalid to")
+			return
+		}
+		if !fromTime.Before(toTime) {
+			response.BadRequest(c, "from must be before to")
+			return
+		}
+		if toTime.Sub(fromTime) > 366*24*time.Hour {
+			response.BadRequest(c, "Time range cannot exceed 366 days")
+			return
+		}
+		fromPtr = &fromTime
+		toPtr = &toTime
+	}
+
+	status, err := h.service.GetStatusWithRange(c.Request.Context(), fromPtr, toPtr)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -174,6 +256,7 @@ func (h *ContentModerationHandler) ListLogs(c *gin.Context) {
 			PageSize:  pageSize,
 			SortOrder: pagination.SortOrderDesc,
 		},
+		TraceID:  strings.TrimSpace(c.Query("trace_id")),
 		Result:   c.Query("result"),
 		Endpoint: c.Query("endpoint"),
 		Search:   c.Query("search"),
@@ -211,6 +294,68 @@ func (h *ContentModerationHandler) ListLogs(c *gin.Context) {
 		return
 	}
 	response.Paginated(c, items, pageResult.Total, pageResult.Page, pageResult.PageSize)
+}
+
+func (h *ContentModerationHandler) UnbanKey(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("api_key_id"), 10, 64)
+	if err != nil || id <= 0 {
+		response.BadRequest(c, "Invalid api_key_id")
+		return
+	}
+	if err := h.service.UnbanKey(c.Request.Context(), id); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, gin.H{"api_key_id": id, "status": "active"})
+}
+
+func (h *ContentModerationHandler) MySummary(c *gin.Context) {
+	subject, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok || subject.UserID <= 0 {
+		response.Unauthorized(c, "User not authenticated")
+		return
+	}
+	result, err := h.service.UserModerationSummary(c.Request.Context(), subject.UserID)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, result)
+}
+
+func (h *ContentModerationHandler) MyLogs(c *gin.Context) {
+	subject, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok || subject.UserID <= 0 {
+		response.Unauthorized(c, "User not authenticated")
+		return
+	}
+	page, size := response.ParsePagination(c)
+	filter := service.ContentModerationLogFilter{
+		TraceID:    strings.TrimSpace(c.Query("trace_id")),
+		UserID:     &subject.UserID,
+		Result:     "blocked",
+		Pagination: pagination.PaginationParams{Page: page, PageSize: size},
+	}
+	if raw := c.Query("api_key_id"); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			response.BadRequest(c, "Invalid api_key_id")
+			return
+		}
+		filter.APIKeyID = &id
+	}
+	logs, result, err := h.service.ListLogs(c.Request.Context(), filter)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	items := make([]gin.H, 0, len(logs))
+	for _, l := range logs {
+		items = append(items, gin.H{"trace_id": l.TraceID, "created_at": l.CreatedAt, "api_key_id": l.APIKeyID, "api_key_name": l.APIKeyName,
+			"model": l.Model, "group_name": l.GroupName, "highest_category": l.HighestCategory, "action": l.Action,
+			"auto_banned": l.AutoBanned, "auto_banned_scope": l.AutoBannedScope})
+	}
+	response.Paginated(c, items, result.Total, result.Page, result.PageSize)
 }
 
 func (h *ContentModerationHandler) UnbanUser(c *gin.Context) {
@@ -287,6 +432,74 @@ func (h *ContentModerationHandler) SearchAccounts(c *gin.Context) {
 		return
 	}
 	response.Success(c, items)
+}
+
+func (h *ContentModerationHandler) ListRuleVersions(c *gin.Context) {
+	result, err := h.service.ListRuleVersions(c.Request.Context(), c.Query("engine"))
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, result)
+}
+
+func (h *ContentModerationHandler) CreateRuleVersion(c *gin.Context) {
+	var req createContentModerationRuleVersionRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	result, err := h.service.CreateRuleVersion(c.Request.Context(), service.CreateContentModerationRuleVersionInput{
+		Engine:             req.Engine,
+		VersionCode:        req.VersionCode,
+		CommonPrefix:       req.CommonPrefix,
+		Rules:              req.Rules,
+		EnabledCategories:  req.EnabledCategories,
+		Note:               req.Note,
+		CreatedBy:          extractContentModerationActor(c),
+		Activate:           req.Activate,
+		ClearFlaggedHashes: req.ClearFlaggedHashes,
+	})
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, result)
+}
+
+func (h *ContentModerationHandler) ActivateRuleVersion(c *gin.Context) {
+	var req activateContentModerationRuleVersionRequest
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	engine := strings.TrimSpace(req.Engine)
+	if engine == "" {
+		engine = strings.TrimSpace(c.Query("engine"))
+	}
+	result, err := h.service.ActivateRuleVersion(c.Request.Context(), service.ActivateContentModerationRuleVersionInput{
+		Engine:             engine,
+		VersionCode:        c.Param("version_code"),
+		ClearFlaggedHashes: req.ClearFlaggedHashes,
+	})
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, result)
+}
+
+func extractContentModerationActor(c *gin.Context) string {
+	if c == nil {
+		return ""
+	}
+	if email := strings.TrimSpace(c.GetString(middleware.ContextKeyAuthEmail)); email != "" {
+		return email
+	}
+	if subject, ok := middleware.GetAuthSubjectFromContext(c); ok && subject.UserID > 0 {
+		return fmt.Sprintf("user:%d", subject.UserID)
+	}
+	return ""
 }
 
 func parseContentModerationDate(raw string) (time.Time, bool, error) {

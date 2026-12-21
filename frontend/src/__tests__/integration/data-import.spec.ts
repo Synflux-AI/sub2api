@@ -55,6 +55,7 @@ const setInputFiles = (element: Element, files: File[]) => {
 
 describe('ImportDataModal', () => {
   beforeEach(async () => {
+    localStorage.clear()
     showError.mockReset()
     showSuccess.mockReset()
     showWarning.mockReset()
@@ -130,7 +131,8 @@ describe('ImportDataModal', () => {
       data: expect.objectContaining({
         accounts: [{ name: 'a' }]
       }),
-      skip_default_group_bind: true
+      skip_default_group_bind: true,
+      schedulable: false
     })
   })
 
@@ -170,7 +172,8 @@ describe('ImportDataModal', () => {
         proxies: [{ proxy_key: 'p' }],
         accounts: [{ name: 'a' }, { name: 'b' }]
       }),
-      skip_default_group_bind: true
+      skip_default_group_bind: true,
+      schedulable: false
     })
     expect(showSuccess).toHaveBeenCalledWith('admin.accounts.dataImportSuccess')
   })
@@ -210,5 +213,61 @@ describe('ImportDataModal', () => {
 
     expect(wrapper.emitted('imported')).toHaveLength(1)
     expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('默认不开启调度并记住用户上次的调度开关选择', async () => {
+    const { adminAPI } = await import('@/api/admin')
+    vi.mocked(adminAPI.accounts.importData).mockResolvedValue({
+      proxy_created: 0,
+      proxy_reused: 0,
+      proxy_failed: 0,
+      account_created: 1,
+      account_failed: 0
+    })
+
+    const wrapper = mountModal()
+    const toggle = wrapper.get('[data-testid="data-import-schedulable"]')
+    expect(toggle.attributes('aria-checked')).toBe('false')
+
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-checked')).toBe('true')
+
+    const input = wrapper.find('input[type="file"]')
+    setInputFiles(input.element, [
+      makeJsonFile(
+        'valid.json',
+        JSON.stringify({ exported_at: '2026-07-05T00:00:00Z', proxies: [], accounts: [{ name: 'a' }] })
+      )
+    ])
+    await input.trigger('change')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(adminAPI.accounts.importData).toHaveBeenCalledWith({
+      data: expect.objectContaining({ accounts: [{ name: 'a' }] }),
+      skip_default_group_bind: true,
+      schedulable: true
+    })
+    expect(JSON.parse(localStorage.getItem('account-data-import-prefs') || '{}')).toEqual({
+      schedulable: true
+    })
+
+    // 再次打开弹窗应恢复上次选择
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="data-import-schedulable"]').attributes('aria-checked')).toBe('true')
+  })
+
+  it('缓存损坏或缺少 schedulable 字段时回退为默认关闭', async () => {
+    localStorage.setItem('account-data-import-prefs', '{broken json')
+    const wrapper = mountModal()
+    expect(wrapper.get('[data-testid="data-import-schedulable"]').attributes('aria-checked')).toBe('false')
+
+    localStorage.setItem('account-data-import-prefs', JSON.stringify({ other: true }))
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="data-import-schedulable"]').attributes('aria-checked')).toBe('false')
   })
 })

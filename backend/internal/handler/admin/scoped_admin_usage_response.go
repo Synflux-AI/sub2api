@@ -17,7 +17,7 @@ func scopedAdminUsageLogResponse(record *service.UsageLog) gin.H {
 	flat := *record
 	flat.User, flat.APIKey, flat.Group, flat.Subscription, flat.Account = nil, nil, nil, nil, nil
 	usage := dto.UsageLogFromServiceAdmin(&flat)
-	return gin.H{
+	out := gin.H{
 		"id":                           usage.ID,
 		"user_id":                      usage.UserID,
 		"api_key_id":                   usage.APIKeyID,
@@ -44,6 +44,7 @@ func scopedAdminUsageLogResponse(record *service.UsageLog) gin.H {
 		"actual_cost":                  usage.ActualCost,
 		"rate_multiplier":              usage.RateMultiplier,
 		"long_context_billing_applied": usage.LongContextBillingApplied,
+		"billing_waived_reason":        usage.BillingWaivedReason,
 		"billing_type":                 usage.BillingType,
 		"request_type":                 usage.RequestType,
 		"stream":                       usage.Stream,
@@ -82,6 +83,22 @@ func scopedAdminUsageLogResponse(record *service.UsageLog) gin.H {
 		"account_rate_multiplier":      usage.AccountRateMultiplier,
 		"account_stats_cost":           usage.AccountStatsCost,
 	}
+	if usage.ModerationStatus != nil {
+		out["moderation_status"] = usage.ModerationStatus
+	}
+	if usage.ModerationHighestScore != nil {
+		out["moderation_highest_score"] = usage.ModerationHighestScore
+	}
+	if usage.ModerationHighestCategory != nil {
+		out["moderation_highest_category"] = usage.ModerationHighestCategory
+	}
+	if usage.ModerationInputTokens != nil {
+		out["moderation_input_tokens"] = usage.ModerationInputTokens
+	}
+	if usage.ModerationError != nil {
+		out["moderation_error"] = usage.ModerationError
+	}
+	return out
 }
 
 func adminUsageLogResponses(c *gin.Context, records []service.UsageLog) any {

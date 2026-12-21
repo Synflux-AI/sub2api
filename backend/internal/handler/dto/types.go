@@ -55,6 +55,10 @@ type AdminUser struct {
 }
 
 type APIKey struct {
+	ModerationBannedAt  *time.Time `json:"moderation_banned_at"`
+	ModerationBanReason string     `json:"moderation_ban_reason"`
+	ModerationBanned    bool       `json:"moderation_banned"`
+
 	ID          int64    `json:"id"`
 	UserID      int64    `json:"user_id"`
 	Key         string   `json:"key"`
@@ -247,9 +251,10 @@ type Account struct {
 	CreatedAt               time.Time                      `json:"created_at"`
 	UpdatedAt               time.Time                      `json:"updated_at"`
 
-	Schedulable bool       `json:"schedulable"`
-	Draining    bool       `json:"draining"`
-	DrainUntil  *time.Time `json:"drain_until"`
+	Schedulable      bool       `json:"schedulable"`
+	Draining         bool       `json:"draining"`
+	DrainUntil       *time.Time `json:"drain_until"`
+	DrainAfterAction string     `json:"drain_after_action,omitempty"`
 
 	RateLimitedAt    *time.Time `json:"rate_limited_at"`
 	RateLimitResetAt *time.Time `json:"rate_limit_reset_at"`
@@ -387,9 +392,10 @@ type AccountListItem struct {
 	CreatedAt               time.Time  `json:"created_at"`
 	UpdatedAt               time.Time  `json:"updated_at"`
 
-	Schedulable bool       `json:"schedulable"`
-	Draining    bool       `json:"draining"`
-	DrainUntil  *time.Time `json:"drain_until"`
+	Schedulable      bool       `json:"schedulable"`
+	Draining         bool       `json:"draining"`
+	DrainUntil       *time.Time `json:"drain_until"`
+	DrainAfterAction string     `json:"drain_after_action,omitempty"`
 
 	RateLimitedAt    *time.Time `json:"rate_limited_at"`
 	RateLimitResetAt *time.Time `json:"rate_limit_reset_at"`
@@ -727,6 +733,9 @@ type UsageLog struct {
 	ActualCost                float64 `json:"actual_cost"`
 	RateMultiplier            float64 `json:"rate_multiplier"`
 	LongContextBillingApplied bool    `json:"long_context_billing_applied"`
+	// BillingWaivedReason 非空表示该请求以错误结束、免收客户费用（actual_cost=0），
+	// 例如 stream_error_before_content：上游回报了 input 但在交付任何内容前就报错。
+	BillingWaivedReason *string `json:"billing_waived_reason,omitempty"`
 
 	BillingType  int8   `json:"billing_type"`
 	RequestType  string `json:"request_type"`
@@ -821,6 +830,13 @@ type AdminUsageLog struct {
 
 	// IPAddress 用户请求 IP
 	IPAddress *string `json:"ip_address,omitempty"`
+
+	// 内容风控摘要（仅管理员接口暴露，严禁出现在普通用户 UsageLog DTO 中）
+	ModerationStatus          *string  `json:"moderation_status,omitempty"`
+	ModerationHighestScore    *float64 `json:"moderation_highest_score,omitempty"`
+	ModerationHighestCategory *string  `json:"moderation_highest_category,omitempty"`
+	ModerationInputTokens     *int     `json:"moderation_input_tokens,omitempty"`
+	ModerationError           *string  `json:"moderation_error,omitempty"`
 
 	// Account 最小账号信息（避免泄露敏感字段）
 	Account *AccountSummary `json:"account,omitempty"`

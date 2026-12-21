@@ -142,6 +142,7 @@
                 :column="column"
                 :sort-key="sortKey"
                 :sort-order="sortOrder"
+                :sort="handleSort"
               >
                 <span>{{ column.label }}</span>
               </slot>
@@ -508,6 +509,7 @@ const getSortableKeys = () => {
   const keys = new Set<string>()
   for (const col of props.columns) {
     if (col.sortable) keys.add(col.key)
+    for (const option of col.sortOptions ?? []) keys.add(option.key)
   }
   return keys
 }

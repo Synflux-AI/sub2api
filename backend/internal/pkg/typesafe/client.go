@@ -186,6 +186,12 @@ func Evaluate(ctx context.Context, client *http.Client, baseURL, key string, inp
 	if err := json.Unmarshal(respBytes, &out); err != nil || strings.TrimSpace(out.Model) == "" {
 		return nil, resp.StatusCode, errors.New("typesafe invalid response")
 	}
+	if out.Usage.InputTokens < 0 {
+		out.Usage.InputTokens = 0
+	}
+	if out.Usage.OutputTokens < 0 {
+		out.Usage.OutputTokens = 0
+	}
 	result := &Result{Model: out.Model, Usage: out.Usage, Scores: make(map[string]float64, len(input.Questions))}
 	for id := range input.Questions {
 		answer, ok := out.Answers[id]

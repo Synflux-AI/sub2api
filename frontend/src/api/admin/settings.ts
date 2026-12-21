@@ -508,6 +508,8 @@ export interface SystemSettings {
   // OEM settings
   site_name: string;
   site_logo: string;
+  confirmation_wordmark: string;
+  confirmation_color: string;
   site_subtitle: string;
   api_base_url: string;
   contact_info: string;
@@ -882,6 +884,8 @@ export interface UpdateSettingsRequest {
   auth_source_default_dingtalk_platform_quotas?: DefaultPlatformQuotasMap;
   site_name?: string;
   site_logo?: string;
+  confirmation_wordmark?: string;
+  confirmation_color?: string;
   site_subtitle?: string;
   api_base_url?: string;
   contact_info?: string;
@@ -1279,6 +1283,27 @@ export interface EmailTemplatePreviewResponse {
   html: string;
 }
 
+export type ConfirmationState = "confirm" | "success" | "expired" | "retry";
+export type ConfirmationPage = Record<ConfirmationState, {
+  title: string;
+  body: string;
+  hint: string;
+  button: string;
+  layout: "left" | "center";
+  style: "plain" | "card";
+}>;
+
+export function confirmationPage(locale: "zh" | "en") {
+  const path = "/admin/settings/confirmation-page/" + locale;
+  return {
+    get: async () => (await apiClient.get<ConfirmationPage>(path)).data,
+    save: async (page: ConfirmationPage) => (await apiClient.put<ConfirmationPage>(path, page)).data,
+    restore: async () => (await apiClient.post<ConfirmationPage>(path + "/restore-official")).data,
+    preview: async (state: ConfirmationState, page: ConfirmationPage) =>
+      (await apiClient.post<{ html: string }>(path + "/preview/" + state, page)).data.html,
+  };
+}
+
 export async function getEmailTemplates(): Promise<EmailTemplateListResponse> {
   const { data } = await apiClient.get<EmailTemplateListResponse>(
     "/admin/settings/email-templates",
@@ -1427,6 +1452,7 @@ export type OpenAIOAuthOverloadAction = "shadow" | "disable_schedulable";
 export interface OpenAIOAuthOverloadQuarantineSettings {
   oauth_same_account_retry_max: number;
   feed_sticky_escape: boolean;
+  include_route_rate_limit_exceeded: boolean;
   enabled: boolean;
   window_seconds: number;
   min_samples: number;

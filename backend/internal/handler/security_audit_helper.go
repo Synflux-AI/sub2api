@@ -82,6 +82,7 @@ func runSecurityAudit(c *gin.Context, reqLog *zap.Logger, coordinator *securitya
 	deferredLegacy := deferAccountModerationIfNeeded(c, reqLog, legacy, legacyInput)
 	if coordinator == nil {
 		if deferredLegacy {
+			attachUsageModerationSummary(c, nil)
 			if cacheCompletion {
 				c.Set(securityAuditCompletedContextKey, true)
 			}
@@ -89,19 +90,25 @@ func runSecurityAudit(c *gin.Context, reqLog *zap.Logger, coordinator *securitya
 		}
 		legacyDecision := runContentModerationWithInput(c.Request.Context(), reqLog, legacy, legacyInput)
 		if legacyDecision == nil {
+			attachUsageModerationSummary(c, nil)
 			return nil
 		}
+		summary := legacyDecision.UsageSummary()
 		decision := securityaudit.Decision{Kind: securityaudit.DecisionAllow, HTTPStatus: http.StatusOK, AllowNextStage: true}
 		decision.Legacy = &securityaudit.LegacyDecision{
 			Allowed: legacyDecision.Allowed, Blocked: legacyDecision.Blocked, Flagged: legacyDecision.Flagged,
 			Message: legacyDecision.Message, StatusCode: legacyDecision.StatusCode,
 			ErrorCode: "content_policy_violation", Action: legacyDecision.Action,
+			UsageSummary: summary,
 		}
 		if legacyDecision.Blocked {
 			decision.Kind, decision.HTTPStatus, decision.ErrorCode, decision.ClientMessage, decision.AllowNextStage = securityaudit.DecisionBlock, contentModerationStatus(legacyDecision), "content_policy_violation", legacyDecision.Message, false
 		}
-		if decision.AllowNextStage && cacheCompletion {
-			c.Set(securityAuditCompletedContextKey, true)
+		if decision.AllowNextStage {
+			attachUsageModerationSummary(c, summary)
+			if cacheCompletion {
+				c.Set(securityAuditCompletedContextKey, true)
+			}
 		}
 		return &decision
 	}
@@ -115,12 +122,26 @@ func runSecurityAudit(c *gin.Context, reqLog *zap.Logger, coordinator *securitya
 				if entry, ok := cached.(securityAuditWSDedupeEntry); ok &&
 					entry.stage == request.Stage && entry.turn == turnNo && entry.bodyHash == bodyHash {
 					decision := entry.decision
+					if decision.AllowNextStage {
+						if deferredLegacy {
+							attachUsageModerationSummary(c, nil)
+						} else {
+							attachUsageModerationSummary(c, usageModerationSummaryFromDecision(&decision))
+						}
+					}
 					logSecurityAuditDone(reqLog, request, decision, true)
 					return &decision
 				}
 			}
 			logSecurityAuditStart(reqLog, request, len(body), false)
 			decision := coordinator.Check(c.Request.Context(), request)
+			if decision.AllowNextStage {
+				if deferredLegacy {
+					attachUsageModerationSummary(c, nil)
+				} else {
+					attachUsageModerationSummary(c, usageModerationSummaryFromDecision(&decision))
+				}
+			}
 			if decision.Kind == securityaudit.DecisionAllow {
 				c.Set(securityAuditWSDedupeContextKey, securityAuditWSDedupeEntry{
 					stage: request.Stage, turn: turnNo, bodyHash: bodyHash, decision: decision,
@@ -132,11 +153,32 @@ func runSecurityAudit(c *gin.Context, reqLog *zap.Logger, coordinator *securitya
 	}
 	logSecurityAuditStart(reqLog, request, len(body), false)
 	decision := coordinator.Check(c.Request.Context(), request)
-	if decision.AllowNextStage && cacheCompletion {
-		c.Set(securityAuditCompletedContextKey, true)
+	if decision.AllowNextStage {
+		if deferredLegacy {
+			attachUsageModerationSummary(c, nil)
+		} else {
+			attachUsageModerationSummary(c, usageModerationSummaryFromDecision(&decision))
+		}
+		if cacheCompletion {
+			c.Set(securityAuditCompletedContextKey, true)
+		}
 	}
 	logSecurityAuditDone(reqLog, request, decision, false)
 	return &decision
+}
+
+func usageModerationSummaryFromDecision(decision *securityaudit.Decision) *service.UsageModerationSummary {
+	if decision == nil || decision.Legacy == nil {
+		return nil
+	}
+	return decision.Legacy.UsageSummary
+}
+
+func attachUsageModerationSummary(c *gin.Context, summary *service.UsageModerationSummary) {
+	if c == nil || c.Request == nil {
+		return
+	}
+	c.Request = c.Request.WithContext(service.WithUsageModerationSummary(c.Request.Context(), summary))
 }
 
 func logSecurityAuditStart(reqLog *zap.Logger, request securityaudit.Request, bodyBytes int, cached bool) {
@@ -172,8 +214,9 @@ func securityAuditWSTurn(c *gin.Context) (int, bool) {
 
 func buildSecurityAuditRequestFromLegacy(apiKey *service.APIKey, legacy service.ContentModerationCheckInput, body []byte, stage string) securityaudit.Request {
 	request := securityaudit.Request{
-		RequestID: legacy.RequestID, AccountID: legacy.AccountID, UserID: legacy.UserID, UserEmail: legacy.UserEmail,
-		APIKeyID: legacy.APIKeyID, APIKeyName: legacy.APIKeyName, GroupID: cloneSecurityAuditGroupID(legacy.GroupID),
+		PenaltyID: legacy.PenaltyID, RequestID: legacy.RequestID, AccountID: legacy.AccountID, UserID: legacy.UserID, UserEmail: legacy.UserEmail,
+		ClientSessionID: legacy.ClientSessionID,
+		APIKeyID:        legacy.APIKeyID, APIKeyName: legacy.APIKeyName, GroupID: cloneSecurityAuditGroupID(legacy.GroupID),
 		GroupName: legacy.GroupName, Provider: legacy.Provider, Endpoint: legacy.Endpoint,
 		Protocol: legacy.Protocol, Model: legacy.Model, Body: body, Stage: strings.TrimSpace(stage),
 	}

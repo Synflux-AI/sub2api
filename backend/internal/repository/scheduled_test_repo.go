@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -95,17 +96,21 @@ func NewScheduledTestResultRepository(db *sql.DB) service.ScheduledTestResultRep
 }
 
 func (r *scheduledTestResultRepository) Create(ctx context.Context, result *service.ScheduledTestResult) (*service.ScheduledTestResult, error) {
+	failedRules, err := pelicanFailedRulesJSON(result.PelicanFailedRules)
+	if err != nil {
+		return nil, err
+	}
 	row := r.db.QueryRowContext(ctx, `
-		INSERT INTO scheduled_test_results (plan_id, status, response_text, error_message, latency_ms, started_at, finished_at, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
-		RETURNING id, plan_id, status, response_text, error_message, latency_ms, started_at, finished_at, created_at
-	`, result.PlanID, result.Status, result.ResponseText, result.ErrorMessage, result.LatencyMs, result.StartedAt, result.FinishedAt)
+		INSERT INTO scheduled_test_results (plan_id, status, response_text, error_message, latency_ms, started_at, finished_at, created_at,
+			pelican_verdict, pelican_failed_rules, pelican_svg_bytes, pelican_curve_commands, pelican_primitive_count, pelican_group_count)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), $8, $9, $10, $11, $12, $13)
+		RETURNING id, plan_id, status, response_text, error_message, latency_ms, started_at, finished_at, created_at,
+			pelican_verdict, pelican_failed_rules, pelican_svg_bytes, pelican_curve_commands, pelican_primitive_count, pelican_group_count
+	`, result.PlanID, result.Status, result.ResponseText, result.ErrorMessage, result.LatencyMs, result.StartedAt, result.FinishedAt,
+		nullableString(result.PelicanVerdict), failedRules, result.SVGBytes, result.CurveCommands, result.PrimitiveCount, result.GroupCount)
 
 	out := &service.ScheduledTestResult{}
-	if err := row.Scan(
-		&out.ID, &out.PlanID, &out.Status, &out.ResponseText, &out.ErrorMessage,
-		&out.LatencyMs, &out.StartedAt, &out.FinishedAt, &out.CreatedAt,
-	); err != nil {
+	if err := scanScheduledTestResult(row, out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -113,7 +118,8 @@ func (r *scheduledTestResultRepository) Create(ctx context.Context, result *serv
 
 func (r *scheduledTestResultRepository) ListByPlanID(ctx context.Context, planID int64, limit int) ([]*service.ScheduledTestResult, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, plan_id, status, response_text, error_message, latency_ms, started_at, finished_at, created_at
+		SELECT id, plan_id, status, response_text, error_message, latency_ms, started_at, finished_at, created_at,
+			pelican_verdict, pelican_failed_rules, pelican_svg_bytes, pelican_curve_commands, pelican_primitive_count, pelican_group_count
 		FROM scheduled_test_results
 		WHERE plan_id = $1
 		ORDER BY created_at DESC
@@ -127,10 +133,7 @@ func (r *scheduledTestResultRepository) ListByPlanID(ctx context.Context, planID
 	var results []*service.ScheduledTestResult
 	for rows.Next() {
 		r := &service.ScheduledTestResult{}
-		if err := rows.Scan(
-			&r.ID, &r.PlanID, &r.Status, &r.ResponseText, &r.ErrorMessage,
-			&r.LatencyMs, &r.StartedAt, &r.FinishedAt, &r.CreatedAt,
-		); err != nil {
+		if err := scanScheduledTestResult(rows, r); err != nil {
 			return nil, err
 		}
 		results = append(results, r)
@@ -180,4 +183,38 @@ func scanPlans(rows *sql.Rows) ([]*service.ScheduledTestPlan, error) {
 		plans = append(plans, p)
 	}
 	return plans, rows.Err()
+}
+
+func scanScheduledTestResult(row scannable, out *service.ScheduledTestResult) error {
+	var verdict sql.NullString
+	var rules []byte
+	var svgBytes, curves, primitives, groups sql.NullInt64
+	if err := row.Scan(
+		&out.ID, &out.PlanID, &out.Status, &out.ResponseText, &out.ErrorMessage,
+		&out.LatencyMs, &out.StartedAt, &out.FinishedAt, &out.CreatedAt,
+		&verdict, &rules, &svgBytes, &curves, &primitives, &groups,
+	); err != nil {
+		return err
+	}
+	if verdict.Valid {
+		out.PelicanVerdict = verdict.String
+	}
+	if len(rules) > 0 {
+		if err := json.Unmarshal(rules, &out.PelicanFailedRules); err != nil {
+			return err
+		}
+	}
+	out.SVGBytes = nullableIntPointer(svgBytes)
+	out.CurveCommands = nullableIntPointer(curves)
+	out.PrimitiveCount = nullableIntPointer(primitives)
+	out.GroupCount = nullableIntPointer(groups)
+	return nil
+}
+
+func nullableIntPointer(value sql.NullInt64) *int {
+	if !value.Valid {
+		return nil
+	}
+	result := int(value.Int64)
+	return &result
 }

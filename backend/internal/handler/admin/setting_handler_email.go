@@ -350,13 +350,17 @@ func (h *SettingHandler) PreviewEmailTemplate(c *gin.Context) {
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
 	}
-	preview, err := h.notificationEmailService.PreviewTemplate(c.Request.Context(), service.NotificationEmailPreviewInput{
+	input := service.NotificationEmailPreviewInput{
 		Event:     req.Event,
 		Locale:    req.Locale,
 		Subject:   req.Subject,
 		HTML:      req.HTML,
 		Variables: req.Variables,
-	})
+	}
+	if strings.EqualFold(strings.TrimSpace(req.Event), service.NotificationEmailEventInvitation) && h.settingService != nil {
+		input.FrontendURL = h.settingService.GetFrontendURL(c.Request.Context())
+	}
+	preview, err := h.notificationEmailService.PreviewTemplate(c.Request.Context(), input)
 	if err != nil {
 		response.BadRequest(c, err.Error())
 		return

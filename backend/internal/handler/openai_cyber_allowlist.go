@@ -3,15 +3,20 @@ package handler
 import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
-func (h *OpenAIGatewayHandler) cyberPolicyLogOnly(c *gin.Context, apiKey *service.APIKey) bool {
-	return h != nil && c != nil && c.Request != nil && h.gatewayService.CyberPolicyLogOnly(c.Request.Context(), apiKey)
+func (h *OpenAIGatewayHandler) cyberPolicyLogOnly(c *gin.Context, apiKey *service.APIKey, model string) bool {
+	if h == nil || c == nil || c.Request == nil || apiKey == nil {
+		return false
+	}
+	ctx := c.Request.Context()
+	return h.gatewayService.CyberPolicyLogOnly(ctx, apiKey) || h.contentModerationService.UpstreamLogOnly(ctx, apiKey.UserID, apiKey.GroupID, model)
 }
 
-// Both HTTP and WebSocket admission skip existing blocks for trusted users.
+// HTTP 和 WebSocket 均跳过仅留证用户的会话封禁。
 func (h *OpenAIGatewayHandler) findBlockedCyberSessionForAPIKey(c *gin.Context, apiKey *service.APIKey, body []byte) string {
-	if apiKey == nil || h.cyberPolicyLogOnly(c, apiKey) {
+	if apiKey == nil || h.cyberPolicyLogOnly(c, apiKey, gjson.GetBytes(body, "model").String()) {
 		return ""
 	}
 	return findBlockedCyberSessionKey(c.Request.Context(), h.gatewayService, apiKey.ID, c, body)

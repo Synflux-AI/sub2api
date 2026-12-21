@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
+	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -54,6 +56,7 @@ func (r *moderationAccountsHandlerSettingRepo) Set(_ context.Context, key, value
 type moderationAccountsHandlerStubRepo struct {
 	service.ContentModerationRepository
 	accounts   []service.ContentModerationExcludedAccount
+	logFilter  service.ContentModerationLogFilter
 	lastFilter service.ContentModerationAccountSearchFilter
 }
 
@@ -118,6 +121,7 @@ func TestContentModerationHandler_ExcludedAccountsConfigAndSearch(t *testing.T) 
 	// 2. 更新配置写入 excluded_account_ids 并验证 GET /config 正确回显详情
 	payload, err := json.Marshal(map[string]any{
 		"excluded_account_ids": []int64{12, 35},
+		"user_filter":          service.ContentModerationUserFilter{Mode: "include", UserIDs: []int64{5, 5, 0}},
 	})
 	require.NoError(t, err)
 	recUpdate := httptest.NewRecorder()
@@ -135,7 +139,43 @@ func TestContentModerationHandler_ExcludedAccountsConfigAndSearch(t *testing.T) 
 	}
 	require.NoError(t, json.Unmarshal(recGet.Body.Bytes(), &resp))
 	require.Equal(t, []int64{12, 35}, resp.Data.ExcludedAccountIDs)
+	require.Equal(t, []int64{5}, resp.Data.UserFilter.UserIDs)
+	require.Equal(t, []service.ContentModerationUser{{ID: 5, Email: "a@example.org", Username: "a"}}, resp.Data.UserFilterUsers)
 	require.Len(t, resp.Data.ExcludedAccounts, 2)
 	require.Equal(t, "Claude-OAuth-A", resp.Data.ExcludedAccounts[0].Name)
 	require.Equal(t, "OpenAI-Key-B", resp.Data.ExcludedAccounts[1].Name)
+}
+
+func (r *moderationAccountsHandlerStubRepo) ListModerationUsersByIDs(_ context.Context, ids []int64) ([]service.ContentModerationUser, error) {
+	return []service.ContentModerationUser{{ID: ids[0], Email: "a@example.org", Username: "a"}}, nil
+}
+
+func (r *moderationAccountsHandlerStubRepo) ListLogs(_ context.Context, filter service.ContentModerationLogFilter) ([]service.ContentModerationLog, *pagination.PaginationResult, error) {
+	r.logFilter = filter
+	return []service.ContentModerationLog{{TraceID: "trace_1", UserEmail: "private@example.org"}}, &pagination.PaginationResult{Total: 1, Page: 1, PageSize: 20}, nil
+}
+
+func TestContentModerationLogsTraceFilter(t *testing.T) {
+	repo := &moderationAccountsHandlerStubRepo{}
+	svc := service.NewContentModerationService(&moderationAccountsHandlerSettingRepo{}, repo, nil, nil, nil, nil, nil, nil)
+	t.Cleanup(svc.Stop)
+	h := NewContentModerationHandler(svc)
+	for _, admin := range []bool{true, false} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodGet, "/logs?trace_id=trace_1&user_id=99", nil)
+		c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 7})
+		if admin {
+			h.ListLogs(c)
+			require.Nil(t, repo.logFilter.UserID)
+		} else {
+			h.MyLogs(c)
+			require.Equal(t, int64(7), *repo.logFilter.UserID)
+			require.Equal(t, "blocked", repo.logFilter.Result)
+			require.NotContains(t, w.Body.String(), "private@example.org")
+		}
+		require.Equal(t, http.StatusOK, w.Code)
+		require.Equal(t, "trace_1", repo.logFilter.TraceID)
+		require.Contains(t, w.Body.String(), `"trace_id":"trace_1"`)
+	}
 }

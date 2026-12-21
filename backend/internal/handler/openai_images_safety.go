@@ -28,6 +28,7 @@ func (h *OpenAIGatewayHandler) recordOpenAIImagesSafetyRefusal(c *gin.Context, a
 		requestID = c.Writer.Header().Get("X-Request-Id")
 	}
 	in := service.ImageSafetyRecordInput{
+		TraceID:           service.ModerationTraceID(opsErrorLogRequestContext(c), "", requestID),
 		RequestID:         requestID,
 		Endpoint:          GetInboundEndpoint(c),
 		Model:             model,
@@ -41,6 +42,7 @@ func (h *OpenAIGatewayHandler) recordOpenAIImagesSafetyRefusal(c *gin.Context, a
 	if apiKey != nil {
 		in.APIKeyID = apiKey.ID
 		in.APIKeyName = apiKey.Name
+		in.UserID = apiKey.UserID
 		in.GroupID = apiKey.GroupID
 		if apiKey.User != nil {
 			in.UserID = apiKey.User.ID

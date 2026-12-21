@@ -186,6 +186,35 @@
           <span v-else class="text-xs text-gray-400 dark:text-gray-500">-</span>
         </template>
 
+        <template #cell-moderation="{ row }">
+          <div v-if="row.moderation_status" class="space-y-0.5" :title="formatModerationTitle(row)">
+            <div class="flex flex-wrap items-center gap-1">
+              <span
+                data-testid="moderation-status-badge"
+                class="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium"
+                :class="getModerationStatusBadgeClass(row.moderation_status)"
+              >
+                {{ getModerationStatusLabel(row.moderation_status) }}
+              </span>
+              <span
+                v-if="row.moderation_highest_score != null"
+                data-testid="moderation-score-value"
+                class="font-mono text-xs text-gray-600 dark:text-gray-300"
+              >
+                {{ row.moderation_highest_score.toFixed(2) }}
+              </span>
+            </div>
+            <div
+              v-if="row.moderation_error"
+              data-testid="moderation-error-text"
+              class="max-w-[200px] truncate text-[11px] text-amber-700 dark:text-amber-300"
+            >
+              {{ row.moderation_error }}
+            </div>
+          </div>
+          <span v-else class="text-xs text-gray-400 dark:text-gray-500">-</span>
+        </template>
+
         <template #cell-tokens="{ row }">
           <!-- 图片生成请求（仅按次计费时显示图片格式） -->
           <div v-if="isImageUsage(row)" class="flex items-center gap-1.5">
@@ -258,6 +287,12 @@
                 :title="t('admin.usage.longContextPricingTooltip')"
                 class="inline-flex items-center rounded px-1 py-px text-[10px] font-semibold leading-tight bg-amber-100 text-amber-700 ring-1 ring-inset ring-amber-200 dark:bg-amber-500/20 dark:text-amber-300 dark:ring-amber-500/30"
               >{{ t('admin.usage.longContext') }}</span>
+              <span
+                v-if="row.billing_waived_reason"
+                data-testid="billing-waived-marker"
+                :title="t('admin.usage.billingWaivedTooltip')"
+                class="inline-flex items-center rounded px-1 py-px text-[10px] font-semibold leading-tight bg-red-100 text-red-700 ring-1 ring-inset ring-red-200 dark:bg-red-500/20 dark:text-red-300 dark:ring-red-500/30"
+              >{{ t('admin.usage.billingWaived') }}</span>
               <!-- Cost Detail Tooltip -->
               <div
                 class="group relative"
@@ -714,10 +749,26 @@ const normalizeModelVariant = (model: string): string => model
   .replace(/-\d{4}-\d{2}-\d{2}$/, '')
   .replace(/-\d{8}$/, '')
 
+const GEMINI_THINKING_TIER_SUFFIX = /-(minimal|low|medium|high|xhigh|max|tiered)$/
+
+const normalizeAuditModelName = (model: string): string => model.trim().toLowerCase().replace(/^models\//, '')
+
+// Antigravity reports the base Gemini model (gemini-4-neon) for tier IDs such as
+// gemini-4-neon-high. The backend no longer flags this pair; this keeps rows recorded
+// before that fix classified as a variant rather than a different model.
+const isGeminiThinkingTierBaseResponse = (sent: string, response: string): boolean => {
+  const sentName = normalizeAuditModelName(sent)
+  if (!sentName.startsWith('gemini-') || !GEMINI_THINKING_TIER_SUFFIX.test(sentName)) return false
+  const base = sentName.replace(GEMINI_THINKING_TIER_SUFFIX, '')
+  return base !== 'gemini' && base === normalizeAuditModelName(response)
+}
+
 const isLikelyModelVariant = (row: AdminUsageLog): boolean => {
   const sent = sentUpstreamModel(row)
   const response = row.upstream_response_model?.trim() || ''
-  return sent !== '' && response !== '' && normalizeModelVariant(sent) === normalizeModelVariant(response)
+  if (sent === '' || response === '') return false
+  return normalizeModelVariant(sent) === normalizeModelVariant(response) ||
+    isGeminiThinkingTierBaseResponse(sent, response)
 }
 
 const modelAuditTitle = (row: AdminUsageLog): string => [
@@ -794,6 +845,54 @@ const formatResponseOutcomeTitle = (row: AdminUsageLog): string | undefined => {
   if (!outcome.terminal) parts.push('no_terminal')
   if (outcome.missing_finish_reason) parts.push('missing_finish_reason')
   if (outcome.client_disconnected) parts.push('client_disconnected')
+  return parts.join(' · ')
+}
+
+const getModerationStatusLabel = (status: AdminUsageLog['moderation_status']): string => {
+  switch (status) {
+    case 'passed':
+      return t('admin.usage.moderationStatusPassed')
+    case 'cache_hit':
+      return t('admin.usage.moderationStatusCacheHit')
+    case 'error_bypass':
+      return t('admin.usage.moderationStatusErrorBypass')
+    case 'log_only_flagged':
+      return t('admin.usage.moderationStatusLogOnlyFlagged')
+    default:
+      return '-'
+  }
+}
+
+const getModerationStatusBadgeClass = (status: AdminUsageLog['moderation_status']): string => {
+  switch (status) {
+    case 'passed':
+      return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200'
+    case 'cache_hit':
+      return 'bg-sky-100 text-sky-800 dark:bg-sky-900 dark:text-sky-200'
+    case 'error_bypass':
+      return 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200'
+    case 'log_only_flagged':
+      return 'bg-rose-100 text-rose-800 dark:bg-rose-900 dark:text-rose-200'
+    default:
+      return 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200'
+  }
+}
+
+const formatModerationTitle = (row: AdminUsageLog): string | undefined => {
+  if (!row.moderation_status) return undefined
+  const parts = [getModerationStatusLabel(row.moderation_status)]
+  if (row.moderation_highest_score != null) {
+    parts.push(`${t('admin.usage.moderationScore')}: ${row.moderation_highest_score.toFixed(4)}`)
+  }
+  if (row.moderation_highest_category) {
+    parts.push(`${t('admin.usage.moderationCategory')}: ${row.moderation_highest_category}`)
+  }
+  if (row.moderation_input_tokens != null && row.moderation_input_tokens > 0) {
+    parts.push(`${t('admin.usage.moderationInputTokens')}: ${row.moderation_input_tokens.toLocaleString()}`)
+  }
+  if (row.moderation_error) {
+    parts.push(`${t('admin.usage.moderationError')}: ${row.moderation_error}`)
+  }
   return parts.join(' · ')
 }
 

@@ -3,12 +3,14 @@ package handler
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
 
@@ -85,15 +87,29 @@ func runContentModerationWithInput(ctx context.Context, reqLog *zap.Logger, svc 
 	return decision
 }
 
+// 关联 ID 可由客户端指定，处罚使用独立的服务端标识。握手审核发生在首轮回调前。
+func moderationPenaltyID(c *gin.Context, turn int) string {
+	const key = "sub2api.moderation.request_nonce"
+	nonce := c.GetString(key)
+	if nonce == "" {
+		nonce = uuid.NewString()
+		c.Set(key, nonce)
+	}
+	return nonce + ":" + strconv.Itoa(max(turn, 1))
+}
+
 func buildContentModerationInput(c *gin.Context, apiKey *service.APIKey, subject middleware2.AuthSubject, protocol string, model string, body []byte) service.ContentModerationCheckInput {
+	turn, _ := securityAuditWSTurn(c)
 	input := service.ContentModerationCheckInput{
-		RequestID: contentModerationRequestID(c.Request.Context()),
-		UserID:    subject.UserID,
-		Endpoint:  GetInboundEndpoint(c),
-		Provider:  contentModerationProvider(apiKey),
-		Model:     clientRequestedModel(c, model),
-		Protocol:  protocol,
-		Body:      body,
+		PenaltyID:       moderationPenaltyID(c, turn),
+		ClientSessionID: service.ExtractClientSessionID(c),
+		RequestID:       contentModerationRequestID(c.Request.Context()),
+		UserID:          subject.UserID,
+		Endpoint:        GetInboundEndpoint(c),
+		Provider:        contentModerationProvider(apiKey),
+		Model:           clientRequestedModel(c, model),
+		Protocol:        protocol,
+		Body:            body,
 	}
 	if resolvedPlatform, ok := service.ResolvedTargetPlatformFromContext(c.Request.Context()); ok {
 		input.Provider = resolvedPlatform

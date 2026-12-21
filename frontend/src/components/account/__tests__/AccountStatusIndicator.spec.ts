@@ -51,6 +51,24 @@ function makeAccount(overrides: Partial<Account>): Account {
 }
 
 describe('AccountStatusIndicator', () => {
+  it('到期自动恢复，无需刷新账号数据', async () => {
+    vi.useFakeTimers()
+    const account = makeAccount({
+      status: 'active', schedulable: true, draining: true, drain_after_action: 'resume',
+      drain_until: new Date(Date.now() + 2000).toISOString(), extra: { draining: true }
+    })
+    const wrapper = mount(AccountStatusIndicator, { props: { account } })
+    try {
+      expect(wrapper.text()).toContain('admin.accounts.status.drainResume')
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(wrapper.text()).toContain('admin.accounts.status.active')
+      expect(wrapper.text()).not.toContain('admin.accounts.status.drainExpired')
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
   it('Claude 5 系列模型限流时显示 Opus 和 Sonnet 的短别名', () => {
     const wrapper = mount(AccountStatusIndicator, {
       props: {
@@ -292,6 +310,7 @@ describe('AccountStatusIndicator', () => {
     expect(badge.text()).toBe('admin.accounts.status.draining')
     expect(badge.classes()).toContain('badge-warning')
     expect(wrapper.text()).toContain('admin.accounts.status.drainingRemaining')
+    expect(wrapper.text()).toContain('admin.accounts.status.drainPause')
   })
 
   it('排空已过截止时间时展示排空已到期状态', () => {

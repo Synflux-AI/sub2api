@@ -25,10 +25,26 @@ const localizedMessages: Record<'en' | 'zh', Record<string, string>> = {
   en: {
     'admin.usage.longContext': en.usage.longContext,
     'admin.usage.longContextPricingTooltip': en.usage.longContextPricingTooltip,
+    'admin.usage.billingWaived': en.usage.billingWaived,
+    'admin.usage.billingWaivedTooltip': en.usage.billingWaivedTooltip,
+    'admin.usage.moderationStatusPassed': en.usage.moderationStatusPassed,
+    'admin.usage.moderationStatusCacheHit': en.usage.moderationStatusCacheHit,
+    'admin.usage.moderationStatusErrorBypass': en.usage.moderationStatusErrorBypass,
+    'admin.usage.moderationStatusLogOnlyFlagged': en.usage.moderationStatusLogOnlyFlagged,
+    'admin.usage.moderationStatusNone': en.usage.moderationStatusNone,
+    'admin.usage.moderationError': en.usage.moderationError,
   },
   zh: {
     'admin.usage.longContext': zh.usage.longContext,
     'admin.usage.longContextPricingTooltip': zh.usage.longContextPricingTooltip,
+    'admin.usage.billingWaived': zh.usage.billingWaived,
+    'admin.usage.billingWaivedTooltip': zh.usage.billingWaivedTooltip,
+    'admin.usage.moderationStatusPassed': zh.usage.moderationStatusPassed,
+    'admin.usage.moderationStatusCacheHit': zh.usage.moderationStatusCacheHit,
+    'admin.usage.moderationStatusErrorBypass': zh.usage.moderationStatusErrorBypass,
+    'admin.usage.moderationStatusLogOnlyFlagged': zh.usage.moderationStatusLogOnlyFlagged,
+    'admin.usage.moderationStatusNone': zh.usage.moderationStatusNone,
+    'admin.usage.moderationError': zh.usage.moderationError,
   },
 }
 
@@ -278,6 +294,45 @@ describe('admin UsageTable tooltip', () => {
     expect(wrapper.find('[data-request-id="req-long-context-disabled"] [data-testid="long-context-billing-marker"]').exists()).toBe(false)
     expect(wrapper.find('[data-request-id="req-long-context-absent"] [data-testid="long-context-billing-marker"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('x2')
+  })
+
+  it.each([
+    ['en', 'Error · not billed'],
+    ['zh', '报错未计费'],
+  ] as const)('marks only waived stream-error rows with localized text in %s', (language, label) => {
+    locale = language
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [
+          {
+            ...baseImageRow,
+            request_id: 'req-waived',
+            actual_cost: 0,
+            billing_waived_reason: 'stream_error_before_content',
+          },
+          {
+            ...baseImageRow,
+            request_id: 'req-billed',
+            billing_waived_reason: null,
+          },
+        ],
+        loading: false,
+        columns: [],
+      },
+      global: {
+        stubs: {
+          DataTable: DataTableStub,
+          EmptyState: true,
+          Icon: true,
+          Teleport: true,
+        },
+      },
+    })
+
+    expect(wrapper.findAll('[data-testid="billing-waived-marker"]')).toHaveLength(1)
+    const marker = wrapper.get('[data-request-id="req-waived"] [data-testid="billing-waived-marker"]')
+    expect(marker.text()).toBe(label)
+    expect(marker.attributes('title')).toBeTruthy()
   })
 
   it('keeps the request type badge and adds a separate badge only for native compaction rows', () => {
@@ -671,6 +726,39 @@ describe('admin UsageTable tooltip', () => {
 		const text = wrapper.text()
 		expect(text).toContain('gpt-5.6-sol')
 		expect(text).toContain('gpt-5.5')
+		expect(text).toContain(responseModel)
+		expect(text).toContain(expectedBadge)
+	})
+
+	it.each([
+		{ sent: 'gemini-4-carbon-high', responseModel: 'gemini-4-carbon', expectedBadge: 'Possible version variant' },
+		{ sent: 'gemini-4-neon-xhigh', responseModel: 'gemini-4-neon', expectedBadge: 'Possible version variant' },
+		{ sent: 'gemini-4-neon-high', responseModel: 'gemini-4-neon-low', expectedBadge: 'Different model' },
+		{ sent: 'gemini-4-carbon-high', responseModel: 'gemini-4-neon', expectedBadge: 'Different model' },
+	])('classifies legacy Gemini tier audit rows $sent -> $responseModel', ({ sent, responseModel, expectedBadge }) => {
+		const wrapper = mount(UsageTable, {
+			props: {
+				data: [{
+					request_id: `req-${sent}-${responseModel}`,
+					model: sent,
+					upstream_model: sent,
+					upstream_response_model: responseModel,
+					upstream_model_mismatch: true,
+				}],
+				loading: false,
+				columns: [],
+			},
+			global: {
+				stubs: {
+					DataTable: DataTableStub,
+					EmptyState: true,
+					Icon: true,
+					Teleport: true,
+				},
+			},
+		})
+
+		const text = wrapper.text()
 		expect(text).toContain(responseModel)
 		expect(text).toContain(expectedBadge)
 	})
@@ -1084,5 +1172,78 @@ describe('admin UsageTable username column', () => {
     expect(wrapper.get('[data-request-id="req-with-username"]').text()).toBe('Alice')
     expect(wrapper.get('[data-request-id="req-empty-username"]').text()).toBe('-')
     expect(wrapper.get('[data-request-id="req-no-user"]').text()).toBe('-')
+  })
+
+  it('renders moderation status badge, score and tooltip for audited rows and "-" for unaudited rows', () => {
+    const DataTableModerationStub = {
+      props: ['data'],
+      template: `
+        <div>
+          <div v-for="row in data" :key="row.request_id" :data-request-id="row.request_id">
+            <slot name="cell-moderation" :row="row" />
+          </div>
+        </div>
+      `,
+    }
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [
+          {
+            ...baseImageRow,
+            request_id: 'req-mod-passed',
+            moderation_status: 'passed',
+            moderation_highest_score: 0.42,
+            moderation_highest_category: 'harassment',
+            moderation_input_tokens: 512,
+          },
+          {
+            ...baseImageRow,
+            request_id: 'req-mod-cache',
+            moderation_status: 'cache_hit',
+            moderation_highest_score: null,
+          },
+          {
+            ...baseImageRow,
+            request_id: 'req-mod-error',
+            moderation_status: 'error_bypass',
+            moderation_highest_score: null,
+            moderation_error: 'typesafe API status 429',
+          },
+          {
+            ...baseImageRow,
+            request_id: 'req-mod-none',
+            moderation_status: null,
+          },
+        ],
+        loading: false,
+        columns: [{ key: 'moderation', label: 'Content Audit' }],
+      },
+      global: {
+        stubs: {
+          DataTable: DataTableModerationStub,
+          EmptyState: true,
+          Icon: true,
+          Teleport: true,
+        },
+      },
+    })
+
+    const passedRow = wrapper.get('[data-request-id="req-mod-passed"]')
+    expect(passedRow.get('[data-testid="moderation-status-badge"]').text()).toBe('Low-Risk Passed')
+    expect(passedRow.get('[data-testid="moderation-score-value"]').text()).toBe('0.42')
+    expect(passedRow.find('[data-testid="moderation-error-text"]').exists()).toBe(false)
+    expect(passedRow.get('div').attributes('title')).toContain('harassment')
+    expect(passedRow.get('div').attributes('title')).toContain('512')
+
+    const cacheRow = wrapper.get('[data-request-id="req-mod-cache"]')
+    expect(cacheRow.get('[data-testid="moderation-status-badge"]').text()).toBe('Cache Hit')
+    expect(cacheRow.find('[data-testid="moderation-score-value"]').exists()).toBe(false)
+
+    const errorRow = wrapper.get('[data-request-id="req-mod-error"]')
+    expect(errorRow.get('[data-testid="moderation-status-badge"]').text()).toBe('Audit Failed')
+    expect(errorRow.get('[data-testid="moderation-error-text"]').text()).toBe('typesafe API status 429')
+    expect(errorRow.get('div').attributes('title')).toContain('Failure Reason: typesafe API status 429')
+
+    expect(wrapper.get('[data-request-id="req-mod-none"]').text()).toBe('-')
   })
 })

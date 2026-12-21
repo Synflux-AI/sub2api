@@ -1,15 +1,19 @@
 package admin
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/gin-gonic/gin"
 )
 
 func TestParseCodexSessionImportEntriesSupportsRawTokenJSONAndArray(t *testing.T) {
@@ -1760,4 +1764,139 @@ func TestBuildCodexItemOverrideMapValidation(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"index":1,"proxy_id":-5}`), &bad); err == nil {
 		t.Fatalf("expected error for negative proxy_id")
 	}
+}
+
+func TestImportCodexSessionsSchedulableOnlyAppliesToCreatedAccounts(t *testing.T) {
+	existingToken := buildCodexAccessToken(t, "acct-existing-sched", "user-existing-sched", time.Now().Add(time.Hour))
+	newToken := buildCodexAccessToken(t, "acct-new-sched", "user-new-sched", time.Now().Add(time.Hour))
+	batch := fmt.Sprintf(`[
+		{"access_token":%q,"refresh_token":"rt-existing","email":"existing@example.com"},
+		{"access_token":%q,"refresh_token":"rt-new","email":"new@example.com"}
+	]`, existingToken, newToken)
+
+	t.Run("explicit false creates paused account without changing existing account", func(t *testing.T) {
+		svc := newCodexImportMemoryAdminService([]service.Account{
+			{
+				ID:          71,
+				Name:        "existing-enabled",
+				Platform:    service.PlatformOpenAI,
+				Type:        service.AccountTypeOAuth,
+				Schedulable: true,
+				Credentials: map[string]any{"access_token": existingToken, "refresh_token": "rt-old"},
+			},
+		})
+		handler := NewAccountHandler(svc, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+
+		schedulable := false
+		req := CodexSessionImportRequest{
+			Content:     batch,
+			Schedulable: &schedulable,
+		}
+		entries, err := parseCodexSessionImportEntries(req)
+		if err != nil {
+			t.Fatalf("parseCodexSessionImportEntries: %v", err)
+		}
+		result, err := handler.importCodexSessions(context.Background(), req, entries)
+		if err != nil {
+			t.Fatalf("importCodexSessions: %v", err)
+		}
+		if result.Created != 1 || result.Updated != 1 || result.Failed != 0 {
+			t.Fatalf("result = %+v, want 1 created + 1 updated", result)
+		}
+		if len(svc.createdAccounts) != 1 {
+			t.Fatalf("len(createdAccounts) = %d, want 1", len(svc.createdAccounts))
+		}
+		if svc.createdAccounts[0].Schedulable == nil || *svc.createdAccounts[0].Schedulable {
+			t.Fatalf("created Schedulable = %v, want &false", svc.createdAccounts[0].Schedulable)
+		}
+		// 已有账号的 Schedulable 状态保持不变
+		existingAcc, getErr := svc.GetAccount(context.Background(), 71)
+		if getErr != nil || existingAcc == nil || !existingAcc.Schedulable {
+			t.Fatalf("existing account = %+v (err=%v), want Schedulable=true (unchanged)", existingAcc, getErr)
+		}
+	})
+
+	t.Run("omitted schedulable stays nil for backward compatibility", func(t *testing.T) {
+		svc := newCodexImportMemoryAdminService(nil)
+		handler := NewAccountHandler(svc, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+
+		req := CodexSessionImportRequest{
+			Content: fmt.Sprintf(`{"access_token":%q,"email":"compat@example.com"}`, newToken),
+		}
+		entries, err := parseCodexSessionImportEntries(req)
+		if err != nil {
+			t.Fatalf("parseCodexSessionImportEntries: %v", err)
+		}
+		result, err := handler.importCodexSessions(context.Background(), req, entries)
+		if err != nil {
+			t.Fatalf("importCodexSessions: %v", err)
+		}
+		if result.Created != 1 {
+			t.Fatalf("result = %+v, want 1 created", result)
+		}
+		if len(svc.createdAccounts) != 1 {
+			t.Fatalf("len(createdAccounts) = %d, want 1", len(svc.createdAccounts))
+		}
+		if svc.createdAccounts[0].Schedulable != nil {
+			t.Fatalf("created Schedulable = %v, want nil", *svc.createdAccounts[0].Schedulable)
+		}
+	})
+
+	t.Run("explicit true forwards true to create", func(t *testing.T) {
+		svc := newCodexImportMemoryAdminService(nil)
+		handler := NewAccountHandler(svc, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+
+		schedulable := true
+		req := CodexSessionImportRequest{
+			Content:     fmt.Sprintf(`{"access_token":%q,"email":"enabled@example.com"}`, newToken),
+			Schedulable: &schedulable,
+		}
+		entries, err := parseCodexSessionImportEntries(req)
+		if err != nil {
+			t.Fatalf("parseCodexSessionImportEntries: %v", err)
+		}
+		result, err := handler.importCodexSessions(context.Background(), req, entries)
+		if err != nil {
+			t.Fatalf("importCodexSessions: %v", err)
+		}
+		if result.Created != 1 {
+			t.Fatalf("result = %+v, want 1 created", result)
+		}
+		if len(svc.createdAccounts) != 1 {
+			t.Fatalf("len(createdAccounts) = %d, want 1", len(svc.createdAccounts))
+		}
+		if svc.createdAccounts[0].Schedulable == nil || !*svc.createdAccounts[0].Schedulable {
+			t.Fatalf("created Schedulable = %v, want &true", svc.createdAccounts[0].Schedulable)
+		}
+	})
+
+	t.Run("http json binding forwards schedulable=false", func(t *testing.T) {
+		gin.SetMode(gin.TestMode)
+		svc := newCodexImportMemoryAdminService(nil)
+		handler := NewAccountHandler(svc, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+
+		router := gin.New()
+		router.POST("/api/v1/admin/accounts/import/codex-session", handler.ImportCodexSession)
+
+		body, err := json.Marshal(map[string]any{
+			"content":     fmt.Sprintf(`{"access_token":%q,"email":"http-bind@example.com"}`, newToken),
+			"schedulable": false,
+		})
+		if err != nil {
+			t.Fatalf("marshal payload: %v", err)
+		}
+		rec := httptest.NewRecorder()
+		httpReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/import/codex-session", bytes.NewReader(body))
+		httpReq.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(rec, httpReq)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		if len(svc.createdAccounts) != 1 {
+			t.Fatalf("len(createdAccounts) = %d, want 1", len(svc.createdAccounts))
+		}
+		if svc.createdAccounts[0].Schedulable == nil || *svc.createdAccounts[0].Schedulable {
+			t.Fatalf("created Schedulable = %v, want &false", svc.createdAccounts[0].Schedulable)
+		}
+	})
 }

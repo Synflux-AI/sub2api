@@ -503,3 +503,54 @@ func TestUsageLogApplyResponseModel(t *testing.T) {
 		})
 	}
 }
+
+func TestUsageLogFromService_KeepsModerationSummaryAdminOnly(t *testing.T) {
+	t.Parallel()
+
+	status := service.ModerationUsageStatusErrorBypass
+	score := 0.48
+	category := "harassment"
+	tokens := 512
+	modErr := "typesafe API status 429"
+	log := &service.UsageLog{
+		RequestID:                 "req_mod_boundary",
+		Model:                     "gpt-5.4",
+		ModerationStatus:          &status,
+		ModerationHighestScore:    &score,
+		ModerationHighestCategory: &category,
+		ModerationInputTokens:     &tokens,
+		ModerationError:           &modErr,
+	}
+
+	userJSON, err := json.Marshal(UsageLogFromService(log))
+	require.NoError(t, err)
+	for _, field := range []string{
+		"moderation_status",
+		"moderation_highest_score",
+		"moderation_highest_category",
+		"moderation_input_tokens",
+		"moderation_error",
+	} {
+		require.NotContains(t, string(userJSON), field, "regular user DTO must never expose %s", field)
+	}
+
+	adminDTO := UsageLogFromServiceAdmin(log)
+	require.NotNil(t, adminDTO.ModerationStatus)
+	require.Equal(t, status, *adminDTO.ModerationStatus)
+	require.NotNil(t, adminDTO.ModerationHighestScore)
+	require.InDelta(t, score, *adminDTO.ModerationHighestScore, 1e-9)
+	require.NotNil(t, adminDTO.ModerationHighestCategory)
+	require.Equal(t, category, *adminDTO.ModerationHighestCategory)
+	require.NotNil(t, adminDTO.ModerationInputTokens)
+	require.Equal(t, tokens, *adminDTO.ModerationInputTokens)
+	require.NotNil(t, adminDTO.ModerationError)
+	require.Equal(t, modErr, *adminDTO.ModerationError)
+
+	adminJSON, err := json.Marshal(adminDTO)
+	require.NoError(t, err)
+	require.Contains(t, string(adminJSON), `"moderation_status":"error_bypass"`)
+	require.Contains(t, string(adminJSON), `"moderation_highest_score":0.48`)
+	require.Contains(t, string(adminJSON), `"moderation_highest_category":"harassment"`)
+	require.Contains(t, string(adminJSON), `"moderation_input_tokens":512`)
+	require.Contains(t, string(adminJSON), `"moderation_error":"typesafe API status 429"`)
+}

@@ -809,6 +809,22 @@ func (s *OpenAIGatewayService) persistOpenAIWSRateLimitSignal(ctx context.Contex
 	s.handleOpenAIAccountUpstreamError(ctx, account, http.StatusTooManyRequests, headers, responseBody, model)
 }
 
+// persistOpenAIWSDialRateLimitSignal handles an HTTP 429 received during the
+// WebSocket dial/handshake itself. Unlike post-handshake semantic WS error frames,
+// the handshake response headers belong directly to this 429 response and must be
+// preserved alongside responseBody so both ordinary quota 429 classification and
+// 429 route_rate_limit_exceeded overload quarantine work accurately.
+func (s *OpenAIGatewayService) persistOpenAIWSDialRateLimitSignal(ctx context.Context, account *Account, headers http.Header, responseBody []byte, canonicalModel ...string) {
+	if s == nil || account == nil || account.Platform != PlatformOpenAI {
+		return
+	}
+	model := firstNonEmpty(canonicalModel...)
+	if model == "" {
+		model = firstNonEmpty(gjson.GetBytes(responseBody, "model").String(), gjson.GetBytes(responseBody, "response.model").String())
+	}
+	s.handleOpenAIAccountUpstreamError(ctx, account, http.StatusTooManyRequests, headers, responseBody, model)
+}
+
 func openAIWSSemantic429Headers(account *Account, model string, headers http.Header) http.Header {
 	if isCodexSparkModel(model) && isOpenAIOAuthAccount(account) {
 		return headers
@@ -833,6 +849,9 @@ func classifyOpenAIWSErrorEventFromRaw(codeRaw, errTypeRaw, msgRaw string) (stri
 	errType := strings.ToLower(strings.TrimSpace(errTypeRaw))
 	msg := strings.ToLower(strings.TrimSpace(msgRaw))
 
+	if code == "cyber_policy" || isOpenAIContentPolicyError(msg, code, errType) {
+		return "policy_blocked", false
+	}
 	switch code {
 	case "upgrade_required":
 		return "upgrade_required", true

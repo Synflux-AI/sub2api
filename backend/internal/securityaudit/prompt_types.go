@@ -3,6 +3,8 @@ package securityaudit
 import (
 	"context"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
 const (
@@ -67,22 +69,24 @@ const (
 )
 
 type Request struct {
-	RequestID  string
-	AccountID  int64
-	SkipLegacy bool
-	UserID     int64
-	Username   string
-	UserEmail  string
-	APIKeyID   int64
-	APIKeyName string
-	GroupID    *int64
-	GroupName  string
-	Provider   string
-	Endpoint   string
-	Protocol   string
-	Model      string
-	Body       []byte
-	Stage      string
+	ClientSessionID string `json:"-"`
+	PenaltyID       string `json:"-"`
+	RequestID       string
+	AccountID       int64
+	SkipLegacy      bool
+	UserID          int64
+	Username        string
+	UserEmail       string
+	APIKeyID        int64
+	APIKeyName      string
+	GroupID         *int64
+	GroupName       string
+	Provider        string
+	Endpoint        string
+	Protocol        string
+	Model           string
+	Body            []byte
+	Stage           string
 }
 
 func (r Request) Clone() Request {
@@ -149,13 +153,14 @@ type PromptDecision struct {
 }
 
 type LegacyDecision struct {
-	Allowed    bool   `json:"allowed"`
-	Blocked    bool   `json:"blocked"`
-	Flagged    bool   `json:"flagged"`
-	Message    string `json:"message"`
-	StatusCode int    `json:"status_code"`
-	ErrorCode  string `json:"error_code"`
-	Action     string `json:"action"`
+	Allowed      bool                            `json:"allowed"`
+	Blocked      bool                            `json:"blocked"`
+	Flagged      bool                            `json:"flagged"`
+	Message      string                          `json:"message"`
+	StatusCode   int                             `json:"status_code"`
+	ErrorCode    string                          `json:"error_code"`
+	Action       string                          `json:"action"`
+	UsageSummary *service.UsageModerationSummary `json:"-"`
 }
 
 type Decision struct {

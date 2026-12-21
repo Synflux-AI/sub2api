@@ -80,3 +80,30 @@ func TestEvaluateHTTPAndTimeoutDoNotExposePayload(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.False(t, strings.Contains(err.Error(), "test-secret"))
 }
+
+func TestEvaluateParsesUsageTokens(t *testing.T) {
+	questions := map[string]Question{"sexual": {Type: "noul", Instructions: "Evaluate sexual content"}}
+	t.Run("positive usage", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, err := w.Write([]byte(`{"model":"jev-1.13.0","usage":{"input_tokens":345,"output_tokens":12},"answers":{"sexual":{"type":"noul","noul":0.05}}}`))
+			require.NoError(t, err)
+		}))
+		defer server.Close()
+		res, status, err := Evaluate(context.Background(), server.Client(), server.URL, "k", Request{Model: "jev-latest", State: "hello", Questions: questions})
+		require.NoError(t, err)
+		require.Equal(t, 200, status)
+		require.Equal(t, Usage{InputTokens: 345, OutputTokens: 12}, res.Usage)
+	})
+
+	t.Run("negative usage clamped to zero", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, err := w.Write([]byte(`{"model":"jev-1.13.0","usage":{"input_tokens":-5,"output_tokens":-2},"answers":{"sexual":{"type":"noul","noul":0.05}}}`))
+			require.NoError(t, err)
+		}))
+		defer server.Close()
+		res, status, err := Evaluate(context.Background(), server.Client(), server.URL, "k", Request{Model: "jev-latest", State: "hello", Questions: questions})
+		require.NoError(t, err)
+		require.Equal(t, 200, status)
+		require.Equal(t, Usage{InputTokens: 0, OutputTokens: 0}, res.Usage)
+	})
+}

@@ -1,39 +1,28 @@
 #!/usr/bin/env python3
-"""发版时往飞书推一张卡片。由 linky-release.yml 的 notify job 调用，取代原 release.yml 里那个 Telegram 通知步骤。
-
-（原 Telegram 步骤从未真正发出过——它在 TELEGRAM_BOT_TOKEN 为空时 exit 0，而仓库
-里从来没有配过这个 secret。）
-
-内容来源分两种，因为本仓的 tag 有两类：
-  * annotated tag（如 v0.1.178）——`%(contents:body)` 是人工写的发版说明
-    （「## 版本亮点 / ## 新增功能 …」），直接用，这是最好的素材。
-  * lightweight tag（如 v0.1.177）——`%(contents:body)` 只是它所指提交的消息体，
-    通常是一行 merge commit 标题，毫无信息量。最近 5 个 tag 里有 3 个是这种，
-    所以必须回退到按 feat/fix/perf 分组的自动 changelog（移植自原 Jenkinsfile 的
-    buildChangelogElements）。
-
-Stdlib only。输入全部来自环境变量（见 main()）。
-缺 FEISHU_WEBHOOK 时静默跳过，且任何异常都不让发版流程失败。
-"""
+"""汇总镜像发布各阶段的终态，合并标签说明与分组变更后发送飞书卡片。"""
+from datetime import datetime, timezone
 import json
 import os
 import re
+import subprocess
 import sys
-import urllib.request
+from urllib.parse import quote
+
+from feishu_notify import API, _get, button, markdown, post_feishu
 
 US = "\x1f"  # git log 里 %x1f 分隔 subject 与 short sha
 
-SECTIONS = (("feat", "✨ 功能"), ("fix", "🐛 修复"), ("perf", "⚡ 优化"))
+SECTIONS = (("feat", "✨ 功能"), ("fix", "🐛 修复"), ("perf", "⚡ 优化"), ("misc", "🧹 杂项"))
 
 # 与原 Jenkinsfile 一致：feat(scope)!: msg / feat：msg 都要能解析
 _CONVENTIONAL = re.compile(r"^(\w+)(?:\([^)]*\))?!?[:：]\s*")
 _VERSION_PREFIX = re.compile(r"^\s*[vV]?\d[\w.\-]*\s*[:：]\s*")
 
-NOTES_LIMIT = 1500  # 飞书卡片能承载更多，但太长的说明在群里刷屏，截断更可读
+NOTES_LIMIT = 300  # 飞书卡片能承载更多，但太长的说明在群里刷屏，截断更可读
 
 COLOR = {"success": "green", "failure": "red", "cancelled": "grey"}
-EMOJI = {"success": "🚀", "failure": "❌", "cancelled": "🚫"}
-STATUS = {"success": "发版成功", "failure": "发版失败", "cancelled": "发版已中断"}
+EMOJI = {"success": "✅", "failure": "❌", "cancelled": "🚫"}
+STATUS = {"success": "镜像发布成功", "failure": "镜像发布失败", "cancelled": "镜像发布已取消"}
 
 
 def strip_version_prefix(text):
@@ -48,7 +37,7 @@ def usable_notes(body):
     或 conventional commit 标题——这些不能当发版说明用。多行内容一律认为是人工写的。
     """
     text = strip_version_prefix(body)
-    if not text:
+    if not text or re.fullmatch(r"(?:release\s+)?v?\d+(?:\.\d+)+", text, re.I):
         return ""
     lines = [ln for ln in text.splitlines() if ln.strip()]
     if len(lines) > 1:
@@ -60,32 +49,28 @@ def usable_notes(body):
 
 
 def group_commits(raw, cap=15):
-    """把 `git log --pretty=format:'%s%x1f%h'` 的输出按 commit 类型分组。
-
-    返回 ``(groups, misc)``：``groups`` 含 feat/fix/perf 三个列表与 ``extra``
-    （每组被 cap 截掉的条数），``misc`` 是其余类型（docs/chore/ci…）与无前缀提交的总数。
-    """
+    """四组分别截断，杂项保留原始提交类型。"""
     groups = {key: [] for key, _ in SECTIONS}
     groups["extra"] = {}
-    misc = 0
     for line in (raw or "").splitlines():
         if US not in line:
             continue
-        subject, _, sha = line.partition(US)
+        subject, _, sha = line.rpartition(US)
         m = _CONVENTIONAL.match(subject)
         kind = m.group(1).lower() if m else ""
-        if kind in groups and kind != "extra":
-            groups[kind].append({"sha": sha.strip(), "msg": subject[m.end():].strip()})
+        if kind in ("feat", "fix", "perf"):
+            subject = subject[m.end():].strip()
         else:
-            misc += 1
+            kind = "misc"
+        groups[kind].append({"sha": sha.strip(), "msg": subject})
     for key, _ in SECTIONS:
         if len(groups[key]) > cap:
             groups["extra"][key] = len(groups[key]) - cap
             groups[key] = groups[key][:cap]
-    return groups, misc
+    return groups
 
 
-def _changelog_elements(groups, misc):
+def _changelog_elements(groups, limit):
     """渲染自动 changelog。
 
     提交使用单列列表而不是固定宽度的双栏。飞书在窄屏上会压缩固定列，导致
@@ -97,97 +82,118 @@ def _changelog_elements(groups, misc):
         if not items:
             continue
         lines = [f"**{title}**"]
-        lines.extend(f"- `{it['sha']}` {it['msg']}" for it in items)
+        lines.extend(f"- `{it['sha']}` {it['msg'][:limit]}" for it in items)
         extra = (groups.get("extra") or {}).get(key, 0)
         if extra:
             lines.append(f"- …还有 {extra} 条")
-        elements.append(_div("\n".join(lines)))
-    if misc:
-        elements.append(
-            _div(f"**其他变更** · {misc} 项（docs / chore / ci 等）")
-        )
+        elements.append(markdown("\n".join(lines)))
     return elements
 
 
-def _div(content):
-    return {"tag": "div", "text": {"tag": "lark_md", "content": content}}
+STAGES = {"gate": "发布校验", "update-version": "更新版本", "build-frontend": "前端构建",
+          "prepare-image": "镜像验证与构建", "release": "镜像发布"}
 
 
-def build_release_card(ctx, result, notes, groups, misc):
-    """构造发版卡片。人工写的 tag 说明优先；没有才渲染自动 changelog。"""
+def release_result(stages, cancelled=False, jobs=()):
+    # 两个前置阶段并行，优先按完成时间选择首败，API 不可用时按流水线顺序。
+    ends = {job["name"]: job.get("completed_at") for job in jobs}
+    results = {name: stages.get(name, {}).get("result") for name in STAGES}
+    failed = [name for name, result in results.items() if result == "failure"]
+    if failed:
+        first = min(failed, key=lambda name: ends.get(name) or "~")
+        return "failure", STAGES[first]
+    if cancelled or "cancelled" in results.values():
+        return "cancelled", ""
+    for name, result in results.items():
+        if result != "success":
+            return "failure", STAGES[name] + "未完成"
+    return "success", ""
+
+
+def build_release_card(ctx, result, notes, groups):
     tag = ctx["tag"]
-    version = tag[1:] if tag.startswith("v") else tag
-    color = COLOR.get(result, "grey")
-    title = f"sub2api {tag} · {STATUS.get(result, result)} {EMOJI.get(result, '🔔')}"
+    version = tag.removeprefix("v")
+    title = f"sub2api {tag} · {STATUS[result]} {EMOJI[result]}"
+    meta = []
+    if ctx.get("failure"):
+        title += f"（{ctx['failure']}）"
+        meta.append(f"💥 **失败阶段**：{ctx['failure']}")
+    for key, label in (("tagger", "👤 发版人（tag）"), ("contributors", "✍️ 贡献者"), ("trigger", "🔔 触发")):
+        if ctx.get(key):
+            meta.append(f"**{label}**：{ctx[key][:120]}")
+    span = f"{ctx['prev_tag']} → " if ctx.get("prev_tag") else ""
+    sha = ctx.get("sha", "")
+    suffix = f" `{sha[:9]}`" if sha else ""
+    meta.append(f"🏷️ **版本**：{span}**{tag}**{suffix}")
+    if result == "success":
+        meta.append("🐳 **镜像**")
+        if ctx.get("dockerhub_image"):
+            meta.append(f"- Docker Hub: `docker pull {ctx['dockerhub_image']}:{version}`")
+        meta.append(f"- GHCR: `docker pull {ctx['ghcr_image']}:{version}`")
+    meta.append(f"🌍 **环境**：GHCR · linux/amd64 · Run #{ctx.get('run_number', '—')}")
+    if ctx.get("duration"):
+        meta.append(f"⏱️ **耗时**：{ctx['duration']}")
+    if result == "success":
+        meta.append("🚀 **验收**：GoReleaser 发布完成，镜像已推送至 GHCR")
+
+    repo_url = f"https://github.com/{ctx['repo']}"
+    ref = quote(tag, safe="")
+    buttons = []
+    if ctx.get("run_url"):
+        buttons.append(button("查看发布", ctx["run_url"], "primary"))
+    buttons.append(button("查看 Release", f"{repo_url}/releases/tag/{ref}"))
+    if ctx.get("prev_tag"):
+        prev = quote(ctx["prev_tag"], safe="")
+        buttons.append(button("查看变更", f"{repo_url}/compare/{prev}...{ref}"))
+    elif sha:
+        buttons.append(button("查看提交", f"{repo_url}/commit/{sha}"))
 
     elements = []
     if notes:
         body = notes if len(notes) <= NOTES_LIMIT else notes[:NOTES_LIMIT] + " …"
-        elements.append(_div(f"📌 **发版说明**\n{body}"))
-        elements.append({"tag": "hr"})
-    elif groups:
-        changelog = _changelog_elements(groups, misc)
-        if changelog:
-            elements.extend(changelog)
-            elements.append({"tag": "hr"})
-
-    meta = []
-    span = f"{ctx['prev_tag']} → " if ctx.get("prev_tag") else ""
-    meta.append(f"🏷️ **版本**\n{span}**{tag}**")
-    if result == "success":
-        pulls = ["🐳 **镜像**"]
-        if ctx.get("dockerhub_image"):
-            pulls.append(f"- Docker Hub: `docker pull {ctx['dockerhub_image']}:{version}`")
-            pulls.append(f"- GHCR: `docker pull {ctx['ghcr_image']}:{version}`")
-        else:
-            pulls.append(f"- GHCR: `docker pull {ctx['ghcr_image']}:{version}`")
-        meta.append("\n".join(pulls))
-    elements.append(_div("\n\n".join(meta)))
-
-    repo = ctx["repo"]
-    links = [f"- [GitHub Release](https://github.com/{repo}/releases/tag/{tag})"]
-    if ctx.get("dockerhub_image"):
-        links.append(f"- [Docker Hub](https://hub.docker.com/r/{ctx['dockerhub_image']})")
-    links.append(f"- [GitHub Packages](https://github.com/{repo}/pkgs/container/sub2api)")
-    elements.append({"tag": "hr"})
-    elements.append(_div("🔗 **相关链接**\n" + "\n".join(links)))
-
-    buttons = [
-        {
-            "tag": "button",
-            "text": {"tag": "plain_text", "content": "查看 Release"},
-            "type": "primary",
-            "url": f"https://github.com/{repo}/releases/tag/{tag}",
+        elements.extend([markdown(f"📌 **发版说明**\n{body}"), {"tag": "hr"}])
+    # 自定义机器人请求体上限为 20 KB，长中文摘要按整张卡片的实际字节数收缩。
+    for limit in (120, 60, 30):
+        content = elements.copy()
+        changes = _changelog_elements(groups or {}, limit)
+        if changes:
+            content.extend(changes + [{"tag": "hr"}])
+        content.extend([markdown("\n".join(meta)), {"tag": "action", "actions": buttons}])
+        payload = {
+            "msg_type": "interactive",
+            "card": {
+                "config": {"wide_screen_mode": True},
+                "header": {"template": COLOR[result], "title": {"tag": "plain_text", "content": title}},
+                "elements": content,
+            },
         }
-    ]
-    if ctx.get("run_url"):
-        buttons.append(
-            {
-                "tag": "button",
-                "text": {"tag": "plain_text", "content": "构建日志"},
-                "type": "default",
-                "url": ctx["run_url"],
-            }
-        )
-    elements.append({"tag": "action", "actions": buttons})
-
-    return {
-        "msg_type": "interactive",
-        "card": {
-            "config": {"wide_screen_mode": True},
-            "header": {"template": color, "title": {"tag": "plain_text", "content": title}},
-            "elements": elements,
-        },
-    }
+        if len(json.dumps(payload, ensure_ascii=False).encode()) < 20000:
+            break
+    return payload
 
 
-def post_feishu(hook, payload):
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(
-        hook, data=body, headers={"Content-Type": "application/json"}, method="POST"
-    )
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        return resp.status, resp.read().decode("utf-8", "replace")[:200]
+def git(*args):
+    return subprocess.check_output(["git", *args], text=True, errors="replace").strip()
+
+
+def collect_changes(ctx):
+    ref = "refs/tags/" + ctx["tag"]
+    sha = git("rev-parse", "--verify", ref + "^{commit}")
+    ctx["sha"] = sha
+    previous = subprocess.run(
+        ["git", "describe", "--tags", "--abbrev=0", sha + "^"],
+        capture_output=True, text=True,
+    ).stdout.strip()
+    ctx["prev_tag"] = previous
+    revision = f"refs/tags/{previous}..{sha}" if previous else sha
+    authors = git("log", "--no-merges", "--format=%an", revision).splitlines()
+    ctx["contributors"] = "、".join(dict.fromkeys(authors))
+    notes = ""
+    if git("cat-file", "-t", ref) == "tag":
+        ctx["tagger"] = git("for-each-ref", "--format=%(taggername)", ref)
+        body = git("for-each-ref", "--format=%(contents:body)", ref)
+        notes = usable_notes(body or git("for-each-ref", "--format=%(contents:subject)", ref))
+    return notes, group_commits(git("log", "--no-merges", "--format=%s%x1f%h", revision))
 
 
 def main():
@@ -195,33 +201,43 @@ def main():
     if not hook:
         print("FEISHU_WEBHOOK 未配置，跳过飞书发版通知")
         return 0
-
+    repo = os.environ["GH_REPO"]
     ctx = {
         "tag": os.environ["TAG"],
-        "prev_tag": os.environ.get("PREV_TAG", "").strip(),
-        "repo": os.environ["GH_REPO"],
-        "run_url": os.environ.get("RUN_URL", ""),
-        "ghcr_image": os.environ.get("GHCR_IMAGE", ""),
+        "repo": repo,
+        "run_url": os.environ["RUN_URL"],
+        "run_number": os.environ["GITHUB_RUN_NUMBER"],
+        "ghcr_image": f"ghcr.io/{repo.lower()}",
         "dockerhub_image": os.environ.get("DOCKERHUB_IMAGE", "").strip(),
+        "trigger": f"{os.environ['GITHUB_TRIGGERING_ACTOR']} · {os.environ['GITHUB_EVENT_NAME']}",
     }
-    result = os.environ.get("RESULT", "success")
-
-    notes = usable_notes(os.environ.get("TAG_BODY", ""))
-    groups, misc = (None, 0)
-    if not notes:
-        groups, misc = group_commits(os.environ.get("CHANGELOG_RAW", ""))
-        print(f"tag 说明不可用，回退自动 changelog: misc={misc} "
-              f"feat={len(groups['feat'])} fix={len(groups['fix'])} perf={len(groups['perf'])}")
-
-    status, body = post_feishu(hook, build_release_card(ctx, result, notes, groups, misc))
-    print(f"结果={result} tag={ctx['tag']} 用人工说明={bool(notes)}")
-    print(f"飞书响应 {status}: {body}")
+    jobs = []
+    try:
+        run = os.environ["GITHUB_RUN_ID"]
+        attempt = os.environ["GITHUB_RUN_ATTEMPT"]
+        url = f"{API}/repos/{repo}/actions/runs/{run}/attempts/{attempt}/jobs"
+        jobs = _get(url, os.environ["GH_TOKEN"])["jobs"]
+        start = min(job["started_at"] for job in jobs if job.get("started_at"))
+        elapsed = datetime.now(timezone.utc) - datetime.fromisoformat(start.replace("Z", "+00:00"))
+        minutes, seconds = divmod(int(elapsed.total_seconds()), 60)
+        ctx["duration"] = f"{minutes} 分 {seconds} 秒"
+    except (OSError, KeyError, ValueError):
+        print("无法读取任务时间，按阶段顺序汇总")
+    result, ctx["failure"] = release_result(
+        json.loads(os.environ["STAGES"]), os.environ.get("CANCELLED") == "true", jobs
+    )
+    try:
+        notes, groups = collect_changes(ctx)
+    except (OSError, subprocess.CalledProcessError):
+        print("标签信息不可用，仅发送发布结果")
+        notes, groups = "", {}
+    status, body = post_feishu(hook, build_release_card(ctx, result, notes, groups))
+    print(f"结果={result} 飞书响应 {status}，业务码={json.loads(body).get('code')}")
     return 0
 
 
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except Exception as exc:  # 通知失败绝不让发版失败
-        print(f"飞书发版通知失败（已忽略）: {type(exc).__name__}: {exc}")
-        sys.exit(0)
+    except Exception as exc:
+        print(f"飞书发版通知失败（已忽略）：{type(exc).__name__}")

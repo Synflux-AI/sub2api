@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -20,7 +21,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
-const usageLogSelectColumns = "id, user_id, api_key_id, account_id, request_id, model, requested_model, upstream_model, upstream_response_model, upstream_model_mismatch, group_id, subscription_id, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, cache_creation_5m_tokens, cache_creation_1h_tokens, image_output_tokens, image_output_cost, image_input_tokens, image_input_cost, input_cost, output_cost, cache_creation_cost, cache_read_cost, total_cost, actual_cost, rate_multiplier, account_rate_multiplier, billing_type, request_type, stream, openai_ws_mode, duration_ms, first_token_ms, auth_latency_ms, routing_latency_ms, upstream_latency_ms, response_latency_ms, user_agent, ip_address, image_count, image_size, image_input_size, image_output_size, image_size_source, image_size_breakdown, video_count, video_resolution, video_duration_seconds, service_tier, reasoning_effort, requested_reasoning_effort, inbound_endpoint, upstream_endpoint, cache_ttl_overridden, long_context_billing_applied, channel_id, model_mapping_chain, billing_tier, billing_mode, account_stats_cost, upstream_request_id, session_id, trace_id, image_response_format, finish_reason, response_outcome, native_compaction_v2, cache_creation_30m_tokens, cache_creation_12h_tokens, image_quality, image_reference_count, image_mode, created_at"
+const usageLogSelectColumns = "id, user_id, api_key_id, account_id, request_id, model, requested_model, upstream_model, upstream_response_model, upstream_model_mismatch, group_id, subscription_id, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, cache_creation_5m_tokens, cache_creation_1h_tokens, image_output_tokens, image_output_cost, image_input_tokens, image_input_cost, input_cost, output_cost, cache_creation_cost, cache_read_cost, total_cost, actual_cost, rate_multiplier, account_rate_multiplier, billing_type, request_type, stream, openai_ws_mode, duration_ms, first_token_ms, auth_latency_ms, routing_latency_ms, upstream_latency_ms, response_latency_ms, user_agent, ip_address, image_count, image_size, image_input_size, image_output_size, image_size_source, image_size_breakdown, video_count, video_resolution, video_duration_seconds, service_tier, reasoning_effort, requested_reasoning_effort, inbound_endpoint, upstream_endpoint, cache_ttl_overridden, long_context_billing_applied, channel_id, model_mapping_chain, billing_tier, billing_mode, account_stats_cost, upstream_request_id, session_id, trace_id, image_response_format, finish_reason, response_outcome, native_compaction_v2, cache_creation_30m_tokens, cache_creation_12h_tokens, image_quality, image_reference_count, image_mode, billing_waived_reason, moderation_status, moderation_highest_score, moderation_highest_category, moderation_input_tokens, moderation_error, created_at"
 
 func (r *usageLogRepository) GetByID(ctx context.Context, id int64) (log *service.UsageLog, err error) {
 	query := "SELECT " + usageLogSelectColumns + " FROM usage_logs WHERE id = $1"
@@ -130,6 +131,7 @@ func (r *usageLogRepository) ListWithFilters(ctx context.Context, params paginat
 		conditions = append(conditions, upstreamModelMismatchCondition("upstream_model_mismatch", *filters.UpstreamModelMismatch))
 	}
 	conditions, args = appendFinishReasonWhereCondition(conditions, args, filters.FinishReasons)
+	conditions, args = appendModerationSummaryWhereConditions(conditions, args, filters.ModerationStatus, filters.ModerationScoreMin, filters.ModerationScoreMax)
 	if filters.StartTime != nil {
 		conditions = append(conditions, fmt.Sprintf("created_at >= $%d", len(args)+1))
 		args = append(args, *filters.StartTime)
@@ -514,6 +516,12 @@ func scanUsageLog(scanner interface{ Scan(...any) error }) (*service.UsageLog, e
 		imageQuality              sql.NullString
 		imageReferenceCount       sql.NullInt64
 		imageMode                 sql.NullString
+		billingWaivedReason       sql.NullString
+		moderationStatus          sql.NullString
+		moderationHighestScore    sql.NullFloat64
+		moderationHighestCategory sql.NullString
+		moderationInputTokens     sql.NullInt64
+		moderationError           sql.NullString
 		createdAt                 time.Time
 	)
 
@@ -593,6 +601,12 @@ func scanUsageLog(scanner interface{ Scan(...any) error }) (*service.UsageLog, e
 		&imageQuality,
 		&imageReferenceCount,
 		&imageMode,
+		&billingWaivedReason,
+		&moderationStatus,
+		&moderationHighestScore,
+		&moderationHighestCategory,
+		&moderationInputTokens,
+		&moderationError,
 		&createdAt,
 	); err != nil {
 		return nil, err
@@ -662,6 +676,26 @@ func scanUsageLog(scanner interface{ Scan(...any) error }) (*service.UsageLog, e
 	}
 	if imageMode.Valid {
 		log.ImageMode = &imageMode.String
+	}
+	if billingWaivedReason.Valid {
+		log.BillingWaivedReason = &billingWaivedReason.String
+	}
+	if moderationStatus.Valid {
+		log.ModerationStatus = &moderationStatus.String
+	}
+	if moderationHighestScore.Valid {
+		value := moderationHighestScore.Float64
+		log.ModerationHighestScore = &value
+	}
+	if moderationHighestCategory.Valid {
+		log.ModerationHighestCategory = &moderationHighestCategory.String
+	}
+	if moderationInputTokens.Valid {
+		value := int(moderationInputTokens.Int64)
+		log.ModerationInputTokens = &value
+	}
+	if moderationError.Valid {
+		log.ModerationError = &moderationError.String
 	}
 	if groupID.Valid {
 		value := groupID.Int64
@@ -785,6 +819,13 @@ func nullInt(v *int) sql.NullInt64 {
 		return sql.NullInt64{}
 	}
 	return sql.NullInt64{Int64: int64(*v), Valid: true}
+}
+
+func nullFloat64(v *float64) sql.NullFloat64 {
+	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) {
+		return sql.NullFloat64{}
+	}
+	return sql.NullFloat64{Float64: *v, Valid: true}
 }
 
 func nullFloat64Ptr(v sql.NullFloat64) *float64 {

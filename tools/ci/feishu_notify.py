@@ -98,67 +98,67 @@ def format_failures(failures):
     return "\n".join(lines)
 
 
+def markdown(content):
+    # 提交标题和作者可能包含飞书的 @所有人 标签。
+    text = content.replace("<", "＜").replace(">", "＞")
+    return {"tag": "div", "text": {"tag": "lark_md", "content": text}}
+
+
+def button(label, url, style="default"):
+    return {
+        "tag": "button",
+        "text": {"tag": "plain_text", "content": label},
+        "type": style,
+        "url": url,
+    }
+
+
 def build_card(ctx, overall, results, failures):
     """构造飞书交互卡片。沿用 Jenkins 版的约定：字段拿不到就跳过该行，绝不失败。"""
     ref = f"PR #{ctx['pr_number']}" if ctx.get("pr_number") else (ctx.get("branch") or "build")
-    title = f"sub2api  {ref}  ·  {STATUS[overall]} {EMOJI[overall]}"
+    title = f"sub2api {ref} · {STATUS[overall]} {EMOJI[overall]}"
+
+    if failures:
+        title += f"（{failures[0][0]}）"
 
     meta = []
     if ctx.get("pr_number"):
-        suffix = f": {ctx['pr_title']}" if ctx.get("pr_title") else ""
-        meta.append(f"🔀 **PR**: #{ctx['pr_number']}{suffix}")
+        suffix = f"：{ctx['pr_title']}" if ctx.get("pr_title") else ""
+        meta.append(f"🔀 **PR**：#{ctx['pr_number']}{suffix}")
         if ctx.get("pr_author"):
-            meta.append(f"👤 **提交人**: {ctx['pr_author']}")
+            meta.append(f"👤 **提交人**：{ctx['pr_author']}")
         if ctx.get("pr_head"):
             arrow = f" → {ctx['pr_base']}" if ctx.get("pr_base") else ""
-            meta.append(f"🌿 **分支**: {ctx['pr_head']}{arrow}")
+            meta.append(f"🌿 **分支**：{ctx['pr_head']}{arrow}")
     else:
         if ctx.get("branch"):
-            meta.append(f"🌿 **分支**: {ctx['branch']}")
+            meta.append(f"🌿 **分支**：{ctx['branch']}")
         if ctx.get("commit_author"):
-            meta.append(f"👤 **提交人**: {ctx['commit_author']}")
+            meta.append(f"👤 **提交人**：{ctx['commit_author']}")
         if ctx.get("commit_sha") or ctx.get("commit_subject"):
             meta.append(
-                f"📝 **提交**: {ctx.get('commit_sha', '')}  {ctx.get('commit_subject', '')}".rstrip()
+                f"📝 **提交**：{ctx.get('commit_sha', '')}  {ctx.get('commit_subject', '')}".rstrip()
             )
     if ctx.get("event"):
-        meta.append(f"🔔 **触发**: {ctx['event']}")
+        meta.append(f"🔔 **触发**：{ctx['event']}")
     if ctx.get("run_number"):
-        meta.append(f"🧱 **构建**: #{ctx['run_number']}")
+        meta.append(f"🧱 **构建**：#{ctx['run_number']}")
 
-    elements = [{"tag": "div", "text": {"tag": "lark_md", "content": "\n".join(meta)}}]
-
-    unreported = [n for n, c in results.items() if c is None]
+    elements = []
+    if failures:
+        elements.append(markdown(format_failures(failures)))
+    unreported = [name for name, conclusion in results.items() if conclusion is None]
     if unreported:
+        elements.append(markdown("⚠️ **未报告**：" + "、".join(unreported)))
+    if elements:
         elements.append({"tag": "hr"})
-        elements.append(
-            {
-                "tag": "div",
-                "text": {
-                    "tag": "lark_md",
-                    "content": "⚠️ **未报告**: " + ", ".join(f"`{n}`" for n in unreported),
-                },
-            }
-        )
+    elements.append(markdown("\n".join(meta)))
 
-    detail = format_failures(failures)
-    if detail:
-        elements.append({"tag": "hr"})
-        elements.append({"tag": "div", "text": {"tag": "lark_md", "content": detail}})
-
-    elements.append(
-        {
-            "tag": "action",
-            "actions": [
-                {
-                    "tag": "button",
-                    "text": {"tag": "plain_text", "content": "Open in GitHub Actions"},
-                    "type": "primary",
-                    "url": ctx.get("run_url", ""),
-                }
-            ],
-        }
-    )
+    buttons = [button("查看检查", ctx["run_url"], "primary")]
+    if ctx.get("pr_number"):
+        repo_url = ctx["run_url"].partition("/actions/runs/")[0]
+        buttons.append(button("查看 PR", f"{repo_url}/pull/{ctx['pr_number']}"))
+    elements.append({"tag": "action", "actions": buttons})
 
     return {
         "msg_type": "interactive",
@@ -248,7 +248,9 @@ def main():
 
     failures = []
     latest = latest_runs(check_runs)
-    for name, concl in results.items():
+    # 多个检查并行失败时，标题优先显示最早结束的检查。
+    for name in sorted(results, key=lambda n: latest.get(n, {}).get("completed_at") or ""):
+        concl = results[name]
         if concl is not None and concl not in PASSING:
             cr = latest.get(name) or {}
             failures.append((name, fetch_failed_steps(repo, cr.get("id"), token) if cr.get("id") else []))
@@ -256,7 +258,7 @@ def main():
     payload = build_card(ctx, overall, results, failures)
     status, body = post_feishu(hook, payload)
     print(f"整体结果={overall} 明细={results}")
-    print(f"飞书响应 {status}: {body}")
+    print(f"飞书响应 {status}，业务码={json.loads(body).get('code')}")
     return 0
 
 
@@ -264,5 +266,5 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except Exception as exc:  # 通知失败绝不让 CI 失败
-        print(f"飞书通知失败（已忽略）: {type(exc).__name__}: {exc}")
+        print(f"飞书通知失败（已忽略）: {type(exc).__name__}")
         sys.exit(0)

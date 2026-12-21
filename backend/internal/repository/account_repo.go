@@ -1135,6 +1135,16 @@ func (r *accountRepository) accountListFilteredQuery(platform, accountType, stat
 				}),
 				dbpredicate.Account(func(s *entsql.Selector) {
 					s.Where(sqljson.ValueEQ(dbaccount.FieldExtra, true, sqljson.Path(service.AccountExtraDrainingKey)))
+					// 与 Go strings.TrimSpace 使用相同的 Unicode 空白字符集。
+					const trimmedDrainUntil = `btrim(extra->>'drain_until', E' \t\n\r\f\013\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000')`
+					// Parse RFC3339 defensively. Missing or malformed deadlines keep the drain active.
+					s.Where(entsql.ExprP(`(extra->>'drain_after_action' IS DISTINCT FROM 'resume'
+                        OR COALESCE(` + trimmedDrainUntil + `,'') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$'
+                        OR COALESCE((jsonb_path_query_first_tz(
+                            to_jsonb(replace(regexp_replace(regexp_replace(` + trimmedDrainUntil + `,
+                                '(\.[0-9]{6})[0-9]+(Z|[+-][0-9]{2}:[0-9]{2})$', '\1\2'), 'Z$', '+00:00'), 'T', ' ')),
+                            '$.datetime()', '{}'::jsonb, true
+                        ) #>> '{}')::timestamptz > statement_timestamp(), TRUE))`))
 				}),
 			)
 		default:
@@ -1180,6 +1190,11 @@ func (r *accountRepository) accountListFilteredQuery(platform, accountType, stat
 
 func (r *accountRepository) ListWithFilters(ctx context.Context, params pagination.PaginationParams, platform, accountType, status, search string, groupID int64, privacyMode string, proxyID ...*int64) ([]service.Account, *pagination.PaginationResult, error) {
 	q := r.accountListFilteredQuery(platform, accountType, status, search, groupID, privacyMode, proxyID...)
+	params.SortBy = strings.ToLower(strings.TrimSpace(params.SortBy))
+	switch params.SortBy {
+	case "capacity", "five_hour", "seven_day", "reset_count":
+		return r.listByMetric(ctx, q, params)
+	}
 	// Clone before Count so interceptor-appended predicates (SoftDeleteMixin's
 	// deleted_at IS NULL) don't accumulate on the shared builder and pollute the
 	// subsequent list query. Same pattern used in group_repo/promo_code_repo/user_repo
@@ -1254,7 +1269,13 @@ func (r *accountRepository) ListOpsAccountsForStats(ctx context.Context, platfor
 func accountListOrder(params pagination.PaginationParams) []func(*entsql.Selector) {
 	sortBy := strings.ToLower(strings.TrimSpace(params.SortBy))
 	sortOrder := params.NormalizedSortOrder(pagination.SortOrderAsc)
-	if sortBy == "upstream_billing_rate" {
+	if sortBy == "platform_type" {
+		if sortOrder == pagination.SortOrderDesc {
+			return []func(*entsql.Selector){dbent.Desc(dbaccount.FieldPlatform, dbaccount.FieldType, dbaccount.FieldID)}
+		}
+		return []func(*entsql.Selector){dbent.Asc(dbaccount.FieldPlatform, dbaccount.FieldType, dbaccount.FieldID)}
+	}
+	if sortBy == "upstream_billing_rate" || sortBy == "groups" {
 		direction := "ASC"
 		tieOrder := entsql.Asc
 		if sortOrder == pagination.SortOrderDesc {
@@ -1262,8 +1283,12 @@ func accountListOrder(params pagination.PaginationParams) []func(*entsql.Selecto
 			tieOrder = entsql.Desc
 		}
 		return []func(*entsql.Selector){func(s *entsql.Selector) {
-			extra := s.C(dbaccount.FieldExtra)
-			expression := upstreamBillingRateSortExpression(extra)
+			var expression string
+			if sortBy == "groups" {
+				expression = "(SELECT array_agg(g.name ORDER BY g.name) FROM account_groups ag JOIN groups g ON g.id = ag.group_id WHERE g.deleted_at IS NULL AND ag.account_id = " + s.C(dbaccount.FieldID) + ")"
+			} else {
+				expression = upstreamBillingRateSortExpression(s.C(dbaccount.FieldExtra))
+			}
 			s.OrderExpr(entsql.Expr(expression + " " + direction + " NULLS LAST"))
 			s.OrderBy(tieOrder(s.C(dbaccount.FieldID)))
 		}}
@@ -3025,7 +3050,7 @@ func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates m
 		extraExpression = "(" + extraExpression + ") - 'upstream_billing_probe'"
 	}
 	if clearDrainUntil {
-		extraExpression = "(" + extraExpression + ") - 'drain_until'"
+		extraExpression = clearDrainDeadlineSQL(extraExpression, updates)
 	}
 	if service.ShouldEnsureCodexFingerprintSeedForExtraUpdates(updates) {
 		extraExpression = ensureCodexFingerprintSeedSQL(extraExpression)
@@ -3277,6 +3302,14 @@ func ollamaCloudUsageSnapshotClearRequested(extra map[string]any) bool {
 	return ok && value == nil
 }
 
+func clearDrainDeadlineSQL(expr string, extra map[string]any) string {
+	expr = "(" + expr + ") - 'drain_until'"
+	if extra[service.AccountExtraDrainingKey] == false {
+		return expr + " - 'draining' - 'drain_after_action'"
+	}
+	return expr
+}
+
 func accountDrainUntilClearRequested(extra map[string]any) bool {
 	if len(extra) == 0 {
 		return false
@@ -3293,6 +3326,16 @@ func accountDrainUntilClearRequested(extra map[string]any) bool {
 		}
 	}
 	return false
+}
+
+func codexVideoReadBridgeClearRequested(extra map[string]any) bool {
+	value, ok := extra[service.CodexVideoReadBridgeExtraKey]
+	return ok && value == nil
+}
+
+func codexVideoReadBridgeLegacyClearRequested(extra map[string]any) bool {
+	value, ok := extra[service.CodexVideoReadBridgeLegacyExtraKey]
+	return ok && value == nil
 }
 
 func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates service.AccountBulkUpdate) (int64, error) {
@@ -3466,9 +3509,16 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 			if ollamaCloudUsageSnapshotClearRequested(updates.Extra) {
 				extraExpression = "(" + extraExpression + ") - 'ollama_cloud_usage_snapshot'"
 			}
+			if codexVideoReadBridgeClearRequested(updates.Extra) {
+				extraExpression = "(" + extraExpression + ") - '" + service.CodexVideoReadBridgeExtraKey + "'"
+			}
+			if codexVideoReadBridgeClearRequested(updates.Extra) || codexVideoReadBridgeLegacyClearRequested(updates.Extra) {
+				extraExpression = "(" + extraExpression + ") - '" + service.CodexVideoReadBridgeLegacyExtraKey + "'"
+				extraExpression = "(CASE WHEN jsonb_typeof((" + extraExpression + ") -> 'openai') = 'object' THEN (" + extraExpression + ") || jsonb_build_object('openai', ((" + extraExpression + ") -> 'openai') - '" + service.CodexVideoReadBridgeExtraKey + "' - '" + service.CodexVideoReadBridgeLegacyExtraKey + "') ELSE (" + extraExpression + ") END)"
+			}
 		}
 		if updates.ClearDrainUntil || accountDrainUntilClearRequested(updates.Extra) {
-			extraExpression = "(" + extraExpression + ") - 'drain_until'"
+			extraExpression = clearDrainDeadlineSQL(extraExpression, updates.Extra)
 		}
 		eligibleAccount := "platform IN (" + ollamaCloudUsagePlatformsSQL + ") AND type = 'apikey'"
 		groupIdentityChanged := ""

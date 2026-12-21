@@ -112,7 +112,7 @@ type AdminService interface {
 	// ForceAntigravityPrivacy 强制重新设置 Antigravity OAuth 账号隐私，无论当前状态。
 	ForceAntigravityPrivacy(ctx context.Context, account *Account) string
 	SetAccountSchedulable(ctx context.Context, id int64, schedulable bool) (*Account, error)
-	SetAccountDraining(ctx context.Context, id int64, draining bool, durationMinutes *int) (*Account, error)
+	SetAccountDraining(ctx context.Context, id int64, draining bool, durationMinutes *int, action *string) (*Account, error)
 	BulkUpdateAccounts(ctx context.Context, input *BulkUpdateAccountsInput) (*BulkUpdateAccountsResult, error)
 	CheckMixedChannelRisk(ctx context.Context, currentAccountID int64, currentAccountPlatform string, groupIDs []int64) error
 	// RevertAccountProxyFallback 将账号的 proxy_id 切回 proxy_fallback_origin_id，并清空 origin 字段。
@@ -425,12 +425,14 @@ type CreateAccountInput struct {
 	// CustomHeadersEnabled 高级模式开关；nil 表示不在请求中提供（默认关闭）。
 	CustomHeadersEnabled *bool
 	// CustomHeaders 自定义出站请求头键值对；nil/空表示不配置。
-	CustomHeaders      map[string]string
-	ProxyID            *int64
-	Concurrency        int
-	Priority           int
-	RateMultiplier     *float64 // 账号计费倍率（>=0，允许 0）
-	LoadFactor         *int
+	CustomHeaders  map[string]string
+	ProxyID        *int64
+	Concurrency    int
+	Priority       int
+	RateMultiplier *float64 // 账号计费倍率（>=0，允许 0）
+	LoadFactor     *int
+	// Schedulable 是否参与调度；nil 表示保持默认（true）。
+	Schedulable        *bool
 	GroupIDs           []int64
 	ExpiresAt          *int64
 	AutoPauseOnExpired *bool
@@ -475,6 +477,7 @@ type UpdateAccountInput struct {
 	Status               string
 	Draining             *bool
 	DrainDurationMinutes *int
+	DrainAfterAction     *string
 	GroupIDs             *[]int64
 	ExpiresAt            *int64
 	AutoPauseOnExpired   *bool
@@ -500,6 +503,7 @@ type BulkUpdateAccountsInput struct {
 	Schedulable          *bool
 	Draining             *bool
 	DrainDurationMinutes *int
+	DrainAfterAction     *string
 	GroupIDs             *[]int64
 	Credentials          map[string]any
 	Extra                map[string]any
@@ -815,6 +819,21 @@ type adminServiceImpl struct {
 // 窄接口，避免 admin 服务依赖整个 ChannelService——与 APIKeyAuthCacheInvalidator 同一思路。
 type ChannelCacheInvalidator interface {
 	InvalidateCache()
+}
+
+type openAIVideoOptInCacheInvalidator interface {
+	InvalidateVideoOptInCache()
+}
+
+var _ openAIVideoOptInCacheInvalidator = (*OpenAIGatewayService)(nil)
+
+func (s *adminServiceImpl) invalidateOpenAIVideoOptInCache() {
+	if s == nil {
+		return
+	}
+	if invalidator, ok := s.runtimeBlocker.(openAIVideoOptInCacheInvalidator); ok && invalidator != nil {
+		invalidator.InvalidateVideoOptInCache()
+	}
 }
 
 type adminRechargeAffiliateAccruer interface {

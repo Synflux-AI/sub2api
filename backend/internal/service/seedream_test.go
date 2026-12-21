@@ -87,8 +87,12 @@ func TestSeedreamRequestedPixels(t *testing.T) {
 		{"1K", 1024 * 1024, true},
 		{"1.5k", 1536 * 1536, true},
 		{"2K", 2048 * 2048, true},
+		{"3K", 3072 * 3072, true},
+		{"4K", 4096 * 4096, true},
+		{"4k", 4096 * 4096, true},
 		{"2048x1152", 2048 * 1152, true},
-		{"4K", 0, false},
+		{"3840x2160", 3840 * 2160, true},
+		{"8K", 0, false},
 		{"", 0, false},
 		{"axb", 0, false},
 		{"0x100", 0, false},
@@ -116,6 +120,10 @@ func TestParseSeedreamResponseOutputs_SkipsErrorItems(t *testing.T) {
 func TestParseSeedreamResponseOutputs_SizeFallbackOrder(t *testing.T) {
 	outputs, source := ParseSeedreamResponseOutputs([]byte(`{"data":[{"url":"u"}]}`), true, "1K")
 	require.Equal(t, []SeedreamOutputImage{{Pixels: 1024 * 1024, Layer: true}}, outputs)
+	require.Equal(t, ImageSizeSourceInput, source)
+
+	outputs, source = ParseSeedreamResponseOutputs([]byte(`{"data":[{"url":"u"}]}`), false, "4K")
+	require.Equal(t, []SeedreamOutputImage{{Pixels: 4096 * 4096}}, outputs)
 	require.Equal(t, ImageSizeSourceInput, source)
 
 	outputs, source = ParseSeedreamResponseOutputs([]byte(`{"data":[{"url":"u","size":"2048x2048"},{"url":"v"}]}`), false, "")

@@ -1,7 +1,7 @@
 # Linky Release：取代上游的 .github/workflows/release.yml（workflow 名「Release」）。
 # 上游那份已在仓库设置里禁用（gh workflow disable release.yml），文件保持与上游
 # 逐字节一致。上游那份会发多架构镜像、二进制包等，绝不能在本仓启用。
-# 本仓只发 Linux amd64 GHCR 镜像，GoReleaser 配置在 .github/linky-goreleaser.yaml，
+# 本仓只发 Linux amd64 GHCR 镜像，GoReleaser 仅生成 GitHub Release，
 # 根目录的 .goreleaser.yaml 同样保持上游原样。
 # 同步上游后的检查步骤：
 #   git diff <上次同步点> upstream/main -- .github/workflows backend/Makefile .goreleaser.yaml
@@ -20,50 +20,92 @@ on:
         type: string
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
+  actions: read
 
 jobs:
-  # Update VERSION file with tag version
+  gate:
+    if: >-
+      github.repository == 'Synflux-AI/sub2api' &&
+      (github.ref == 'refs/heads/release' ||
+       (github.ref_type == 'tag' && (github.event_name == 'push' || github.ref_name == inputs.tag)))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      sha: ${{ steps.verify.outputs.sha }}
+      object: ${{ steps.verify.outputs.object }}
+      tag: ${{ steps.verify.outputs.tag }}
+      policy: ${{ steps.checkout.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v6
+        id: checkout
+        with:
+          ref: refs/heads/release
+          fetch-depth: 0
+      - name: Verify release tag and mainline checks
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+        run: python3 tools/ci/linky_gate.py
+
   update-version:
+    needs: gate
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
       - name: Update VERSION file
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            VERSION=${{ github.event.inputs.tag }}
-            VERSION=${VERSION#v}
-          else
-            VERSION=${GITHUB_REF#refs/tags/v}
-          fi
-          echo "$VERSION" > backend/cmd/server/VERSION
-          echo "Updated VERSION file to: $VERSION"
+        env:
+          TAG: ${{ needs.gate.outputs.tag }}
+        run: echo "${TAG#v}" > backend/cmd/server/VERSION
 
       - name: Upload VERSION artifact
         uses: actions/upload-artifact@v7
         with:
-          name: version-file
+          name: version-file-${{ needs.gate.outputs.sha }}
           path: backend/cmd/server/VERSION
+          overwrite: true
           retention-days: 1
 
   build-frontend:
+    needs: gate
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
         with:
-          # 手动重发旧 tag 时，前端必须与 release job 的后端出自同一个 tag。
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: ${{ needs.gate.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify signed frontend candidate
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ needs.gate.outputs.sha }}
+          POLICY: ${{ needs.gate.outputs.policy }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          git show "$POLICY:tools/ci/linky_candidate.py" > "$RUNNER_TEMP/linky_candidate.py"
+          git show "$POLICY:tools/ci/linky_candidate.sh" > "$RUNNER_TEMP/linky_candidate.sh"
+          bash "$RUNNER_TEMP/linky_candidate.sh"
 
       - name: Setup pnpm
+        if: steps.candidate.outputs.hit != 'true'
         uses: pnpm/action-setup@v6
         with:
           version: 9
 
       - name: Setup Node.js
+        if: steps.candidate.outputs.hit != 'true'
         uses: actions/setup-node@v6
         with:
           node-version: '20'
@@ -71,56 +113,165 @@ jobs:
           cache-dependency-path: frontend/pnpm-lock.yaml
 
       - name: Install dependencies
+        if: steps.candidate.outputs.hit != 'true'
         run: pnpm install --frozen-lockfile
         working-directory: frontend
 
       - name: Build frontend
+        if: steps.candidate.outputs.hit != 'true'
         run: pnpm run build
         working-directory: frontend
 
+      - run: test -s backend/internal/web/dist/index.html
+
       - name: Upload frontend artifact
+        id: upload
         uses: actions/upload-artifact@v7
         with:
-          name: frontend-dist
+          name: frontend-dist-${{ needs.gate.outputs.sha }}
           path: backend/internal/web/dist/
+          if-no-files-found: error
+          overwrite: true
           retention-days: 1
 
-  release:
-    needs: [update-version, build-frontend]
+  prepare-image:
+    needs: [gate, update-version, build-frontend]
+    permissions:
+      contents: read
+      attestations: read
+      actions: read
     runs-on: ubuntu-latest
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.select.outputs.digest }}
+    env:
+      TARGET_SHA: ${{ needs.gate.outputs.sha }}
+      POLICY: ${{ needs.gate.outputs.policy }}
+      TAG: ${{ needs.gate.outputs.tag }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          persist-credentials: false
+          ref: ${{ needs.gate.outputs.sha }}
 
       - name: Download VERSION artifact
         uses: actions/download-artifact@v8
         with:
-          name: version-file
+          name: version-file-${{ needs.gate.outputs.sha }}
           path: backend/cmd/server/
+
+      - name: Verify embedded version and pinned frontend artifact ID
+        env:
+          TAG: ${{ needs.gate.outputs.tag }}
+          ARTIFACT: ${{ needs.build-frontend.outputs.artifact }}
+        run: |
+          printf '%s\n' "${TAG#v}" | cmp - backend/cmd/server/VERSION
+          [[ "$ARTIFACT" =~ ^[0-9]+$ ]]
 
       - name: Download frontend artifact
         uses: actions/download-artifact@v8
         with:
-          name: frontend-dist
+          artifact-ids: ${{ needs.build-frontend.outputs.artifact }}
+          merge-multiple: true
+          digest-mismatch: error
           path: backend/internal/web/dist/
 
+      - run: test -s backend/internal/web/dist/index.html
+
+      - name: Load pinned image policy
+        run: |
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+          for file in linky_image.py linky_candidate.py linky_regctl.sh linky_build_image.sh; do
+            git show "$POLICY:tools/ci/$file" > "$RUNNER_TEMP/$file"
+          done
+          bash "$RUNNER_TEMP/linky_regctl.sh"
+
+      - name: Verify signed image and run embedded version check
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if timeout 360s python3 "$RUNNER_TEMP/linky_image.py" restore; then
+            exit 0
+          else
+            status=$?
+            case "$status" in
+              130|137|143) exit "$status" ;;
+            esac
+            echo "::warning::镜像候选缺失、超时或校验失败（$status），按已校验标签重建"
+          fi
+
       - name: Setup Go
+        if: steps.image.outputs.digest == ''
         uses: actions/setup-go@v6
         with:
           go-version-file: backend/go.mod
           check-latest: false
           cache-dependency-path: backend/go.sum
 
-      - name: Verify Go version
+      - uses: docker/setup-buildx-action@v3
+        if: steps.image.outputs.digest == ''
+      - name: Rebuild from pinned source
+        id: rebuild
+        if: steps.image.outputs.digest == ''
         run: |
-          want="go$(awk '$1 == "go" {print $2}' backend/go.mod)"
-          [ "$(go env GOVERSION)" = "$want" ] || { echo "Go 版本不符：期望 $want，实际 $(go env GOVERSION)"; exit 1; }
+          bash "$RUNNER_TEMP/linky_build_image.sh"
+          python3 "$RUNNER_TEMP/linky_image.py" verify
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+      - name: Pin verified OCI manifest
+        id: select
+        env:
+          DIGEST: ${{ steps.image.outputs.digest || steps.rebuild.outputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        id: upload
+        with:
+          name: verified-image-${{ needs.gate.outputs.object }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/image.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  release:
+    needs: [gate, prepare-image]
+    concurrency:
+      group: linky-publish-${{ needs.gate.outputs.tag }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      packages: write
+      actions: read
+    runs-on: ubuntu-latest
+    env:
+      TARGET_SHA: ${{ needs.gate.outputs.sha }}
+      POLICY: ${{ needs.gate.outputs.policy }}
+      TAG: ${{ needs.gate.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.gate.outputs.sha }}
+      - name: Require verified image artifact
+        env:
+          ARTIFACT: ${{ needs.prepare-image.outputs.artifact }}
+        run: |
+          [[ "$ARTIFACT" =~ ^[0-9]+$ ]]
+          for file in linky_image.py linky_candidate.py linky_regctl.sh; do
+            git show "$POLICY:tools/ci/$file" > "$RUNNER_TEMP/$file"
+          done
+          git show "$POLICY:.github/linky-goreleaser.yaml" > "$RUNNER_TEMP/notes.yaml"
+          bash "$RUNNER_TEMP/linky_regctl.sh"
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.prepare-image.outputs.artifact }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@v3
@@ -129,109 +280,84 @@ jobs:
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Fetch tags with annotations
-        run: |
-          # 确保获取完整的 annotated tag 信息
-          git fetch --tags --force
-
       - name: Get tag message
         id: tag_message
+        env:
+          TAG: ${{ needs.gate.outputs.tag }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG_NAME=${{ github.event.inputs.tag }}
-          else
-            TAG_NAME=${GITHUB_REF#refs/tags/}
-          fi
-          echo "Processing tag: $TAG_NAME"
-
-          # 获取完整的 tag message（跳过第一行标题）
-          TAG_MESSAGE=$(git tag -l --format='%(contents:body)' "$TAG_NAME")
-
-          # 调试输出
-          echo "Tag message length: ${#TAG_MESSAGE}"
-          echo "Tag message preview:"
-          echo "$TAG_MESSAGE" | head -10
-
-          # 使用 EOF 分隔符处理多行内容
-          echo "message<<EOF" >> $GITHUB_OUTPUT
-          echo "$TAG_MESSAGE" >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
+          git fetch --no-tags origin "+refs/tags/$TAG:refs/tags/$TAG"
+          test "$(git rev-parse "refs/tags/$TAG")" = "${{ needs.gate.outputs.object }}"
+          delimiter="$(openssl rand -hex 24)"
+          {
+            echo "message<<$delimiter"
+            git tag -l --format='%(contents:body)' "$TAG"
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Set lowercase owner for GHCR
         id: lowercase
         run: echo "owner=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> $GITHUB_OUTPUT
 
-      # 本 PR 之前打的 tag 里没有 .github/linky-goreleaser.yaml，那时根目录的
-      # .goreleaser.yaml 就是我方的精简版，重发旧 tag 时回退到它。
-      - name: Select GoReleaser config
-        id: goreleaser_config
+      - name: Recheck pinned tag and mainline checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.gate.outputs.tag }}
+          PINNED_SHA: ${{ needs.gate.outputs.sha }}
+          PINNED_OBJECT: ${{ needs.gate.outputs.object }}
+          POLICY: ${{ needs.gate.outputs.policy }}
         run: |
-          cfg=.github/linky-goreleaser.yaml
-          [ -f "$cfg" ] || cfg=.goreleaser.yaml
-          echo "path=$cfg" >> "$GITHUB_OUTPUT"
+          git show "$POLICY:tools/ci/linky_gate.py" > "$RUNNER_TEMP/linky_gate.py"
+          python3 "$RUNNER_TEMP/linky_gate.py"
 
-      - name: Run GoReleaser
+      - name: Promote verified digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PINNED_SHA: ${{ needs.gate.outputs.sha }}
+          PINNED_OBJECT: ${{ needs.gate.outputs.object }}
+          EXPECTED_DIGEST: ${{ needs.prepare-image.outputs.digest }}
+        run: VERSION="${TAG#v}" python3 "$RUNNER_TEMP/linky_image.py" publish
+
+      - name: Publish GitHub Release notes only
         uses: goreleaser/goreleaser-action@v7
         with:
           version: '~> v2'
-          args: release --clean --skip=validate --config=${{ steps.goreleaser_config.outputs.path }}
+          args: release --clean --skip=validate,before,docker,archive --config=${{ runner.temp }}/notes.yaml
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GORELEASER_CURRENT_TAG: ${{ needs.gate.outputs.tag }}
           TAG_MESSAGE: ${{ steps.tag_message.outputs.message }}
           GITHUB_REPO_OWNER: ${{ github.repository_owner }}
           GITHUB_REPO_OWNER_LOWER: ${{ steps.lowercase.outputs.owner }}
           GITHUB_REPO_NAME: ${{ github.event.repository.name }}
 
-  # 发版飞书通知。独立 job + if: always()，这样 release 失败/中断也会推卡片——
-  # 发版失败比 CI 失败更需要立刻有人知道。
-  # 取代了原先的 Telegram 通知步骤：那一步从未真正发出过，它在 TELEGRAM_BOT_TOKEN
-  # 为空时 exit 0，而仓库里从来没配过这个 secret。
+  # 直接收集所有阶段，避免前置失败被下游的 skipped 掩盖。
   notify:
-    needs: [release]
-    if: always() && !cancelled()
+    needs: [gate, update-version, build-frontend, prepare-image, release]
+    if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: read
+      contents: read
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
         with:
-          # changelog 回退需要完整历史与 tag（lightweight tag 拿不到人工发版说明时用）
+          # 手动重发历史版本时使用本次工作流对应的通知脚本。
           fetch-depth: 0
-          ref: ${{ github.event.inputs.tag || github.ref }}
-
-      - name: Collect release info
-        id: info
-        env:
-          INPUT_TAG: ${{ github.event.inputs.tag }}
-        run: |
-          set -eu
-          git fetch --tags --force --quiet
-          TAG="${INPUT_TAG:-${GITHUB_REF#refs/tags/}}"
-          PREV="$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)"
-          echo "tag=$TAG"   >> "$GITHUB_OUTPUT"
-          echo "prev=$PREV" >> "$GITHUB_OUTPUT"
-          # GHCR 仓库名必须小写，GitHub 表达式没有 lowercase 函数，与 release job 一样用 tr
-          echo "ghcr=ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/sub2api" >> "$GITHUB_OUTPUT"
-          # annotated tag 才有人工写的发版说明；lightweight tag 这里拿到的是它所指
-          # 提交的消息体，脚本会识别出来并回退到分组 changelog。
-          {
-            echo "body<<__EOF__"
-            git tag -l --format='%(contents:body)' "$TAG"
-            echo "__EOF__"
-            echo "changelog<<__EOF__"
-            git log --no-merges --pretty=format:'%s%x1f%h' ${PREV:+"$PREV..$TAG"} ${PREV:-"$TAG"}
-            echo ""
-            echo "__EOF__"
-          } >> "$GITHUB_OUTPUT"
-
+      - name: Restore annotated tags
+        continue-on-error: true
+        run: git fetch --tags --force --quiet
+      - name: Mark cancelled release
+        if: cancelled()
+        run: echo "CANCELLED=true" >> "$GITHUB_ENV"
       - name: Notify Feishu
+        if: always()
         env:
           FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          RESULT: ${{ needs.release.result }}
-          TAG: ${{ steps.info.outputs.tag }}
-          PREV_TAG: ${{ steps.info.outputs.prev }}
-          TAG_BODY: ${{ steps.info.outputs.body }}
-          CHANGELOG_RAW: ${{ steps.info.outputs.changelog }}
-          GHCR_IMAGE: ${{ steps.info.outputs.ghcr }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+          STAGES: ${{ toJSON(needs) }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 tools/ci/feishu_release.py

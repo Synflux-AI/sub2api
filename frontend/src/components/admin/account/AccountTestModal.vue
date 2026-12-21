@@ -79,6 +79,12 @@
           :options="openAITestModeOptions"
           :disabled="status === 'connecting'"
         />
+        <p
+          v-if="isOpenAIPelicanTest"
+          class="text-xs text-gray-500 dark:text-gray-400"
+        >
+          {{ t('admin.accounts.openai.pelicanTestHint') }}
+        </p>
       </div>
 
       <div v-if="supportsPromptInput" class="space-y-1.5">
@@ -224,6 +230,101 @@
         </button>
       </div>
 
+      <div v-if="pelicanSvgResult || pelicanSvgVerdict" class="space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-medium text-gray-600 dark:text-gray-300">
+              {{ t('admin.accounts.openai.pelicanPreviewTitle') }}
+            </span>
+            <span
+              v-if="pelicanSvgVerdict"
+              data-test="pelican-verdict"
+              :class="[
+                'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium',
+                pelicanSvgVerdict.verdict === 'normal'
+                  ? 'border-green-200 bg-green-50 text-green-700 dark:border-green-500/30 dark:bg-green-500/10 dark:text-green-400'
+                  : pelicanSvgVerdict.verdict === 'suspect'
+                    ? 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-400'
+                    : 'border-red-200 bg-red-50 text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-400'
+              ]"
+            >
+              {{ pelicanVerdictLabel }}
+            </span>
+          </div>
+          <div v-if="pelicanSvgResult?.status === 'ok'" class="flex items-center gap-2">
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50 dark:border-dark-500 dark:bg-dark-700 dark:text-gray-200 dark:hover:bg-dark-600"
+              @click="copyPelicanSvg"
+            >
+              <Icon name="copy" size="xs" :stroke-width="2" />
+              <span>{{ t('admin.accounts.openai.pelicanCopySvg') }}</span>
+            </button>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50 dark:border-dark-500 dark:bg-dark-700 dark:text-gray-200 dark:hover:bg-dark-600"
+              @click="downloadPelicanSvg"
+            >
+              <Icon name="download" size="xs" :stroke-width="2" />
+              <span>{{ t('admin.accounts.openai.pelicanDownloadSvg') }}</span>
+            </button>
+          </div>
+        </div>
+
+        <div
+          v-if="pelicanSvgVerdict"
+          data-test="pelican-metrics"
+          class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-gray-200 bg-gray-50 px-2.5 py-1.5 text-[11px] text-gray-600 dark:border-dark-500 dark:bg-dark-700 dark:text-gray-300"
+        >
+          <span :class="pelicanRuleFailed('svg_bytes') ? 'font-semibold text-red-600 dark:text-red-400' : ''">
+            {{ t('admin.accounts.openai.pelicanMetricBytes') }} {{ pelicanMetricValue('svg_bytes') }}
+          </span>
+          <span :class="pelicanRuleFailed('primitive_count') ? 'font-semibold text-red-600 dark:text-red-400' : ''">
+            {{ t('admin.accounts.openai.pelicanMetricPrimitives') }} {{ pelicanMetricValue('primitive_count') }}
+          </span>
+          <span :class="pelicanRuleFailed('curve_commands') ? 'font-semibold text-red-600 dark:text-red-400' : ''">
+            {{ t('admin.accounts.openai.pelicanMetricCurves') }} {{ pelicanMetricValue('curve_commands') }}
+          </span>
+          <span :class="pelicanRuleFailed('group_count') ? 'font-semibold text-red-600 dark:text-red-400' : ''">
+            {{ t('admin.accounts.openai.pelicanMetricGroups') }} {{ pelicanMetricValue('group_count') }}
+          </span>
+        </div>
+
+        <div
+          v-if="pelicanSvgResult?.status === 'ok'"
+          class="group/img relative cursor-pointer overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm transition hover:border-primary-300 hover:shadow-md dark:border-dark-500"
+          @click="previewImageUrl = pelicanSvgResult.dataUrl"
+        >
+          <img
+            :src="pelicanSvgResult.dataUrl"
+            :alt="t('admin.accounts.openai.pelicanPreviewAlt')"
+            class="max-h-[360px] w-full bg-white object-contain p-3"
+          />
+          <div class="absolute inset-0 flex items-center justify-center bg-black/0 transition-colors group-hover/img:bg-black/15">
+            <Icon name="eye" size="lg" class="text-white opacity-0 drop-shadow-lg transition-opacity group-hover/img:opacity-100" :stroke-width="2" />
+          </div>
+          <div class="border-t border-gray-100 bg-gray-50 px-3 py-1.5 text-xs text-gray-500 dark:border-dark-500 dark:bg-dark-700 dark:text-gray-300">
+            image/svg+xml
+          </div>
+        </div>
+
+        <div
+          v-else-if="pelicanSvgResult?.status === 'invalid'"
+          class="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
+        >
+          <Icon name="exclamationTriangle" size="sm" class="mt-0.5 shrink-0" :stroke-width="2" />
+          <span>{{ t('admin.accounts.openai.pelicanSvgInvalid', { error: pelicanSvgResult.error || '' }) }}</span>
+        </div>
+
+        <div
+          v-else
+          class="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
+        >
+          <Icon name="exclamationTriangle" size="sm" class="mt-0.5 shrink-0" :stroke-width="2" />
+          <span>{{ t('admin.accounts.openai.pelicanSvgMissing') }}</span>
+        </div>
+      </div>
+
       <div v-if="generatedImages.length > 0" class="space-y-2">
         <div class="text-xs font-medium text-gray-600 dark:text-gray-300">
           {{ t('admin.accounts.imagePreview') }}
@@ -297,7 +398,10 @@
             <img
               :src="previewImageUrl"
               :alt="t('admin.accounts.imageLightboxAlt')"
-              class="max-h-[90vh] max-w-[90vw] rounded-lg object-contain shadow-2xl"
+              :class="[
+                'max-h-[90vh] max-w-[90vw] rounded-lg object-contain shadow-2xl',
+                previewImageUrl.startsWith('data:image/svg+xml') ? 'bg-white p-4' : ''
+              ]"
             />
           </div>
         </Transition>
@@ -375,6 +479,13 @@ import { useClipboard } from '@/composables/useClipboard'
 import { buildApiUrl } from '@/api/client'
 import { ADMIN_UI_REQUEST_HEADER } from '@/api/adminUIRequest'
 import { adminAPI } from '@/api/admin'
+import {
+  calculatePelicanSvgVerdict,
+  extractRawSvgFromResponse,
+  sanitizePelicanSvg,
+  type PelicanSvgResult,
+  type PelicanSvgVerdict
+} from '@/utils/pelicanSvg'
 import type { Account, ClaudeModel } from '@/types'
 
 const { t } = useI18n()
@@ -413,7 +524,10 @@ const generatedImages = ref<PreviewMedia[]>([])
 const generatedAudios = ref<PreviewMedia[]>([])
 const generatedVideos = ref<PreviewMedia[]>([])
 const previewImageUrl = ref('')
-const testMode = ref<'default' | 'compact'>('default')
+const testMode = ref<'default' | 'compact' | 'pelican'>('default')
+const activeTestMode = ref<'default' | 'compact' | 'pelican'>('default')
+const rawResponseText = ref('')
+const serverPelicanVerdict = ref<PelicanSvgVerdict | null>(null)
 const grokTestMode = ref<'text' | 'image' | 'video' | 'search' | 'tts' | 'stt' | 'realtime'>('text')
 const uploadImageDataURL = ref('')
 const uploadImagePreview = ref('')
@@ -424,10 +538,64 @@ const imageFileInput = ref<HTMLInputElement | null>(null)
 const audioFileInput = ref<HTMLInputElement | null>(null)
 const isOpenAIAccount = computed(() => props.account?.platform === 'openai')
 const isGrokAccount = computed(() => props.account?.platform === 'grok')
-const openAITestModeOptions = computed(() => [
-  { value: 'default', label: t('admin.accounts.openai.testModeDefault') },
-  { value: 'compact', label: t('admin.accounts.openai.testModeCompact') }
-])
+const supportsOpenAIImageTest = computed(() => {
+  const modelID = selectedModelId.value.toLowerCase()
+  if (!modelID.startsWith('gpt-image-')) return false
+  return props.account?.platform === 'openai'
+})
+const openAITestModeOptions = computed(() => {
+  const options: Array<{ value: 'default' | 'compact' | 'pelican'; label: string }> = [
+    { value: 'default', label: t('admin.accounts.openai.testModeDefault') },
+    { value: 'compact', label: t('admin.accounts.openai.testModeCompact') }
+  ]
+  if (!supportsOpenAIImageTest.value) {
+    options.push({ value: 'pelican', label: t('admin.accounts.openai.testModePelican') })
+  }
+  return options
+})
+const isOpenAIPelicanTest = computed(() => isOpenAIAccount.value && testMode.value === 'pelican')
+const extractedPelicanRawSvg = computed(() => {
+  if (!isOpenAIAccount.value || activeTestMode.value !== 'pelican') return ''
+  if (status.value === 'connecting') {
+    if (!rawResponseText.value.toLowerCase().includes('</svg>')) return ''
+    return extractRawSvgFromResponse(rawResponseText.value)
+  }
+  if (status.value !== 'success') return ''
+  return extractRawSvgFromResponse(rawResponseText.value)
+})
+const pelicanSvgResult = computed<PelicanSvgResult | null>(() => {
+  if (!isOpenAIAccount.value || activeTestMode.value !== 'pelican') return null
+  if (status.value === 'connecting') {
+    if (!extractedPelicanRawSvg.value) return null
+    const liveResult = sanitizePelicanSvg(extractedPelicanRawSvg.value)
+    return liveResult.status === 'ok' ? liveResult : null
+  }
+  if (status.value !== 'success') return null
+  return sanitizePelicanSvg(extractedPelicanRawSvg.value)
+})
+const pelicanSvgVerdict = computed<PelicanSvgVerdict | null>(() => {
+  if (!isOpenAIAccount.value || activeTestMode.value !== 'pelican') return null
+  if (status.value !== 'connecting' && status.value !== 'success') return null
+  if (status.value === 'success' && serverPelicanVerdict.value) return serverPelicanVerdict.value
+  if (status.value === 'connecting' && !rawResponseText.value.toLowerCase().includes('</svg>')) return null
+  const verdict = calculatePelicanSvgVerdict(rawResponseText.value)
+  return status.value === 'connecting' && verdict.verdict === 'invalid' ? null : verdict
+})
+
+const pelicanVerdictLabel = computed(() => {
+  const verdict = pelicanSvgVerdict.value?.verdict
+  if (verdict === 'normal') return t('admin.accounts.openai.pelicanVerdictNormal')
+  if (verdict === 'suspect') return t('admin.accounts.openai.pelicanVerdictSuspect')
+  if (verdict === 'degraded') return t('admin.accounts.openai.pelicanVerdictDegraded')
+  if (verdict === 'invalid') return t('admin.accounts.openai.pelicanVerdictInvalid')
+  return ''
+})
+
+const pelicanMetricValue = (key: keyof NonNullable<PelicanSvgVerdict['metrics']>) => {
+  return pelicanSvgVerdict.value?.metrics?.[key] ?? '—'
+}
+
+const pelicanRuleFailed = (key: string) => pelicanSvgVerdict.value?.failed_rules.includes(key) ?? false
 const grokTestModeOptions = computed(() => [
   { value: 'text', label: t('admin.accounts.grok.testModeText') },
   { value: 'image', label: t('admin.accounts.grok.testModeImage') },
@@ -443,12 +611,6 @@ const supportsGeminiImageTest = computed(() => {
   if (!modelID.startsWith('gemini-') || !modelID.includes('-image')) return false
 
   return props.account?.platform === 'gemini' || props.account?.platform === 'antigravity'
-})
-
-const supportsOpenAIImageTest = computed(() => {
-  const modelID = selectedModelId.value.toLowerCase()
-  if (!modelID.startsWith('gpt-image-')) return false
-  return props.account?.platform === 'openai'
 })
 
 const isGrokImageModel = (id: string) => {
@@ -669,6 +831,10 @@ const testModeSummary = computed(() => {
         return t('admin.accounts.grok.textTestMode')
     }
   }
+  if (isOpenAIAccount.value) {
+    if (testMode.value === 'pelican') return t('admin.accounts.openai.pelicanTestMode')
+    if (testMode.value === 'compact') return t('admin.accounts.openai.compactTestMode')
+  }
   if (supportsImageTest.value) return t('admin.accounts.imageTestMode')
   return t('admin.accounts.testPrompt')
 })
@@ -752,6 +918,12 @@ watch(
   }
 )
 
+watch(supportsOpenAIImageTest, (isImage) => {
+  if (isImage && testMode.value === 'pelican') {
+    testMode.value = 'default'
+  }
+})
+
 watch(grokTestMode, () => {
   if (!isGrokAccount.value) return
   testPrompt.value = ''
@@ -794,6 +966,9 @@ const resetState = () => {
   status.value = 'idle'
   outputLines.value = []
   streamingContent.value = ''
+  rawResponseText.value = ''
+  serverPelicanVerdict.value = null
+  activeTestMode.value = 'default'
   errorMessage.value = ''
   generatedImages.value = []
   generatedAudios.value = []
@@ -829,6 +1004,7 @@ const startTest = async () => {
   if (!props.account || !canStartTest.value) return
 
   resetState()
+  activeTestMode.value = isOpenAIAccount.value ? testMode.value : 'default'
   status.value = 'connecting'
   addLine(t('admin.accounts.startingTestForAccount', { name: props.account.name }), 'text-blue-400')
   addLine(t('admin.accounts.testAccountTypeLabel', { type: props.account.type }), 'text-gray-400')
@@ -948,6 +1124,12 @@ const handleEvent = (event: {
   audio_url?: string
   video_url?: string
   mime_type?: string
+  verdict?: PelicanSvgVerdict['verdict']
+  failed_rules?: string[]
+  svg_bytes?: number
+  curve_commands?: number
+  primitive_count?: number
+  group_count?: number
 }) => {
   switch (event.type) {
     case 'test_start':
@@ -970,9 +1152,11 @@ const handleEvent = (event: {
                     : grokTestMode.value === 'realtime'
                       ? t('admin.accounts.grok.sendingRealtimeRequest')
                       : t('admin.accounts.sendingTestMessage')
-          : supportsImageTest.value
-            ? t('admin.accounts.sendingImageRequest')
-            : t('admin.accounts.sendingTestMessage'),
+          : activeTestMode.value === 'pelican'
+            ? t('admin.accounts.openai.sendingPelicanRequest')
+            : supportsImageTest.value
+              ? t('admin.accounts.sendingImageRequest')
+              : t('admin.accounts.sendingTestMessage'),
         'text-gray-400'
       )
       addLine('', 'text-gray-300')
@@ -981,6 +1165,7 @@ const handleEvent = (event: {
 
     case 'content':
       if (event.text) {
+        rawResponseText.value += event.text
         streamingContent.value += event.text
         scrollToBottom()
       }
@@ -1023,6 +1208,21 @@ const handleEvent = (event: {
       break
 
     case 'test_complete':
+      if (activeTestMode.value === 'pelican' && event.success && event.verdict) {
+        const metricValues = [event.svg_bytes, event.curve_commands, event.primitive_count, event.group_count]
+        serverPelicanVerdict.value = {
+          verdict: event.verdict,
+          failed_rules: event.failed_rules ?? [],
+          metrics: metricValues.every((value) => typeof value === 'number')
+            ? {
+                svg_bytes: event.svg_bytes as number,
+                curve_commands: event.curve_commands as number,
+                primitive_count: event.primitive_count as number,
+                group_count: event.group_count as number
+              }
+            : null
+        }
+      }
       // Move streaming content to output lines
       if (streamingContent.value) {
         addLine(streamingContent.value, 'text-green-300')
@@ -1050,6 +1250,26 @@ const handleEvent = (event: {
 const copyOutput = () => {
   const text = outputLines.value.map((l) => l.text).join('\n')
   copyToClipboard(text, t('admin.accounts.outputCopied'))
+}
+
+const copyPelicanSvg = () => {
+  const svg = pelicanSvgResult.value?.status === 'ok' ? pelicanSvgResult.value.sanitizedSvg : ''
+  if (!svg) return
+  copyToClipboard(svg, t('admin.accounts.openai.pelicanSvgCopied'))
+}
+
+const downloadPelicanSvg = () => {
+  const svg = pelicanSvgResult.value?.status === 'ok' ? pelicanSvgResult.value.sanitizedSvg : ''
+  if (!svg) return
+  const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = 'pelican.svg'
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  setTimeout(() => URL.revokeObjectURL(url), 0)
 }
 </script>
 

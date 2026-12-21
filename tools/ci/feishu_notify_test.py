@@ -206,6 +206,7 @@ class TestBuildCard(unittest.TestCase):
         actions = [e for e in card["card"]["elements"] if e.get("tag") == "action"]
         self.assertEqual(len(actions), 1)
         self.assertEqual(actions[0]["actions"][0]["url"], self.PR_CTX["run_url"])
+        self.assertEqual(actions[0]["actions"][1]["url"], "https://github.com/o/r/pull/161")
 
     def test_缺失的可选字段整行跳过而不报错(self):
         # Jenkins 版的约定：字段拿不到就跳过该行，绝不失败。

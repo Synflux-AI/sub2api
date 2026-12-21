@@ -1575,6 +1575,12 @@ func buildSchedulerMetadataAccount(account service.Account) service.Account {
 			metadata.Credentials["subscription_tier"] = tier
 		}
 	}
+	if override := account.CodexVideoReadBridgeOverride(); override != nil {
+		if metadata.Extra == nil {
+			metadata.Extra = make(map[string]any)
+		}
+		metadata.Extra[service.CodexVideoReadBridgeExtraKey] = *override
+	}
 	return metadata
 }
 
@@ -1641,6 +1647,10 @@ func filterSchedulerCredentials(credentials map[string]any) map[string]any {
 	// Candidate-list admission evaluates the account override before hydrating
 	// the full account. Dropping it silently falls back to the platform threshold.
 	keys := []string{"model_mapping", "compact_model_mapping", "api_key", "project_id", "oauth_type", "plan_type", "account_scheduling_threshold",
+		// OpenAI OAuth video_read 候选过滤按 SupportsOpenAIEndpointCapability 校验
+		// GetChatGPTAccountID() 非空；缺失 chatgpt_account_id 会导致快照态下全部直连
+		// OAuth 账号在选号阶段被判 capability_mismatch，表现为 /v1/files 成功但 /v1/responses 503。
+		"chatgpt_account_id",
 		// OpenAI 端点能力集必须进投影：候选过滤按 SupportsOpenAIEndpointCapability 判
 		// capability_mismatch，而 Muse 视频分支直接读该键、不走「未配置即放行」。
 		// 裁掉后 Muse 视频账号在选号阶段必然被剔除，建任务恒定 503。
@@ -1698,6 +1708,7 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		// 缺该键会导致排空号继续被新会话选中或排空超期后无法触发粘性清理。
 		service.AccountExtraDrainingKey,
 		service.AccountExtraDrainUntilKey,
+		service.AccountExtraDrainAfterActionKey,
 		"window_cost_limit",
 		"window_cost_sticky_reserve",
 		// RPM 门与窗口费用门一样跑在本投影上：isAccountSchedulableForRPM 读 base_rpm，
@@ -1728,6 +1739,10 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		// OpenAI API Key 账号模型级瞬态冷却开关必须进投影：候选过滤阶段
 		// isOpenAIAccountModelRuntimeBlocked 读本投影，裁掉后显式关闭的账号会回退为默认开启。
 		service.AccountExtraOpenAIModelTransientCooldownEnabledKey,
+		// OpenAI video_read 账号级桥接开关必须进投影：候选过滤按
+		// CodexVideoReadBridgeOverride 判断 OAuth 与 API Key 账号是否显式启用/禁用 video_read。
+		service.CodexVideoReadBridgeExtraKey,
+		service.CodexVideoReadBridgeLegacyExtraKey,
 		// 生图「尺寸档位 × 质量」在候选过滤阶段按本投影判定，裁掉后受限账号会接到不允许的组合。
 		service.AccountExtraOpenAIImageSizeTiers,
 		service.AccountExtraOpenAIImageCapabilities,

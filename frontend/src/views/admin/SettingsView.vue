@@ -535,6 +535,28 @@
                       "
                     />
                   </div>
+
+                  <div class="flex items-center justify-between gap-4">
+                    <div>
+                      <label class="font-medium text-gray-900 dark:text-white">{{
+                        t(
+                          "admin.settings.openaiOAuthOverloadQuarantine.includeRouteRateLimitExceeded",
+                        )
+                      }}</label>
+                      <p class="text-sm text-gray-500 dark:text-gray-400">
+                        {{
+                          t(
+                            "admin.settings.openaiOAuthOverloadQuarantine.includeRouteRateLimitExceededHint",
+                          )
+                        }}
+                      </p>
+                    </div>
+                    <Toggle
+                      v-model="
+                        openaiOAuthOverloadQuarantineForm.include_route_rate_limit_exceeded
+                      "
+                    />
+                  </div>
                 </div>
 
                 <!-- Feature B: In-process Sliding-Window Quarantine -->
@@ -7599,6 +7621,30 @@
                 />
               </div>
 
+              <div>
+                <p class="mb-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+                  {{ t("admin.settings.site.confirmationWordmark") }}
+                </p>
+                <ImageUpload
+                  v-model="form.confirmation_wordmark"
+                  :hint="t('admin.settings.site.confirmationWordmarkHint')"
+                />
+              </div>
+
+              <div>
+                <label for="confirmation-color" class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                  {{ t("admin.settings.site.confirmationColor") }}
+                </label>
+                <input
+                  id="confirmation-color"
+                  v-model.trim="form.confirmation_color"
+                  class="input font-mono"
+                  placeholder="#0f766e"
+                  maxlength="7"
+                  pattern="#[0-9a-fA-F]{6}"
+                />
+              </div>
+
               <!-- Home Content -->
               <div>
                 <label
@@ -9767,6 +9813,7 @@
             </div>
           </div>
 
+          <ConfirmationPageEditor />
           <EmailTemplateEditor />
 
           <!-- Balance Low Notification -->
@@ -10043,6 +10090,7 @@ import PayloadCaptureSettings from "@/components/admin/settings/PayloadCaptureSe
 import ProxySelector from "@/components/common/ProxySelector.vue";
 import ImageUpload from "@/components/common/ImageUpload.vue";
 import BackupSettings from "@/views/admin/BackupView.vue";
+import ConfirmationPageEditor from "@/views/admin/settings/ConfirmationPageEditor.vue";
 import EmailTemplateEditor from "@/views/admin/settings/EmailTemplateEditor.vue";
 import RechargeBonusTierEditor from "@/components/admin/settings/RechargeBonusTierEditor.vue";
 import {
@@ -10288,6 +10336,7 @@ const openaiOAuthOverloadExcludePatternsText = ref("luna");
 const openaiOAuthOverloadQuarantineForm = reactive({
   oauth_same_account_retry_max: -1,
   feed_sticky_escape: false,
+  include_route_rate_limit_exceeded: true,
   enabled: false,
   window_seconds: 180,
   min_samples: 20,
@@ -10889,6 +10938,8 @@ const form = reactive<SettingsForm>({
   default_user_rpm_limit: 0,
   site_name: "Sub2API",
   site_logo: "",
+  confirmation_wordmark: "",
+  confirmation_color: "",
   site_subtitle: "Subscription to API Conversion Platform",
   api_base_url: "",
   contact_info: "",
@@ -12666,6 +12717,8 @@ async function saveSettings() {
       default_user_rpm_limit: form.default_user_rpm_limit,
       site_name: form.site_name,
       site_logo: form.site_logo,
+      confirmation_wordmark: form.confirmation_wordmark,
+      confirmation_color: form.confirmation_color,
       site_subtitle: form.site_subtitle,
       api_base_url: form.api_base_url,
       contact_info: form.contact_info,
@@ -13647,6 +13700,8 @@ async function saveOpenAIOAuthOverloadQuarantineSettings() {
         oauth_same_account_retry_max: retryMax,
         feed_sticky_escape:
           openaiOAuthOverloadQuarantineForm.feed_sticky_escape,
+        include_route_rate_limit_exceeded:
+          openaiOAuthOverloadQuarantineForm.include_route_rate_limit_exceeded,
         enabled: openaiOAuthOverloadQuarantineForm.enabled,
         window_seconds: windowSeconds,
         min_samples: minSamples,

@@ -1,3 +1,4 @@
+import { isDrainingAt } from './accountDrain'
 import type { AccountListItem, WindowStats } from '@/types'
 import { upstreamRateState } from './upstreamRateState'
 
@@ -20,7 +21,7 @@ export function mobileStatus(row: AccountListItem, now: number) {
   const exceeded = (used?: number | null, limit?: number | null) => limit && limit > 0 && (used ?? 0) >= limit
   if (exceeded(row.quota_used, row.quota_limit) || exceeded(row.quota_daily_used, row.quota_daily_limit) ||
       exceeded(row.quota_weekly_used, row.quota_weekly_limit)) return 'quotaExceeded'
-  if (row.draining || row.extra?.draining === true) return 'draining'
+  if (isDrainingAt(row, now)) return 'draining'
   return row.schedulable ? 'active' : 'paused'
 }
 
@@ -42,9 +43,9 @@ export function mobileQuota(row: AccountListItem, key: string, now = Date.now())
   }
   const embedded = row.ollama_cloud_usage?.snapshot?.data
   const go = row.opencode_go_usage?.snapshot?.data
-  if (!weekly) return embedded?.five_hour?.used_percent ?? go?.rolling?.percent
+  if (!weekly) return embedded?.five_hour?.used_percent ?? (go?.rolling?.status ? go.rolling.percent : undefined)
   if (row.quota_weekly_limit && row.quota_weekly_limit > 0) return (row.quota_weekly_used ?? 0) * 100 / row.quota_weekly_limit
-  return embedded?.seven_day?.used_percent ?? go?.weekly?.percent
+  return embedded?.seven_day?.used_percent ?? (go?.weekly?.status ? go.weekly.percent : undefined)
 }
 
 export function mobileValue(row: AccountListItem, key: string, metrics: MobileMetrics) {
@@ -53,7 +54,7 @@ export function mobileValue(row: AccountListItem, key: string, metrics: MobileMe
     case 'id': case 'priority': case 'expires_at': return row[key]
     case 'status': return statuses.indexOf(mobileStatus(row, metrics.now))
     case 'schedulable': return Number(row.schedulable)
-    case 'capacity': return row.current_concurrency ?? 0
+    case 'capacity': return row.concurrency_unknown ? null : row.current_concurrency ?? 0
     case 'health': return row.health_score
     case 'platform_type': return `${row.platform} / ${row.type}`
     case 'proxy': return row.proxy?.name?.trim() || null

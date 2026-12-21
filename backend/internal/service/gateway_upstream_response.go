@@ -939,6 +939,11 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 		}
 
 		if eventName == "error" {
+			// 提前返回前先交给结束原因观测器：否则 error_type 丢失，#409 免收的审计日志
+			// 与 response_outcome 都分不清「上游报错」和「缺终态」。
+			if dataLine != "" {
+				observer.ObserveAnthropic([]byte(dataLine))
+			}
 			return nil, dataLine, nil, &sseStreamErrorEventError{RawData: dataLine}
 		}
 
@@ -948,6 +953,9 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 
 		if dataLine == "[DONE]" {
 			sawTerminalEvent = true
+			// 与 sawTerminalEvent 同口径告知结束原因观测器，否则 #409 免收会把网关判定为
+			// 正常结束的流当成「交付内容前报错」。
+			observer.outcomeObserver().ObserveAnthropicDone()
 			block := ""
 			if eventName != "" {
 				block = "event: " + eventName + "\n"
@@ -960,8 +968,12 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 		if !sseEventNeedsJSONParse(eventName, dataLineBytes, useNoopDeltaKeepalive, needModelReplace) {
 			// Fast path: the event is forwarded verbatim. Skip the map decode and
 			// only do the cheap observations that still need the raw payload.
+			// 结束原因观测必须看到每一个事件（content_block_*、message_stop 等）：
+			// #409 的免收判定依赖它区分「正常结束」与「交付内容前报错」。
 			if bytes.Contains(dataLineBytes, sseModelFieldBytes) {
 				observer.ObserveAnthropic(dataLineBytes)
+			} else {
+				observer.outcomeObserver().ObserveAnthropicPayload(dataLineBytes)
 			}
 			if strings.EqualFold(eventName, "message_stop") || bytes.Contains(dataLineBytes, sseMessageStopValueBytes) {
 				if anthropicStreamEventIsTerminal(eventName, dataLine) {

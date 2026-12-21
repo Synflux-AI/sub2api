@@ -103,6 +103,15 @@ func TestClearCyberPolicyTurnState(t *testing.T) {
 	require.Equal(t, "turn2", service.GetOpsCyberPolicy(c).Message)
 }
 
+func TestCyberPolicyFailedTurnUsesCurrentModel(t *testing.T) {
+	for _, tc := range []struct{ first, current string }{{"included", "excluded"}, {"excluded", "included"}} {
+		turn := wsModerationTurn{model: tc.current}
+		for _, result := range []*service.OpenAIForwardResult{nil, {}} {
+			require.Equal(t, tc.current, turn.requestedModel(2, tc.first, result))
+		}
+	}
+}
+
 func TestAdvanceOpenAIWSCyberBlockStateDefersBlockAcrossFailover(t *testing.T) {
 	failoverErr := &service.UpstreamFailoverError{StatusCode: http.StatusTooManyRequests}
 
@@ -236,4 +245,17 @@ func TestBuildCyberPolicyOpsErrorEntry_StatusCode(t *testing.T) {
 			require.Equal(t, "request", entry.ErrorPhase)
 		})
 	}
+}
+
+func TestModerationEventIDUsesServerNonceAndTurn(t *testing.T) {
+	c := newTestGinContext()
+	c.Request = httptest.NewRequest("POST", "/v1/responses", nil)
+	c.Request.Header.Set("X-Request-ID", "client-supplied")
+	first := moderationPenaltyID(c, 0)
+	c.Writer.Header().Set("X-Request-ID", "upstream-id")
+	require.Equal(t, first, moderationPenaltyID(c, 1))
+	require.NotEqual(t, first, moderationPenaltyID(c, 2))
+	other := newTestGinContext()
+	other.Request = c.Request
+	require.NotEqual(t, first, moderationPenaltyID(other, 1))
 }

@@ -14,6 +14,7 @@ import (
 
 // cyberOrderingTestRepo records the sequence of repo calls to verify F7 ordering.
 type cyberOrderingTestRepo struct {
+	ModerationKeyRepository
 	mu         sync.Mutex
 	calls      []string
 	emailSents []bool // EmailSent value captured at each CreateLog call
@@ -45,12 +46,24 @@ func (r *cyberOrderingTestRepo) ListModerationAccountsByIDs(context.Context, []i
 	return []ContentModerationExcludedAccount{}, nil
 }
 
+func (r *cyberOrderingTestRepo) UpsertMetricBuckets(context.Context, []ContentModerationMetricBucket) error {
+	return nil
+}
+
+func (r *cyberOrderingTestRepo) AggregateMetricBuckets(context.Context, time.Time, time.Time) (*ContentModerationMetricTotals, error) {
+	return &ContentModerationMetricTotals{}, nil
+}
+
+func (r *cyberOrderingTestRepo) CleanupExpiredMetricBuckets(context.Context, time.Time) (int64, error) {
+	return 0, nil
+}
+
 func (r *cyberOrderingTestRepo) ListLogs(ctx context.Context, filter ContentModerationLogFilter) ([]ContentModerationLog, *pagination.PaginationResult, error) {
 	return nil, nil, nil
 }
 
-func (r *cyberOrderingTestRepo) CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool) (int, error) {
-	return 0, nil
+func (r *cyberOrderingTestRepo) CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool, currentPenaltyID string) (int, bool, error) {
+	return 0, false, nil
 }
 
 func (r *cyberOrderingTestRepo) CleanupExpiredLogs(ctx context.Context, hitBefore time.Time, nonHitBefore time.Time) (*ContentModerationCleanupResult, error) {
@@ -180,28 +193,28 @@ func TestRecordCyberPolicyEvent_RespectsContentModerationScope(t *testing.T) {
 	}{
 		{
 			name:     "excluded group",
-			config:   `{"all_groups":false,"group_ids":[8],"ban_threshold":1}`,
+			config:   `{"all_groups":false,"group_ids":[8],"auto_ban_enabled":true,"ban_threshold":1}`,
 			groupID:  &groupID,
 			model:    "gpt-5",
 			wantLogs: 0,
 		},
 		{
 			name:     "ungrouped excluded by selected groups",
-			config:   `{"all_groups":false,"group_ids":[7],"ban_threshold":1}`,
+			config:   `{"all_groups":false,"group_ids":[7],"auto_ban_enabled":true,"ban_threshold":1}`,
 			groupID:  nil,
 			model:    "gpt-5",
 			wantLogs: 0,
 		},
 		{
 			name:     "excluded model",
-			config:   `{"all_groups":true,"model_filter":{"type":"include","models":["gpt-4o"]},"ban_threshold":1}`,
+			config:   `{"all_groups":true,"model_filter":{"type":"include","models":["gpt-4o"]},"auto_ban_enabled":true,"ban_threshold":1}`,
 			groupID:  &groupID,
 			model:    "gpt-5",
 			wantLogs: 0,
 		},
 		{
 			name:       "included group and model",
-			config:     `{"enabled":false,"mode":"off","sample_rate":0,"all_groups":false,"group_ids":[7],"model_filter":{"type":"include","models":["gpt-5"]},"ban_threshold":1}`,
+			config:     `{"enabled":false,"mode":"off","sample_rate":0,"all_groups":false,"group_ids":[7],"model_filter":{"type":"include","models":["gpt-5"]},"auto_ban_enabled":true,"ban_threshold":1}`,
 			groupID:    &groupID,
 			model:      "gpt-5",
 			wantCalls:  []bool{false},
@@ -365,11 +378,11 @@ type banCountArgsTestRepo struct {
 	countCalls []bool
 }
 
-func (r *banCountArgsTestRepo) CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool) (int, error) {
+func (r *banCountArgsTestRepo) CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool, currentPenaltyID string) (int, bool, error) {
 	r.argsMu.Lock()
 	r.countCalls = append(r.countCalls, excludeCyberPolicy)
 	r.argsMu.Unlock()
-	return r.contentModerationTestRepo.CountFlaggedByUserSince(ctx, userID, since, excludeCyberPolicy)
+	return r.contentModerationTestRepo.CountFlaggedByUserSince(ctx, userID, since, excludeCyberPolicy, currentPenaltyID)
 }
 
 func (r *banCountArgsTestRepo) snapshotCountCalls() []bool {
@@ -453,4 +466,20 @@ func TestRecordCyberPolicyEvent_DefaultCountsTowardBan(t *testing.T) {
 	logs := repo.snapshotLogs()
 	require.Len(t, logs, 1)
 	require.GreaterOrEqual(t, logs[0].ViolationCount, 1, "默认路径行为不变（现状回归）")
+}
+
+func (r *cyberOrderingTestRepo) ListModerationUsersByIDs(context.Context, []int64) ([]ContentModerationUser, error) {
+	return []ContentModerationUser{}, nil
+}
+
+func TestRecordCyberPolicyEventTrace(t *testing.T) {
+	svc, repo := newContentModerationModelFilterTestService(t, defaultContentModerationModelFilterTestConfig())
+	for _, action := range []string{"cyber_policy", "upstream_block"} {
+		svc.RecordCyberPolicyEvent(context.Background(), CyberPolicyRecordInput{UserID: 1, ContentBlocked: action == "upstream_block", TraceID: "trace-" + action})
+	}
+	logs := requireContentModerationLogCount(t, repo, 2)
+	for i, action := range []string{"cyber_policy", "upstream_block"} {
+		require.Equal(t, action, logs[i].Action)
+		require.Equal(t, "trace-"+action, logs[i].TraceID)
+	}
 }
