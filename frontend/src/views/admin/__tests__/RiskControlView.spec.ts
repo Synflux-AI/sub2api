@@ -984,4 +984,186 @@ describe('admin RiskControlView', () => {
     expect(usageEl.text()).toContain('admin.riskControl.auditUsageCost')
     wrapper.unmount()
   })
+
+  it('disables drag handle when only one scope rule exists and enables it for multiple rules', async () => {
+    const VueDraggableStub = defineComponent({
+      name: 'VueDraggable',
+      props: {
+        modelValue: { type: Array, default: () => [] },
+        disabled: { type: Boolean, default: false },
+        handle: { type: String, default: '' },
+      },
+      emits: ['update:modelValue'],
+      template: '<div data-test="scope-draggable" :data-disabled="String(disabled)" :data-handle="handle"><slot /></div>',
+    })
+
+    const mountView = () =>
+      mount(RiskControlView, {
+        global: {
+          stubs: {
+            AppLayout: AppLayoutStub,
+            BaseDialog: BaseDialogStub,
+            Icon: true,
+            Select: true,
+            Toggle: true,
+            Pagination: true,
+            ModelWhitelistSelector: ModelWhitelistSelectorStub,
+            ProxySelector: true,
+            VueDraggable: VueDraggableStub,
+          },
+        },
+      })
+
+    const singleWrapper = mountView()
+    await flushPromises()
+    await findButtonByText(singleWrapper, 'admin.riskControl.openSettings').trigger('click')
+    await findButtonByText(singleWrapper, 'admin.riskControl.tabs.scope').trigger('click')
+
+    expect(singleWrapper.findAll('[data-test="scope-rule-drag-handle"]')).toHaveLength(0)
+    expect(singleWrapper.get('[data-test="scope-draggable"]').attributes('data-disabled')).toBe('true')
+    expect(singleWrapper.get('[data-test="scope-draggable"]').attributes('data-handle')).toBe('.scope-rule-drag-handle')
+
+    await findButtonByText(singleWrapper, 'admin.riskControl.addRule').trigger('click')
+    expect(singleWrapper.findAll('[data-test="scope-rule-drag-handle"]')).toHaveLength(2)
+    expect(singleWrapper.get('[data-test="scope-draggable"]').attributes('data-disabled')).toBe('false')
+    singleWrapper.unmount()
+  })
+
+  it('submits reordered scope rules without local temporary keys and keeps rule fields intact', async () => {
+    let capturedRules: Array<Record<string, unknown>> = []
+    let emitReorder: ((value: Array<Record<string, unknown>>) => void) | null = null
+
+    const VueDraggableStub = defineComponent({
+      name: 'VueDraggable',
+      props: {
+        modelValue: { type: Array, default: () => [] },
+        disabled: { type: Boolean, default: false },
+        handle: { type: String, default: '' },
+      },
+      emits: ['update:modelValue'],
+      setup(props, { emit, slots }) {
+        emitReorder = (next) => emit('update:modelValue', next)
+        return () => {
+          capturedRules = props.modelValue as Array<Record<string, unknown>>
+          return h(
+            'div',
+            { 'data-test': 'scope-draggable', 'data-handle': props.handle, 'data-disabled': String(props.disabled) },
+            slots.default?.()
+          )
+        }
+      },
+    })
+
+    getGroups.mockResolvedValue([
+      { id: 1, name: 'group-a', platform: 'openai' },
+      { id: 2, name: 'group-b', platform: 'anthropic' },
+    ])
+    getConfig.mockResolvedValue({
+      ...baseConfig(),
+      scope_rules: [
+        {
+          name: 'first-rule',
+          all_groups: false,
+          group_ids: [1],
+          model_filter: { type: 'include', models: ['gpt-5'] },
+          user_filter: { mode: 'include', user_ids: [12] },
+        },
+        {
+          name: 'second-rule',
+          all_groups: false,
+          group_ids: [2],
+          model_filter: { type: 'exclude', models: ['claude-3'] },
+          user_filter: { mode: 'exclude', user_ids: [34] },
+        },
+      ],
+      scope_rule_users: [
+        { id: 12, email: 'first@example.org', username: 'first' },
+        { id: 34, email: 'second@example.org', username: 'second' },
+      ],
+    })
+
+    const wrapper = mount(RiskControlView, {
+      global: {
+        stubs: {
+          AppLayout: AppLayoutStub,
+          BaseDialog: BaseDialogStub,
+          Icon: true,
+          Select: true,
+          Toggle: true,
+          Pagination: true,
+          ModelWhitelistSelector: ModelWhitelistSelectorStub,
+          ProxySelector: true,
+          VueDraggable: VueDraggableStub,
+        },
+      },
+    })
+
+    await flushPromises()
+    await findButtonByText(wrapper, 'admin.riskControl.openSettings').trigger('click')
+    await findButtonByText(wrapper, 'admin.riskControl.tabs.scope').trigger('click')
+
+    // 确认每条规则拥有独立稳定的本地 key，且搜索框状态随规则对象移动
+    expect(capturedRules).toHaveLength(2)
+    expect(capturedRules[0].key).not.toBe(capturedRules[1].key)
+    const searchInputs = wrapper.findAll('[data-test="scope-rule-card"] input[type="search"]')
+    expect(searchInputs).toHaveLength(2)
+    await searchInputs[0].setValue('group-a')
+    await searchInputs[1].setValue('group-b')
+
+    const originalFirstKey = capturedRules[0].key
+    const originalSecondKey = capturedRules[1].key
+    expect(emitReorder).not.toBeNull()
+    emitReorder!([capturedRules[1], capturedRules[0]])
+    await flushPromises()
+
+    expect(capturedRules[0].key).toBe(originalSecondKey)
+    expect(capturedRules[1].key).toBe(originalFirstKey)
+    const reorderedNameInputs = wrapper.findAll<HTMLInputElement>('input[placeholder="admin.riskControl.ruleName"]')
+    expect(reorderedNameInputs.map((el) => el.element.value)).toEqual(['second-rule', 'first-rule'])
+    const reorderedSearchInputs = wrapper.findAll<HTMLInputElement>('[data-test="scope-rule-card"] input[type="search"]')
+    expect(reorderedSearchInputs.map((el) => el.element.value)).toEqual(['group-b', 'group-a'])
+
+    // 仅调整顺序后直接保存，应提交新顺序并剥离临时字段
+    await findButtonByText(wrapper, 'admin.riskControl.saveConfig').trigger('click')
+    await flushPromises()
+
+    expect(updateConfig).toHaveBeenCalledTimes(1)
+    const payload = updateConfig.mock.calls[0][0] as UpdateContentModerationConfig
+    expect(payload.scope_rules).toEqual([
+      {
+        name: 'second-rule',
+        all_groups: false,
+        group_ids: [2],
+        model_filter: { type: 'exclude', models: ['claude-3'] },
+        user_filter: { mode: 'exclude', user_ids: [34] },
+      },
+      {
+        name: 'first-rule',
+        all_groups: false,
+        group_ids: [1],
+        model_filter: { type: 'include', models: ['gpt-5'] },
+        user_filter: { mode: 'include', user_ids: [12] },
+      },
+    ])
+    for (const rule of payload.scope_rules ?? []) {
+      expect('key' in rule).toBe(false)
+      expect('groupSearch' in rule).toBe(false)
+    }
+    expect(payload.all_groups).toBe(false)
+    expect(payload.group_ids).toEqual([2])
+    expect(payload.model_filter).toEqual({ type: 'exclude', models: ['claude-3'] })
+    expect(payload.user_filter).toEqual({ mode: 'exclude', user_ids: [34] })
+
+    // 重排后删除首条规则，应删除移动后的 second-rule
+    await findButtonByText(wrapper, 'admin.riskControl.openSettings').trigger('click')
+    await findButtonByText(wrapper, 'admin.riskControl.tabs.scope').trigger('click')
+    const deleteButtons = wrapper.findAll('button[aria-label="common.delete"]')
+    await deleteButtons[0].trigger('click')
+    await flushPromises()
+
+    const remainingNameInputs = wrapper.findAll<HTMLInputElement>('input[placeholder="admin.riskControl.ruleName"]')
+    expect(remainingNameInputs.map((el) => el.element.value)).toEqual(['first-rule'])
+    expect(wrapper.findAll('[data-test="scope-rule-drag-handle"]')).toHaveLength(0)
+    wrapper.unmount()
+  })
 })

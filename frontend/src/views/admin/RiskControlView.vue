@@ -814,37 +814,63 @@
                 <Icon name="plus" size="sm" /> {{ t('admin.riskControl.addRule') }}
               </button>
             </div>
-            <div v-for="(rule, index) in rules" :key="rule.key" class="space-y-3 rounded-lg border border-gray-200 p-4 dark:border-dark-700">
-              <div class="flex items-center gap-2">
-                <input v-model.trim="rule.name" class="input" maxlength="80" :placeholder="t('admin.riskControl.ruleName')" />
-                <button v-if="rules.length > 1" type="button" class="btn btn-secondary" :title="t('common.delete')" :aria-label="t('common.delete')" @click="rules.splice(index, 1)">
-                  <Icon name="trash" size="sm" />
-                </button>
-              </div>
-              <label class="flex items-center gap-2 text-sm"><input v-model="rule.all_groups" type="checkbox" />{{ t('admin.riskControl.allGroups') }}</label>
-              <div v-if="!rule.all_groups">
-                <input v-model.trim="rule.groupSearch" type="search" class="input" :placeholder="t('admin.riskControl.searchGroups')" />
-                <div class="mt-2 grid max-h-40 gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
-                  <label v-for="group in filteredGroups(rule.groupSearch)" :key="group.id" class="flex items-center gap-2 text-sm">
-                    <input v-model="rule.group_ids" type="checkbox" :value="group.id" />{{ group.name }} · {{ group.platform }}
-                  </label>
+            <VueDraggable
+              v-model="rules"
+              :animation="200"
+              :disabled="rules.length <= 1"
+              handle=".scope-rule-drag-handle"
+              ghost-class="opacity-60"
+              class="space-y-5"
+            >
+              <div
+                v-for="(rule, index) in rules"
+                :key="rule.key"
+                data-test="scope-rule-card"
+                class="space-y-3 rounded-lg border border-gray-200 p-4 dark:border-dark-700"
+              >
+                <div class="flex items-center gap-2">
+                  <button
+                    v-if="rules.length > 1"
+                    type="button"
+                    class="scope-rule-drag-handle btn btn-secondary shrink-0 cursor-grab px-2 text-gray-400 hover:text-gray-600 active:cursor-grabbing dark:text-gray-500 dark:hover:text-gray-300"
+                    :title="t('admin.riskControl.dragToReorder')"
+                    :aria-label="t('admin.riskControl.dragToReorder')"
+                    data-test="scope-rule-drag-handle"
+                  >
+                    <svg class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                      <path d="M7 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM13 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM7 8a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM13 8a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM7 14a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM13 14a2 2 0 1 0 0 4 2 2 0 0 0 0-4z" />
+                    </svg>
+                  </button>
+                  <input v-model.trim="rule.name" class="input" maxlength="80" :placeholder="t('admin.riskControl.ruleName')" />
+                  <button v-if="rules.length > 1" type="button" class="btn btn-secondary" :title="t('common.delete')" :aria-label="t('common.delete')" @click="rules.splice(index, 1)">
+                    <Icon name="trash" size="sm" />
+                  </button>
                 </div>
+                <label class="flex items-center gap-2 text-sm"><input v-model="rule.all_groups" type="checkbox" />{{ t('admin.riskControl.allGroups') }}</label>
+                <div v-if="!rule.all_groups">
+                  <input v-model.trim="rule.groupSearch" type="search" class="input" :placeholder="t('admin.riskControl.searchGroups')" />
+                  <div class="mt-2 grid max-h-40 gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+                    <label v-for="group in filteredGroups(rule.groupSearch)" :key="group.id" class="flex items-center gap-2 text-sm">
+                      <input v-model="rule.group_ids" type="checkbox" :value="group.id" />{{ group.name }} · {{ group.platform }}
+                    </label>
+                  </div>
+                </div>
+                <div class="flex flex-wrap items-center gap-2 text-sm">
+                  {{ t('admin.riskControl.modelFilter') }}
+                  <button v-for="option in modelFilterOptions" :key="option.value" type="button" class="btn btn-secondary"
+                    :aria-pressed="rule.model_filter.type === option.value" :class="{ 'bg-primary-50 text-primary-700': rule.model_filter.type === option.value }"
+                    @click="rule.model_filter.type = option.value">{{ option.label }}</button>
+                </div>
+                <ModelWhitelistSelector v-if="rule.model_filter.type !== 'all'" v-model="rule.model_filter.models" />
+                <label class="flex items-center gap-3 text-sm">
+                  {{ t('admin.riskControl.userFilter') }}
+                  <select v-model="rule.user_filter.mode" class="input w-auto">
+                    <option v-for="mode in userModes" :key="mode" :value="mode">{{ t('admin.riskControl.userModes.' + mode) }}</option>
+                  </select>
+                </label>
+                <UserSelector v-if="rule.user_filter.mode !== 'all'" v-model="rule.user_filter.user_ids" :user-labels="userLabels" />
               </div>
-              <div class="flex flex-wrap items-center gap-2 text-sm">
-                {{ t('admin.riskControl.modelFilter') }}
-                <button v-for="option in modelFilterOptions" :key="option.value" type="button" class="btn btn-secondary"
-                  :aria-pressed="rule.model_filter.type === option.value" :class="{ 'bg-primary-50 text-primary-700': rule.model_filter.type === option.value }"
-                  @click="rule.model_filter.type = option.value">{{ option.label }}</button>
-              </div>
-              <ModelWhitelistSelector v-if="rule.model_filter.type !== 'all'" v-model="rule.model_filter.models" />
-              <label class="flex items-center gap-3 text-sm">
-                {{ t('admin.riskControl.userFilter') }}
-                <select v-model="rule.user_filter.mode" class="input w-auto">
-                  <option v-for="mode in userModes" :key="mode" :value="mode">{{ t('admin.riskControl.userModes.' + mode) }}</option>
-                </select>
-              </label>
-              <UserSelector v-if="rule.user_filter.mode !== 'all'" v-model="rule.user_filter.user_ids" :user-labels="userLabels" />
-            </div>
+            </VueDraggable>
             <label class="input-label">{{ t('admin.riskControl.excludedUsers') }}</label>
             <UserSelector v-model="excludedUserIds" :user-labels="userLabels" />
             <RiskControlExcludedAccountsSelector
@@ -1221,6 +1247,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, toRaw } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { VueDraggable } from 'vue-draggable-plus'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import DateRangePicker from '@/components/common/DateRangePicker.vue'
