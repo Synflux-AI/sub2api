@@ -418,6 +418,7 @@ export default {
       scopeRules: 'Audit scope (match any rule)',
       scopeSummary: '{count} rules, {excluded} users excluded',
       addRule: 'Add rule',
+      dragToReorder: 'Drag to reorder',
       ruleName: 'Rule note (optional)',
       userFilter: 'User filter',
       userModes: { all: 'All users', include: 'Only selected users', exclude: 'Exclude selected users' },

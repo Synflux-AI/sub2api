@@ -418,6 +418,7 @@ export default {
       scopeRules: '审计范围（命中任一规则即生效）',
       scopeSummary: '{count} 条规则，排除 {excluded} 名用户',
       addRule: '新增规则',
+      dragToReorder: '拖拽排序',
       ruleName: '规则备注（选填）',
       userFilter: '用户筛选',
       userModes: { all: '全部用户', include: '仅指定用户', exclude: '排除指定用户' },
