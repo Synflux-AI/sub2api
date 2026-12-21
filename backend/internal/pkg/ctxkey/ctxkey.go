@@ -106,4 +106,10 @@ const (
 
 	// UserAgent 存储原始 User-Agent 头，供路由策略按 UA 匹配使用。
 	UserAgent Key = "ctx_user_agent"
+
+	// IngressHost 记录入站边缘/网关注入的业务入口域名（X-Linky-Ingress-Host）。
+	IngressHost Key = "ctx_ingress_host"
+
+	// IngressNode 记录入站边缘/网关注入的承接节点标识（X-Linky-Ingress-Node）。
+	IngressNode Key = "ctx_ingress_node"
 )

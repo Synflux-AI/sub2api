@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ingresssource"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/traceid"
 	"github.com/gin-gonic/gin"
@@ -46,6 +47,11 @@ func RequestLogger() gin.HandlerFunc {
 		}
 		c.Header(traceid.Header, traceID)
 		ctx = context.WithValue(ctx, ctxkey.TraceID, traceID)
+		ctx = ingresssource.WithContext(
+			ctx,
+			c.GetHeader(ingresssource.HostHeader),
+			c.GetHeader(ingresssource.NodeHeader),
+		)
 
 		// 这个 base logger 会通过 ctx 流到全仓的业务日志上（logger.C / logger.CtxPrintf），
 		// 因此只绑请求级关联字段，不预绑通用 component：业务侧要追加自己的 component，

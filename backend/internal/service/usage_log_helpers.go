@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ingresssource"
 )
 
 func optionalTrimmedStringPtr(raw string) *string {
@@ -21,6 +22,19 @@ func usageTraceID(ctx context.Context) *string {
 	}
 	traceID, _ := ctx.Value(ctxkey.TraceID).(string)
 	return optionalTrimmedStringPtr(traceID)
+}
+
+func usageIngressSource(ctx context.Context) (*string, *string) {
+	return optionalIngressSourcePtr(ingresssource.HostFromContext(ctx)),
+		optionalIngressSourcePtr(ingresssource.NodeFromContext(ctx))
+}
+
+func optionalIngressSourcePtr(raw string) *string {
+	normalized := ingresssource.Normalize(raw)
+	if normalized == "" {
+		return nil
+	}
+	return &normalized
 }
 
 func optionalStringValue(value *string) string {

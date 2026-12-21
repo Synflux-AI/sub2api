@@ -625,6 +625,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	if ipAddress := input.IPAddress; ipAddress != "" {
 		usageLog.IPAddress = &ipAddress
 	}
+	usageLog.IngressHost, usageLog.IngressNode = usageIngressSource(ctx)
 
 	// 添加 SessionID（客户端显式会话标识；缺失/无效时保持 nil）
 	usageLog.SessionID = optionalTrimmedStringPtr(input.SessionID)

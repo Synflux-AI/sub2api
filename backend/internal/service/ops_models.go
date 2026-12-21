@@ -66,6 +66,8 @@ type OpsErrorLog struct {
 
 	ClientIP    *string `json:"client_ip"`
 	UserAgent   string  `json:"user_agent,omitempty"`
+	IngressHost string  `json:"ingress_host,omitempty"`
+	IngressNode string  `json:"ingress_node,omitempty"`
 	RequestPath string  `json:"request_path"`
 	Stream      bool    `json:"stream"`
 

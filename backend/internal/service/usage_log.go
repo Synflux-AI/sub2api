@@ -193,6 +193,10 @@ type UsageLog struct {
 	PhaseLatency
 	UserAgent *string
 	IPAddress *string
+	// IngressHost 与 IngressNode 记录边缘反代或源站网关注入的入口域名与承接节点标识
+	// （X-Linky-Ingress-Host / X-Linky-Ingress-Node）；缺失或历史记录为 nil。
+	IngressHost *string
+	IngressNode *string
 	// SessionID is the explicit client-provided request correlation identifier
 	// (e.g. the session_id / X-Session-Id headers). Nil when the client sent no
 	// valid session header. It is never derived from prompt_cache_key or content.

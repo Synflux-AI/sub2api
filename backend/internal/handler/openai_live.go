@@ -181,6 +181,7 @@ func liveCallIdentity(
 		value := subscription.ID
 		subscriptionID = &value
 	}
+	ingressHost, ingressNode := ingressSourceFromGin(c)
 	return service.LiveCallIdentity{
 		APIKeyID:        apiKey.ID,
 		UserID:          userID,
@@ -188,6 +189,8 @@ func liveCallIdentity(
 		SubscriptionID:  subscriptionID,
 		UserAgent:       c.GetHeader("User-Agent"),
 		IPAddress:       ip.GetClientIP(c),
+		IngressHost:     ingressHost,
+		IngressNode:     ingressNode,
 		InboundEndpoint: GetInboundEndpoint(c),
 	}
 }

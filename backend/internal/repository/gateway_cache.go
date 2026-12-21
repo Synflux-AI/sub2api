@@ -576,6 +576,8 @@ func (c *gatewayCache) SaveLiveCall(ctx context.Context, record *service.LiveCal
 		"controller_owner": record.ControllerOwner,
 		"user_agent":       record.UserAgent,
 		"ip_address":       record.IPAddress,
+		"ingress_host":     record.IngressHost,
+		"ingress_node":     record.IngressNode,
 		"inbound_endpoint": record.InboundEndpoint,
 		"attestation":      record.AttestationCiphertext,
 	}
@@ -617,6 +619,8 @@ func (c *gatewayCache) GetLiveCall(ctx context.Context, callHash string) (*servi
 		ControllerOwner:       values["controller_owner"],
 		UserAgent:             values["user_agent"],
 		IPAddress:             values["ip_address"],
+		IngressHost:           values["ingress_host"],
+		IngressNode:           values["ingress_node"],
 		InboundEndpoint:       values["inbound_endpoint"],
 		AttestationCiphertext: values["attestation"],
 	}, nil

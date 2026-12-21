@@ -22,6 +22,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ingresssource"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openaivideo"
@@ -295,6 +296,9 @@ func usageRecordContext(parent context.Context, base context.Context) context.Co
 	}
 	if requestID, _ := parent.Value(ctxkey.RequestID).(string); strings.TrimSpace(requestID) != "" {
 		base = context.WithValue(base, ctxkey.RequestID, strings.TrimSpace(requestID))
+	}
+	if host, node := ingresssource.HostFromContext(parent), ingresssource.NodeFromContext(parent); host != "" || node != "" {
+		base = ingresssource.WithContext(base, host, node)
 	}
 	if modSummary := service.UsageModerationSummaryFromContext(parent); modSummary != nil {
 		base = service.WithUsageModerationSummary(base, modSummary)
@@ -5050,6 +5054,8 @@ type cyberPolicyOpsErrorMeta struct {
 	Stream          bool
 	InboundEndpoint string
 	UserAgent       string
+	IngressHost     string
+	IngressNode     string
 	APIKeyPrefix    string
 	UserID          int64
 	APIKeyID        int64
@@ -5078,6 +5084,8 @@ func buildCyberPolicyOpsErrorEntry(meta cyberPolicyOpsErrorMeta, mark *service.C
 		InboundEndpoint:   meta.InboundEndpoint,
 		RequestType:       &rt,
 		UserAgent:         meta.UserAgent,
+		IngressHost:       meta.IngressHost,
+		IngressNode:       meta.IngressNode,
 		APIKeyPrefix:      meta.APIKeyPrefix,
 		ErrorPhase:        "request",
 		ErrorType:         "cyber_policy",
@@ -5133,6 +5141,8 @@ func buildCyberSessionBlockedOpsEntry(meta cyberPolicyOpsErrorMeta) *service.Ops
 		InboundEndpoint:   meta.InboundEndpoint,
 		RequestType:       &rt,
 		UserAgent:         meta.UserAgent,
+		IngressHost:       meta.IngressHost,
+		IngressNode:       meta.IngressNode,
 		APIKeyPrefix:      meta.APIKeyPrefix,
 		ErrorPhase:        "request",
 		ErrorType:         "cyber_policy_session_blocked",
@@ -5283,6 +5293,7 @@ func (h *OpenAIGatewayHandler) enqueueCyberSessionBlockedOpsEntry(c *gin.Context
 		meta.ClientRequestID, _ = c.Request.Context().Value(ctxkey.ClientRequestID).(string)
 		meta.UserAgent = c.GetHeader("User-Agent")
 		meta.ClientIP = strings.TrimSpace(ip.GetClientIP(c))
+		meta.IngressHost, meta.IngressNode = ingressSourceFromGin(c)
 	}
 	meta.APIKeyID = apiKey.ID
 	meta.GroupID = apiKey.GroupID
@@ -5357,10 +5368,12 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 	}
 	platform := resolveOpsPlatform(requestCtx, apiKey, guessPlatformFromPath(requestPath))
 	var clientRequestID, userAgent, clientIPStr string
+	var ingressHost, ingressNode string
 	if c.Request != nil {
 		clientRequestID, _ = c.Request.Context().Value(ctxkey.ClientRequestID).(string)
 		userAgent = c.GetHeader("User-Agent")
 		clientIPStr = strings.TrimSpace(ip.GetClientIP(c))
+		ingressHost, ingressNode = ingressSourceFromGin(c)
 	}
 	// 提前拍成标量，避免在下方 goroutine 内访问 gin.Context。
 	sessionID := service.ExtractClientSessionID(c)
@@ -5380,6 +5393,8 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 		Stream:          stream,
 		InboundEndpoint: inboundEndpoint,
 		UserAgent:       userAgent,
+		IngressHost:     ingressHost,
+		IngressNode:     ingressNode,
 		APIKeyPrefix:    apiKeyPrefix,
 		UserID:          userID,
 		APIKeyID:        apiKeyID,

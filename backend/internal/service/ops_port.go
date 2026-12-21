@@ -129,6 +129,8 @@ type OpsInsertErrorLogInput struct {
 	// Matches service.RequestType enum semantics from usage_log.go.
 	RequestType *int16
 	UserAgent   string
+	IngressHost string
+	IngressNode string
 
 	ErrorPhase        string
 	ErrorType         string

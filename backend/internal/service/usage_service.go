@@ -92,12 +92,16 @@ func (s *UsageService) Create(ctx context.Context, req CreateUsageLogRequest) (*
 		return nil, fmt.Errorf("get user: %w", err)
 	}
 
+	ingressHost, ingressNode := usageIngressSource(ctx)
 	// 创建使用日志
 	usageLog := &UsageLog{
 		UserID:                req.UserID,
 		APIKeyID:              req.APIKeyID,
 		AccountID:             req.AccountID,
 		RequestID:             req.RequestID,
+		TraceID:               usageTraceID(ctx),
+		IngressHost:           ingressHost,
+		IngressNode:           ingressNode,
 		Model:                 req.Model,
 		InputTokens:           req.InputTokens,
 		OutputTokens:          req.OutputTokens,
