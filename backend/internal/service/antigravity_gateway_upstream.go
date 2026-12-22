@@ -113,18 +113,21 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 		if !safeguardHit && resp.StatusCode == http.StatusTooManyRequests {
 			s.handleUpstreamError(ctx, prefix, account, resp.StatusCode, resp.Header, respBody, originalModel, 0, "", false)
 		}
-		if failoverErr, handled := s.antigravityErrorHandlingRuleOverride(ctx, c, antigravityErrorHandlingRuleInput{
-			Account:             account,
-			StatusCode:          resp.StatusCode,
-			Header:              resp.Header,
-			Body:                respBody,
-			ReqModel:            originalModel,
-			BuiltinWillFailover: false,
-		}); handled {
-			if resp.StatusCode != http.StatusTooManyRequests {
-				s.handleUpstreamError(ctx, prefix, account, resp.StatusCode, resp.Header, respBody, originalModel, 0, "", false)
+		// Safeguard 命中不进规则引擎，避免换号重放被拦的 prompt 与惩罚账号。
+		if !safeguardHit {
+			if failoverErr, handled := s.antigravityErrorHandlingRuleOverride(ctx, c, antigravityErrorHandlingRuleInput{
+				Account:             account,
+				StatusCode:          resp.StatusCode,
+				Header:              resp.Header,
+				Body:                respBody,
+				ReqModel:            originalModel,
+				BuiltinWillFailover: false,
+			}); handled {
+				if resp.StatusCode != http.StatusTooManyRequests {
+					s.handleUpstreamError(ctx, prefix, account, resp.StatusCode, resp.Header, respBody, originalModel, 0, "", false)
+				}
+				return nil, failoverErr
 			}
-			return nil, failoverErr
 		}
 
 		// 透传上游错误

@@ -1000,11 +1000,16 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 			}
 			semanticOutputDelivered := streamErrorEventSemanticOutputDelivered(c, writerSizeBeforeStream, keepaliveBytes)
 			// Claude Safeguard 拒绝（流内 event:error）按风控命中处理：直接回 400、不换号。
-			var partialUsage *ClaudeUsage
-			if streamResult != nil {
-				partialUsage = streamResult.usage
-			}
-			if MarkClaudeSafeguardError(c, claudeAccountPlatform(account), http.StatusOK, []byte(sseErr.RawData), partialUsage) {
+			// 签名整流重试后的流同样可能被 Safeguard 拦截，两处共用这段判定。
+			// 闭包读取的是调用时刻的 resp / streamResult / err / sseErr。
+			handleStreamSafeguard := func() (*ForwardResult, error, bool) {
+				var partialUsage *ClaudeUsage
+				if streamResult != nil {
+					partialUsage = streamResult.usage
+				}
+				if !MarkClaudeSafeguardError(c, claudeAccountPlatform(account), http.StatusOK, []byte(sseErr.RawData), partialUsage) {
+					return nil, nil, false
+				}
 				mark := GetOpsCyberPolicy(c)
 				msg := ""
 				if mark != nil {
@@ -1017,9 +1022,12 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 				MarkResponseCommitted(c)
 				writeGatewayErrorResponse(c, http.StatusBadRequest, "invalid_request_error", msg)
 				if partial := partialStreamUsageResult(c, resp, streamResult, originalModel, mappedModel, startTime, err); partial != nil {
-					return partial, fmt.Errorf("claude safeguard: %s", msg)
+					return partial, fmt.Errorf("claude safeguard: %s", msg), true
 				}
-				return nil, fmt.Errorf("claude safeguard: %s", msg)
+				return nil, fmt.Errorf("claude safeguard: %s", msg), true
+			}
+			if result, safeguardErr, hit := handleStreamSafeguard(); hit {
+				return result, safeguardErr
 			}
 			// 部分上游把 thinking 签名错误放在「HTTP 200 + 流内 event:error」里返回，
 			// 绕过了 HTTP 400 分支的签名整流。尚未交付语义内容时同号去 thinking 重试
@@ -1062,6 +1070,9 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 				}
 			}
 			if sseErr != nil {
+				if result, safeguardErr, hit := handleStreamSafeguard(); hit {
+					return result, safeguardErr
+				}
 				return nil, s.sseStreamErrorEventFailover(ctx, c, account, resp, sseErr.RawData, reqModel, semanticOutputDelivered)
 			}
 		}

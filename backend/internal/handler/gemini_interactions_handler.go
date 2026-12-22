@@ -286,7 +286,7 @@ func (h *GatewayHandler) GeminiV1BetaInteractions(c *gin.Context) {
 		}
 		account = latest
 		selection.Account = latest
-		if selection.ProfitGateActive() || !selection.Acquired {
+		if (selection.ProfitGateActive() || !selection.Acquired) && !account.IsDraining() {
 			bound, err := h.gatewayService.BindStickySessionAfterProfitAdmissionStatus(admissionCtx, apiKey.GroupID, sessionKey, account.ID)
 			if err != nil {
 				reqLog.Warn("gemini.interactions.bind_sticky_session_failed", zap.Int64("account_id", account.ID), zap.Error(err))

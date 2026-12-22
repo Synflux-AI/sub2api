@@ -397,6 +397,7 @@ func (s *GatewayService) selectUnguardedAccountWithLoadAwareness(ctx context.Con
 					clearSticky := shouldClearStickySession(stickyAccount, requestedModel)
 					if clearSticky && s.cache != nil {
 						_ = s.cache.DeleteSessionAccountID(ctx, derefGroupID(groupID), sessionHash)
+						markStickySelectionCleared(ctx)
 					}
 
 					gatePass := !clearSticky &&
