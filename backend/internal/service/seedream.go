@@ -190,11 +190,7 @@ func ParseSeedreamResponseOutputs(body []byte, layer bool, requestSize string) (
 
 // buildSeedreamURL 兼容源站、代理前缀与完整 /api/v3 三种 base_url 写法。
 func buildSeedreamURL(base string) string {
-	base = strings.TrimRight(base, "/")
-	if !strings.HasSuffix(base, "/api/v3") && !strings.HasSuffix(base, "/v3") {
-		base += "/api/v3"
-	}
-	return base + "/images/generations"
+	return volcengineArkAPIBase(base) + "/images/generations"
 }
 
 // seedreamStatusFailsOver 报告上游明确拒绝、可安全换号的状态码：鉴权失败与限流都发生在出图前。
