@@ -166,6 +166,12 @@ func (s *GatewayService) decideErrorHandlingRule(
 	if s.builtinSignatureHandlingOwns(ctx, account, statusCode, respBody, reqModel) {
 		return errorHandlingRuleDecision{}
 	}
+	// Claude Safeguard 拦截是请求级风控命中：不交给规则引擎换号/透传，留给
+	// handleErrorResponse 打标记并原样回 400，避免把被拦的 prompt 发给其他账号。
+	// 只在 Anthropic 侧包装层排除；OpenAI 侧的 content_policy 口径不受影响。
+	if hit, _, _ := DetectClaudeSafeguardError(statusCode, respBody); hit {
+		return errorHandlingRuleDecision{}
+	}
 	if !isErrorHandlingRuleAccount(account) || s == nil || s.settingService == nil {
 		return errorHandlingRuleDecision{}
 	}

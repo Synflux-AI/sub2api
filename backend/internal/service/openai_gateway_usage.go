@@ -176,9 +176,8 @@ func groupBillsOpenAIFastAtStandard(apiKey *APIKey, account *Account, serviceTie
 // 或绕过门禁写入」的无价 ollama_cloud 账号；三条都期望 0 行，均为可直接执行的
 // 完整语句，在【业务主库】accounts 表跑；命中处置与存量盘点（第 0 条）见完整
 // 迁移手册（运营文档）。已定价模型集合（22 名）取自 billing_service.go
-// fallbackPrices 的 ollama 条目：18 条字面名 + 家族兜底可计费的
-// kimi-k2.7-code / deepseek-v4.1-flash；查询里 regexp_replace 剥 :tag 的二级
-// 比对与两级查价同源。
+// 中 Ollama 模型可用的字面价卡（含 kimi-k2.7-code）及家族兜底；查询里
+// regexp_replace 剥 :tag 的二级比对与两级查价同源。
 //
 //	-- 1) model_mapping 目标值必须全部有价；期望 0 行（命中先甄别家族兜底
 //	--    误报，再补价或改 mapping）
@@ -602,8 +601,8 @@ fixedCostResolved:
 	}
 	if isVideoUsage && (cost == nil || cost.BillingMode != string(BillingModeToken)) {
 		usageLog.RateMultiplier = videoMultiplier
-	} else if result.ImageCount > 0 && (cost == nil || cost.BillingMode != string(BillingModeToken)) {
-		usageLog.RateMultiplier = imageMultiplier
+	} else if result.ImageCount > 0 {
+		usageLog.RateMultiplier = imageUsageRateMultiplier(apiKey, cost, multiplier, imageMultiplier)
 	} else {
 		usageLog.RateMultiplier = multiplier
 	}
@@ -830,13 +829,14 @@ func (s *OpenAIGatewayService) calculateOpenAIRecordUsageCostResolved(
 	var tokenCost *CostBreakdown
 	var matchedModel string
 	var lastErr error
+	matchedMultiplier, matchedImageMultiplier := 0.0, imageMultiplier
 	if len(billingModels) > 0 && billingModel != "" {
 		for _, candidate := range billingModels {
 			candidate = strings.TrimSpace(candidate)
 			if candidate == "" {
 				continue
 			}
-			candidateMultiplier, _, _, candidateWebSearchMultiplier := resolveMultipliers(candidate)
+			candidateMultiplier, candidateImageMultiplier, _, candidateWebSearchMultiplier := resolveMultipliers(candidate)
 			cost, err := s.calculateOpenAIRecordUsageTokenCostForResult(
 				ctx,
 				result,
@@ -853,11 +853,16 @@ func (s *OpenAIGatewayService) calculateOpenAIRecordUsageCostResolved(
 			if err == nil {
 				tokenCost = cost
 				matchedModel = candidate
+				matchedMultiplier = candidateMultiplier
+				matchedImageMultiplier = candidateImageMultiplier
 				webSearchMultiplier = candidateWebSearchMultiplier
 				break
 			}
 			lastErr = err
 		}
+	}
+	if result != nil && result.ImageCount > 0 {
+		applyIndependentImageTokenRate(apiKey, tokenCost, matchedMultiplier, matchedImageMultiplier)
 	}
 	// Search surcharge is additive. Never let a zero/default search cost mask a
 	// real token-pricing failure for requests that attempted token billing.

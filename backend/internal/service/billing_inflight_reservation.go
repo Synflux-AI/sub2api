@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -732,9 +733,15 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 		}
 		if d.billing != nil {
 			// 预占时尚不知道最终尺寸与质量，按分组参与计价的格子中最贵的估算。
+			tiers := imagePriceTiersForAPIKey(apiKey)
+			// NB3 在任何分组平台下都能显式请求 8K，最终扣费走模型默认 8K 价；
+			// 分组价格表没有 8K 行（非 Gemini 分组、无分组）时补上，否则预占只按 4K 估。
+			if isGeminiNanoBanana3Model(model) && !slices.Contains(tiers, ImageBillingSize8K) {
+				tiers = append(slices.Clone(tiers), ImageBillingSize8K)
+			}
 			for _, quality := range imagePriceQualitiesForAPIKey(apiKey) {
 				cfgImg := imagePriceConfigFromAPIKey(apiKey, quality)
-				for _, tier := range imagePriceTiersForAPIKey(apiKey) {
+				for _, tier := range tiers {
 					if b := d.billing.CalculateImageCost(model, tier, units, cfgImg, imageRate); b != nil && b.ActualCost > cost {
 						cost = b.ActualCost
 					}

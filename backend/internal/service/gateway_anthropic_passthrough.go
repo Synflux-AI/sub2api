@@ -913,10 +913,18 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthroughWithRu
 			// from appending a duplicate terminal error frame (#201). Matched
 			// events end this attempt immediately with one rule decision.
 			sawAnyErrorEvent = true
+			// Claude Safeguard 拒绝按风控命中处理：不走规则决策、不换号，原样透传错误事件。
+			safeguardData := []byte(strings.TrimSpace(string(event.data)))
+			safeguardHit := MarkClaudeSafeguardError(c, claudeAccountPlatform(account), http.StatusOK, safeguardData, usage)
+			if safeguardHit {
+				if mark := GetOpsCyberPolicy(c); mark != nil {
+					setOpsUpstreamError(c, http.StatusBadRequest, mark.Message, truncateString(string(safeguardData), 2048))
+				}
+			}
 			// Once the downstream is gone, keep draining only to collect usage. A rule
 			// retry/failover would discard that partial result and can create extra
 			// upstream spend for a request that no longer has a receiver (#5148).
-			if !clientDisconnected && ctx.Err() == nil {
+			if !safeguardHit && !clientDisconnected && ctx.Err() == nil {
 				decision := s.decideErrorHandlingRule(ctx, ruleTracker, account, statusCode, event.data, model, errorHandlingRuleDecisionOptions{
 					Attempt: attempt, IgnoreRetryElapsed: true, SemanticEventForwarded: semanticEventForwarded, IndependentRetryBudget: true,
 				})
@@ -950,6 +958,9 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthroughWithRu
 				firstTokenMs = &ms
 			}
 			parseSSEUsagePassthrough(data, usage, forceOpenAISemanticUsage)
+			if !isError && MarkClaudeRefusalPayload(c, claudeAccountPlatform(account), []byte(data), usage) {
+				UpdateOpsCyberPolicyUsage(c, usage.InputTokens+usage.CacheCreationInputTokens+usage.CacheReadInputTokens, usage.OutputTokens)
+			}
 		} else if anthropicStreamEventIsTerminal(event.eventName, "") {
 			sawTerminalEvent = true
 		}
@@ -1472,6 +1483,7 @@ func (s *GatewayService) handleNonStreamingResponseAnthropicAPIKeyPassthrough(
 	}
 
 	usage := parseClaudeUsageFromResponseBody(body, account.IsUpstreamUsageOpenAISemantic())
+	MarkClaudeRefusalPayload(c, claudeAccountPlatform(account), body, usage)
 	if IsForceCacheBilling(ctx) && usage.InputTokens > 0 {
 		body, err = classifyAnthropicResponseInputAsCacheRead(body, usage)
 		if err != nil {

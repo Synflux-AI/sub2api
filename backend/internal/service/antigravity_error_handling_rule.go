@@ -258,6 +258,13 @@ func (s *AntigravityGatewayService) antigravityErrorHandlingRuleOverride(
 		return nil, false
 	}
 
+	// Claude Safeguard 拦截是请求级风控命中：不交给规则引擎换号，走内置路径打标记
+	// 并回错误，避免把被拦的 prompt 发给其他账号。判定口径与 compat 链打标记用的
+	// MarkClaudeSafeguardErrorForAccount 一致（非 Claude 模型只认明确的 Safeguard 文案）。
+	if !in.SyntheticStatus && isClaudeSafeguardForAccount(account, statusCode, respBody, in.ReqModel) {
+		return nil, false
+	}
+
 	// ToLower + TrimSpace 作用于 extractAntigravityErrorMessage 的结果，不经过
 	// sanitizeUpstreamErrorMessage。这与 Forward（claude 协议链）的 msg400 构造逐字
 	// 一致，但与 ForwardGemini 不同——ForwardGemini 会先经过 sanitizeUpstreamErrorMessage
