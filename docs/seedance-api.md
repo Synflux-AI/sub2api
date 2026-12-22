@@ -6,7 +6,7 @@
 
 1. 创建 **Volcengine Ark**（`volcengine`）平台的 **API Key** 账号，填写 Ark API Key，Base URL 使用 `https://ark.cn-beijing.volces.com/api/v3`。兼容服务可填写自己的 `/api/v3` 或 `/v3` Base URL。`volcengine` 平台即表示方舟上游，无需勾选端点能力；同一账号也可承接 Seedream 生图（见 [Seedream 原生生图 API](seedream-api.md)），但不会被文本入口选中。
 2. OpenAI 平台账号不再承接 Seedance：即使历史凭证里带有 `seedance` 端点能力，也不会被选中。
-3. 将账号加入 `volcengine` 分组并启用分组的「允许当前分组生视频」开关（`allow_video_generation`）；组合分组也可路由到这些账号。Seedance 入口拒绝其他平台的分组（403）。
+3. 将账号加入 `volcengine` 分组，在分组新建 / 编辑表单的「视频生成计费」中勾选「允许当前分组生视频」（`allow_video_generation`，默认关闭，未开启时创建任务返回 403）；组合分组也可路由到这些账号，同样在该处开启。Seedance 入口拒绝其他平台的分组（403）。
 4. 配置模型映射，例如将公开模型名 `seedance-video` 映射到实际 `doubao-seedance-*` 模型、`ep-*` 推理接入点或兼容上游的模型名。`volcengine` 账号的默认可用模型列表（账号可用模型、分组模型列表候选）只含 Seedream，建议通过映射显式声明 Seedance 的公开模型名，便于在模型列表中展示。
 5. 配置价格，二选一（见下文「计费口径」）：按秒在分组 `video_model_prices` 中为公开模型名配置分辨率单价；按 token 配置该模型的输出 token 价格。
 

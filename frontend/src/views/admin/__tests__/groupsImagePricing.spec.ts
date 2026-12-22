@@ -11,6 +11,7 @@ import {
   getVideoPricePlaceholder,
   imagePricingPlatforms,
   imagePricingI18nKey,
+  supportsImageGenerationTogglePlatform,
   supportsImagePricingPlatform,
   supportsVideoModelOverridesPlatform,
   supportsVideoPricingPlatform,
@@ -27,6 +28,22 @@ describe("groups image pricing platform support", () => {
     expect(supportsVideoPricingPlatform("grok")).toBe(true);
     expect(supportsVideoPricingPlatform("openai")).toBe(true);
     expect(supportsVideoPricingPlatform("anthropic")).toBe(false);
+  });
+
+  it("enables video controls for Volcengine and Composite Seedance groups", () => {
+    expect(supportsVideoPricingPlatform("volcengine")).toBe(true);
+    expect(supportsVideoPricingPlatform("composite")).toBe(true);
+    expect(supportsVideoModelOverridesPlatform("volcengine")).toBe(false);
+    expect(supportsVideoModelOverridesPlatform("composite")).toBe(false);
+  });
+
+  it("shows only the image toggle for Volcengine groups, without the price matrix", () => {
+    expect(supportsImageGenerationTogglePlatform("volcengine")).toBe(true);
+    expect(supportsImagePricingPlatform("volcengine")).toBe(false);
+    for (const platform of imagePricingPlatforms) {
+      expect(supportsImageGenerationTogglePlatform(platform)).toBe(true);
+    }
+    expect(supportsImageGenerationTogglePlatform("anthropic")).toBe(false);
   });
 
   it("keeps per-model video overrides for Grok only", () => {
@@ -61,6 +78,13 @@ describe("groups image pricing platform support", () => {
     expect(videoPricingI18nKey("description", "openai")).toBe("admin.groups.videoPricing.openai.description");
     expect(videoPricingI18nKey("modeHint", "openai")).toBe("admin.groups.videoPricing.openai.modeHint");
     expect(videoPricingI18nKey("title", "openai")).toBe("admin.groups.videoPricing.title");
+    expect(videoPricingI18nKey("description", "volcengine")).toBe("admin.groups.videoPricing.volcengine.description");
+    expect(videoPricingI18nKey("modeHint", "composite")).toBe("admin.groups.videoPricing.composite.modeHint");
+    expect(videoPricingI18nKey("allowVideoGeneration", "volcengine")).toBe("admin.groups.videoPricing.allowVideoGeneration");
+    expect(imagePricingI18nKey("volcengine", "description")).toBe("admin.groups.imagePricing.volcengine.description");
+    expect(imagePricingI18nKey("volcengine", "modeHint")).toBe("admin.groups.imagePricing.volcengine.modeHint");
+    expect(imagePricingI18nKey("volcengine", "allowImageGeneration")).toBe("admin.groups.imagePricing.allowImageGeneration");
+    expect(imagePricingI18nKey("openai", "description")).toBe("admin.groups.imagePricing.description");
   });
 
   it("uses Grok video per-second defaults as placeholders", () => {

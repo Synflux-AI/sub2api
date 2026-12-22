@@ -1190,7 +1190,11 @@ export default {
         matrixHint: '按请求的尺寸与质量取价；quality 为 auto、未传或无法识别（如 standard/hd）时按 auto/不传 列计价。',
         unsupportedCell: '分组内没有账号支持该尺寸与质量组合',
         unsupportedCellHint: '显示为 - 的格子表示分组内没有 OpenAI 账号支持该组合；已填写的价格会保留，重新勾选账号能力后恢复显示。',
-        invalidPrice: '图片单价必须为不小于 0 的数字：{cells}'
+        invalidPrice: '图片单价必须为不小于 0 的数字：{cells}',
+        volcengine: {
+          description: '控制 Seedream 生图入口（/api/v3/images/generations）。像素档位单价在渠道定价或分组逐模型定价的「图片」条目中配置，未配置档位的模型直接拒绝。',
+          modeHint: '默认关闭独立倍率时，图片费用 = 像素档位单价 × 当前分组有效倍率；开启独立倍率后，图片费用 = 像素档位单价 × 生图独立倍率。'
+        }
       },
       videoPricing: {
         title: '视频生成计费',
@@ -1210,6 +1214,18 @@ export default {
             '配置视频生成（/v1/videos）的每秒单价（USD/秒），对本分组的视频模型生效；分组逐模型定价里配成「视频（按秒）」的模型以那里为准。留空且没有其他定价时，视频请求会被拒绝。',
           modeHint:
             '视频按秒计费：费用 = 每秒价格 × 视频时长（秒）。默认叠加当前分组有效倍率；开启独立倍率后改用视频独立倍率。'
+        },
+        volcengine: {
+          description:
+            '控制 Seedance 视频任务（/api/v3/contents/generations/tasks）的创建。按秒计费时，单价依次取分组逐模型定价、分组按模型视频价、这里的通用分辨率单价（USD/秒）、渠道视频价；这里的单价不会把按 token 计费的模型切换为按秒。',
+          modeHint:
+            '按秒计费：费用 = 每秒单价 × 视频时长（秒），叠加当前分组有效倍率，开启独立倍率后改用视频独立倍率。按 token 计费使用分组有效倍率，不受视频倍率影响。'
+        },
+        composite: {
+          description:
+            '控制组合分组内视频任务（Grok 视频、Seedance 等）的创建，并作为这些视频按秒计费时的分组通用分辨率单价（USD/秒）；分组逐模型定价与按模型视频价优先。',
+          modeHint:
+            '按秒计费：费用 = 每秒单价 × 视频时长（秒），叠加当前分组有效倍率，开启独立倍率后改用视频独立倍率。'
         }
       },
       explicitPricing: {

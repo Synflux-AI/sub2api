@@ -888,10 +888,11 @@
           </div>
         </div>
 
-        <!-- 图片生成计费配置 -->
+        <!-- 图片生成计费配置（volcengine 只显示生图开关与生图倍率） -->
         <div
-          v-if="supportsImagePricingPlatform(createForm.platform)"
+          v-if="supportsImageGenerationTogglePlatform(createForm.platform)"
           class="border-t pt-4"
+          data-testid="createForm-image-generation-section"
         >
           <label
             class="block mb-2 font-medium text-gray-700 dark:text-gray-300"
@@ -906,6 +907,7 @@
               <input
                 v-model="createForm.allow_image_generation"
                 type="checkbox"
+                data-testid="createForm-allow-image-generation"
                 class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
               />
               {{ t(imagePricingI18nKey(createForm.platform, "allowImageGeneration")) }}
@@ -950,6 +952,7 @@
             />
           </div>
           <GroupImageQualityPriceMatrix
+            v-if="supportsImagePricingPlatform(createForm.platform)"
             v-model="createForm.image_quality_prices"
             :platform="createForm.platform"
             :capabilities="null"
@@ -1006,14 +1009,14 @@
             </div>
           </div>
           <p
-            v-else-if="createForm.platform !== 'gemini'"
+            v-else-if="createForm.platform !== 'gemini' && supportsImagePricingPlatform(createForm.platform)"
             class="mt-4 border-t border-dashed border-gray-200 pt-4 text-xs text-gray-500 dark:border-dark-700 dark:text-gray-400"
           >
             {{ t("admin.groups.imagePricing.batchGeminiOnlyHint") }}
           </p>
         </div>
 
-        <!-- 视频生成计费配置（Grok / OpenAI 平台） -->
+        <!-- 视频生成计费配置（Grok / OpenAI / volcengine / composite 平台） -->
         <div
           v-if="supportsVideoPricingPlatform(createForm.platform)"
           class="border-t pt-4"
@@ -2512,10 +2515,11 @@
           </div>
         </div>
 
-        <!-- 图片生成计费配置 -->
+        <!-- 图片生成计费配置（volcengine 只显示生图开关与生图倍率） -->
         <div
-          v-if="supportsImagePricingPlatform(editForm.platform)"
+          v-if="supportsImageGenerationTogglePlatform(editForm.platform)"
           class="border-t pt-4"
+          data-testid="editForm-image-generation-section"
         >
           <label
             class="block mb-2 font-medium text-gray-700 dark:text-gray-300"
@@ -2530,6 +2534,7 @@
               <input
                 v-model="editForm.allow_image_generation"
                 type="checkbox"
+                data-testid="editForm-allow-image-generation"
                 class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
               />
               {{ t(imagePricingI18nKey(editForm.platform, "allowImageGeneration")) }}
@@ -2574,6 +2579,7 @@
             />
           </div>
           <GroupImageQualityPriceMatrix
+            v-if="supportsImagePricingPlatform(editForm.platform)"
             v-model="editForm.image_quality_prices"
             :platform="editForm.platform"
             :capabilities="editImageCapabilities"
@@ -2630,14 +2636,14 @@
             </div>
           </div>
           <p
-            v-else-if="editForm.platform !== 'gemini'"
+            v-else-if="editForm.platform !== 'gemini' && supportsImagePricingPlatform(editForm.platform)"
             class="mt-4 border-t border-dashed border-gray-200 pt-4 text-xs text-gray-500 dark:border-dark-700 dark:text-gray-400"
           >
             {{ t("admin.groups.imagePricing.batchGeminiOnlyHint") }}
           </p>
         </div>
 
-        <!-- 视频生成计费配置（Grok / OpenAI 平台） -->
+        <!-- 视频生成计费配置（Grok / OpenAI / volcengine / composite 平台） -->
         <div
           v-if="supportsVideoPricingPlatform(editForm.platform)"
           class="border-t pt-4"
@@ -4382,6 +4388,7 @@ import {
   imagePricingI18nKey,
   serializeImageQualityPriceForm,
   type ImageQualityPriceForm,
+  supportsImageGenerationTogglePlatform,
   supportsImagePricingPlatform,
   supportsVideoModelOverridesPlatform,
   supportsVideoPricingPlatform,
