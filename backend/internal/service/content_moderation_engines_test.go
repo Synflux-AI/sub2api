@@ -132,6 +132,31 @@ func TestContentModerationTypeSafeFailureOpenAndKeyIsolation(t *testing.T) {
 	require.Zero(t, s.preBlockAPIKeyAvailableCount(cfg.APIKeys, "typesafe"))
 }
 
+func TestContentModerationKeepsRealErrorWhenKeyFrozen(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusPaymentRequired)
+	}))
+	defer server.Close()
+	s := &ContentModerationService{httpClient: server.Client()}
+	cfg := defaultContentModerationConfig()
+	cfg.Engine = ContentModerationEngineTypeSafe
+	cfg.BaseURL = server.URL
+	cfg.RetryCount = 2
+
+	_, err := s.callModeration(context.Background(), cfg, "normal text")
+	require.EqualError(t, err, "no moderation api key available", "未配置 Key 时没有可附带的错误")
+
+	cfg.APIKeys = []string{"only-key"}
+	_, err = s.callModeration(context.Background(), cfg, "normal text")
+	require.EqualError(t, err, "typesafe API status 402", "重试时 Key 已冻结，应保留首个真实错误")
+
+	_, err = s.callModeration(context.Background(), cfg, "normal text")
+	require.EqualError(t, err, "no moderation api key available: typesafe API status 402", "冻结期内的请求应附带冻结原因")
+	require.Equal(t, int32(1), calls.Load(), "冻结期内不得继续调用上游")
+}
+
 func TestContentModerationTypeSafeTestDoesNotSwitchActiveEngine(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "Bearer typesafe-key", r.Header.Get("Authorization"))
