@@ -287,6 +287,10 @@ func (s *AccountTestService) SyncUpstreamModelCatalog(ctx context.Context, accou
 	// omit context windows in public registries. Keep them out of completeness checks
 	// so they do not mask successful agent-model capability sync.
 	capabilityIDs := capabilitySyncModelIDs(enrichIDs)
+	if account != nil && account.Platform == PlatformVolcengine {
+		// volcengine 只承接 Seedream/Seedance 媒体入口，不进入 Codex 目录，无需能力补全。
+		capabilityIDs = nil
+	}
 
 	source := "upstream"
 	if upstreamCatalogNeedsRegistry(capabilityIDs, catalog.Metadata) {
@@ -840,6 +844,8 @@ func (s *AccountTestService) fetchUpstreamModelListRequest(ctx context.Context, 
 	extractModels := extractUpstreamModelIDs
 	if account.IsGrok() {
 		extractModels = extractGrokUpstreamModelIDs
+	} else if account.Platform == PlatformVolcengine {
+		extractModels = extractVolcengineUpstreamModelIDs
 	}
 	models, err := extractModels(body)
 	if err != nil {
@@ -1004,6 +1010,8 @@ func (s *AccountTestService) buildUpstreamModelsRequest(ctx context.Context, acc
 	switch {
 	case account.Platform == PlatformAntigravity:
 		return s.buildAntigravityAPIKeyModelsRequest(ctx, account)
+	case account.Platform == PlatformVolcengine:
+		return s.buildVolcengineUpstreamModelsRequest(ctx, account)
 	case account.IsGrok():
 		return s.buildGrokUpstreamModelsRequest(ctx, account)
 	case account.IsOpenAI() || account.IsMultiProtocolAPIKey():

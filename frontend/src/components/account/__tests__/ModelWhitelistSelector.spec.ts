@@ -495,6 +495,34 @@ describe('ModelWhitelistSelector', () => {
     expect(syncButton?.exists()).toBe(true)
   })
 
+  it('previews Volcengine Ark upstream models with create-account credentials', async () => {
+    syncUpstreamModelsPreview.mockResolvedValue({ models: ['doubao-seedream-9-9-990101', 'doubao-seedream-4-0-250828'] })
+    const wrapper = mountSelector({
+      platform: 'volcengine',
+      modelValue: ['doubao-seedream-4-0-250828'],
+      syncCredentials: {
+        platform: 'volcengine',
+        type: 'apikey',
+        base_url: 'https://upstream.example.com/api/v3',
+        api_key: 'test-key',
+      },
+    })
+
+    await syncButton(wrapper).trigger('click')
+    await flushPromises()
+
+    expect(syncUpstreamModelsPreview).toHaveBeenCalledWith({
+      platform: 'volcengine',
+      type: 'apikey',
+      base_url: 'https://upstream.example.com/api/v3',
+      api_key: 'test-key',
+    })
+    expect(wrapper.emitted('update:modelValue')).toEqual([[['doubao-seedream-4-0-250828', 'doubao-seedream-9-9-990101']]])
+    expect(wrapper.emitted('upstream-synced')).toEqual([[]])
+    expect(showSuccess).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
   it('can hide only the built-in trigger while retaining its public sync action', async () => {
     syncUpstreamModels.mockResolvedValue({ models: ['grok-4.7'], discovery_source: 'upstream' })
     const wrapper = mountSelector({ platform: 'grok', accountId: 46, showSyncButton: false })

@@ -210,12 +210,8 @@ func (s *OpenAIGatewayService) PlanSeedanceBilling(ctx context.Context, apiKey *
 }
 
 func buildSeedanceURL(base string, endpoint GrokMediaEndpoint, taskID string) (string, error) {
-	base = strings.TrimRight(base, "/")
 	// Accept an origin, a proxy prefix, or the full Ark API base.
-	if !strings.HasSuffix(base, "/api/v3") && !strings.HasSuffix(base, "/v3") {
-		base += "/api/v3"
-	}
-	base += "/contents/generations/tasks"
+	base = volcengineArkAPIBase(base) + "/contents/generations/tasks"
 	if endpoint != SeedanceEndpointCreate {
 		if err := validateUpstreamPathSegment("Seedance task ID", taskID); err != nil || strings.TrimSpace(taskID) == "" {
 			return "", fmt.Errorf("invalid Seedance task ID")
