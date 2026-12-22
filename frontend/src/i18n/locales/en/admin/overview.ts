@@ -1193,7 +1193,11 @@ export default {
         matrixHint: 'Prices are picked by the requested size and quality. quality=auto, an omitted quality or an unrecognized value (such as standard/hd) uses the auto/omitted column.',
         unsupportedCell: 'No account in this group supports this size and quality',
         unsupportedCellHint: 'Cells shown as - are not supported by any OpenAI account in this group. Prices already entered there are kept and shown again once an account supports the combination.',
-        invalidPrice: 'Image prices must be numbers greater than or equal to 0: {cells}'
+        invalidPrice: 'Image prices must be numbers greater than or equal to 0: {cells}',
+        volcengine: {
+          description: 'Controls the Seedream image endpoint (/api/v3/images/generations). Configure pixel-tier prices in an "Image" entry under channel pricing or per-model group pricing; models without pixel tiers are rejected.',
+          modeHint: 'Without an independent multiplier, image cost = pixel-tier price × current effective group multiplier; with it, image cost = pixel-tier price × image multiplier.'
+        }
       },
       videoPricing: {
         title: 'Video Generation Pricing',
@@ -1213,6 +1217,18 @@ export default {
             'Configure video generation (/v1/videos) prices in USD per second for this group. Models priced as "Video (per second)" in per-model group pricing use that price instead. If left empty with no other pricing, video requests are rejected.',
           modeHint:
             'Videos are billed per second: per-second price × video duration (seconds). By default the current effective group multiplier applies; independent mode uses the video multiplier instead.'
+        },
+        volcengine: {
+          description:
+            'Controls creation of Seedance video tasks (/api/v3/contents/generations/tasks). For per-second billing, prices resolve from per-model group pricing, then per-model video prices, then these flat resolution prices (USD/s), then channel video pricing. These prices do not switch token-billed models to per-second billing.',
+          modeHint:
+            'Per-second billing: per-second price × video duration (seconds) × current effective group multiplier, or the video multiplier in independent mode. Token billing uses the effective group multiplier and ignores the video multiplier.'
+        },
+        composite: {
+          description:
+            'Controls creation of video tasks routed through this composite group (Grok video, Seedance, etc.) and provides flat per-second resolution prices (USD/s) for them. Per-model group pricing and per-model video prices take precedence.',
+          modeHint:
+            'Per-second billing: per-second price × video duration (seconds) × current effective group multiplier, or the video multiplier in independent mode.'
         }
       },
       explicitPricing: {
