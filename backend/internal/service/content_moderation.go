@@ -2356,7 +2356,10 @@ func (s *ContentModerationService) callModerationWithRules(ctx context.Context, 
 	for attempt := 0; attempt < attempts; attempt++ {
 		key, ok := s.nextUsableAPIKey(cfg)
 		if !ok {
-			lastErr = errors.New("no moderation api key available")
+			// 重试途中 Key 被冻结时保留本次真实错误，不用「没有可用 Key」覆盖它。
+			if lastErr == nil {
+				lastErr = s.noUsableModerationKeyError(cfg)
+			}
 			break
 		}
 		if trackLoad {
@@ -2963,6 +2966,26 @@ func (s *ContentModerationService) nextUsableAPIKey(cfg *ContentModerationConfig
 		}
 	}
 	return "", false
+}
+
+// noUsableModerationKeyError 附带最近一次使 Key 冻结的错误，便于区分额度、鉴权与限流问题。
+func (s *ContentModerationService) noUsableModerationKeyError(cfg *ContentModerationConfig) error {
+	const message = "no moderation api key available"
+	var latest time.Time
+	reason := ""
+	now := time.Now()
+	s.keyHealthMu.Lock()
+	for _, key := range cfg.apiKeys() {
+		state := s.keyHealth[scopedModerationKeyHash(key, cfg.Engine)]
+		if state != nil && state.FrozenUntil.After(now) && state.LastCheckedAt.After(latest) {
+			latest, reason = state.LastCheckedAt, state.LastError
+		}
+	}
+	s.keyHealthMu.Unlock()
+	if reason == "" {
+		return errors.New(message)
+	}
+	return fmt.Errorf("%s: %s", message, reason)
 }
 
 func (s *ContentModerationService) isAPIKeyFrozenByHash(hash string, now time.Time) bool {
