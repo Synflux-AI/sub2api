@@ -95,3 +95,49 @@ func TestOpenAIRecordUsage_PersistsIngressSourceFromContext(t *testing.T) {
 	require.Nil(t, usageRepoAbsent.lastLog.IngressHost)
 	require.Nil(t, usageRepoAbsent.lastLog.IngressNode)
 }
+
+type videoIngressAPIKeyRepoStub struct{ APIKeyRepository }
+
+func (videoIngressAPIKeyRepoStub) GetByID(_ context.Context, id int64) (*APIKey, error) {
+	return &APIKey{ID: id, Group: &Group{ID: 3, RateMultiplier: 1}}, nil
+}
+
+type videoIngressUserRepoStub struct{ openAIRecordUsageUserRepoStub }
+
+func (*videoIngressUserRepoStub) GetByID(_ context.Context, id int64) (*User, error) {
+	return &User{ID: id}, nil
+}
+
+type videoIngressAccountRepoStub struct{ AccountRepository }
+
+func (videoIngressAccountRepoStub) GetByID(_ context.Context, id int64) (*Account, error) {
+	return &Account{ID: id}, nil
+}
+
+// 视频任务在后台结算，ctx 不带原请求的入口来源：从创建时的快照恢复；旧任务没有该字段时仍为 NULL。
+func TestVideoTaskSettlementRecordUsage_RestoresIngressSourceFromSnapshot(t *testing.T) {
+	record := func(snapshot map[string]any) *UsageLog {
+		usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
+		gateway := newOpenAIRecordUsageServiceForTest(usageRepo, &videoIngressUserRepoStub{}, &openAIRecordUsageSubRepoStub{}, nil)
+		gateway.accountRepo = videoIngressAccountRepoStub{}
+		svc := NewVideoTaskSettlementService(gateway, NewMemoryVideoTaskRepository(), &APIKeyService{apiKeyRepo: videoIngressAPIKeyRepoStub{}}, DefaultVideoTaskSettlementConfig())
+		task := &VideoTask{
+			Provider: VideoTaskProviderSeedance, TaskKey: "seedance:t1", UserID: 1, APIKeyID: 2, GroupID: 3, AccountID: 4,
+			Model: "video-model", BillingModel: "video-model", BillingMode: VideoTaskBillingModePerSecond,
+			RequestedResolution: "720p", RequestedDurationSeconds: 5, CreatedAt: time.Now(), RequestSnapshot: snapshot,
+		}
+		require.NoError(t, svc.recordUsage(context.Background(), task, &CostBreakdown{TotalCost: 0.5, ActualCost: 0.5}))
+		require.NotNil(t, usageRepo.lastLog)
+		return usageRepo.lastLog
+	}
+
+	restored := record(map[string]any{"ingress_host": "edge.example.com", "ingress_node": "edge-node-01"})
+	require.NotNil(t, restored.IngressHost)
+	require.Equal(t, "edge.example.com", *restored.IngressHost)
+	require.NotNil(t, restored.IngressNode)
+	require.Equal(t, "edge-node-01", *restored.IngressNode)
+
+	legacy := record(map[string]any{"ip": "203.0.113.1"})
+	require.Nil(t, legacy.IngressHost)
+	require.Nil(t, legacy.IngressNode)
+}

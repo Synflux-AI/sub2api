@@ -814,6 +814,7 @@ func buildVideoTaskCreatePlan(
 		}
 	}
 	payloadHash := service.HashUsageRequestPayload(body)
+	ingressHost, ingressNode := ingressSourceFromGin(c)
 	plan.RequestSnapshot = map[string]any{
 		"user_agent":           c.GetHeader("User-Agent"),
 		"ip":                   ip.GetClientIP(c),
@@ -822,6 +823,8 @@ func buildVideoTaskCreatePlan(
 		"upstream_endpoint":    GetUpstreamEndpoint(c, platform),
 		"quota_platform":       quotaPlatform,
 		"request_payload_hash": payloadHash,
+		"ingress_host":         ingressHost,
+		"ingress_node":         ingressNode,
 	}
 	return plan
 }
