@@ -175,6 +175,9 @@ func (s *OpenAIGatewayService) ForwardEmbeddings(
 		if ruleHandled {
 			return nil, ruleErr
 		}
+		if isOpenAIDeterministicClientError(resp.StatusCode) {
+			MarkOpsRequestScopedError(c, openAIUpstreamClientErrorFallbackType)
+		}
 		writeOpenAIEmbeddingsUpstreamResponse(c, resp, respBody, s.responseHeaderFilter)
 		return nil, fmt.Errorf("upstream returned status %d", resp.StatusCode)
 	}

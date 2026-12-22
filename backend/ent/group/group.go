@@ -78,6 +78,8 @@ const (
 	FieldImagePrice4k = "image_price_4k"
 	// FieldImageQualityPrices holds the string denoting the image_quality_prices field in the database.
 	FieldImageQualityPrices = "image_quality_prices"
+	// FieldImagePrice8k holds the string denoting the image_price_8k field in the database.
+	FieldImagePrice8k = "image_price_8k"
 	// FieldBatchImageDiscountMultiplier holds the string denoting the batch_image_discount_multiplier field in the database.
 	FieldBatchImageDiscountMultiplier = "batch_image_discount_multiplier"
 	// FieldBatchImageHoldMultiplier holds the string denoting the batch_image_hold_multiplier field in the database.
@@ -268,6 +270,7 @@ var Columns = []string{
 	FieldImagePrice2k,
 	FieldImagePrice4k,
 	FieldImageQualityPrices,
+	FieldImagePrice8k,
 	FieldBatchImageDiscountMultiplier,
 	FieldBatchImageHoldMultiplier,
 	FieldVideoRateIndependent,
@@ -615,6 +618,11 @@ func ByImagePrice2k(opts ...sql.OrderTermOption) OrderOption {
 // ByImagePrice4k orders the results by the image_price_4k field.
 func ByImagePrice4k(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldImagePrice4k, opts...).ToFunc()
+}
+
+// ByImagePrice8k orders the results by the image_price_8k field.
+func ByImagePrice8k(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldImagePrice8k, opts...).ToFunc()
 }
 
 // ByBatchImageDiscountMultiplier orders the results by the batch_image_discount_multiplier field.

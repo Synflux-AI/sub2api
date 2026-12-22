@@ -431,6 +431,7 @@ func (s *GatewayService) handleBedrockNonStreamingResponse(
 	observeAnthropicResponseOutcome(c, body)
 
 	usage := parseClaudeUsageFromResponseBody(body, account.IsUpstreamUsageOpenAISemantic())
+	MarkClaudeRefusalPayload(c, claudeAccountPlatform(account), body, usage)
 
 	c.Header("Content-Type", "application/json")
 	if v := resp.Header.Get("x-amzn-requestid"); v != "" {

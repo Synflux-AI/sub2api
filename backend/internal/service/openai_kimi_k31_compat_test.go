@@ -26,7 +26,7 @@ import (
 // 这里用默认账号验证各协议的 none 都不被静默改写；开关打开后的摘除行为见
 // TestKimiK31NoneFollowsCompatibleUpstreamFilters。
 func TestKimiK31MappedReasoningAcrossProtocols(t *testing.T) {
-	for _, model := range []string{"k3.1-pro", "k3.1-pro-highspeed"} {
+	for _, model := range []string{"k3.1-pro", "k3.1-pro-highspeed", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"} {
 		for _, protocol := range []string{"responses", "chat/completions", "messages"} {
 			for _, effort := range []string{"max", "medium", "none"} {
 				t.Run(fmt.Sprintf("%s/%s/%s", model, protocol, effort), func(t *testing.T) {
@@ -79,7 +79,7 @@ func TestKimiK31MappedReasoningAcrossProtocols(t *testing.T) {
 }
 
 func TestKimiK31NoneFollowsCompatibleUpstreamFilters(t *testing.T) {
-	for _, model := range []string{"k3.1-pro", "k3.1-pro-highspeed"} {
+	for _, model := range []string{"k3.1-pro", "k3.1-pro-highspeed", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"} {
 		for _, requested := range []string{model, "public-kimi"} {
 			t.Run(model+"/"+requested, func(t *testing.T) {
 				account := kimiK31StripNoneAccount(requested, model)

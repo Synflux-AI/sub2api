@@ -1210,7 +1210,8 @@ func TestAccountDrain_NoStickyTTLRefreshWhileDraining_NormalRefreshWhenNotDraini
 		selNorm, err := svc.selectUnguardedAccountWithLoadAwareness(ctx, &groupID, "gw-normal", "claude-sonnet-4-5", nil, "", 0)
 		require.NoError(t, err)
 		require.Equal(t, int64(2), selNorm.Account.ID)
-		require.Equal(t, 1, cache.refreshCounts["gw-normal"])
+		// 上游已把粘性 TTL 续期移到转发成功之后（handler 层，带 !IsDraining 守卫），选号阶段不再续期。
+		require.Equal(t, 0, cache.refreshCounts["gw-normal"])
 	})
 
 	t.Run("Gemini compat skips refresh while draining and refreshes when active", func(t *testing.T) {

@@ -1171,6 +1171,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 		ClientDisconnect:              clientDisconnect,
 		ImageEndpoint:                 imageCount > 0,
 		ImageCount:                    imageCount,
+		geminiImageOutputObserved:     observedGeminiImageOutputs(c) > 0,
 		ImageSize:                     imageSize,
 		ImageInputSize:                imageInputSize,
 		UpstreamPriceMultiplier:       VertexUpstreamPriceMultiplier(account, mappedModel, ""),
@@ -1804,6 +1805,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 		ClientDisconnect:              clientDisconnect,
 		ImageEndpoint:                 imageCount > 0,
 		ImageCount:                    imageCount,
+		geminiImageOutputObserved:     observedGeminiImageOutputs(c) > 0,
 		ImageSize:                     imageSize,
 		ImageInputSize:                imageInputSize,
 		UpstreamPriceMultiplier:       VertexUpstreamPriceMultiplier(account, mappedModel, cachedContentLocation),
@@ -2406,6 +2408,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponseWithAntigravity(
 	originalModel string,
 	mappedModel string,
 ) (*geminiStreamResult, error) {
+	var counters geminiUsageCounters
 	var usage *ClaudeUsage
 	finished := false
 	observeLine := func(line string) {
@@ -2427,7 +2430,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponseWithAntigravity(
 		}
 		observer.ObserveGemini(unwrappedBytes)
 		observeGeminiImageOutputs(c, unwrappedBytes)
-		if u := extractGeminiUsage(unwrappedBytes); u != nil {
+		if u := counters.observe(unwrappedBytes); u != nil {
 			usage = u
 		}
 		if gjson.GetBytes(unwrappedBytes, "candidates.0.finishReason").String() != "" {
@@ -2509,6 +2512,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(
 	}
 
 	var firstTokenMs *int
+	var counters geminiUsageCounters
 	var usage ClaudeUsage
 	finishReason := ""
 	sawToolUse := false
@@ -2775,7 +2779,7 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(
 			}
 		}
 
-		if u := extractGeminiUsage(unwrappedBytes); u != nil {
+		if u := counters.observe(unwrappedBytes); u != nil {
 			usage = *u
 		}
 
@@ -2964,6 +2968,7 @@ func collectGeminiSSEObserved(cfg *config.Config, body io.Reader, isOAuth bool, 
 	var lastWithParts map[string]any
 	var collectedTextParts []string // Collect all text parts for aggregation
 	var grounding geminiGroundingAccumulator
+	var counters geminiUsageCounters
 	usage := &ClaudeUsage{}
 	stats := geminiSSECollectStats{fallback: &geminiSSEFallbackBody{}}
 
@@ -3004,7 +3009,7 @@ func collectGeminiSSEObserved(cfg *config.Config, body io.Reader, isOAuth bool, 
 					if parsed != nil {
 						last = parsed
 						grounding.Observe(parsed)
-						if u := extractGeminiUsage(rawBytes); u != nil {
+						if u := counters.observe(rawBytes); u != nil {
 							usage = u
 						}
 						if parts := extractGeminiParts(parsed); len(parts) > 0 {
@@ -3300,6 +3305,7 @@ func (s *GeminiMessagesCompatService) handleNativeStreamingResponse(
 	}
 
 	reader := newBoundedSSELineReader(resp.Body, s.cfg)
+	var counters geminiUsageCounters
 	usage := &ClaudeUsage{}
 	observer := upstreamResponseModelObserverFromContext(c)
 	if observer == nil {
@@ -3373,7 +3379,7 @@ func (s *GeminiMessagesCompatService) handleNativeStreamingResponse(
 					if sig, ok := detectGeminiResponseSignal(rawBytes); ok && sig.Kind > best.Kind {
 						best = sig
 					}
-					if u := extractGeminiUsage(rawBytes); u != nil {
+					if u := counters.observe(rawBytes); u != nil {
 						usage = u
 					}
 					observer.ObserveGemini(rawBytes)
@@ -3607,24 +3613,48 @@ func isValidBase64(data string) bool {
 	return err == nil
 }
 
+// Compatible upstreams can mix protobuf field names with the JSON names.
+// A canonical counter of zero is authoritative, even if both names are present.
+func geminiUsageField(obj gjson.Result, name, alias string) gjson.Result {
+	if field := obj.Get(name); field.Type != gjson.Null {
+		return field
+	}
+	return obj.Get(alias)
+}
+
 func extractGeminiUsage(data []byte) *ClaudeUsage {
+	var counters geminiUsageCounters
+	return counters.observe(data)
+}
+
+// Gemini counters are cumulative, but a frame can contain only a subset of
+// them. Keep the raw counts separate so a later cache or thought correction
+// can update the totals without adding a repeated frame twice.
+type geminiUsageCounters struct {
+	prompt, candidates, cached, thoughts, images int
+}
+
+func (c *geminiUsageCounters) observe(data []byte) *ClaudeUsage {
 	usage := gjson.GetBytes(data, "usageMetadata")
+	if usage.Type == gjson.Null {
+		usage = gjson.GetBytes(data, "usage_metadata")
+	}
 	if !usage.IsObject() {
 		return nil
 	}
-	prompt := usage.Get("promptTokenCount")
-	cand := usage.Get("candidatesTokenCount")
-	cached := usage.Get("cachedContentTokenCount")
-	thoughts := usage.Get("thoughtsTokenCount")
+	prompt := geminiUsageField(usage, "promptTokenCount", "prompt_token_count")
+	cand := geminiUsageField(usage, "candidatesTokenCount", "candidates_token_count")
+	cached := geminiUsageField(usage, "cachedContentTokenCount", "cached_content_token_count")
+	thoughts := geminiUsageField(usage, "thoughtsTokenCount", "thoughts_token_count")
 
 	// 从 candidatesTokensDetails 提取 IMAGE 模态 token 数
 	var imageTokens gjson.Result
-	candidateDetails := usage.Get("candidatesTokensDetails")
-	if candidateDetails.Exists() {
+	candidateDetails := geminiUsageField(usage, "candidatesTokensDetails", "candidates_tokens_details")
+	if candidateDetails.IsArray() {
 		candidateDetails.ForEach(func(_, detail gjson.Result) bool {
-			if detail.Get("modality").String() == "IMAGE" {
-				imageTokens = detail.Get("tokenCount")
-				return false
+			if strings.EqualFold(strings.TrimSpace(detail.Get("modality").String()), "IMAGE") {
+				imageTokens = geminiUsageField(detail, "tokenCount", "token_count")
+				return imageTokens.Type == gjson.Null
 			}
 			return true
 		})
@@ -3637,12 +3667,28 @@ func extractGeminiUsage(data []byte) *ClaudeUsage {
 		return nil
 	}
 
-	cacheReadTokens := int(cached.Int())
+	if prompt.Type != gjson.Null {
+		c.prompt = int(prompt.Int())
+	}
+	if cand.Type != gjson.Null {
+		c.candidates = int(cand.Int())
+	}
+	if cached.Type != gjson.Null {
+		c.cached = int(cached.Int())
+	}
+	if thoughts.Type != gjson.Null {
+		c.thoughts = int(thoughts.Int())
+	}
+	if imageTokens.Type != gjson.Null {
+		c.images = int(imageTokens.Int())
+	}
+
+	// Gemini 的 promptTokenCount 包含 cachedContentTokenCount，换算口径见 geminiNetInputTokens。
 	return &ClaudeUsage{
-		InputTokens:          geminiNetInputTokens(int(prompt.Int()), cacheReadTokens),
-		OutputTokens:         int(cand.Int() + thoughts.Int()),
-		CacheReadInputTokens: cacheReadTokens,
-		ImageOutputTokens:    int(imageTokens.Int()),
+		InputTokens:          geminiNetInputTokens(c.prompt, c.cached),
+		OutputTokens:         c.candidates + c.thoughts,
+		CacheReadInputTokens: c.cached,
+		ImageOutputTokens:    c.images,
 	}
 }
 
@@ -4976,20 +5022,81 @@ func (s *GeminiMessagesCompatService) setOpsGeminiImageRequest(c *gin.Context, b
 }
 
 func (s *GeminiMessagesCompatService) extractImageInputSize(body []byte) string {
-	var req struct {
-		GenerationConfig *struct {
-			ImageConfig *struct {
-				ImageSize string `json:"imageSize"`
-			} `json:"imageConfig"`
-		} `json:"generationConfig"`
-	}
-	if err := json.Unmarshal(body, &req); err != nil {
+	return extractGeminiImageInputSize(body)
+}
+
+// extractGeminiImageInputSize extracts image resolution/size from Gemini generateContent
+// and Interactions request bodies (supporting camelCase, snake_case, top-level image_config,
+// and Interactions response_format object/array).
+func extractGeminiImageInputSize(body []byte) string {
+	if len(body) == 0 || !gjson.ValidBytes(body) {
 		return ""
 	}
-
-	if req.GenerationConfig != nil && req.GenerationConfig.ImageConfig != nil {
-		return strings.TrimSpace(req.GenerationConfig.ImageConfig.ImageSize)
+	root := gjson.ParseBytes(body)
+	extractFromImageConfig := func(img gjson.Result) string {
+		if !img.IsObject() {
+			return ""
+		}
+		for _, sizeKey := range []string{"imageSize", "image_size", "resolution"} {
+			if val := strings.TrimSpace(img.Get(sizeKey).String()); val != "" {
+				return val
+			}
+		}
+		return ""
 	}
-
+	extractFromResponseFormat := func(rf gjson.Result) string {
+		if rf.IsObject() {
+			return extractFromImageConfig(rf)
+		}
+		if rf.IsArray() {
+			fallback := ""
+			found := ""
+			rf.ForEach(func(_, item gjson.Result) bool {
+				val := extractFromImageConfig(item)
+				if val == "" {
+					return true
+				}
+				if strings.EqualFold(strings.TrimSpace(item.Get("type").String()), "image") {
+					found = val
+					return false
+				}
+				if fallback == "" {
+					fallback = val
+				}
+				return true
+			})
+			if found != "" {
+				return found
+			}
+			return fallback
+		}
+		return ""
+	}
+	for _, genKey := range []string{"generationConfig", "generation_config"} {
+		gen := root.Get(genKey)
+		if !gen.IsObject() {
+			continue
+		}
+		for _, imgKey := range []string{"imageConfig", "image_config"} {
+			if val := extractFromImageConfig(gen.Get(imgKey)); val != "" {
+				return val
+			}
+		}
+		for _, rfKey := range []string{"responseFormat", "response_format"} {
+			if val := extractFromResponseFormat(gen.Get(rfKey)); val != "" {
+				return val
+			}
+		}
+	}
+	for _, imgKey := range []string{"imageConfig", "image_config"} {
+		if val := extractFromImageConfig(root.Get(imgKey)); val != "" {
+			return val
+		}
+	}
+	for _, rfKey := range []string{"responseFormat", "response_format"} {
+		if val := extractFromResponseFormat(root.Get(rfKey)); val != "" {
+			return val
+		}
+	}
 	return ""
 }

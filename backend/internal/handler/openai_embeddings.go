@@ -293,7 +293,9 @@ func (h *OpenAIGatewayHandler) Embeddings(c *gin.Context) {
 				reqLog.Warn("openai_embeddings.upstream_failover_switching", switchFields...)
 				continue
 			}
-			h.gatewayService.ReportOpenAIAccountScheduleResultWithModel(c.Request.Context(), account, reqModel, openAIAccountScheduleModel(c, account, reqModel, false, result), false, nil, err)
+			if shouldReportOpenAIHTTPAccountFailure(c, err) {
+				h.gatewayService.ReportOpenAIAccountScheduleResultWithModel(c.Request.Context(), account, reqModel, openAIAccountScheduleModel(c, account, reqModel, false, result), false, nil, err)
+			}
 			if c.Writer.Size() == writerSizeBeforeForward {
 				h.errorResponse(c, http.StatusBadGateway, "upstream_error", "Upstream request failed")
 			}

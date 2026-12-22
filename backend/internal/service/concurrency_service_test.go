@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/stretchr/testify/require"
 )
@@ -224,6 +225,25 @@ func TestCleanupStaleProcessSlots_DelegatesWithoutProcessIdentity(t *testing.T) 
 	svc := NewConcurrencyService(cache)
 	require.NoError(t, svc.CleanupStaleProcessSlots(context.Background()))
 	require.Equal(t, 1, cache.cleanupCalls)
+}
+
+func TestProvideConcurrencyServiceStartupSlotCleanupSwitch(t *testing.T) {
+	t.Setenv(SkipStartupSlotCleanupEnv, "")
+	cfg := &config.Config{}
+	cache := &trackingConcurrencyCache{}
+	ProvideConcurrencyService(cache, nil, cfg)
+	require.Equal(t, 1, cache.cleanupCalls, "cleans up stale slots on cold boot by default")
+
+	cfg.Gateway.Scheduling.SkipStartupSlotCleanup = true
+	cache = &trackingConcurrencyCache{}
+	ProvideConcurrencyService(cache, nil, cfg)
+	require.Zero(t, cache.cleanupCalls, "skipped when config flag is enabled")
+
+	cfg.Gateway.Scheduling.SkipStartupSlotCleanup = false
+	t.Setenv(SkipStartupSlotCleanupEnv, "1")
+	cache = &trackingConcurrencyCache{}
+	ProvideConcurrencyService(cache, nil, cfg)
+	require.Zero(t, cache.cleanupCalls, "skipped automatically during hot reload via supervisor env")
 }
 
 func TestAcquireAccountSlot_Success(t *testing.T) {

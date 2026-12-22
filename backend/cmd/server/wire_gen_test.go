@@ -57,8 +57,6 @@ func TestProvideCleanup_WithMinimalDependencies_NoPanic(t *testing.T) {
 		&service.OpsMetricsCollector{},
 		&service.OpsAggregationService{},
 		&service.OpsAlertEvaluatorService{},
-		&service.AccountErrorRateMonitorService{},
-		&service.AccountTTFTMonitorService{},
 		&service.OpsCleanupService{},
 		&service.OpsScheduledReportService{},
 		opsSystemLogSinkSvc,
@@ -75,11 +73,7 @@ func TestProvideCleanup_WithMinimalDependencies_NoPanic(t *testing.T) {
 		proxyExpirySvc,
 		subscriptionExpirySvc,
 		&service.UsageCleanupService{},
-		nil, // proxyBandwidthHistory
-		nil, // accountOAuthUsageHistory
 		idempotencyCleanupSvc,
-		service.NewUsageBillingRetryService(nil, nil, nil, time.Second, 10),
-		nil, // videoTaskSettlement
 		service.NewGeminiCachedContentService(nil, nil, cfg),
 		&service.BatchImageCleanupService{},
 		nil, // batchImageWorker
@@ -110,6 +104,12 @@ func TestProvideCleanup_WithMinimalDependencies_NoPanic(t *testing.T) {
 		nil, // openAIAutoReset
 		nil, // promptAudit
 		nil, // pluginManager
+		&service.AccountErrorRateMonitorService{},
+		&service.AccountTTFTMonitorService{},
+		nil, // proxyBandwidthHistory
+		nil, // accountOAuthUsageHistory
+		service.NewUsageBillingRetryService(nil, nil, nil, time.Second, 10),
+		nil, // videoTaskSettlement
 		nil, // settingService
 		nil, // payloadCapture
 		nil, // contentModeration
@@ -117,5 +117,6 @@ func TestProvideCleanup_WithMinimalDependencies_NoPanic(t *testing.T) {
 
 	require.NotPanics(t, func() {
 		cleanup()
+		cleanup() // idempotent across drain + final cleanup
 	})
 }

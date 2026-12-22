@@ -102,9 +102,15 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 	// 处理错误响应
 	if resp.StatusCode >= 400 {
 		respBody := s.readUpstreamErrorBody(resp)
+		safeguardHit := MarkClaudeSafeguardError(c, claudeAccountPlatform(account), resp.StatusCode, respBody, nil)
+		if safeguardHit {
+			if mark := GetOpsCyberPolicy(c); mark != nil {
+				setOpsUpstreamError(c, resp.StatusCode, mark.Message, truncateString(string(respBody), 2048))
+			}
+		}
 
 		// 429 错误时标记账号限流
-		if resp.StatusCode == http.StatusTooManyRequests {
+		if !safeguardHit && resp.StatusCode == http.StatusTooManyRequests {
 			s.handleUpstreamError(ctx, prefix, account, resp.StatusCode, resp.Header, respBody, originalModel, 0, "", false)
 		}
 		if failoverErr, handled := s.antigravityErrorHandlingRuleOverride(ctx, c, antigravityErrorHandlingRuleInput{
@@ -161,6 +167,7 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 		// 提取 usage
 		upstreamResponseModelObserverFromContext(c).ObserveAnthropic(respBody)
 		usage = s.extractClaudeUsage(respBody)
+		MarkClaudeRefusalPayload(c, claudeAccountPlatform(account), respBody, usage)
 
 		c.Header("Content-Type", resp.Header.Get("Content-Type"))
 		c.Status(http.StatusOK)
@@ -173,6 +180,7 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 
 	return &ForwardResult{
 		Model:                         originalModel,
+		UpstreamModel:                 originalModel,
 		UpstreamResponseModel:         observedUpstreamResponseModel(c),
 		UpstreamResponseModelConflict: observedUpstreamResponseModelConflict(c),
 		Stream:                        claudeReq.Stream,
@@ -185,17 +193,25 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 }
 
 // streamUpstreamResponse 保留旧的测试入口；生产转发使用带规则上下文的版本。
-func (s *AntigravityGatewayService) streamUpstreamResponse(c *gin.Context, resp *http.Response, startTime time.Time) *antigravityStreamResult {
+func (s *AntigravityGatewayService) streamUpstreamResponse(c *gin.Context, resp *http.Response, startTime time.Time, accounts ...*Account) *antigravityStreamResult {
 	ctx := context.Background()
 	if c != nil && c.Request != nil {
 		ctx = c.Request.Context()
 	}
-	result, _ := s.streamUpstreamResponseWithRules(ctx, c, resp, nil, startTime, "")
+	var account *Account
+	if len(accounts) > 0 {
+		account = accounts[0]
+	}
+	result, _ := s.streamUpstreamResponseWithRules(ctx, c, resp, account, startTime, "")
 	return result
 }
 
 // streamUpstreamResponseWithRules 透传上游 SSE 流、执行流内错误规则并提取 Claude usage。
 func (s *AntigravityGatewayService) streamUpstreamResponseWithRules(ctx context.Context, c *gin.Context, resp *http.Response, account *Account, startTime time.Time, reqModel string) (*antigravityStreamResult, error) {
+	platform := PlatformAntigravity
+	if account != nil && strings.TrimSpace(account.Platform) != "" {
+		platform = strings.TrimSpace(account.Platform)
+	}
 	usage := &ClaudeUsage{}
 	var firstTokenMs *int
 	sawTerminalEvent := false
@@ -348,7 +364,11 @@ func (s *AntigravityGatewayService) streamUpstreamResponseWithRules(ctx context.
 					sawTerminalEvent = true
 				}
 				if statusCode, errorBody, message, isError := antigravityStreamErrorPayload(payload); isError {
-					if ruleErr := s.antigravityStreamErrorHandlingRuleOverride(
+					// Claude Safeguard 命中：记标记并跳过规则引擎（同号/换号都会再次被拦截）。
+					safeguardHit := MarkClaudeSafeguardError(c, platform, http.StatusOK, payload, usage)
+					if safeguardHit {
+						UpdateOpsCyberPolicyUsage(c, usage.InputTokens+usage.CacheCreationInputTokens+usage.CacheReadInputTokens, usage.OutputTokens)
+					} else if ruleErr := s.antigravityStreamErrorHandlingRuleOverride(
 						ctx, c, account, resp.Header, statusCode, errorBody, reqModel, message, false, failoverUnsafeOutputForwarded,
 					); ruleErr != nil {
 						return result(false), ruleErr
@@ -373,6 +393,16 @@ func (s *AntigravityGatewayService) streamUpstreamResponseWithRules(ctx context.
 
 			// 尝试从 message_delta 或 message_stop 事件提取 usage
 			s.extractSSEUsage(line, usage)
+			if data, ok := extractAnthropicSSEDataLine(line); ok {
+				trimmedData := []byte(strings.TrimSpace(data))
+				if strings.EqualFold(strings.TrimSpace(gjson.GetBytes(trimmedData, "type").String()), "error") {
+					if MarkClaudeSafeguardError(c, platform, http.StatusOK, trimmedData, usage) {
+						UpdateOpsCyberPolicyUsage(c, usage.InputTokens+usage.CacheCreationInputTokens+usage.CacheReadInputTokens, usage.OutputTokens)
+					}
+				} else if MarkClaudeRefusalPayload(c, platform, trimmedData, usage) {
+					UpdateOpsCyberPolicyUsage(c, usage.InputTokens+usage.CacheCreationInputTokens+usage.CacheReadInputTokens, usage.OutputTokens)
+				}
+			}
 
 			// 透传行
 			if pendingEventLine != "" {

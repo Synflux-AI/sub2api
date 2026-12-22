@@ -740,7 +740,9 @@ func recordGrokMediaUsage(
 		ChannelMappedModel: requestModel,
 	}
 	requestPayloadHash := service.HashUsageRequestPayload(payloadForHash)
-	h.submitOpenAIUsageRecordTask(c.Request.Context(), result, func(ctx context.Context) {
+	// 本路径只提交生图用量（视频改由 video_tasks 服务端结算，请求路径不计费）；
+	// 必提交模式保证队列满时也不丢失已产生的计费。
+	h.submitMandatoryUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
 		if err := h.gatewayService.RecordUsage(ctx, &service.OpenAIRecordUsageInput{
 			PhaseLatency:       phaseLatency,
 			Result:             result,
