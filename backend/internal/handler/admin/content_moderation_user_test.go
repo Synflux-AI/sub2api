@@ -120,3 +120,45 @@ func TestContentModerationCustomerIsolation(t *testing.T) {
 	require.Equal(t, "blocked", repo.filter.Result)
 	require.Equal(t, []int64{12, 12}, repo.ids)
 }
+
+func TestContentModerationEmailOnAutoBanConfig(t *testing.T) {
+	settings := &moderationEngineSettings{}
+	h := NewContentModerationHandler(service.NewContentModerationService(settings, nil, nil, nil, nil, nil, nil, nil))
+	const path = "/api/v1/admin/risk-control/config"
+	router := gin.New()
+	router.GET(path, h.GetConfig)
+	router.PUT(path, h.UpdateConfig)
+
+	getResp := httptest.NewRecorder()
+	router.ServeHTTP(getResp, httptest.NewRequest(http.MethodGet, path, nil))
+	require.Equal(t, http.StatusOK, getResp.Code, getResp.Body.String())
+	var initial struct {
+		Data map[string]any `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(getResp.Body.Bytes(), &initial))
+	require.Equal(t, true, initial.Data["email_on_auto_ban"])
+
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{
+		{`{"email_on_auto_ban":false}`, false},
+		{`{}`, false},
+		{`{"email_on_auto_ban":true}`, true},
+	} {
+		req := httptest.NewRequest(http.MethodPut, path, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+		var stored map[string]any
+		var response struct {
+			Data map[string]any `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(settings.value), &stored))
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+		require.Equal(t, tc.want, stored["email_on_auto_ban"])
+		require.Equal(t, tc.want, response.Data["email_on_auto_ban"])
+	}
+}

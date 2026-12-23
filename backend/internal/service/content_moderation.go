@@ -159,23 +159,26 @@ type ContentModerationConfig struct {
 	BanScope                    string `json:"ban_scope"`
 
 	// ProxyID 指定审计请求使用的代理服务器（IP管理-代理服务器），nil 表示直连。
-	ProxyID                   *int64                       `json:"proxy_id,omitempty"`
-	APIKey                    string                       `json:"api_key,omitempty"`
-	APIKeys                   []string                     `json:"api_keys,omitempty"`
-	TimeoutMS                 int                          `json:"timeout_ms"`
-	SampleRate                int                          `json:"sample_rate"`
-	AllGroups                 bool                         `json:"all_groups"`
-	GroupIDs                  []int64                      `json:"group_ids"`
-	ScopeRules                []ContentModerationScopeRule `json:"scope_rules"`
-	ExcludedUserIDs           []int64                      `json:"excluded_user_ids"`
-	ExcludedAccountIDs        []int64                      `json:"excluded_account_ids,omitempty"`
-	RecordNonHits             bool                         `json:"record_non_hits"`
-	Thresholds                map[string]float64           `json:"thresholds"`
-	WorkerCount               int                          `json:"worker_count"`
-	QueueSize                 int                          `json:"queue_size"`
-	BlockStatus               int                          `json:"block_status"`
-	BlockMessage              string                       `json:"block_message"`
-	EmailOnHit                bool                         `json:"email_on_hit"`
+	ProxyID            *int64                       `json:"proxy_id,omitempty"`
+	APIKey             string                       `json:"api_key,omitempty"`
+	APIKeys            []string                     `json:"api_keys,omitempty"`
+	TimeoutMS          int                          `json:"timeout_ms"`
+	SampleRate         int                          `json:"sample_rate"`
+	AllGroups          bool                         `json:"all_groups"`
+	GroupIDs           []int64                      `json:"group_ids"`
+	ScopeRules         []ContentModerationScopeRule `json:"scope_rules"`
+	ExcludedUserIDs    []int64                      `json:"excluded_user_ids"`
+	ExcludedAccountIDs []int64                      `json:"excluded_account_ids,omitempty"`
+	RecordNonHits      bool                         `json:"record_non_hits"`
+	Thresholds         map[string]float64           `json:"thresholds"`
+	WorkerCount        int                          `json:"worker_count"`
+	QueueSize          int                          `json:"queue_size"`
+	BlockStatus        int                          `json:"block_status"`
+	BlockMessage       string                       `json:"block_message"`
+	EmailOnHit         bool                         `json:"email_on_hit"`
+	// EmailOnAutoBan 控制风控自动封禁类邮件（api_key_disabled / account_disabled）。
+	// 缺省或为 null 时默认开启，避免存量配置升级后意外停发封禁通知。
+	EmailOnAutoBan            *bool                        `json:"email_on_auto_ban"`
 	EmailCooldownMinutes      int                          `json:"email_cooldown_minutes"`
 	EmailDailyLimit           int                          `json:"email_daily_limit"`
 	AutoBanEnabled            bool                         `json:"auto_ban_enabled"`
@@ -227,6 +230,7 @@ type ContentModerationConfigView struct {
 	BlockStatus                    int                                     `json:"block_status"`
 	BlockMessage                   string                                  `json:"block_message"`
 	EmailOnHit                     bool                                    `json:"email_on_hit"`
+	EmailOnAutoBan                 bool                                    `json:"email_on_auto_ban"`
 	EmailCooldownMinutes           int                                     `json:"email_cooldown_minutes"`
 	EmailDailyLimit                int                                     `json:"email_daily_limit"`
 	AutoBanEnabled                 bool                                    `json:"auto_ban_enabled"`
@@ -344,6 +348,7 @@ type UpdateContentModerationConfigInput struct {
 	BlockStatus                    *int                          `json:"block_status"`
 	BlockMessage                   *string                       `json:"block_message"`
 	EmailOnHit                     *bool                         `json:"email_on_hit"`
+	EmailOnAutoBan                 *bool                         `json:"email_on_auto_ban"`
 	EmailCooldownMinutes           *int                          `json:"email_cooldown_minutes"`
 	EmailDailyLimit                *int                          `json:"email_daily_limit"`
 	AutoBanEnabled                 *bool                         `json:"auto_ban_enabled"`
@@ -858,6 +863,9 @@ func (s *ContentModerationService) UpdateConfig(ctx context.Context, input Updat
 	}
 	if input.EmailOnHit != nil {
 		cfg.EmailOnHit = *input.EmailOnHit
+	}
+	if input.EmailOnAutoBan != nil {
+		cfg.EmailOnAutoBan = cloneBoolPtr(input.EmailOnAutoBan)
 	}
 	if input.EmailCooldownMinutes != nil {
 		if *input.EmailCooldownMinutes < 0 || *input.EmailCooldownMinutes > maxContentModerationEmailCooldownMinutes {
@@ -2732,6 +2740,7 @@ func defaultContentModerationConfig() *ContentModerationConfig {
 		BlockStatus:               defaultContentModerationBlockHTTPStatus,
 		BlockMessage:              defaultContentModerationBlockMessage,
 		EmailOnHit:                true,
+		EmailOnAutoBan:            boolPtr(true),
 		EmailCooldownMinutes:      defaultContentModerationEmailCooldownMinutes,
 		EmailDailyLimit:           defaultContentModerationEmailDailyLimit,
 		AutoBanEnabled:            false,
@@ -2762,6 +2771,7 @@ func cloneContentModerationConfig(cfg *ContentModerationConfig) *ContentModerati
 		clone.TypeSafe = cfg.engineProfile(ContentModerationEngineTypeSafe)
 	}
 	clone.ProxyID = cloneInt64Ptr(cfg.ProxyID)
+	clone.EmailOnAutoBan = cloneBoolPtr(cfg.EmailOnAutoBan)
 	clone.APIKeys = append([]string(nil), cfg.APIKeys...)
 	clone.GroupIDs = append([]int64(nil), cfg.GroupIDs...)
 	clone.ScopeRules = cloneScopeRules(cfg.ScopeRules)
@@ -2837,6 +2847,9 @@ func (cfg *ContentModerationConfig) normalize() {
 		cfg.EmailCooldownMinutes = 0
 	} else if cfg.EmailCooldownMinutes > maxContentModerationEmailCooldownMinutes {
 		cfg.EmailCooldownMinutes = maxContentModerationEmailCooldownMinutes
+	}
+	if cfg.EmailOnAutoBan == nil {
+		cfg.EmailOnAutoBan = boolPtr(true)
 	}
 	if cfg.EmailDailyLimit < 0 {
 		cfg.EmailDailyLimit = 0
@@ -3140,6 +3153,7 @@ func (s *ContentModerationService) configView(cfg *ContentModerationConfig) *Con
 		BlockStatus:                    cfg.BlockStatus,
 		BlockMessage:                   cfg.BlockMessage,
 		EmailOnHit:                     cfg.EmailOnHit,
+		EmailOnAutoBan:                 cfg.emailOnAutoBanEnabled(),
 		EmailCooldownMinutes:           cfg.EmailCooldownMinutes,
 		EmailDailyLimit:                cfg.EmailDailyLimit,
 		BanScope:                       cfg.BanScope,
@@ -3677,7 +3691,19 @@ func cloneFloatMap(in map[string]float64) map[string]float64 {
 	return out
 }
 
+func (cfg *ContentModerationConfig) emailOnAutoBanEnabled() bool {
+	return cfg == nil || cfg.EmailOnAutoBan == nil || *cfg.EmailOnAutoBan
+}
+
 func cloneInt64Ptr(in *int64) *int64 {
+	if in == nil {
+		return nil
+	}
+	v := *in
+	return &v
+}
+
+func cloneBoolPtr(in *bool) *bool {
 	if in == nil {
 		return nil
 	}

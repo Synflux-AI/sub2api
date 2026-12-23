@@ -970,6 +970,13 @@
                 </template>
                 <Toggle v-model="configForm.email_on_hit" />
               </div>
+              <div class="flex items-center justify-between gap-4 rounded-lg border border-gray-100 p-4 dark:border-dark-700 lg:col-span-2">
+                <div>
+                  <p class="text-sm font-medium text-gray-900 dark:text-white">{{ t('admin.riskControl.emailOnAutoBan') }}</p>
+                  <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.riskControl.emailOnAutoBanHint') }}</p>
+                </div>
+                <Toggle v-model="configForm.email_on_auto_ban" data-test="email-on-auto-ban-toggle" :aria-label="t('admin.riskControl.emailOnAutoBan')" />
+              </div>
               <div class="flex items-center justify-between rounded-lg border border-gray-100 p-4 dark:border-dark-700">
                 <div>
                   <p class="text-sm font-medium text-gray-900 dark:text-white">{{ t('admin.riskControl.autoBan') }}</p>
@@ -1422,6 +1429,7 @@ const configForm = reactive({
   block_status: 403,
   block_message: defaultBlockMessage(),
   email_on_hit: true,
+  email_on_auto_ban: true,
   email_cooldown_minutes: 30,
   email_daily_limit: 3,
   auto_ban_enabled: false,
@@ -2002,6 +2010,7 @@ function applyConfig(config: ContentModerationConfig) {
   configForm.block_status = config.block_status || 403
   configForm.block_message = config.block_message || defaultBlockMessage()
   configForm.email_on_hit = config.email_on_hit ?? true
+  configForm.email_on_auto_ban = config.email_on_auto_ban ?? true
   configForm.email_cooldown_minutes = config.email_cooldown_minutes ?? 30
   configForm.email_daily_limit = config.email_daily_limit ?? 3
   configForm.auto_ban_enabled = config.auto_ban_enabled ?? false
@@ -2220,6 +2229,7 @@ async function saveConfig() {
       block_status: Number(configForm.block_status) || 403,
       block_message: configForm.block_message || defaultBlockMessage(),
       email_on_hit: configForm.email_on_hit,
+      email_on_auto_ban: configForm.email_on_auto_ban,
       email_cooldown_minutes: configForm.email_on_hit ? emailCooldown : undefined,
       email_daily_limit: configForm.email_on_hit ? emailDailyLimit : undefined,
       auto_ban_enabled: configForm.auto_ban_enabled,
