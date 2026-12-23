@@ -60,6 +60,7 @@ type contentModerationConfigRequest struct {
 	BlockStatus          *int                                  `json:"block_status"`
 	BlockMessage         *string                               `json:"block_message"`
 	EmailOnHit           *bool                                 `json:"email_on_hit"`
+	EmailOnAutoBan       *bool                                 `json:"email_on_auto_ban"`
 	EmailCooldownMinutes *int                                  `json:"email_cooldown_minutes"`
 	EmailDailyLimit      *int                                  `json:"email_daily_limit"`
 	AutoBanEnabled       *bool                                 `json:"auto_ban_enabled"`
@@ -153,6 +154,7 @@ func (h *ContentModerationHandler) UpdateConfig(c *gin.Context) {
 		BlockStatus:                    req.BlockStatus,
 		BlockMessage:                   req.BlockMessage,
 		EmailOnHit:                     req.EmailOnHit,
+		EmailOnAutoBan:                 req.EmailOnAutoBan,
 		EmailCooldownMinutes:           req.EmailCooldownMinutes,
 		EmailDailyLimit:                req.EmailDailyLimit,
 		BanScope:                       req.BanScope,

@@ -45,8 +45,14 @@ func moderationEvent(cfg *ContentModerationConfig, l *ContentModerationLog) stri
 	}
 	switch l.AutoBannedScope {
 	case "user":
+		if !cfg.emailOnAutoBanEnabled() {
+			return ""
+		}
 		return NotificationEmailEventContentModerationDisabled
 	case "api_key":
+		if !cfg.emailOnAutoBanEnabled() {
+			return ""
+		}
 		return NotificationEmailEventContentModerationAPIKeyDisabled
 	}
 	if !cfg.EmailOnHit {
