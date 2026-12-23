@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ingresssource"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -223,6 +224,9 @@ func buildSeedanceURL(base string, endpoint GrokMediaEndpoint, taskID string) (s
 
 // seedanceContentProxyURL 构造本站成片下载地址，沿用客户端请求的路径前缀
 // （/api/v3、/v3、/v1 或无前缀），并补全为绝对地址，客户端可直接 curl -L。
+// 域名优先取入口网关注入的客户实际访问域名（X-Linky-Ingress-Host，经 ingresssource
+// 清洗后透传到请求 context），避免在边缘网关/CDN 回源时把源站 Host 返回给客户；
+// 缺失或不是合法主机名时回退到请求 Host。
 func seedanceContentProxyURL(c *gin.Context, upstreamTaskID string) string {
 	if c == nil || c.Request == nil || c.Request.URL == nil || strings.TrimSpace(upstreamTaskID) == "" {
 		return ""
@@ -233,7 +237,10 @@ func seedanceContentProxyURL(c *gin.Context, upstreamTaskID string) string {
 		prefix = path[:idx]
 	}
 	rel := prefix + "/contents/generations/tasks/" + url.PathEscape(upstreamTaskID) + "/content"
-	host := strings.TrimSpace(c.Request.Host)
+	host := seedanceIngressHost(c.Request.Context())
+	if host == "" {
+		host = strings.TrimSpace(c.Request.Host)
+	}
 	if host == "" {
 		return rel
 	}
@@ -242,6 +249,27 @@ func seedanceContentProxyURL(c *gin.Context, upstreamTaskID string) string {
 		scheme = "https"
 	}
 	return scheme + "://" + host + rel
+}
+
+// seedanceIngressHost 返回可用于拼接绝对地址的入口域名：仅接受 host 或 host:port
+// （含 [IPv6]:port），带路径、userinfo、查询串、片段等任何额外成分一律不采信。
+func seedanceIngressHost(ctx context.Context) string {
+	host := ingresssource.HostFromContext(ctx)
+	if host == "" {
+		return ""
+	}
+	for _, r := range host {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '.', r == '-', r == ':', r == '[', r == ']':
+		default:
+			return ""
+		}
+	}
+	u, err := url.Parse("http://" + host)
+	if err != nil || u.Host != host || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return ""
+	}
+	return host
 }
 
 // rewriteSeedanceStatusBody 隐藏上游信息：content.video_url 改写为本站下载地址，

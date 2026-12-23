@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ingresssource"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 )
@@ -126,4 +127,58 @@ func TestSeedancePreservesUpstreamErrorsWithoutRetry(t *testing.T) {
 	require.Equal(t, 429, w.Code)
 	require.Contains(t, w.Body.String(), "QuotaExceeded")
 	require.Len(t, upstream.requests, 1)
+}
+
+func TestSeedanceContentProxyURLIngressHost(t *testing.T) {
+	prefixes := []string{"/api/v3", "/v3", "/v1", ""}
+	cases := []struct {
+		name        string
+		ingressHost string
+		proto       string
+		wantHost    string
+		wantScheme  string
+	}{
+		{name: "ingress host preferred", ingressHost: "api.example.com", proto: "https", wantHost: "api.example.com", wantScheme: "https"},
+		{name: "ingress host normalized", ingressHost: "  API.Example.COM ", proto: "https", wantHost: "api.example.com", wantScheme: "https"},
+		{name: "ingress host with port", ingressHost: "api.example.com:8443", proto: "https", wantHost: "api.example.com:8443", wantScheme: "https"},
+		{name: "ingress ipv6 with port", ingressHost: "[2001:db8::1]:8443", wantHost: "[2001:db8::1]:8443", wantScheme: "http"},
+		{name: "no ingress falls back to host", wantHost: "origin.example.com", wantScheme: "http"},
+		{name: "no ingress keeps forwarded proto", proto: "https", wantHost: "origin.example.com", wantScheme: "https"},
+		{name: "ingress with path rejected", ingressHost: "api.example.com/evil", proto: "https", wantHost: "origin.example.com", wantScheme: "https"},
+		{name: "ingress with userinfo rejected", ingressHost: "user@api.example.com", wantHost: "origin.example.com", wantScheme: "http"},
+		{name: "ingress with query rejected", ingressHost: "api.example.com?x=1", wantHost: "origin.example.com", wantScheme: "http"},
+		{name: "ingress with fragment rejected", ingressHost: "api.example.com#x", wantHost: "origin.example.com", wantScheme: "http"},
+		{name: "ingress with scheme rejected", ingressHost: "https://api.example.com", wantHost: "origin.example.com", wantScheme: "http"},
+		{name: "ingress with backslash rejected", ingressHost: `api.example.com\evil`, wantHost: "origin.example.com", wantScheme: "http"},
+		{name: "ingress with bad port rejected", ingressHost: "api.example.com:abc", wantHost: "origin.example.com", wantScheme: "http"},
+		{name: "ingress port only rejected", ingressHost: ":8443", wantHost: "origin.example.com", wantScheme: "http"},
+	}
+	for _, prefix := range prefixes {
+		for _, tc := range cases {
+			t.Run(prefix+"/"+tc.name, func(t *testing.T) {
+				headers := map[string]string{}
+				if tc.proto != "" {
+					headers["X-Forwarded-Proto"] = tc.proto
+				}
+				c, _ := grokMediaContentTestContext(http.MethodGet, prefix+"/contents/generations/tasks/task-1", headers)
+				c.Request.Host = "origin.example.com"
+				if tc.ingressHost != "" {
+					c.Request = c.Request.WithContext(ingresssource.WithContext(c.Request.Context(), tc.ingressHost, ""))
+				}
+				want := tc.wantScheme + "://" + tc.wantHost + prefix + "/contents/generations/tasks/task-1/content"
+				require.Equal(t, want, seedanceContentProxyURL(c, "task-1"))
+			})
+		}
+	}
+}
+
+func TestSeedanceStatusVideoURLUsesIngressHost(t *testing.T) {
+	svc := &OpenAIGatewayService{httpUpstream: &grokMediaContentUpstreamStub{response: grokMediaContentStatusResponse(`{"id":"task-1","status":"succeeded","content":{"video_url":"https://upstream.example.com/v.mp4"},"usage":{"completion_tokens":1}}`)}}
+	c, w := grokMediaContentTestContext(http.MethodGet, "/api/v3/contents/generations/tasks/task-1", map[string]string{"X-Forwarded-Proto": "https"})
+	c.Request.Host = "origin.example.com"
+	c.Request = c.Request.WithContext(ingresssource.WithContext(c.Request.Context(), "api.example.com", ""))
+	_, err := svc.ForwardSeedance(c.Request.Context(), c, seedanceTestAccount(), SeedanceEndpointStatus, VideoTaskOwner{}, "seedance:task-1", nil)
+	require.NoError(t, err)
+	require.Equal(t, "https://api.example.com/api/v3/contents/generations/tasks/task-1/content", gjson.Get(w.Body.String(), "content.video_url").String())
+	require.NotContains(t, w.Body.String(), "origin.example.com")
 }
