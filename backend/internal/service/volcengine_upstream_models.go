@@ -2,7 +2,7 @@ package service
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -23,9 +23,27 @@ func buildVolcengineModelsURL(base string) string {
 	return volcengineArkAPIBase(base) + "/models"
 }
 
+// buildVolcengineOpenAICompatModelsURL 返回 OpenAI 兼容模型列表地址：去掉 base_url 末尾的
+// /api/v3 或 /v3 后拼 /v1/models。New API 等第三方中转只透传方舟媒体接口，模型列表走这里。
+func buildVolcengineOpenAICompatModelsURL(base string) string {
+	base = strings.TrimRight(base, "/")
+	for _, suffix := range []string{"/api/v3", "/v3"} {
+		if strings.HasSuffix(base, suffix) {
+			base = strings.TrimSuffix(base, suffix)
+			break
+		}
+	}
+	return buildV1ModelsURL(base)
+}
+
 // buildVolcengineUpstreamModelsRequest 用账号 API Key 构造方舟模型列表请求。
-// volcengine 账号只有配置了 base_url 才可调度，这里同样要求 base_url，不猜测区域默认值。
 func (s *AccountTestService) buildVolcengineUpstreamModelsRequest(ctx context.Context, account *Account) (*http.Request, error) {
+	return s.buildVolcengineModelsRequest(ctx, account, buildVolcengineModelsURL)
+}
+
+// buildVolcengineModelsRequest 按 buildURL 构造模型列表请求。
+// volcengine 账号只有配置了 base_url 才可调度，这里同样要求 base_url，不猜测区域默认值。
+func (s *AccountTestService) buildVolcengineModelsRequest(ctx context.Context, account *Account, buildURL func(string) string) (*http.Request, error) {
 	if account.Type != AccountTypeAPIKey {
 		return nil, newUpstreamModelSyncUnsupportedError(
 			fmt.Sprintf("Unsupported Volcengine account type for upstream model sync: %s", account.Type), nil,
@@ -44,7 +62,7 @@ func (s *AccountTestService) buildVolcengineUpstreamModelsRequest(ctx context.Co
 		return nil, newUpstreamModelSyncConfigError("Invalid Volcengine base URL", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, buildVolcengineModelsURL(normalizedBaseURL), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, buildURL(normalizedBaseURL), nil)
 	if err != nil {
 		return nil, newUpstreamModelSyncConfigError("Invalid Volcengine model list URL", err)
 	}
@@ -54,34 +72,73 @@ func (s *AccountTestService) buildVolcengineUpstreamModelsRequest(ctx context.Co
 	return req, nil
 }
 
-// volcengineServedModelDomains 是 volcengine 账号实际承接的方舟模型领域：
-// 账号只服务 Seedream 生图与 Seedance 视频任务入口，文本/向量等模型无法经它调度。
-var volcengineServedModelDomains = map[string]struct{}{
-	"imagegeneration": {},
-	"videogeneration": {},
+// fetchVolcengineUpstreamModels 拉取 key 可用的全部模型，不按用途过滤。
+// 先请求方舟 /api/v3/models；该路径不存在（404/405）或返回的不是 JSON（第三方中转对
+// 未知路径回落到网页）时，改请求 OpenAI 兼容的 /v1/models。鉴权、限流与 5xx 等错误直接
+// 返回，避免第二次请求掩盖真实原因。
+func (s *AccountTestService) fetchVolcengineUpstreamModels(ctx context.Context, account *Account) ([]string, []byte, *http.Request, error) {
+	req, err := s.buildVolcengineUpstreamModelsRequest(ctx, account)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	models, body, err := s.readVolcengineModelList(req, account)
+	if err == nil || !volcengineModelListShouldTryOpenAICompat(err) {
+		return models, body, req, err
+	}
+
+	compatReq, buildErr := s.buildVolcengineModelsRequest(ctx, account, buildVolcengineOpenAICompatModelsURL)
+	if buildErr != nil {
+		return nil, nil, req, buildErr
+	}
+	models, body, compatErr := s.readVolcengineModelList(compatReq, account)
+	if compatErr == nil {
+		return models, body, compatReq, nil
+	}
+	return nil, nil, compatReq, &UpstreamModelSyncError{
+		Kind: UpstreamModelSyncErrorUpstream,
+		Message: fmt.Sprintf(
+			"The base URL does not provide a model list at /api/v3/models (%s) or /v1/models (%s)",
+			volcengineModelListFailureSummary(err), volcengineModelListFailureSummary(compatErr),
+		),
+		StatusCode: upstreamModelSyncStatusCode(compatErr),
+		Err:        errors.Join(err, compatErr),
+	}
 }
 
-// extractVolcengineUpstreamModelIDs 解析方舟模型列表，仅保留生图与视频模型。
-// 未携带 domain 的条目无法判定用途，保守保留，交由管理员取舍。
-func extractVolcengineUpstreamModelIDs(body []byte) ([]string, error) {
-	var response struct {
-		Data []struct {
-			ID     string `json:"id"`
-			Domain string `json:"domain"`
-		} `json:"data"`
+// errVolcengineModelListNotJSON 标记 2xx 但响应体不是模型列表 JSON 的情况。
+var errVolcengineModelListNotJSON = errors.New("volcengine model list response was not valid JSON")
+
+func (s *AccountTestService) readVolcengineModelList(req *http.Request, account *Account) ([]string, []byte, error) {
+	body, err := s.readUpstreamModelsResponse(req, account)
+	if err != nil {
+		return nil, nil, err
 	}
-	if err := json.Unmarshal(body, &response); err != nil {
-		return nil, fmt.Errorf("parse volcengine model list: %w", err)
+	models, err := extractUpstreamModelIDs(body)
+	if err != nil {
+		return nil, nil, newUpstreamModelSyncUpstreamError(
+			"Upstream model list response was not valid JSON", errors.Join(errVolcengineModelListNotJSON, err),
+		)
 	}
-	models := make([]string, 0, len(response.Data))
-	for _, entry := range response.Data {
-		domain := strings.ToLower(strings.TrimSpace(entry.Domain))
-		if domain != "" {
-			if _, served := volcengineServedModelDomains[domain]; !served {
-				continue
-			}
-		}
-		models = append(models, entry.ID)
+	if len(models) == 0 {
+		return nil, nil, newUpstreamModelSyncUpstreamError("Upstream returned no supported models", nil)
 	}
-	return dedupeAndSortModelIDs(models), nil
+	return models, body, nil
+}
+
+func volcengineModelListShouldTryOpenAICompat(err error) bool {
+	return upstreamModelListEndpointUnsupported(err) || errors.Is(err, errVolcengineModelListNotJSON)
+}
+
+func volcengineModelListFailureSummary(err error) string {
+	if statusCode := upstreamModelSyncStatusCode(err); statusCode > 0 {
+		return fmt.Sprintf("HTTP %d", statusCode)
+	}
+	if errors.Is(err, errVolcengineModelListNotJSON) {
+		return "non-JSON response"
+	}
+	var syncErr *UpstreamModelSyncError
+	if errors.As(err, &syncErr) {
+		return syncErr.SafeMessage()
+	}
+	return "request failed"
 }

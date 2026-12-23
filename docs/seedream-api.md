@@ -9,7 +9,7 @@
 1. **账号**：账号管理 → 新建 → 选择 **Volcengine** 平台，只有 API Key 一种类型。
    - Base URL 必填，可填源站（`https://upstream.example.com`）、代理前缀，或完整的 `.../api/v3`，网关统一拼接为 `{base}/api/v3/images/generations`。
    - 按需配置模型映射：公开模型名 → 上游模型名 / 推理接入点。
-   - 白名单模式下可点「同步上游模型」：网关用账号 API Key 请求 `GET {base}/api/v3/models`，只合并 `domain` 为 `ImageGeneration` / `VideoGeneration` 的模型（未带 `domain` 的条目保留），文本、向量等模型会被过滤。新建账号时需先填好 Base URL 与 API Key。
+   - 白名单模式下可点「同步上游模型」：网关用账号 API Key 先请求 `GET {base}/api/v3/models`；该路径返回 404/405 或响应不是 JSON（常见于只转发方舟媒体接口的第三方中转）时，改请求 OpenAI 兼容的 `GET {去掉 /api/v3 或 /v3 后的 base}/v1/models`。返回的模型全部合并，不按用途过滤；账号仍只承接下文所述的方舟原生入口，白名单中的文本模型不会经该账号调度。两个接口都不可用时直接报错，不会用已配置的白名单冒充上游结果。鉴权失败、限流或上游 5xx 不会再尝试第二个接口。新建账号时需先填好 Base URL 与 API Key。
    - `volcengine` 账号只服务方舟原生入口（本入口与 [Seedance 视频任务](seedance-api.md)），不会被 Chat / Responses / Messages 等文本入口选中。两类请求共用同一账号时共享并发与冷却，需要隔离时可分别建账号与分组。
 2. **分组**：新建 `volcengine` 平台分组（或在组合分组中加入 `volcengine` 账号），新建 `volcengine` 分组默认已开启「允许当前分组生图」，可在分组表单的「图片生成计费」中关闭；组合分组需手动开启。
 3. **定价**：在渠道定价（或分组模型定价）中为模型新增一条「图片」模式条目，并填写下方「按像素分档计价」。**未配置像素档位的模型，入口直接返回 403**，避免按 0 元或按尺寸档旧口径计费。
