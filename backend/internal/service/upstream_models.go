@@ -237,7 +237,10 @@ func (s *AccountTestService) SyncUpstreamModelCatalog(ctx context.Context, accou
 	liveListAvailable := err == nil
 	if err != nil {
 		configuredModels := configuredUpstreamModelsForCapabilitySync(account)
-		if !upstreamModelListEndpointUnsupported(err) || len(configuredModels) == 0 {
+		// 已配置模型回退只服务能力补全；volcengine 不做能力补全，回退只会把白名单
+		// 冒充成上游结果，因此列表拿不到时如实报错。
+		if !upstreamModelListEndpointUnsupported(err) || len(configuredModels) == 0 ||
+			(account != nil && account.Platform == PlatformVolcengine) {
 			s.keepGrokCatalogFailure(ctx, account, grokObservation)
 			return nil, err
 		}
@@ -831,6 +834,10 @@ func (s *AccountTestService) fetchUpstreamModelListRequest(ctx context.Context, 
 		return models, nil, nil, err
 	}
 
+	if account.Platform == PlatformVolcengine {
+		return s.fetchVolcengineUpstreamModels(ctx, account)
+	}
+
 	req, err := s.buildUpstreamModelsRequest(ctx, account)
 	if err != nil {
 		return nil, nil, nil, err
@@ -844,8 +851,6 @@ func (s *AccountTestService) fetchUpstreamModelListRequest(ctx context.Context, 
 	extractModels := extractUpstreamModelIDs
 	if account.IsGrok() {
 		extractModels = extractGrokUpstreamModelIDs
-	} else if account.Platform == PlatformVolcengine {
-		extractModels = extractVolcengineUpstreamModelIDs
 	}
 	models, err := extractModels(body)
 	if err != nil {
@@ -1010,8 +1015,6 @@ func (s *AccountTestService) buildUpstreamModelsRequest(ctx context.Context, acc
 	switch {
 	case account.Platform == PlatformAntigravity:
 		return s.buildAntigravityAPIKeyModelsRequest(ctx, account)
-	case account.Platform == PlatformVolcengine:
-		return s.buildVolcengineUpstreamModelsRequest(ctx, account)
 	case account.IsGrok():
 		return s.buildGrokUpstreamModelsRequest(ctx, account)
 	case account.IsOpenAI() || account.IsMultiProtocolAPIKey():
