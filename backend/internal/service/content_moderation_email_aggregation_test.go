@@ -334,4 +334,103 @@ func TestModerationEmailOnAutoBan_DisabledSkipsBanEmailsPreservingSideEffectsAnd
 		require.True(t, cyberLog.EmailSent)
 		require.Equal(t, int64(2), smtp.messageCount())
 	})
+
+	t.Run("disabled suppresses multi-key escalation ban email under api_key scope", func(t *testing.T) {
+		settings := newNotificationEmailMemorySettingRepo()
+		smtp := startNotificationEmailTestSMTPServer(t)
+		require.NoError(t, settings.SetMultiple(ctx, smtp.settings()))
+		emailSvc := NewEmailService(settings, nil)
+		NewNotificationEmailService(settings, emailSvc)
+
+		cfg := defaultContentModerationConfig()
+		cfg.AutoBanEnabled, cfg.BanScope, cfg.BanThreshold, cfg.EmailOnHit = true, "api_key", 1, true
+		cfg.EmailOnAutoBan = boolPtr(false)
+		cfg.EmailCooldownMinutes, cfg.EmailDailyLimit = 0, 0
+		rawCfg, err := json.Marshal(cfg)
+		require.NoError(t, err)
+		require.NoError(t, settings.SetMultiple(ctx, map[string]string{
+			SettingKeyRiskControlEnabled: "true", SettingKeyContentModerationConfig: string(rawCfg),
+		}))
+
+		repo := &moderationMailRepo{}
+		cache := &contentModerationTestAuthCacheInvalidator{}
+		users := &contentModerationTestUserRepo{user: &User{ID: 501, Role: RoleUser, Status: StatusActive}}
+		svc := NewContentModerationService(settings, repo, nil, nil, users, nil, cache, emailSvc)
+		t.Cleanup(svc.Stop)
+
+		kid := int64(51)
+		log := newContentModerationFlaggedLog(501)
+		log.APIKeyID, log.UserEmail = &kid, "user@example.com"
+		log.PenaltyID = t.Name()
+		t.Cleanup(func() { moderationMailClaims.Delete(log.PenaltyID) })
+		svc.persistContentModerationLog(ctx, cfg, log, "", false, true)
+
+		require.True(t, log.AutoBanned)
+		require.Equal(t, "user", log.AutoBannedScope)
+		require.False(t, log.EmailSent)
+		require.Equal(t, []string{"key-value"}, cache.keys)
+		require.Len(t, repo.logs, 1)
+		require.Equal(t, "user", repo.logs[0].AutoBannedScope)
+		require.Zero(t, smtp.messageCount())
+	})
+
+	for _, tc := range []struct {
+		name               string
+		scope              string
+		role               string
+		cyberFirst         bool
+		excludeCyberBanCnt bool
+	}{
+		{name: "shared penaltyID persist user ban then cyber sends no email", scope: "user", role: RoleUser, cyberFirst: false},
+		{name: "shared penaltyID cyber user ban then persist sends no email", scope: "user", role: RoleUser, cyberFirst: true},
+		{name: "shared penaltyID persist api_key ban then cyber sends no email", scope: "user", role: RoleAdmin, cyberFirst: false, excludeCyberBanCnt: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings := newNotificationEmailMemorySettingRepo()
+			smtp := startNotificationEmailTestSMTPServer(t)
+			require.NoError(t, settings.SetMultiple(ctx, smtp.settings()))
+			emailSvc := NewEmailService(settings, nil)
+			NewNotificationEmailService(settings, emailSvc)
+
+			cfg := defaultContentModerationConfig()
+			cfg.AutoBanEnabled, cfg.BanScope, cfg.BanThreshold, cfg.EmailOnHit = true, tc.scope, 1, true
+			cfg.CyberPolicyExcludeFromBanCount = tc.excludeCyberBanCnt
+			cfg.EmailOnAutoBan = boolPtr(false)
+			cfg.EmailCooldownMinutes, cfg.EmailDailyLimit = 0, 0
+			rawCfg, err := json.Marshal(cfg)
+			require.NoError(t, err)
+			require.NoError(t, settings.SetMultiple(ctx, map[string]string{
+				SettingKeyRiskControlEnabled: "true", SettingKeyContentModerationConfig: string(rawCfg),
+			}))
+
+			repo := &moderationMailRepo{}
+			users := &contentModerationTestUserRepo{user: &User{ID: 601, Role: tc.role, Status: StatusActive}}
+			svc := NewContentModerationService(settings, repo, nil, nil, users, nil, nil, emailSvc)
+			t.Cleanup(svc.Stop)
+
+			kid := int64(61)
+			penaltyID := t.Name()
+			t.Cleanup(func() { moderationMailClaims.Delete(penaltyID) })
+			log := newContentModerationFlaggedLog(601)
+			log.APIKeyID, log.UserEmail, log.PenaltyID = &kid, "shared@example.com", penaltyID
+			upstream := CyberPolicyRecordInput{UserID: 601, APIKeyID: kid, UserEmail: "shared@example.com", Model: "gpt-5", PenaltyID: penaltyID}
+
+			if tc.cyberFirst {
+				svc.RecordCyberPolicyEvent(ctx, upstream)
+				svc.persistContentModerationLog(ctx, cfg, log, "", false, true)
+			} else {
+				svc.persistContentModerationLog(ctx, cfg, log, "", false, true)
+				svc.RecordCyberPolicyEvent(ctx, upstream)
+			}
+
+			require.False(t, log.EmailSent)
+			require.False(t, claimModerationMail(penaltyID, NotificationEmailEventContentModerationViolation))
+			require.False(t, claimModerationMail(penaltyID, NotificationEmailEventCyberPolicyNotice))
+			require.Len(t, repo.logs, 2)
+			for _, persisted := range repo.logs {
+				require.False(t, persisted.EmailSent)
+			}
+			require.Zero(t, smtp.messageCount())
+		})
+	}
 }

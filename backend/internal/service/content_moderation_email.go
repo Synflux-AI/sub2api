@@ -39,37 +39,43 @@ type ModerationMailStatus struct {
 	Admin, AccountDisabled, KeyActive bool
 }
 
-func moderationEvent(cfg *ContentModerationConfig, l *ContentModerationLog) string {
+func moderationEventForLog(cfg *ContentModerationConfig, l *ContentModerationLog) (event string, suppressed bool) {
 	if !l.Flagged || l.Mode == ContentModerationModeCyberLogOnly || l.Mode == ContentModerationModeRiskControlLogOnly {
-		return ""
+		return "", false
 	}
 	switch l.AutoBannedScope {
 	case "user":
-		if !cfg.emailOnAutoBanEnabled() {
-			return ""
-		}
-		return NotificationEmailEventContentModerationDisabled
+		return NotificationEmailEventContentModerationDisabled, !cfg.emailOnAutoBanEnabled()
 	case "api_key":
-		if !cfg.emailOnAutoBanEnabled() {
-			return ""
-		}
-		return NotificationEmailEventContentModerationAPIKeyDisabled
+		return NotificationEmailEventContentModerationAPIKeyDisabled, !cfg.emailOnAutoBanEnabled()
 	}
 	if !cfg.EmailOnHit {
-		return ""
+		return "", false
 	}
 	if l.Action == ContentModerationActionCyberPolicy {
-		return NotificationEmailEventCyberPolicyNotice
+		return NotificationEmailEventCyberPolicyNotice, false
 	}
-	return NotificationEmailEventContentModerationViolation
+	return NotificationEmailEventContentModerationViolation, false
+}
+
+func moderationEvent(cfg *ContentModerationConfig, l *ContentModerationLog) string {
+	event, suppressed := moderationEventForLog(cfg, l)
+	if suppressed {
+		return ""
+	}
+	return event
 }
 
 func (s *ContentModerationService) sendFlaggedNotificationSideEffects(ctx context.Context, cfg *ContentModerationConfig, l *ContentModerationLog) {
 	if cfg == nil || s.emailService == nil || strings.TrimSpace(l.UserEmail) == "" {
 		return
 	}
-	event := moderationEvent(cfg, l)
+	event, suppressed := moderationEventForLog(cfg, l)
 	if event == "" || (l.PenaltyID != "" && !claimModerationMail(l.PenaltyID, event)) {
+		return
+	}
+	if suppressed {
+		l.EmailSent = false
 		return
 	}
 	if isModerationAggregatedEvent(event) {
