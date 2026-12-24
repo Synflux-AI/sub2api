@@ -557,7 +557,7 @@ func (s *RateLimitService) HandleUpstreamError(ctx context.Context, account *Acc
 					slog.Info("antigravity_401_force_refresh_marked", "account_id", authAccount.ID)
 				}
 			}
-			// 全局"禁止临时停止调度"开关开启时（仅 Anthropic 账号）跳过标记，
+			// 全局"禁止临时停止调度"开关开启时（仅 Anthropic / OpenAI / Gemini 账号）跳过标记，
 			// 仅保留缓存失效让刷新服务自愈
 			if tempUnschedDisabledSkip(ctx, authAccount.Platform, authAccount.ID, "oauth_401") {
 				shouldDisable = true
@@ -2971,7 +2971,7 @@ func (s *RateLimitService) triggerTempUnschedulable(ctx context.Context, account
 	if rule.DurationMinutes <= 0 {
 		return false
 	}
-	// 全局"禁止临时停止调度"开关开启时（仅 Anthropic 账号）按"已命中但跳过标记"处理：
+	// 全局"禁止临时停止调度"开关开启时（仅 Anthropic / OpenAI / Gemini 账号）按"已命中但跳过标记"处理：
 	// 返回 true 让当前请求正常切换账号，但不落任何临时停用状态。
 	if tempUnschedDisabledSkip(ctx, account.Platform, account.ID, "temp_unsched_rule") {
 		return true

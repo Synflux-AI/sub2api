@@ -1661,8 +1661,8 @@ export async function updateStreamTimeoutSettings(
 
 /**
  * Disable temp unschedulable settings interface.
- * enabled=true: the gateway must NOT temporarily unschedule Anthropic/OpenAI
- * accounts on upstream errors (Anthropic/OpenAI-platform accounts only)
+ * enabled=true: the gateway must NOT temporarily unschedule Anthropic / OpenAI / Gemini
+ * accounts on upstream errors (Anthropic / OpenAI / Gemini-platform accounts only)
  */
 export interface DisableTempUnschedSettings {
   enabled: boolean;

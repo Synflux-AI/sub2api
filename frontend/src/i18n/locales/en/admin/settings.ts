@@ -2,9 +2,9 @@ export default {
     settings: {
       disableTempUnsched: {
         title: 'Disable Temporary Unschedulable',
-        description: 'When enabled, Anthropic / OpenAI accounts are no longer marked temporarily unschedulable automatically on upstream errors and always stay in the scheduling pool.',
+        description: 'When enabled, Anthropic / OpenAI / Gemini accounts are no longer marked temporarily unschedulable automatically on upstream errors and always stay in the scheduling pool.',
         enabled: 'Disable temporary unschedulable',
-        enabledHint: 'Skips every automatic trigger (custom rules, OAuth 401 / OpenAI 403 cooldown, stream timeout, transport errors, refresh failures, error-rate auto detach). Applies only to Anthropic / OpenAI accounts; other platforms are unaffected.',
+        enabledHint: 'Skips every automatic trigger (custom rules, OAuth 401 / OpenAI 403 cooldown, stream timeout, transport errors, refresh failures, error-rate auto detach). Applies only to Anthropic / OpenAI / Gemini accounts; other platforms are unaffected.',
         saved: 'Settings saved',
         saveFailed: 'Failed to save settings'
       },

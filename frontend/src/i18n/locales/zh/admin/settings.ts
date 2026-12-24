@@ -2,9 +2,9 @@ export default {
     settings: {
       disableTempUnsched: {
         title: '禁用临时不可调度',
-        description: '开启后，Anthropic / OpenAI 平台账号在上游出错时不再被自动标记为「临时不可调度」，始终保留在调度池中。',
+        description: '开启后，Anthropic / OpenAI / Gemini 平台账号在上游出错时不再被自动标记为「临时不可调度」，始终保留在调度池中。',
         enabled: '禁用临时不可调度',
-        enabledHint: '跳过全部自动触发（自定义规则、OAuth 401 / OpenAI 403 冷却、流超时、传输错误、刷新失败、错误率自动摘除）；仅作用于 Anthropic / OpenAI 平台账号，其他平台不受影响。',
+        enabledHint: '跳过全部自动触发（自定义规则、OAuth 401 / OpenAI 403 冷却、流超时、传输错误、刷新失败、错误率自动摘除）；仅作用于 Anthropic / OpenAI / Gemini 平台账号，其他平台不受影响。',
         saved: '设置已保存',
         saveFailed: '保存设置失败'
       },

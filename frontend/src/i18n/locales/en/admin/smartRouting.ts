@@ -208,7 +208,7 @@ export default {
       streamTimeout: 'Stream timeout handling',
       tempUnschedGuard: 'Disable temporary unscheduling',
       tempUnschedGuardHint:
-        'When on, the gateway no longer auto-unschedules Anthropic / OpenAI accounts on upstream errors',
+        'When on, the gateway no longer auto-unschedules Anthropic / OpenAI / Gemini accounts on upstream errors',
       configuredIn: 'Configured in System Settings',
       openInSettings: 'Open settings',
 

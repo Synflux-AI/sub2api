@@ -29,11 +29,11 @@ func isTempUnschedDisabled(ctx context.Context) bool {
 	return fn(ctx)
 }
 
-// tempUnschedDisabledSkip 当账号属于 Anthropic / OpenAI 平台且开关开启时返回 true，
+// tempUnschedDisabledSkip 当账号属于 Anthropic / OpenAI / Gemini 平台且开关开启时返回 true，
 // 并记录被跳过的临时停用动作。各触发点在执行任何副作用（内存阻断 / DB / Redis）
-// 之前统一检查。开关仅对 Anthropic 和 OpenAI 账号生效，其他平台保持原有行为。
+// 之前统一检查。开关仅对 Anthropic、OpenAI 和 Gemini 账号生效，其他平台（如 Antigravity、Grok）保持原有行为。
 func tempUnschedDisabledSkip(ctx context.Context, platform string, accountID int64, source string) bool {
-	if platform != PlatformAnthropic && platform != PlatformOpenAI {
+	if platform != PlatformAnthropic && platform != PlatformOpenAI && platform != PlatformGemini {
 		return false
 	}
 	if !isTempUnschedDisabled(ctx) {
