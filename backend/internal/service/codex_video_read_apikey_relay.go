@@ -225,7 +225,10 @@ func (s *OpenAIGatewayService) uploadOpenAIAPIKeyVideoFile(
 		return "", err
 	}
 
+	SetOpsUpstreamModel(c, upstreamModel)
+	attempt := beginOpsUpstreamAttempt(c, account.ID)
 	resp, doErr := s.doOpenAIVideoDirectHTTP(req, proxyURL, account, false)
+	finishOpsUpstreamAttempt(attempt, resp, doErr)
 	if doErr != nil {
 		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()
@@ -602,11 +605,16 @@ func (s *OpenAIGatewayService) forwardOpenAIAPIKeyVideoRead(
 	}
 
 	upstreamStart := time.Now()
+	attempt := beginOpsUpstreamAttempt(c, account.ID)
 	resp, doErr := s.doOpenAIVideoDirectHTTP(upstreamReq, proxyURL, account, false)
 	if turnHeaderTimer != nil {
 		turnHeaderTimer.Stop()
 	}
-	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
+	elapsedMs := time.Since(upstreamStart).Milliseconds()
+	if attempt != nil {
+		elapsedMs = finishOpsUpstreamAttempt(attempt, resp, doErr)
+	}
+	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, elapsedMs)
 	if doErr != nil {
 		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()

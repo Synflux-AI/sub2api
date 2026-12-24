@@ -176,6 +176,7 @@ func (s *OpenAIGatewayService) forwardAsRawChatCompletionsWithStartTime(
 			upstreamBody = bridgedBody
 			addOpenAIUsage(&bridgeUsage, usage)
 		}
+		SetOpsUpstreamModel(c, upstreamModel)
 	}
 
 	if clientStream {

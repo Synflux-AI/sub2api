@@ -317,6 +317,7 @@ func BeginOpsStreamTurn(c *gin.Context, turn int) {
 	c.Set(OpsUpstreamStatusCodeKey, 0)
 	c.Set(OpsUpstreamErrorMessageKey, "")
 	c.Set(OpsUpstreamErrorDetailKey, "")
+	clearOpsUpstreamAttemptState(c)
 	c.Set(OpsRequestAttributesKey, OpsRequestAttributes{})
 	c.Set(OpsRequestStartedAtKey, time.Now())
 }
@@ -507,6 +508,7 @@ func ClearOpsUpstreamError(c *gin.Context) {
 	c.Set(OpsUpstreamStatusCodeKey, 0)
 	c.Set(OpsUpstreamErrorMessageKey, "")
 	c.Set(OpsUpstreamErrorDetailKey, "")
+	clearOpsUpstreamAttemptState(c)
 }
 
 func setOpsUpstreamError(c *gin.Context, upstreamStatusCode int, upstreamMessage, upstreamDetail string) {
@@ -552,6 +554,11 @@ type OpsUpstreamErrorEvent struct {
 	// Outcome
 	UpstreamStatusCode int    `json:"upstream_status_code,omitempty"`
 	UpstreamRequestID  string `json:"upstream_request_id,omitempty"`
+	UpstreamErrorCode  string `json:"upstream_error_code,omitempty"`
+	UpstreamErrorType  string `json:"upstream_error_type,omitempty"`
+	AttemptDurationMs  int64  `json:"attempt_duration_ms,omitempty"`
+	UpstreamModel      string `json:"upstream_model,omitempty"`
+	GroupID            int64  `json:"group_id,omitempty"`
 
 	// UpstreamURL is the actual upstream URL that was called (host + path, query/fragment stripped).
 	// Helps debug 404/routing errors by showing which endpoint was targeted.
@@ -627,6 +634,7 @@ func appendOpsUpstreamError(c *gin.Context, ev OpsUpstreamErrorEvent) {
 	// MatchRule）要用未改写的原始上游文本，脱敏只作用于日志与 ops 落库字段
 	// （ev.Message / ev.Detail）。两者分离，之后不得互相回退。
 	rawMatchBody := upstreamRawMatchBody(ev.Detail, ev.Message)
+	applyOpsUpstreamErrorFields(c, &ev)
 	attachOpsOverloadConcurrencySnapshot(c, &ev, rawMatchBody)
 
 	if ev.Message != "" {
@@ -889,8 +897,13 @@ func (s *GatewayService) timedGatewayUpstreamDoWithTLS(
 	profile *tlsfingerprint.Profile,
 ) (*http.Response, error) {
 	upstreamStart := time.Now()
+	attempt := beginOpsUpstreamAttempt(c, accountID)
 	resp, err := s.httpUpstream.DoWithTLS(req, proxyURL, accountID, accountConcurrency, profile)
-	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
+	elapsedMs := time.Since(upstreamStart).Milliseconds()
+	if attempt != nil {
+		elapsedMs = finishOpsUpstreamAttempt(attempt, resp, err)
+	}
+	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, elapsedMs)
 	recordPayloadCaptureUpstreamHeaders(c, accountID, resp)
 	return resp, err
 }
@@ -917,8 +930,13 @@ func timedUpstreamDo(
 	accountConcurrency int,
 ) (*http.Response, error) {
 	upstreamStart := time.Now()
+	attempt := beginOpsUpstreamAttempt(c, accountID)
 	resp, err := up.Do(req, proxyURL, accountID, accountConcurrency)
-	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
+	elapsedMs := time.Since(upstreamStart).Milliseconds()
+	if attempt != nil {
+		elapsedMs = finishOpsUpstreamAttempt(attempt, resp, err)
+	}
+	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, elapsedMs)
 	recordPayloadCaptureUpstreamHeaders(c, accountID, resp)
 	return resp, err
 }

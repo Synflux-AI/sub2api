@@ -1916,10 +1916,7 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesOAuth(
 		proxyURL = account.Proxy.URL()
 	}
 	account.ApplyCustomHeaders(upstreamReq)
-	upstreamStart := time.Now()
-	resp, err := s.doOpenAIUpstream(upstreamReq, proxyURL, account)
-	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
-	recordPayloadCaptureUpstreamHeaders(c, account.ID, resp)
+	resp, err := s.timedDoOpenAIUpstream(c, upstreamReq, proxyURL, account)
 	if err != nil {
 		// 与 forwardOpenAIImagesAPIKey 同因：传输层失败必须走统一 helper 返回
 		// *UpstreamFailoverError，handler 才会换号；ops 记录也由 helper 独家负责。

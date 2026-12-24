@@ -1351,6 +1351,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						ctx := service.WithoutCompositeRouteContext(context.WithValue(c.Request.Context(), ctxkey.ForcePlatform, ""))
 						c.Request = c.Request.WithContext(ctx)
 						currentAPIKey = fallbackAPIKey
+						service.SetOpsGroupID(c, fallbackGroup.ID)
 						currentSubscription = nil
 						isPoolRequest = false
 						poolDenials = newCompositePoolPlatformDenials()

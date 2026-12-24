@@ -914,7 +914,13 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 		IdleReadTimeout:        idleTimeout,
 		DisableIdleReadTimeout: s.cfg != nil && idleTimeout == 0,
 		Do: func(req *http.Request) (*http.Response, error) {
-			return s.doOpenAIVideoDirectHTTP(req, proxyURL, account, false)
+			if req != nil && req.Method == http.MethodDelete {
+				return s.doOpenAIVideoDirectHTTP(req, proxyURL, account, false)
+			}
+			attempt := beginOpsUpstreamAttempt(c, account.ID)
+			resp, err := s.doOpenAIVideoDirectHTTP(req, proxyURL, account, false)
+			finishOpsUpstreamAttempt(attempt, resp, err)
+			return resp, err
 		},
 	}
 
@@ -1116,11 +1122,16 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 		}
 
 		upstreamStart := time.Now()
+		attempt := beginOpsUpstreamAttempt(c, account.ID)
 		resp, doErr := s.doOpenAIVideoDirectHTTP(upstreamReq, proxyURL, account, true)
 		if turnHeaderTimer != nil {
 			turnHeaderTimer.Stop()
 		}
-		SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
+		elapsedMs := time.Since(upstreamStart).Milliseconds()
+		if attempt != nil {
+			elapsedMs = finishOpsUpstreamAttempt(attempt, resp, doErr)
+		}
+		SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, elapsedMs)
 		if doErr != nil {
 			if resp != nil && resp.Body != nil {
 				_ = resp.Body.Close()

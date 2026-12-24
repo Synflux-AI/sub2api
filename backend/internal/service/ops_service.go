@@ -610,6 +610,9 @@ func sanitizeOpsUpstreamErrors(entry *OpsInsertErrorLogInput) error {
 		out.Stage = truncateString(strings.TrimSpace(out.Stage), 64)
 		out.Scope = truncateString(strings.TrimSpace(out.Scope), 64)
 		out.Reason = truncateString(strings.TrimSpace(out.Reason), 128)
+		out.UpstreamErrorCode = sanitizeOpsUpstreamErrorTag(out.UpstreamErrorCode)
+		out.UpstreamErrorType = sanitizeOpsUpstreamErrorTag(out.UpstreamErrorType)
+		out.UpstreamModel = truncateString(strings.TrimSpace(out.UpstreamModel), opsUpstreamErrorTagMaxLen)
 
 		if out.AccountID < 0 {
 			out.AccountID = 0
@@ -619,6 +622,12 @@ func sanitizeOpsUpstreamErrors(entry *OpsInsertErrorLogInput) error {
 		}
 		if out.AtUnixMs < 0 {
 			out.AtUnixMs = 0
+		}
+		if out.AttemptDurationMs < 0 {
+			out.AttemptDurationMs = 0
+		}
+		if out.GroupID < 0 {
+			out.GroupID = 0
 		}
 
 		msg := sanitizeUpstreamErrorMessage(strings.TrimSpace(out.Message))

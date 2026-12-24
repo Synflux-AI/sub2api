@@ -38,8 +38,17 @@ func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL 
 // 一次的数字；流式路径上这个值是「拿到响应头」为止的耗时（TTFB），不是整段流的时长。
 func (s *OpenAIGatewayService) timedDoOpenAIUpstream(c *gin.Context, request *http.Request, proxyURL string, account *Account) (*http.Response, error) {
 	upstreamStart := time.Now()
+	var accountID int64
+	if account != nil {
+		accountID = account.ID
+	}
+	attempt := beginOpsUpstreamAttempt(c, accountID)
 	resp, err := s.doOpenAIUpstream(request, proxyURL, account)
-	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
+	elapsedMs := time.Since(upstreamStart).Milliseconds()
+	if attempt != nil {
+		elapsedMs = finishOpsUpstreamAttempt(attempt, resp, err)
+	}
+	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, elapsedMs)
 	if account != nil {
 		recordPayloadCaptureUpstreamHeaders(c, account.ID, resp)
 	}

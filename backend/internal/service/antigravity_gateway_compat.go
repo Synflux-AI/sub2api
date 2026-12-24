@@ -224,6 +224,7 @@ func (s *AntigravityGatewayService) forwardAntigravityCompat(
 		return nil, err
 	}
 
+	SetOpsUpstreamModel(c, call.billingModel)
 	result, err := s.antigravityRetryLoop(antigravityRetryLoopParams{
 		ctx:             ctx,
 		prefix:          call.prefix,

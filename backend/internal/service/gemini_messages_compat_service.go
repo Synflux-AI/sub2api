@@ -788,6 +788,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 		injectTraceHeader(ctx, upstreamReq, account)
 		injectEndUserHeader(ctx, upstreamReq, account)
 		account.ApplyCustomHeaders(upstreamReq)
+		SetOpsUpstreamModel(c, mappedModel)
 		resp, err = timedUpstreamDo(c, s.httpUpstream, upstreamReq, proxyURL, account.ID, account.Concurrency)
 		if err != nil {
 			return nil, s.handleUpstreamTransportError(ctx, c, account, err, true)
@@ -1406,6 +1407,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 		injectTraceHeader(ctx, upstreamReq, account)
 		injectEndUserHeader(ctx, upstreamReq, account)
 		account.ApplyCustomHeaders(upstreamReq)
+		SetOpsUpstreamModel(c, mappedModel)
 		resp, err = timedUpstreamDo(c, s.httpUpstream, upstreamReq, proxyURL, account.ID, account.Concurrency)
 		if err == nil && resp.StatusCode == http.StatusBadRequest && !signatureCleaned && bytes.Contains(body, []byte(`"thoughtSignature"`)) {
 			respBody := s.readUpstreamErrorBody(resp)

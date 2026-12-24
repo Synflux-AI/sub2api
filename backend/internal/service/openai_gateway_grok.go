@@ -55,6 +55,7 @@ func (s *OpenAIGatewayService) forwardGrokResponses(
 	if isGrokImageGenerationModel(upstreamModel) {
 		return nil, fmt.Errorf("model %s is an image model and is not available on the Responses endpoint; use /v1/images/generations instead", upstreamModel)
 	}
+	SetOpsUpstreamModel(c, upstreamModel)
 	patchedBody, clientToolMapping, err := patchGrokResponsesBodyWithClientTools(body, upstreamModel)
 	if err != nil {
 		setOpsUpstreamError(c, http.StatusBadRequest, err.Error(), "")
@@ -108,7 +109,6 @@ func (s *OpenAIGatewayService) forwardGrokResponses(
 		proxyURL = account.Proxy.URL()
 	}
 
-	upstreamStart := time.Now()
 	var resp *http.Response
 	for attempt := 0; ; attempt++ {
 		upstreamReq, buildErr := buildGrokResponsesRequest(upstreamCtx, c, account, patchedBody, token, cacheIdentity, s.cfg, s.settingService)
@@ -116,9 +116,7 @@ func (s *OpenAIGatewayService) forwardGrokResponses(
 			return nil, buildErr
 		}
 
-		resp, err = s.doOpenAIUpstream(upstreamReq, proxyURL, account)
-		SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
-		recordPayloadCaptureUpstreamHeaders(c, account.ID, resp)
+		resp, err = s.timedDoOpenAIUpstream(c, upstreamReq, proxyURL, account)
 		if err != nil {
 			return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, err, false)
 		}
@@ -1448,7 +1446,12 @@ func (s *OpenAIGatewayService) describeGrokComposerImage(
 		proxyURL = account.Proxy.URL()
 	}
 
-	resp, err := s.doOpenAIUpstream(upstreamReq, proxyURL, account)
+	prevModel := ""
+	if c != nil {
+		prevModel = c.GetString(OpsUpstreamModelKey)
+	}
+	SetOpsUpstreamModel(c, grokComposerImageBridgeVisionModel)
+	resp, err := s.timedDoOpenAIUpstream(c, upstreamReq, proxyURL, account)
 	if err != nil {
 		return "", OpenAIUsage{}, s.handleOpenAIUpstreamTransportError(ctx, c, account, err, false)
 	}
@@ -1505,6 +1508,9 @@ func (s *OpenAIGatewayService) describeGrokComposerImage(
 	description := strings.TrimSpace(grokResponsesOutputText(&parsed))
 	if description == "" {
 		return "", copyOpenAIUsageFromResponsesUsage(parsed.Usage), fmt.Errorf("grok composer image bridge returned empty description")
+	}
+	if c != nil {
+		c.Set(OpsUpstreamModelKey, prevModel)
 	}
 	return description, copyOpenAIUsageFromResponsesUsage(parsed.Usage), nil
 }

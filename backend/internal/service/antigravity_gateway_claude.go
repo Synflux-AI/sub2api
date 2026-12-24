@@ -106,6 +106,7 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 	action := "streamGenerateContent"
 
 	// 执行带重试的请求
+	SetOpsUpstreamModel(c, mappedModel)
 	result, err := s.antigravityRetryLoop(antigravityRetryLoopParams{
 		ctx:             ctx,
 		prefix:          prefix,

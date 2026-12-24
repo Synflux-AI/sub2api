@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -165,14 +166,23 @@ func (s *GatewayService) flushUnmatchedStreamError(
 	// （不含关键字）+ skip_monitoring=true 的 passthrough 规则，就会整条丢弃
 	// ops_error_logs 行，包括这里刚写的 upstream_error_message（Finding 1）。
 	// 派生出来的状态码改放进 Reason，形如 http_500。
+	errCode, errType := parseOpsUpstreamErrorCodeAndType(ev.detail)
+	if errType == "" {
+		errType = strings.TrimSpace(ev.errType)
+	}
+	if errCode == "" {
+		errCode = errType
+	}
 	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
-		Platform:    account.Platform,
-		AccountID:   account.ID,
-		AccountName: account.Name,
-		Passthrough: true,
-		Kind:        opsUpstreamErrorKindStreamErrorUnmatched,
-		Reason:      "http_" + strconv.Itoa(ev.statusCode),
-		Message:     ev.message,
-		Detail:      opsDetail,
+		Platform:          account.Platform,
+		AccountID:         account.ID,
+		AccountName:       account.Name,
+		Passthrough:       true,
+		UpstreamErrorCode: errCode,
+		UpstreamErrorType: errType,
+		Kind:              opsUpstreamErrorKindStreamErrorUnmatched,
+		Reason:            "http_" + strconv.Itoa(ev.statusCode),
+		Message:           ev.message,
+		Detail:            opsDetail,
 	})
 }

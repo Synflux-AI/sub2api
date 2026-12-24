@@ -361,11 +361,7 @@ func (s *OpenAIGatewayService) museVideoDo(c *gin.Context, account *Account, req
 	if account.ProxyID != nil && account.Proxy != nil {
 		proxy = account.Proxy.URL()
 	}
-	started := time.Now()
-	resp, err := s.httpUpstream.Do(req, proxy, account.ID, account.Concurrency)
-	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(started).Milliseconds())
-	recordPayloadCaptureUpstreamHeaders(c, account.ID, resp)
-	return resp, err
+	return timedUpstreamDo(c, s.httpUpstream, req, proxy, account.ID, account.Concurrency)
 }
 
 func (s *OpenAIGatewayService) createMuseVideo(ctx context.Context, c *gin.Context, account *Account, adapter VideoProviderAdapter, owner VideoTaskOwner, taskID string, body []byte) (*OpenAIForwardResult, error) {
@@ -382,6 +378,7 @@ func (s *OpenAIGatewayService) createMuseVideo(ctx context.Context, c *gin.Conte
 		return nil, &GrokMediaInputValidationError{Reason: fmt.Sprintf("duration must be between 1 and %d seconds", maxSeconds)}
 	}
 	req.UpstreamModel = account.GetMappedModel(req.Model)
+	SetOpsUpstreamModel(c, req.UpstreamModel)
 	clientKey := ""
 	if c != nil {
 		clientKey = c.GetHeader("Idempotency-Key")

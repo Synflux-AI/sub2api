@@ -828,6 +828,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	usageMeta.captureRequestedReasoningEffort(originalFirstClientMessage, capturedSessionModel)
 	_, initialUpstreamModel := usageMeta.turnModels(initialRequestModel)
 	SetOpsUpstreamModel(c, initialUpstreamModel)
+	beginOpsUpstreamAttempt(c, account.ID)
 	setOpsOpenAIRequestAttributes(c, usageMeta.reasoningEffort.Load(), usageMeta.serviceTier.Load())
 	wsURL, err := s.buildOpenAIResponsesWSURL(account)
 	if err != nil {
@@ -1151,6 +1152,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				usageMeta.updateFromResponseCreate(out, model, requestModelForThisFrame)
 				_, actualModel := usageMeta.turnModels(requestModelForThisFrame)
 				SetOpsUpstreamModel(c, actualModel)
+				beginOpsUpstreamAttempt(c, account.ID)
 				setOpsOpenAIRequestAttributes(c, usageMeta.reasoningEffort.Load(), usageMeta.serviceTier.Load())
 				responseCreateAtCopy := responseCreateAt
 				acceptedTurnStartedAt.Store(&responseCreateAtCopy)
