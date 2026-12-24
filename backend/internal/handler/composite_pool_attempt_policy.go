@@ -83,6 +83,7 @@ func (h *GatewayHandler) syncSelectionEffectiveGroup(
 	if c != nil && c.Request != nil {
 		c.Request = c.Request.WithContext(nextCtx)
 	}
+	service.SetOpsGroupID(c, selection.EffectiveGroup.ID)
 	nextPool := service.GenericCompositePoolActive(nextCtx)
 	nextModel := reqModel
 	if !nextPool {

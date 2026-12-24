@@ -317,6 +317,7 @@ func BeginOpsStreamTurn(c *gin.Context, turn int) {
 	c.Set(OpsUpstreamStatusCodeKey, 0)
 	c.Set(OpsUpstreamErrorMessageKey, "")
 	c.Set(OpsUpstreamErrorDetailKey, "")
+	clearOpsUpstreamAttemptState(c)
 	c.Set(OpsRequestAttributesKey, OpsRequestAttributes{})
 	c.Set(OpsRequestStartedAtKey, time.Now())
 }

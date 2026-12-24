@@ -145,6 +145,66 @@ func TestParseOpsUpstreamErrorCodeAndType(t *testing.T) {
 			wantType: "",
 		},
 		{
+			name:     "newapi nested json with numeric HTTP code extracts inner code and type",
+			raw:      `{"error":{"code":429,"message":"{\"error\":{\"type\":\"rate_limit_error\",\"code\":\"rate_limit_exceeded\",\"message\":\"too fast\"}} (request id: req-1)"}}`,
+			wantCode: "rate_limit_exceeded",
+			wantType: "rate_limit_error",
+		},
+		{
+			name:     "http status numeric code 500 is filtered out",
+			raw:      `{"error":{"code":500,"message":"Internal Server Error"}}`,
+			wantCode: "",
+			wantType: "",
+		},
+		{
+			name:     "non-http numeric business code preserved alongside error.type",
+			raw:      `{"error":{"code":1001,"type":"new_api_error","message":"quota"}}`,
+			wantCode: "1001",
+			wantType: "new_api_error",
+		},
+		{
+			name:     "normal sse message_start and ping do not misreport error",
+			raw:      "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\"}}\n\nevent: ping\ndata: {\"type\":\"ping\"}\n\n",
+			wantCode: "",
+			wantType: "",
+		},
+		{
+			name:     "normal sse response.created and completed do not misreport error",
+			raw:      "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\"}\n\n",
+			wantCode: "",
+			wantType: "",
+		},
+		{
+			name:     "bare sse data frame with explicit error object extracts fields",
+			raw:      "data: {\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n",
+			wantCode: "overloaded_error",
+			wantType: "overloaded_error",
+		},
+		{
+			name:     "bare sse data frame with response.error extracts fields",
+			raw:      "data: {\"response\":{\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"slow\"}}}\n\n",
+			wantCode: "rate_limit_exceeded",
+			wantType: "rate_limit_error",
+		},
+		{
+			name:     "free-text error.type and error.code rejected",
+			raw:      `{"error":{"type":"upstream failed unexpectedly","code":"please try again later","status":"502"}}`,
+			wantCode: "",
+			wantType: "",
+		},
+		{
+			name:     "bare secret in error.code and details.reason rejected",
+			raw:      `{"error":{"type":"authentication_error","code":"sk-proj-1234567890abcdef","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"AIzaSyAbcdefghijklmnopqrstuvwx"}]}}`,
+			wantCode: "authentication_error",
+			wantType: "authentication_error",
+		},
+		{
+			name:     "invalid __type free text rejected",
+			raw:      `{"__type":"not a valid error identifier","message":"boom"}`,
+			wantCode: "",
+			wantType: "",
+		},
+		{
 			name:     "plain text error stays empty",
 			raw:      "upstream connection reset by peer",
 			wantCode: "",
@@ -174,6 +234,26 @@ func TestOpsUpstreamErrorTagSanitizeAndCap(t *testing.T) {
 	require.NotContains(t, got, "\n")
 	require.NotContains(t, got, "\t")
 	require.LessOrEqual(t, len(got), opsUpstreamErrorTagMaxLen)
+
+	secretCases := []struct {
+		raw    string
+		leaked string
+	}{
+		{raw: "token=abc123def", leaked: "abc123def"},
+		{raw: `token: "abc123def"`, leaked: "abc123def"},
+		{raw: "sk-proj-1234567890abcdef", leaked: "1234567890abcdef"},
+		{raw: "sk-ant-api03-1234567890abcdef", leaked: "1234567890abcdef"},
+		{raw: "AIzaSyAbcdefghijklmnopqrstuvwx", leaked: "AIzaSyAbcdefghijklmnopqrstuvwx"},
+		{raw: "ya29.a0ARrdaM1234567890abcdef", leaked: "a0ARrdaM1234567890abcdef"},
+		{raw: "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.abcdefghijklmnop", leaked: "eyJzdWIiOiIxMjMifQ"},
+	}
+	for _, tc := range secretCases {
+		sanitized := sanitizeOpsUpstreamErrorTag(tc.raw)
+		require.NotContains(t, sanitized, tc.leaked, "raw=%q sanitized=%q", tc.raw, sanitized)
+		require.Contains(t, sanitized, upstreamSensitiveMask)
+	}
+	require.Empty(t, parseAmznErrorTypeHeader("not a valid header:detail"))
+	require.Empty(t, parseAmznErrorTypeHeader("sk-proj-1234567890abcdef:detail"))
 }
 
 func TestOpsUpstreamAttemptSniffingAndTiming(t *testing.T) {
@@ -469,4 +549,155 @@ func TestOpsUpstreamErrorFieldsOmitemptyAndQueueSanitize(t *testing.T) {
 	require.NotEmpty(t, secondOldest.UpstreamErrorCode)
 	require.NotEmpty(t, secondOldest.UpstreamErrorType)
 	require.NotEmpty(t, secondOldest.UpstreamModel)
+}
+
+func TestOpsUpstreamAttemptStateRestoreOnDiscardedRetry(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	attempt1 := beginOpsUpstreamAttempt(c, 31)
+	time.Sleep(8 * time.Millisecond)
+	resp1 := &http.Response{
+		StatusCode: http.StatusBadRequest,
+		Header:     http.Header{},
+		Body:       io.NopCloser(strings.NewReader(`{"error":{"type":"invalid_request_error","code":"bad_sig"}}`)),
+	}
+	d1 := finishOpsUpstreamAttempt(attempt1, resp1, nil)
+	_, _ = io.ReadAll(resp1.Body)
+	_ = resp1.Body.Close()
+
+	prev := currentOpsUpstreamAttemptState(c)
+	attempt2 := beginOpsUpstreamAttempt(c, 31)
+	finishOpsUpstreamAttempt(attempt2, nil, errors.New("dial timeout"))
+	restoreOpsUpstreamAttemptState(c, prev)
+
+	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+		ProxyName:          opsProxyNameDirect,
+		Platform:           PlatformAnthropic,
+		AccountID:          31,
+		UpstreamStatusCode: http.StatusBadRequest,
+		Kind:               "http_error",
+		Message:            "signature error",
+	})
+
+	ev := lastOpsUpstreamEvent(t, c)
+	require.Equal(t, "bad_sig", ev.UpstreamErrorCode)
+	require.Equal(t, "invalid_request_error", ev.UpstreamErrorType)
+	require.Equal(t, d1, ev.AttemptDurationMs)
+}
+
+func TestBeginOpsStreamTurnClearsAttemptState(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+
+	attempt := beginOpsUpstreamAttempt(c, 41)
+	time.Sleep(5 * time.Millisecond)
+	resp := &http.Response{
+		StatusCode: http.StatusTooManyRequests,
+		Header:     http.Header{},
+		Body:       io.NopCloser(strings.NewReader(`{"error":{"type":"rate_limit_error","code":"rate_limit_exceeded"}}`)),
+	}
+	finishOpsUpstreamAttempt(attempt, resp, nil)
+	_, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+
+	BeginOpsStreamTurn(c, 2)
+	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+		ProxyName:          opsProxyNameDirect,
+		Platform:           PlatformOpenAI,
+		AccountID:          41,
+		UpstreamStatusCode: http.StatusTooManyRequests,
+		Kind:               "http_error",
+		Message:            "turn 2 error",
+	})
+
+	ev := lastOpsUpstreamEvent(t, c)
+	require.Equal(t, int64(0), ev.AttemptDurationMs)
+	require.Empty(t, ev.UpstreamErrorCode)
+	require.Empty(t, ev.UpstreamErrorType)
+}
+
+func TestDescribeGrokComposerImageRestoresUpstreamModelOnSuccess(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	account := &Account{ID: 51, Name: "grok-acc", Platform: PlatformGrok, Type: AccountTypeAPIKey, Concurrency: 1}
+
+	t.Run("success restores prior model", func(t *testing.T) {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		SetOpsUpstreamModel(c, "grok-composer-1")
+		svc := &OpenAIGatewayService{
+			httpUpstream: &stubTimedHTTPUpstream{
+				fn: func(_ *http.Request) (*http.Response, error) {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": {"application/json"}},
+						Body:       io.NopCloser(strings.NewReader(`{"output":[{"type":"message","content":[{"type":"output_text","text":"a red cat"}]}]}`)),
+					}, nil
+				},
+			},
+		}
+		desc, _, err := svc.describeGrokComposerImage(context.Background(), c, account, "test-token", "https://example.com/a.png", 1)
+		require.NoError(t, err)
+		require.Equal(t, "a red cat", desc)
+		require.Equal(t, "grok-composer-1", c.GetString(OpsUpstreamModelKey))
+	})
+
+	t.Run("error keeps bridge vision model", func(t *testing.T) {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		SetOpsUpstreamModel(c, "grok-composer-1")
+		svc := &OpenAIGatewayService{
+			httpUpstream: &stubTimedHTTPUpstream{
+				fn: func(_ *http.Request) (*http.Response, error) {
+					return &http.Response{
+						StatusCode: http.StatusInternalServerError,
+						Header:     http.Header{"Content-Type": {"application/json"}},
+						Body:       io.NopCloser(strings.NewReader(`{"error":{"type":"api_error","code":"bridge_fail","message":"boom"}}`)),
+					}, nil
+				},
+			},
+		}
+		_, _, err := svc.describeGrokComposerImage(context.Background(), c, account, "test-token", "https://example.com/a.png", 1)
+		require.Error(t, err)
+		ev := lastOpsUpstreamEvent(t, c)
+		require.Equal(t, grokComposerImageBridgeVisionModel, ev.UpstreamModel)
+		require.Equal(t, "bridge_fail", ev.UpstreamErrorCode)
+	})
+}
+
+func TestForwardGrokVoiceSetsModelAndRecordsAttemptError(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/audio/speech", nil)
+	account := &Account{
+		ID:          61,
+		Name:        "grok-voice",
+		Platform:    PlatformGrok,
+		Type:        AccountTypeAPIKey,
+		Concurrency: 1,
+		Credentials: map[string]any{"api_key": "test-key"},
+	}
+	svc := &OpenAIGatewayService{
+		httpUpstream: &stubTimedHTTPUpstream{
+			fn: func(_ *http.Request) (*http.Response, error) {
+				time.Sleep(5 * time.Millisecond)
+				return &http.Response{
+					StatusCode: http.StatusTooManyRequests,
+					Header:     http.Header{"Content-Type": {"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"error":{"type":"rate_limit_error","message":"slow down"}}`)),
+				}, nil
+			},
+		},
+	}
+
+	_, err := svc.ForwardGrokVoice(context.Background(), c, account, "tts", []byte(`{"input":"hi"}`), "application/json")
+	require.Error(t, err)
+	require.Equal(t, "tts", c.GetString(OpsUpstreamModelKey))
+	ev := lastOpsUpstreamEvent(t, c)
+	require.Equal(t, "tts", ev.UpstreamModel)
+	require.Equal(t, "rate_limit_error", ev.UpstreamErrorCode)
+	require.Equal(t, "rate_limit_error", ev.UpstreamErrorType)
+	require.Greater(t, ev.AttemptDurationMs, int64(0))
 }

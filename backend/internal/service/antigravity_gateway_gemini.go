@@ -229,14 +229,18 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 						injectTraceHeader(ctx, fallbackReq, account)
 						injectEndUserHeader(ctx, fallbackReq, account)
 						account.ApplyCustomHeaders(fallbackReq)
+						prevAttempt := currentOpsUpstreamAttemptState(c)
 						fallbackResp, err := timedUpstreamDo(c, s.httpUpstream, fallbackReq, proxyURL, account.ID, account.Concurrency)
 						if err == nil && fallbackResp.StatusCode < 400 {
 							_ = resp.Body.Close()
 							resp = fallbackResp
 							forwardedModel = fallbackModel
 							SetOpsUpstreamModel(c, fallbackModel)
-						} else if fallbackResp != nil {
-							_ = fallbackResp.Body.Close()
+						} else {
+							if fallbackResp != nil {
+								_ = fallbackResp.Body.Close()
+							}
+							restoreOpsUpstreamAttemptState(c, prevAttempt)
 						}
 					}
 				}

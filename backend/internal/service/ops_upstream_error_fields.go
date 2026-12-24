@@ -3,6 +3,7 @@ package service
 import (
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -10,6 +11,11 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+)
+
+var (
+	opsTagBareTokenKVRegex = regexp.MustCompile(`(?i)\b(token)(\s*[:=]\s*)("?)([^"\s,&;)}\]]+)("?)`)
+	opsTagBareSecretRegex  = regexp.MustCompile(`\b(?:sk-(?:ant-|proj-|svcacct-|org-)?[A-Za-z0-9_\-]{12,}|AIza[0-9A-Za-z_\-]{20,}|ya29\.[0-9A-Za-z_\-\.]{16,}|eyJ[A-Za-z0-9_\-]{6,}\.[A-Za-z0-9_\-]{6,}\.[A-Za-z0-9_\-]{6,})\b`)
 )
 
 const (
@@ -101,6 +107,28 @@ func clearOpsUpstreamAttemptState(c *gin.Context) {
 		return
 	}
 	c.Set(opsUpstreamAttemptStateKey, nil)
+}
+
+func currentOpsUpstreamAttemptState(c *gin.Context) *opsUpstreamAttemptState {
+	if c == nil {
+		return nil
+	}
+	raw, exists := c.Get(opsUpstreamAttemptStateKey)
+	if !exists {
+		return nil
+	}
+	state, ok := raw.(*opsUpstreamAttemptState)
+	if !ok {
+		return nil
+	}
+	return state
+}
+
+func restoreOpsUpstreamAttemptState(c *gin.Context, state *opsUpstreamAttemptState) {
+	if c == nil {
+		return
+	}
+	c.Set(opsUpstreamAttemptStateKey, state)
 }
 
 func opsUpstreamAttemptSnapshot(c *gin.Context, accountID int64) (durationMs int64, sniffedBody string, headerErrorType string) {
@@ -255,6 +283,8 @@ func sanitizeOpsUpstreamErrorTag(raw string) string {
 		return ""
 	}
 	s = sanitizeUpstreamErrorMessage(s)
+	s = opsTagBareTokenKVRegex.ReplaceAllString(s, `${1}${2}${3}`+upstreamSensitiveMask+`${5}`)
+	s = opsTagBareSecretRegex.ReplaceAllString(s, upstreamSensitiveMask)
 	s = strings.Map(func(r rune) rune {
 		if r < 0x20 || r == 0x7f {
 			return -1
@@ -285,6 +315,9 @@ func parseAmznErrorTypeHeader(raw string) string {
 		s = s[:idx]
 	}
 	s = stripErrorTypeNamespace(s)
+	if !isValidExtractedErrorIdentifier(s) {
+		return ""
+	}
 	return sanitizeOpsUpstreamErrorTag(s)
 }
 
@@ -318,7 +351,7 @@ func extractOpsSSEErrorJSON(raw string) string {
 	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
 	normalized = strings.ReplaceAll(normalized, "\r", "\n")
 	var lastErrorPayload string
-	var firstJSONPayload string
+	var explicitErrorPayload string
 	for _, frame := range strings.Split(normalized, "\n\n") {
 		frame = strings.TrimSpace(frame)
 		if frame == "" {
@@ -340,9 +373,6 @@ func extractOpsSSEErrorJSON(raw string) string {
 		if payload == "" || payload == "[DONE]" || (payload[0] != '{' && payload[0] != '[') {
 			continue
 		}
-		if firstJSONPayload == "" {
-			firstJSONPayload = payload
-		}
 		if eventType == "" {
 			eventType = strings.TrimSpace(gjson.Get(payload, "type").String())
 		}
@@ -351,12 +381,40 @@ func extractOpsSSEErrorJSON(raw string) string {
 		}
 		if eventType == "error" {
 			lastErrorPayload = payload
+			continue
+		}
+		if hasExplicitSSEErrorField(payload) {
+			explicitErrorPayload = payload
 		}
 	}
 	if lastErrorPayload != "" {
 		return lastErrorPayload
 	}
-	return firstJSONPayload
+	return explicitErrorPayload
+}
+
+func hasExplicitSSEErrorField(payload string) bool {
+	doc := gjson.Parse(payload)
+	if doc.IsArray() {
+		first := doc.Get("0")
+		if !first.IsObject() {
+			return false
+		}
+		doc = first
+	}
+	if !doc.IsObject() {
+		return false
+	}
+	if doc.Get("response.error").IsObject() || doc.Get("error").IsObject() {
+		return true
+	}
+	if e := doc.Get("error"); e.Type == gjson.String && isValidExtractedErrorIdentifier(strings.TrimSpace(e.String())) {
+		return true
+	}
+	if bt := doc.Get("__type"); bt.Type == gjson.String && isValidExtractedErrorIdentifier(stripErrorTypeNamespace(bt.String())) {
+		return true
+	}
+	return false
 }
 
 func extractOpsErrorCodeAndTypeFromJSON(raw string, depth int) (code, errType string) {
@@ -387,26 +445,32 @@ func extractOpsErrorCodeAndTypeFromJSON(raw string, depth int) (code, errType st
 
 	if t := errObj.Get("type"); t.Type == gjson.String {
 		val := strings.TrimSpace(t.String())
-		if val != "" && (!isTopLevel || (val != "error" && val != "response.failed")) {
+		if isValidExtractedErrorIdentifier(val) && (!isTopLevel || (val != "error" && val != "response.failed")) {
 			errType = val
 		}
 	}
 	if errType == "" {
 		if st := errObj.Get("status"); st.Type == gjson.String {
 			val := strings.TrimSpace(st.String())
-			if val != "" && !isAllASCIIDigits(val) {
+			if isValidExtractedErrorIdentifier(val) && !isAllASCIIDigits(val) {
 				errType = val
 			}
 		}
 	}
 	if errType == "" {
 		if bt := doc.Get("__type"); bt.Type == gjson.String {
-			errType = stripErrorTypeNamespace(bt.String())
+			val := stripErrorTypeNamespace(bt.String())
+			if isValidExtractedErrorIdentifier(val) {
+				errType = val
+			}
 		}
 	}
 
 	if c := errObj.Get("code"); c.Type == gjson.String {
-		code = strings.TrimSpace(c.String())
+		val := strings.TrimSpace(c.String())
+		if isValidExtractedErrorIdentifier(val) {
+			code = val
+		}
 	}
 	if code == "" {
 		code = extractGoogleErrorInfoReason(errObj)
@@ -414,14 +478,9 @@ func extractOpsErrorCodeAndTypeFromJSON(raw string, depth int) (code, errType st
 	if code == "" && isTopLevel {
 		if e := doc.Get("error"); e.Type == gjson.String {
 			val := strings.TrimSpace(e.String())
-			if isCompactErrorCodeToken(val) {
+			if isValidExtractedErrorIdentifier(val) {
 				code = val
 			}
-		}
-	}
-	if code == "" && errType == "" {
-		if c := errObj.Get("code"); c.Type == gjson.Number {
-			code = strings.TrimSpace(c.Raw)
 		}
 	}
 
@@ -438,6 +497,19 @@ func extractOpsErrorCodeAndTypeFromJSON(raw string, depth int) (code, errType st
 			}
 			if errType == "" {
 				errType = innerType
+			}
+		}
+	}
+
+	if code == "" {
+		if c := errObj.Get("code"); c.Type == gjson.Number {
+			n := c.Int()
+			isHTTPStatus := c.Float() == float64(n) && n >= 100 && n <= 599
+			if !isHTTPStatus {
+				val := strings.TrimSpace(c.Raw)
+				if isValidExtractedErrorIdentifier(val) {
+					code = val
+				}
 			}
 		}
 	}
@@ -463,7 +535,7 @@ func extractGoogleErrorInfoReason(errObj gjson.Result) string {
 			continue
 		}
 		val := strings.TrimSpace(reason.String())
-		if val == "" {
+		if !isValidExtractedErrorIdentifier(val) {
 			continue
 		}
 		if item.Get("@type").String() == googleRPCTypeErrorInfo {
@@ -488,19 +560,19 @@ func isAllASCIIDigits(s string) bool {
 	return true
 }
 
-func isCompactErrorCodeToken(s string) bool {
-	if s == "" || len(s) > opsUpstreamErrorTagMaxLen {
+func isValidExtractedErrorIdentifier(s string) bool {
+	if s == "" || len(s) > opsUpstreamErrorTagMaxLen || strings.Contains(s, "://") {
 		return false
 	}
 	for i := 0; i < len(s); i++ {
 		b := s[i]
 		isAlpha := (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 		isDigit := b >= '0' && b <= '9'
-		if !isAlpha && !isDigit && b != '_' && b != '-' && b != '.' && b != ':' {
+		if !isAlpha && !isDigit && b != '_' && b != '-' && b != '.' && b != ':' && b != '/' {
 			return false
 		}
 	}
-	return true
+	return !opsTagBareSecretRegex.MatchString(s)
 }
 
 func inferOpsErrorTypeFromCode(code string) string {

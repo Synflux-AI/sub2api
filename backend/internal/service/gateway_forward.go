@@ -523,6 +523,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 					releaseRetryCtx()
 					if buildErr == nil {
 						account.ApplyCustomHeaders(retryReq)
+						prevAttempt := currentOpsUpstreamAttemptState(c)
 						retryResp, retryErr := s.timedGatewayUpstreamDoWithTLS(c, retryReq, proxyURL, account.ID, account.Concurrency, tlsProfile)
 						if retryErr == nil {
 							if retryResp.StatusCode < 400 {
@@ -567,6 +568,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 									releaseRetryCtx2()
 									if buildErr2 == nil {
 										account.ApplyCustomHeaders(retryReq2)
+										prevStage1Attempt := currentOpsUpstreamAttemptState(c)
 										retryResp2, retryErr2 := s.timedGatewayUpstreamDoWithTLS(c, retryReq2, proxyURL, account.ID, account.Concurrency, tlsProfile)
 										if retryErr2 == nil {
 											if retryResp2.StatusCode < 400 {
@@ -594,6 +596,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 											Kind:               "signature_retry_tools_request_error",
 											Message:            sanitizeUpstreamErrorMessage(retryErr2.Error()),
 										})
+										restoreOpsUpstreamAttemptState(c, prevStage1Attempt)
 										logger.CtxPrintf(ctx, "service.gateway", "Account %d: tool-downgrade signature retry failed: %v", account.ID, retryErr2)
 									} else {
 										logger.CtxPrintf(ctx, "service.gateway", "Account %d: tool-downgrade signature retry build failed: %v", account.ID, buildErr2)
@@ -624,6 +627,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 						if retryResp != nil && retryResp.Body != nil {
 							_ = retryResp.Body.Close()
 						}
+						restoreOpsUpstreamAttemptState(c, prevAttempt)
 						logger.CtxPrintf(ctx, "service.gateway", "Account %d: signature error retry failed: %v", account.ID, retryErr)
 					} else {
 						logger.CtxPrintf(ctx, "service.gateway", "Account %d: signature error retry build request failed: %v", account.ID, buildErr)
@@ -674,6 +678,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 						releaseBudgetRetryCtx()
 						if buildErr == nil {
 							account.ApplyCustomHeaders(budgetRetryReq)
+							prevAttempt := currentOpsUpstreamAttemptState(c)
 							budgetRetryResp, retryErr := s.timedGatewayUpstreamDoWithTLS(c, budgetRetryReq, proxyURL, account.ID, account.Concurrency, tlsProfile)
 							if retryErr == nil {
 								if budgetRetryResp.StatusCode < 400 {
@@ -690,6 +695,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 							if budgetRetryResp != nil && budgetRetryResp.Body != nil {
 								_ = budgetRetryResp.Body.Close()
 							}
+							restoreOpsUpstreamAttemptState(c, prevAttempt)
 							logger.CtxPrintf(ctx, "service.gateway", "Account %d: budget rectifier retry failed: %v", account.ID, retryErr)
 						} else {
 							logger.CtxPrintf(ctx, "service.gateway", "Account %d: budget rectifier retry build failed: %v", account.ID, buildErr)

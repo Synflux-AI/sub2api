@@ -914,7 +914,13 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 		IdleReadTimeout:        idleTimeout,
 		DisableIdleReadTimeout: s.cfg != nil && idleTimeout == 0,
 		Do: func(req *http.Request) (*http.Response, error) {
-			return s.doOpenAIVideoDirectHTTP(req, proxyURL, account, false)
+			if req != nil && req.Method == http.MethodDelete {
+				return s.doOpenAIVideoDirectHTTP(req, proxyURL, account, false)
+			}
+			attempt := beginOpsUpstreamAttempt(c, account.ID)
+			resp, err := s.doOpenAIVideoDirectHTTP(req, proxyURL, account, false)
+			finishOpsUpstreamAttempt(attempt, resp, err)
+			return resp, err
 		},
 	}
 

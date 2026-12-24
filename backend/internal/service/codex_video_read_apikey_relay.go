@@ -225,7 +225,10 @@ func (s *OpenAIGatewayService) uploadOpenAIAPIKeyVideoFile(
 		return "", err
 	}
 
+	SetOpsUpstreamModel(c, upstreamModel)
+	attempt := beginOpsUpstreamAttempt(c, account.ID)
 	resp, doErr := s.doOpenAIVideoDirectHTTP(req, proxyURL, account, false)
+	finishOpsUpstreamAttempt(attempt, resp, doErr)
 	if doErr != nil {
 		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()

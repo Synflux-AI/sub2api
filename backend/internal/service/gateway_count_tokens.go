@@ -229,6 +229,7 @@ func (s *GatewayService) ForwardCountTokens(ctx context.Context, c *gin.Context,
 		retryReq, retryWireBody, buildErr := s.buildCountTokensRequest(ctx, c, account, filteredBody, token, tokenType, reqModel, shouldMimicClaudeCode)
 		if buildErr == nil {
 			account.ApplyCustomHeaders(retryReq)
+			prevAttempt := currentOpsUpstreamAttemptState(c)
 			retryResp, retryErr := s.timedGatewayUpstreamDoWithTLS(c, retryReq, proxyURL, account.ID, account.Concurrency, s.tlsFPProfileService.ResolveTLSProfile(account))
 			if retryErr == nil {
 				if retryResp.StatusCode < 400 {
@@ -244,6 +245,11 @@ func (s *GatewayService) ForwardCountTokens(ctx context.Context, c *gin.Context,
 					}
 					return err
 				}
+			} else {
+				if retryResp != nil && retryResp.Body != nil {
+					_ = retryResp.Body.Close()
+				}
+				restoreOpsUpstreamAttemptState(c, prevAttempt)
 			}
 		}
 	}

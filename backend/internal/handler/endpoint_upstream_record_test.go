@@ -104,3 +104,29 @@ func TestSetOpsSelectedAccountClearsAttemptStateAndPreservesGroupOverride(t *tes
 	require.True(t, ok)
 	require.Equal(t, int64(88), groupID)
 }
+
+func TestSyncSelectionEffectiveGroupUpdatesOpsGroupID(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, EndpointMessages, nil)
+
+	oldGroupID := int64(10)
+	baseAPIKey := &service.APIKey{ID: 1, GroupID: &oldGroupID, Group: &service.Group{ID: oldGroupID}}
+	schedAPIKey := &service.APIKey{ID: 1, GroupID: &oldGroupID, Group: &service.Group{ID: oldGroupID}}
+	service.SetOpsGroupID(c, oldGroupID)
+
+	h := &GatewayHandler{}
+	selection := &service.AccountSelectionResult{
+		EffectiveGroup: &service.Group{ID: 77, Platform: service.PlatformAnthropic},
+		SelectionCtx:   c.Request.Context(),
+	}
+	_, _, _, _, _, _, switched := h.syncSelectionEffectiveGroup(
+		c, baseAPIKey, schedAPIKey, c.Request.Context(),
+		service.ChannelMappingResult{}, "claude-sonnet-4-5", "claude-sonnet-4-5",
+		false, nil, selection,
+	)
+	require.True(t, switched)
+	groupID, ok := c.Get(service.OpsGroupIDKey)
+	require.True(t, ok)
+	require.Equal(t, int64(77), groupID)
+}
