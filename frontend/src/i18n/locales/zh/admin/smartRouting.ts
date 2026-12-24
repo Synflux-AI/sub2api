@@ -195,7 +195,7 @@ export default {
       cooldown529: '529 过载冷却',
       streamTimeout: '流超时处理',
       tempUnschedGuard: '禁止临时停止调度',
-      tempUnschedGuardHint: '开启后，网关不再因上游错误自动临时停调度 Anthropic / OpenAI 账号',
+      tempUnschedGuardHint: '开启后，网关不再因上游错误自动临时停调度 Anthropic / OpenAI / Gemini 账号',
       configuredIn: '在系统设置中配置',
       openInSettings: '前往配置',
 

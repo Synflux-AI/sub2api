@@ -20,7 +20,8 @@ import (
 // Gemini 传输层失败（Do 返回非 HTTP 错误）的契约，三条转发路径一致：
 //   - 不在同账号上重试，单次尝试后立即返回 *UpstreamFailoverError(502) 交给 handler 换号；
 //   - service 不写客户端响应；
-//   - 瞬时故障不摘号，持久性故障临时摘号；
+//   - 瞬时故障不摘号；非池模式可达性故障冷却 30s，池模式可达性故障不摘号；
+//     代理鉴权失败冷却 10m（含池模式）；全局开关开启时跳过停调；
 //   - 客户端断开原样返回，不换号、不摘号；
 //   - countTokens 以本地估算兜底。
 // ---------------------------------------------------------------------------
@@ -75,22 +76,112 @@ func TestGeminiForwardNative_TransientTransportErrorFailsOverWithoutRetry(t *tes
 	require.Zero(t, events[0].UpstreamStatusCode)
 }
 
-func TestGeminiForwardNative_PersistentTransportErrorEvictsAccount(t *testing.T) {
+func geminiNonPoolModeAPIKeyAccount() *Account {
+	return &Account{
+		ID:       702,
+		Platform: PlatformGemini,
+		Type:     AccountTypeAPIKey,
+		Credentials: map[string]any{
+			"api_key": "test-key",
+		},
+	}
+}
+
+func TestGeminiForwardNative_NonPoolReachabilityCoolsDown30s(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	svc, httpStub, repo := newGeminiTransportErrorService(errors.New(`dial tcp 1.2.3.4:443: connect: connection refused`))
+	svc, httpStub, repo := newGeminiTransportErrorService(errors.New(`dial tcp 198.51.100.1:443: connect: connection refused`))
+	c, _ := newGeminiNativeTestContext(t)
+	account := geminiNonPoolModeAPIKeyAccount()
+
+	before := time.Now()
+	_, err := svc.ForwardNative(context.Background(), c, account,
+		"gemini-2.5-flash", "streamGenerateContent", true, []byte(geminiTransportTestNativeBody))
+	after := time.Now()
+
+	requireGeminiTransportFailover(t, err)
+	require.Equal(t, 1, httpStub.calls)
+	require.Equal(t, 1, repo.calls, "非池模式可达性故障应临时摘号")
+	require.Equal(t, account.ID, repo.lastID)
+	require.WithinRange(t, repo.lastUntil, before.Add(gatewayTransportReachabilityCooldown), after.Add(gatewayTransportReachabilityCooldown))
+	require.False(t, c.Writer.Written())
+}
+
+func TestGeminiForwardNative_PoolModeReachabilitySkipsCooldown(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	svc, httpStub, repo := newGeminiTransportErrorService(errors.New(`dial tcp 198.51.100.1:443: connect: connection refused`))
 	c, _ := newGeminiNativeTestContext(t)
 	account := geminiPoolModeAPIKeyAccount()
 
-	before := time.Now()
 	_, err := svc.ForwardNative(context.Background(), c, account,
 		"gemini-2.5-flash", "streamGenerateContent", true, []byte(geminiTransportTestNativeBody))
 
 	requireGeminiTransportFailover(t, err)
 	require.Equal(t, 1, httpStub.calls)
-	require.Equal(t, 1, repo.calls, "持久性故障应临时摘号")
-	require.Equal(t, account.ID, repo.lastID)
-	require.WithinDuration(t, before.Add(gatewayTransportErrorTempUnschedDuration), repo.lastUntil, 5*time.Second)
+	require.Zero(t, repo.calls, "池模式可达性故障应跳过临时摘号，仅 failover")
 	require.False(t, c.Writer.Written())
+}
+
+func TestGeminiForwardNative_ProxyAuthCoolsDown10m(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	proxyAuthErr := errors.New(`socks connect tcp 198.51.100.2:1080->upstream.example.test:443: username/password authentication failed`)
+
+	cases := []struct {
+		name    string
+		account func() *Account
+	}{
+		{name: "non-pool", account: geminiNonPoolModeAPIKeyAccount},
+		{name: "pool-mode", account: geminiPoolModeAPIKeyAccount},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, httpStub, repo := newGeminiTransportErrorService(proxyAuthErr)
+			c, _ := newGeminiNativeTestContext(t)
+			account := tc.account()
+
+			before := time.Now()
+			_, err := svc.ForwardNative(context.Background(), c, account,
+				"gemini-2.5-flash", "generateContent", false, []byte(geminiTransportTestNativeBody))
+			after := time.Now()
+
+			requireGeminiTransportFailover(t, err)
+			require.Equal(t, 1, httpStub.calls)
+			require.Equal(t, 1, repo.calls, "代理鉴权失败应临时摘号 10m")
+			require.Equal(t, account.ID, repo.lastID)
+			require.WithinRange(t, repo.lastUntil, before.Add(gatewayTransportProxyAuthCooldown), after.Add(gatewayTransportProxyAuthCooldown))
+			require.False(t, c.Writer.Written())
+		})
+	}
+}
+
+func TestGeminiForwardNative_GlobalSwitchSkipsTransportCooldown(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	withTempUnschedDisabledForTest(t, true)
+	reachabilityErr := errors.New(`dial tcp 198.51.100.1:443: connect: connection refused`)
+	proxyAuthErr := errors.New(`socks connect tcp 198.51.100.2:1080->upstream.example.test:443: username/password authentication failed`)
+
+	cases := []struct {
+		name    string
+		account func() *Account
+		err     error
+	}{
+		{name: "non-pool reachability", account: geminiNonPoolModeAPIKeyAccount, err: reachabilityErr},
+		{name: "non-pool proxy auth", account: geminiNonPoolModeAPIKeyAccount, err: proxyAuthErr},
+		{name: "pool-mode proxy auth", account: geminiPoolModeAPIKeyAccount, err: proxyAuthErr},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, httpStub, repo := newGeminiTransportErrorService(tc.err)
+			c, _ := newGeminiNativeTestContext(t)
+
+			_, err := svc.ForwardNative(context.Background(), c, tc.account(),
+				"gemini-2.5-flash", "generateContent", false, []byte(geminiTransportTestNativeBody))
+
+			requireGeminiTransportFailover(t, err)
+			require.Equal(t, 1, httpStub.calls)
+			require.Zero(t, repo.calls, "全局禁止临时停止调度开关开启时应跳过 Gemini 传输层停调")
+			require.False(t, c.Writer.Written())
+		})
+	}
 }
 
 func TestGeminiForwardNative_ClientCanceledReturnsOriginalError(t *testing.T) {

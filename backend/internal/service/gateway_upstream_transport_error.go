@@ -11,9 +11,15 @@ import (
 	"go.uber.org/zap"
 )
 
-// gatewayTransportErrorTempUnschedDuration is how long an account is temporarily
-// unscheduled after a durable transport failure on the Anthropic, Bedrock, or Gemini path.
-const gatewayTransportErrorTempUnschedDuration = 10 * time.Minute
+const (
+	// gatewayTransportReachabilityCooldown is how long a non-pool account is
+	// temporarily unscheduled after a reachability failure on the
+	// Anthropic/Bedrock or Gemini forward path (aligned with OpenAI).
+	gatewayTransportReachabilityCooldown = 30 * time.Second
+	// gatewayTransportProxyAuthCooldown is how long any account (including
+	// pool-mode) is temporarily unscheduled after rejected proxy credentials.
+	gatewayTransportProxyAuthCooldown = 10 * time.Minute
+)
 
 // gatewayTransportFailoverBody is the Anthropic-format error body attached to
 // the failover error for a transport-level failure. Kept identical to the
@@ -29,9 +35,11 @@ var gatewayTransportFailoverBody = []byte(`{"type":"error","error":{"type":"upst
 //     event; identity, proxy attribution and classification fields are
 //     filled here from the same account snapshot that built the transport.
 //     A client disconnect is not recorded (see isClientCanceledTransportError);
-//  2. for durable faults (expired/rejected proxy creds, dead proxy,
-//     DNS/routing) temporarily unschedules the account and logs a stable warn
-//     event that alert rules can key on;
+//  2. applies tiered cooldowns aligned with the OpenAI transport path
+//     (reachability: skip pool-mode accounts, 30s otherwise; rejected proxy
+//     credentials: 10m including pool-mode; transient faults: no cooldown),
+//     subject to the global disable-temp-unsched switch, and logs a stable
+//     warn event that alert rules can key on;
 //  3. returns an error that is *UpstreamFailoverError (so the handler fails
 //     over to a healthy account) for all non-canceled errors, or the original
 //     error for context.Canceled (client gone — no failover, no eviction).
@@ -62,9 +70,7 @@ func (s *GatewayService) handleUpstreamTransportError(ctx context.Context, c *gi
 	// Transport attempt left local validation; count Ollama Cloud activity.
 	scheduleOllamaCloudUsageActivity(s.deferredService, account)
 
-	if classifyUpstreamTransportError(err) != upstreamTransportTransient {
-		s.tempUnscheduleTransportError(ctx, account, safeErr)
-	}
+	applyGatewayUpstreamTransportCooldown(ctx, s.accountRepo, account, err, safeErr)
 
 	if ruleErr := s.anthropicTransportErrorRuleOverride(ctx, c, account, safeErr); ruleErr != nil {
 		return ruleErr
@@ -137,32 +143,52 @@ func (s *GatewayService) anthropicTransportErrorRuleOverride(
 	return failoverErr
 }
 
-// tempUnscheduleTransportError marks an account temporarily unschedulable
-// after a durable transport failure. Unlike the OpenAI side there is no
-// in-memory scheduler block on this path: the Anthropic/Bedrock scheduler
-// reads the persisted temp-unschedulable state, so the DB write is the single
-// source of truth (same as tempUnscheduleGoogleConfigError /
-// tempUnscheduleEmptyResponse).
+// applyGatewayUpstreamTransportCooldown classifies a transport-level upstream
+// error on the Anthropic/Bedrock or Gemini forward paths and applies the
+// matching cooldown, aligned with the OpenAI transport error semantics:
+//   - upstreamTransportReachability: skip pool-mode accounts (failover only),
+//     otherwise cool down for 30s;
+//   - upstreamTransportProxyAuth: cool down for 10m (including pool-mode
+//     accounts, since rejected proxy credentials are a local config fault);
+//   - upstreamTransportTransient: no cooldown (failover only).
+func applyGatewayUpstreamTransportCooldown(ctx context.Context, repo AccountRepository, account *Account, err error, safeErr string) {
+	if account == nil || repo == nil {
+		return
+	}
+	switch classifyUpstreamTransportError(err) {
+	case upstreamTransportReachability:
+		// A pool-mode upstream (e.g. a self-hosted cluster restarting) is expected
+		// to come back on its own, so reachability failures only fail the attempt
+		// over instead of cooling the whole pool account down. Rejected proxy
+		// credentials are a local configuration fault and still cool down below.
+		if !account.IsPoolMode() {
+			tempUnscheduleAccountForTransportError(ctx, repo, account, safeErr, gatewayTransportReachabilityCooldown)
+		}
+	case upstreamTransportProxyAuth:
+		tempUnscheduleAccountForTransportError(ctx, repo, account, safeErr, gatewayTransportProxyAuthCooldown)
+	}
+}
+
+// tempUnscheduleAccountForTransportError is the repo-level implementation
+// shared by every forward path whose scheduler reads the persisted
+// temp-unschedulable state (Anthropic/Bedrock and Gemini). Unlike the OpenAI
+// side there is no in-memory scheduler block here: the DB write is the single
+// source of truth.
 //
 // Log semantics:
 //   - "gateway.account_temp_unscheduled_transport" — DB write succeeded.
 //   - "gateway.account_temp_unschedule_transport_failed" — DB write attempted
 //     but returned an error (the account remains schedulable).
-func (s *GatewayService) tempUnscheduleTransportError(ctx context.Context, account *Account, safeErr string) {
-	if s == nil {
-		return
-	}
-	tempUnscheduleAccountForTransportError(ctx, s.accountRepo, account, safeErr)
-}
-
-// tempUnscheduleAccountForTransportError is the repo-level implementation
-// shared by every forward path whose scheduler reads the persisted
-// temp-unschedulable state (Anthropic/Bedrock and Gemini).
-func tempUnscheduleAccountForTransportError(ctx context.Context, repo AccountRepository, account *Account, safeErr string) {
+func tempUnscheduleAccountForTransportError(ctx context.Context, repo AccountRepository, account *Account, safeErr string, cooldown time.Duration) {
 	if account == nil || repo == nil {
 		return
 	}
-	until := time.Now().Add(gatewayTransportErrorTempUnschedDuration)
+	// 全局"禁止临时停止调度"开关（仅 Anthropic / OpenAI / Gemini 账号生效；
+	// 其他平台账号由 guard 内的平台判断放行，保持原有行为）
+	if tempUnschedDisabledSkip(ctx, account.Platform, account.ID, "gateway_transport_error") {
+		return
+	}
+	until := time.Now().Add(cooldown)
 	reason := "upstream transport error (proxy/network): " + safeErr
 
 	bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), openAIAccountStateUpdateTimeout)

@@ -127,36 +127,161 @@ func TestHandleUpstreamTransportError_AttributesEventTimeProxy(t *testing.T) {
 	}
 }
 
-// TestHandleUpstreamTransportError_PersistentEvictsAccount pins the contract
-// for durable faults (dead endpoint / DNS / proxy credentials): fail over AND
-// temporarily unschedule the account for the transport cooldown.
-func TestHandleUpstreamTransportError_PersistentEvictsAccount(t *testing.T) {
+// TestHandleUpstreamTransportError_NonPoolReachabilityCoolsDown30s pins that a
+// reachability failure on a non-pool Anthropic account fails over AND cools the
+// account down for gatewayTransportReachabilityCooldown (30s).
+func TestHandleUpstreamTransportError_NonPoolReachabilityCoolsDown30s(t *testing.T) {
 	repo := &transportTempUnschedRepoStub{}
 	s := &GatewayService{accountRepo: repo}
 	c := newTransportErrorTestGin(t)
-	account := &Account{ID: 149, Name: "acc", Platform: PlatformAnthropic}
+	account := &Account{ID: 149, Name: "acc", Platform: PlatformAnthropic, Type: AccountTypeAPIKey}
 
 	before := time.Now()
 	err := s.handleUpstreamTransportError(context.Background(), c, account,
-		errors.New(`dial tcp 1.2.3.4:443: connect: connection refused`), OpsUpstreamErrorEvent{})
+		errors.New(`dial tcp 198.51.100.1:443: connect: connection refused`), OpsUpstreamErrorEvent{})
+	after := time.Now()
 
 	var failoverErr *UpstreamFailoverError
 	if !errors.As(err, &failoverErr) {
 		t.Fatalf("expected *UpstreamFailoverError, got %T: %v", err, err)
 	}
 	if repo.calls != 1 {
-		t.Fatalf("SetTempUnschedulable called %d times for a persistent error, want 1", repo.calls)
+		t.Fatalf("SetTempUnschedulable called %d times for a reachability error, want 1", repo.calls)
 	}
 	if repo.lastID != account.ID {
 		t.Fatalf("unscheduled account = %d, want %d", repo.lastID, account.ID)
 	}
-	wantUntil := before.Add(gatewayTransportErrorTempUnschedDuration)
-	if repo.lastUntil.Before(wantUntil.Add(-time.Minute)) || repo.lastUntil.After(wantUntil.Add(time.Minute)) {
-		t.Fatalf("until = %v, want ~%v", repo.lastUntil, wantUntil)
+	minUntil := before.Add(gatewayTransportReachabilityCooldown)
+	maxUntil := after.Add(gatewayTransportReachabilityCooldown)
+	if repo.lastUntil.Before(minUntil) || repo.lastUntil.After(maxUntil) {
+		t.Fatalf("until = %v, want in [%v, %v]", repo.lastUntil, minUntil, maxUntil)
 	}
 	if !strings.HasPrefix(repo.lastReason, "upstream transport error (proxy/network): ") {
 		t.Fatalf("reason = %q, want transport-error prefix", repo.lastReason)
 	}
+}
+
+// TestHandleUpstreamTransportError_PoolModeReachabilitySkipsCooldown pins that
+// reachability failures on a pool-mode account only fail over without eviction.
+func TestHandleUpstreamTransportError_PoolModeReachabilitySkipsCooldown(t *testing.T) {
+	repo := &transportTempUnschedRepoStub{}
+	s := &GatewayService{accountRepo: repo}
+	c := newTransportErrorTestGin(t)
+	account := &Account{
+		ID:          150,
+		Name:        "pool-acc",
+		Platform:    PlatformAnthropic,
+		Type:        AccountTypeAPIKey,
+		Credentials: map[string]any{"pool_mode": true},
+	}
+
+	err := s.handleUpstreamTransportError(context.Background(), c, account,
+		errors.New(`dial tcp 198.51.100.1:443: connect: connection refused`), OpsUpstreamErrorEvent{})
+
+	var failoverErr *UpstreamFailoverError
+	if !errors.As(err, &failoverErr) {
+		t.Fatalf("expected *UpstreamFailoverError, got %T: %v", err, err)
+	}
+	if repo.calls != 0 {
+		t.Fatalf("SetTempUnschedulable called %d times for pool-mode reachability error, want 0", repo.calls)
+	}
+}
+
+// TestHandleUpstreamTransportError_ProxyAuthCoolsDown10m pins that rejected
+// proxy credentials cool down both non-pool and pool-mode accounts for 10m.
+func TestHandleUpstreamTransportError_ProxyAuthCoolsDown10m(t *testing.T) {
+	proxyAuthErr := errors.New(`socks connect tcp 198.51.100.2:1080->upstream.example.test:443: username/password authentication failed`)
+	cases := []struct {
+		name    string
+		account *Account
+	}{
+		{
+			name:    "non-pool",
+			account: &Account{ID: 151, Name: "acc", Platform: PlatformAnthropic, Type: AccountTypeAPIKey},
+		},
+		{
+			name: "pool-mode",
+			account: &Account{
+				ID:          152,
+				Name:        "pool-acc",
+				Platform:    PlatformAnthropic,
+				Type:        AccountTypeAPIKey,
+				Credentials: map[string]any{"pool_mode": true},
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &transportTempUnschedRepoStub{}
+			s := &GatewayService{accountRepo: repo}
+			c := newTransportErrorTestGin(t)
+
+			before := time.Now()
+			err := s.handleUpstreamTransportError(context.Background(), c, tc.account, proxyAuthErr, OpsUpstreamErrorEvent{})
+			after := time.Now()
+
+			var failoverErr *UpstreamFailoverError
+			if !errors.As(err, &failoverErr) {
+				t.Fatalf("expected *UpstreamFailoverError, got %T: %v", err, err)
+			}
+			if repo.calls != 1 {
+				t.Fatalf("SetTempUnschedulable called %d times for proxy auth error, want 1", repo.calls)
+			}
+			if repo.lastID != tc.account.ID {
+				t.Fatalf("unscheduled account = %d, want %d", repo.lastID, tc.account.ID)
+			}
+			minUntil := before.Add(gatewayTransportProxyAuthCooldown)
+			maxUntil := after.Add(gatewayTransportProxyAuthCooldown)
+			if repo.lastUntil.Before(minUntil) || repo.lastUntil.After(maxUntil) {
+				t.Fatalf("until = %v, want in [%v, %v]", repo.lastUntil, minUntil, maxUntil)
+			}
+		})
+	}
+}
+
+// TestHandleUpstreamTransportError_GlobalSwitchSkipsTransportCooldown verifies
+// the global disable-temp-unsched switch skips Anthropic transport cooldowns
+// while leaving excluded platforms (such as Antigravity) untouched.
+func TestHandleUpstreamTransportError_GlobalSwitchSkipsTransportCooldown(t *testing.T) {
+	withTempUnschedDisabledForTest(t, true)
+	reachabilityErr := errors.New(`dial tcp 198.51.100.1:443: connect: connection refused`)
+	proxyAuthErr := errors.New(`socks connect tcp 198.51.100.2:1080->upstream.example.test:443: username/password authentication failed`)
+
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "anthropic reachability", err: reachabilityErr},
+		{name: "anthropic proxy auth", err: proxyAuthErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &transportTempUnschedRepoStub{}
+			s := &GatewayService{accountRepo: repo}
+			c := newTransportErrorTestGin(t)
+			account := &Account{ID: 153, Name: "acc", Platform: PlatformAnthropic, Type: AccountTypeAPIKey}
+
+			err := s.handleUpstreamTransportError(context.Background(), c, account, tc.err, OpsUpstreamErrorEvent{})
+
+			var failoverErr *UpstreamFailoverError
+			if !errors.As(err, &failoverErr) {
+				t.Fatalf("expected *UpstreamFailoverError, got %T: %v", err, err)
+			}
+			if repo.calls != 0 {
+				t.Fatalf("SetTempUnschedulable called %d times with global switch enabled, want 0", repo.calls)
+			}
+		})
+	}
+
+	t.Run("antigravity unaffected", func(t *testing.T) {
+		repo := &transportTempUnschedRepoStub{}
+		account := &Account{ID: 154, Name: "ag-acc", Platform: PlatformAntigravity, Type: AccountTypeAPIKey}
+
+		tempUnscheduleAccountForTransportError(context.Background(), repo, account, "connection refused", gatewayTransportReachabilityCooldown)
+
+		if repo.calls != 1 {
+			t.Fatalf("SetTempUnschedulable called %d times for excluded platform, want 1", repo.calls)
+		}
+	})
 }
 
 // TestHandleUpstreamTransportError_ClientCanceledNoFailover pins that a
