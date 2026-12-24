@@ -166,6 +166,7 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsOpenAI(
 		injectTraceHeader(ctx, upstreamReq, account)
 		injectEndUserHeader(ctx, upstreamReq, account)
 
+		SetOpsUpstreamModel(c, mappedModel)
 		resp, err = timedUpstreamDo(c, s.httpUpstream, upstreamReq, proxyURL, account.ID, account.Concurrency)
 		if err != nil {
 			return nil, s.handleUpstreamTransportError(ctx, c, account, err, true)

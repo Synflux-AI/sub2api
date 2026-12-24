@@ -388,10 +388,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		}
 		account.ApplyCustomHeaders(upstreamReq)
 
-		upstreamStart := time.Now()
-		resp, err = s.doOpenAIUpstream(upstreamReq, proxyURL, account)
-		SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
-		recordPayloadCaptureUpstreamHeaders(c, account.ID, resp)
+		resp, err = s.timedDoOpenAIUpstream(c, upstreamReq, proxyURL, account)
 		if err != nil {
 			// Transport-level failure (proxy/DNS/TCP/TLS — no HTTP response). Convert to
 			// a failover so the handler switches to a healthy account.
@@ -2202,6 +2199,7 @@ func (s *OpenAIGatewayService) recordOpenAIStreamUpstreamError(
 		detail = truncateString(string(payload), maxBytes)
 	}
 	if c != nil {
+		errCode, errType := parseOpsUpstreamErrorCodeAndType(string(payload))
 		setOpsUpstreamError(c, statusCode, message, detail)
 		event := OpsUpstreamErrorEvent{
 			ProxyID:            opsUpstreamProxyID(account),
@@ -2209,6 +2207,8 @@ func (s *OpenAIGatewayService) recordOpenAIStreamUpstreamError(
 			Platform:           PlatformOpenAI,
 			UpstreamStatusCode: statusCode,
 			UpstreamRequestID:  strings.TrimSpace(upstreamRequestID),
+			UpstreamErrorCode:  errCode,
+			UpstreamErrorType:  errType,
 			Passthrough:        passthrough,
 			Kind:               kind,
 			Message:            message,

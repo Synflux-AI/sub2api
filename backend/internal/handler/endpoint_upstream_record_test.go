@@ -87,3 +87,20 @@ func TestGetUpstreamEndpointFallbackBehaviorUnchanged(t *testing.T) {
 	setActualUpstreamEndpoint(c, EndpointAntigravityGenerateContent)
 	require.Equal(t, EndpointAntigravityGenerateContent, GetUpstreamEndpoint(c, service.PlatformAntigravity))
 }
+
+func TestSetOpsSelectedAccountClearsAttemptStateAndPreservesGroupOverride(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, EndpointMessages, nil)
+
+	c.Set("ops_upstream_attempt_state", "stale")
+	service.SetOpsGroupID(c, 88)
+
+	setOpsSelectedAccount(c, &service.Account{ID: 42, Platform: service.PlatformAnthropic})
+
+	state, _ := c.Get("ops_upstream_attempt_state")
+	require.Nil(t, state)
+	groupID, ok := c.Get(service.OpsGroupIDKey)
+	require.True(t, ok)
+	require.Equal(t, int64(88), groupID)
+}

@@ -602,11 +602,16 @@ func (s *OpenAIGatewayService) forwardOpenAIAPIKeyVideoRead(
 	}
 
 	upstreamStart := time.Now()
+	attempt := beginOpsUpstreamAttempt(c, account.ID)
 	resp, doErr := s.doOpenAIVideoDirectHTTP(upstreamReq, proxyURL, account, false)
 	if turnHeaderTimer != nil {
 		turnHeaderTimer.Stop()
 	}
-	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
+	elapsedMs := time.Since(upstreamStart).Milliseconds()
+	if attempt != nil {
+		elapsedMs = finishOpsUpstreamAttempt(attempt, resp, doErr)
+	}
+	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, elapsedMs)
 	if doErr != nil {
 		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()

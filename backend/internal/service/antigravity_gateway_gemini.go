@@ -161,6 +161,7 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 	upstreamAction := "streamGenerateContent"
 
 	// 执行带重试的请求
+	SetOpsUpstreamModel(c, mappedModel)
 	result, err := s.antigravityRetryLoop(antigravityRetryLoopParams{
 		ctx:             ctx,
 		prefix:          prefix,
@@ -233,6 +234,7 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 							_ = resp.Body.Close()
 							resp = fallbackResp
 							forwardedModel = fallbackModel
+							SetOpsUpstreamModel(c, fallbackModel)
 						} else if fallbackResp != nil {
 							_ = fallbackResp.Body.Close()
 						}

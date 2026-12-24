@@ -382,12 +382,18 @@ func (s *GeminiMessagesCompatService) markGeminiResponseSignal(c *gin.Context, a
 	if stream {
 		kind = "stream_failed"
 	}
+	errCode, errType := parseOpsUpstreamErrorCodeAndType(sig.Detail)
+	if errCode == "" && strings.TrimSpace(sig.Reason) != "" {
+		errCode = strings.TrimSpace(sig.Reason)
+	}
 	event := OpsUpstreamErrorEvent{
 		ProxyID:            opsUpstreamProxyID(account),
 		ProxyName:          opsUpstreamProxyName(account),
 		Platform:           PlatformGemini,
 		UpstreamStatusCode: sig.Status,
 		UpstreamRequestID:  strings.TrimSpace(upstreamRequestID),
+		UpstreamErrorCode:  errCode,
+		UpstreamErrorType:  errType,
 		Kind:               kind,
 		Message:            message,
 		Detail:             detail,
