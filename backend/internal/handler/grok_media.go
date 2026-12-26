@@ -821,6 +821,7 @@ func buildVideoTaskCreatePlan(
 		"user_agent":           c.GetHeader("User-Agent"),
 		"ip":                   ip.GetClientIP(c),
 		"session_id":           service.ExtractClientSessionID(c),
+		"agent_id":             service.ExtractClientAgentID(c),
 		"inbound_endpoint":     GetInboundEndpoint(c),
 		"upstream_endpoint":    GetUpstreamEndpoint(c, platform),
 		"quota_platform":       quotaPlatform,

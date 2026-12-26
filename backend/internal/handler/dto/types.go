@@ -776,8 +776,11 @@ type UsageLog struct {
 	// IPAddress is visible to the owner of the usage record.
 	IPAddress *string `json:"ip_address,omitempty"`
 	// SessionID is the explicit client-provided request correlation identifier
-	// (e.g. the session_id / X-Session-Id headers). Omitted when absent.
+	// (explicit session headers first, with body fallback for prompt_cache_key or
+	// parsed metadata.user_id.session_id). Omitted when absent.
 	SessionID *string `json:"session_id,omitempty"`
+	// AgentID is the sub-agent identifier extracted from client headers. Omitted when absent.
+	AgentID *string `json:"agent_id,omitempty"`
 
 	// Cache TTL Override 标记
 	CacheTTLOverridden bool `json:"cache_ttl_overridden"`

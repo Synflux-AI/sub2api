@@ -59,6 +59,7 @@ type BatchImageSubmitRequest struct {
 	ImageSize        string                 `json:"image_size"`
 	Metadata         map[string]string      `json:"metadata"`
 	SessionID        *string                `json:"-"`
+	AgentID          *string                `json:"-"`
 }
 
 type BatchImageSubmitItem struct {
@@ -291,6 +292,7 @@ func (s *BatchImagePublicService) Submit(ctx context.Context, owner BatchImageOw
 		IdempotencyKey:          batchImageOptionalStringPtr(idempotencyKey),
 		RequestHash:             batchImageStringPtr(requestHash),
 		SessionID:               normalized.SessionID,
+		AgentID:                 normalized.AgentID,
 	})
 	if err != nil {
 		return nil, err

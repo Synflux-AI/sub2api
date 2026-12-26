@@ -104,6 +104,9 @@ func scopedAdminUsageLogResponse(record *service.UsageLog) gin.H {
 	if usage.IngressNode != nil {
 		out["ingress_node"] = usage.IngressNode
 	}
+	if usage.AgentID != nil {
+		out["agent_id"] = usage.AgentID
+	}
 	return out
 }
 

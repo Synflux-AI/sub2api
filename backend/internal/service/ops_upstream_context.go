@@ -301,6 +301,8 @@ type OpsStreamError struct {
 	// RequestAttributes / DurationMs 在标记时快照，供 WebSocket turn 落库（连接结束才写日志）。
 	RequestAttributes OpsRequestAttributes
 	DurationMs        *int
+	SessionID         string
+	AgentID           string
 }
 
 const maxOpsStreamErrorsPerRequest = 64
@@ -407,6 +409,8 @@ func snapshotOpsStreamErrorContext(c *gin.Context, streamErr *OpsStreamError) {
 	}
 	streamErr.RequestAttributes = GetOpsRequestAttributes(c)
 	streamErr.DurationMs = OpsRequestElapsedMs(c)
+	streamErr.SessionID = ExtractClientSessionID(c)
+	streamErr.AgentID = ExtractClientAgentID(c)
 	if streamErr.RequestScoped {
 		return
 	}

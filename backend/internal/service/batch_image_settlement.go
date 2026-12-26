@@ -259,6 +259,13 @@ func (s *BatchImageSettlementService) recordUsageLog(ctx context.Context, job *B
 	upstreamEndpoint := "vertex:batchPredictionJobs"
 	imageSize := "1K"
 	ingressHost, ingressNode := usageIngressSource(ctx)
+	var agentID *string
+	if job.AgentID != nil {
+		agentID = optionalSanitizedSessionIDPtr(*job.AgentID)
+	}
+	if agentID == nil {
+		agentID = usageAgentID(ctx)
+	}
 	usageLog := &UsageLog{
 		UserID:                job.UserID,
 		APIKeyID:              *job.APIKeyID,
@@ -281,6 +288,7 @@ func (s *BatchImageSettlementService) recordUsageLog(ctx context.Context, job *B
 		BillingMode:           &billingMode,
 		ImageSize:             &imageSize,
 		SessionID:             job.SessionID,
+		AgentID:               agentID,
 		CreatedAt:             createdAt,
 	}
 	writeUsageLogBestEffort(ctx, s.UsageLogRepo, usageLog, "service.batch_image_settlement")

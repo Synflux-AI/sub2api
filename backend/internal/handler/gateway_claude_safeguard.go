@@ -103,6 +103,9 @@ func (h *GatewayHandler) rejectGatewayCyberSessionBlocked(c *gin.Context, apiKey
 		if c.Request != nil {
 			meta.ClientRequestID, _ = c.Request.Context().Value(ctxkey.ClientRequestID).(string)
 		}
+		meta.IngressHost, meta.IngressNode = ingressSourceFromGin(c)
+		meta.SessionID = service.ExtractClientSessionID(c)
+		meta.AgentID = service.ExtractClientAgentID(c)
 		if apiKey.User != nil {
 			meta.UserID = apiKey.User.ID
 		}
@@ -215,6 +218,8 @@ func (h *GatewayHandler) recordGatewayCyberPolicyIfMarked(
 		clientIPStr = strings.TrimSpace(ip.GetClientIP(c))
 	}
 	sessionID := service.ExtractClientSessionID(c)
+	agentID := service.ExtractClientAgentID(c)
+	ingressHost, ingressNode := ingressSourceFromGin(c)
 	upstreamModel := strings.TrimSpace(c.GetString(service.OpsUpstreamModelKey))
 	if pricingAt.IsZero() {
 		pricingAt = service.RequestPricingAtFromContext(requestCtx)
@@ -230,6 +235,10 @@ func (h *GatewayHandler) recordGatewayCyberPolicyIfMarked(
 		Stream:          stream,
 		InboundEndpoint: inboundEndpoint,
 		UserAgent:       userAgent,
+		IngressHost:     ingressHost,
+		IngressNode:     ingressNode,
+		SessionID:       sessionID,
+		AgentID:         agentID,
 		APIKeyPrefix:    apiKeyPrefix,
 		UserID:          userID,
 		APIKeyID:        apiKeyID,

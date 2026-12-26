@@ -48,6 +48,8 @@ type LiveCallIdentity struct {
 	IPAddress       string
 	IngressHost     string
 	IngressNode     string
+	SessionID       string
+	AgentID         string
 	InboundEndpoint string
 }
 
@@ -69,6 +71,8 @@ type LiveCallRecord struct {
 	IPAddress       string
 	IngressHost     string
 	IngressNode     string
+	SessionID       string
+	AgentID         string
 	InboundEndpoint string
 	// AttestationCiphertext 仅用于让同一会话的 Sideband 复用创建时的证明。
 	AttestationCiphertext string

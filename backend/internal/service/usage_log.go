@@ -198,9 +198,11 @@ type UsageLog struct {
 	IngressHost *string
 	IngressNode *string
 	// SessionID is the explicit client-provided request correlation identifier
-	// (e.g. the session_id / X-Session-Id headers). Nil when the client sent no
-	// valid session header. It is never derived from prompt_cache_key or content.
+	// (explicit session headers first, with body fallback to prompt_cache_key for
+	// OpenAI/WS or parsed metadata.user_id.session_id for Anthropic). Nil when absent.
 	SessionID *string
+	// AgentID is the sub-agent identifier extracted from Claude Code or Codex headers.
+	AgentID *string
 	// FinishReason 是按固定优先级汇总的标准化结束原因（见 responseoutcome.Reason*），
 	// 仅用于展示与筛选；nil 表示历史行或未采集路径，不能视为 stop。
 	FinishReason *string

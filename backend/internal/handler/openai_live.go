@@ -191,6 +191,8 @@ func liveCallIdentity(
 		IPAddress:       ip.GetClientIP(c),
 		IngressHost:     ingressHost,
 		IngressNode:     ingressNode,
+		SessionID:       service.ExtractClientSessionID(c),
+		AgentID:         service.ExtractClientAgentID(c),
 		InboundEndpoint: GetInboundEndpoint(c),
 	}
 }

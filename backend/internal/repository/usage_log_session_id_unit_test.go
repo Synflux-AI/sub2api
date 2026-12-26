@@ -32,7 +32,7 @@ func newSessionIDUsageLog(sessionID *string) *service.UsageLog {
 // arg slice / arg-type table so the five INSERT column lists stay in sync.
 // Tail order: upstream_request_id, session_id, trace_id, image_response_format, native_compaction_v2, created_at.
 func TestPrepareUsageLogInsert_SessionIDArgWiring(t *testing.T) {
-	require.Len(t, usageLogInsertArgTypes, 83, "arg-type table must include upstream_request_id, session_id, trace_id, image_response_format, finish_reason, response_outcome, native_compaction_v2, cache_creation_30m/12h_tokens, image_quality, billing_waived_reason, moderation_*, ingress_host, ingress_node, and the four phase latencies")
+	require.Len(t, usageLogInsertArgTypes, 84, "arg-type table must include upstream_request_id, session_id, trace_id, image_response_format, finish_reason, response_outcome, native_compaction_v2, cache_creation_30m/12h_tokens, image_quality, billing_waived_reason, moderation_*, ingress_host, ingress_node, agent_id, and the four phase latencies")
 
 	sessionID := "sess-persisted-123"
 	traceID := "trace-persisted-123"
@@ -43,24 +43,24 @@ func TestPrepareUsageLogInsert_SessionIDArgWiring(t *testing.T) {
 	require.Len(t, prepared.args, len(usageLogInsertArgTypes),
 		"prepared args must match the arg-type table length")
 
-	// The tail order is session_id, trace_id, image_response_format, finish_reason, response_outcome, native_compaction_v2, cache_creation_30m_tokens, cache_creation_12h_tokens, image_quality, image_reference_count, image_mode, billing_waived_reason, moderation_*, ingress_host, ingress_node, created_at.
-	sessionArg := prepared.args[len(prepared.args)-20]
+	// The tail order is session_id, trace_id, image_response_format, finish_reason, response_outcome, native_compaction_v2, cache_creation_30m_tokens, cache_creation_12h_tokens, image_quality, image_reference_count, image_mode, billing_waived_reason, moderation_*, ingress_host, ingress_node, agent_id, created_at.
+	sessionArg := prepared.args[len(prepared.args)-21]
 	ns, ok := sessionArg.(sql.NullString)
 	require.True(t, ok, "session_id arg should be a sql.NullString, got %T", sessionArg)
 	require.True(t, ns.Valid)
 	require.Equal(t, sessionID, ns.String)
 
-	traceArg := prepared.args[len(prepared.args)-19]
+	traceArg := prepared.args[len(prepared.args)-20]
 	nt, ok := traceArg.(sql.NullString)
 	require.True(t, ok, "trace_id arg should be a sql.NullString, got %T", traceArg)
 	require.True(t, nt.Valid)
 	require.Equal(t, traceID, nt.String)
 
-	require.Equal(t, "text", usageLogInsertArgTypes[len(usageLogInsertArgTypes)-20],
+	require.Equal(t, "text", usageLogInsertArgTypes[len(usageLogInsertArgTypes)-21],
 		"session_id arg type must be text")
-	require.Equal(t, "text", usageLogInsertArgTypes[len(usageLogInsertArgTypes)-19],
+	require.Equal(t, "text", usageLogInsertArgTypes[len(usageLogInsertArgTypes)-20],
 		"trace_id arg type must be text")
-	require.Equal(t, "boolean", usageLogInsertArgTypes[len(usageLogInsertArgTypes)-15],
+	require.Equal(t, "boolean", usageLogInsertArgTypes[len(usageLogInsertArgTypes)-16],
 		"native_compaction_v2 arg type must be boolean")
 }
 
@@ -68,17 +68,17 @@ func TestPrepareUsageLogInsert_SessionIDArgWiring(t *testing.T) {
 // persisted as SQL NULL rather than an empty string.
 func TestPrepareUsageLogInsert_SessionIDNullWhenAbsent(t *testing.T) {
 	prepared := prepareUsageLogInsert(newSessionIDUsageLog(nil))
-	sessionArg := prepared.args[len(prepared.args)-20]
+	sessionArg := prepared.args[len(prepared.args)-21]
 	ns, ok := sessionArg.(sql.NullString)
 	require.True(t, ok, "session_id arg should be a sql.NullString, got %T", sessionArg)
 	require.False(t, ns.Valid, "absent session id must be NULL, not empty string")
-	traceArg, ok := prepared.args[len(prepared.args)-19].(sql.NullString)
+	traceArg, ok := prepared.args[len(prepared.args)-20].(sql.NullString)
 	require.True(t, ok, "trace_id arg should be a sql.NullString")
 	require.False(t, traceArg.Valid, "absent trace id must be NULL, not empty string")
 
 	empty := ""
 	preparedEmpty := prepareUsageLogInsert(newSessionIDUsageLog(&empty))
-	nsEmpty, ok := preparedEmpty.args[len(preparedEmpty.args)-20].(sql.NullString)
+	nsEmpty, ok := preparedEmpty.args[len(preparedEmpty.args)-21].(sql.NullString)
 	require.True(t, ok, "session_id arg should be a sql.NullString")
 	require.False(t, nsEmpty.Valid, "empty session id must also be NULL")
 }

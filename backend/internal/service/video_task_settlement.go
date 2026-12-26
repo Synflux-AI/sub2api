@@ -477,8 +477,9 @@ func (s *VideoTaskSettlementService) recordUsage(ctx context.Context, task *Vide
 	if s.apiKeySvc != nil {
 		input.APIKeyService = s.apiKeySvc
 	}
-	// 结算在后台执行，ctx 里没有原请求的入口来源，从创建时的快照恢复；旧任务没有该字段时保持为空。
+	// 结算在后台执行，ctx 里没有原请求的入口来源与 agent_id，从创建时的快照恢复；旧任务没有该字段时保持为空。
 	ctx = ingresssource.WithContext(ctx, snapshotString(reqSnap, "ingress_host"), snapshotString(reqSnap, "ingress_node"))
+	ctx = WithClientAgentID(ctx, snapshotString(reqSnap, "agent_id"))
 	return gw.RecordUsage(ctx, input)
 }
 

@@ -131,13 +131,16 @@ func TestVideoTaskSettlementRecordUsage_RestoresIngressSourceFromSnapshot(t *tes
 		return usageRepo.lastLog
 	}
 
-	restored := record(map[string]any{"ingress_host": "edge.example.com", "ingress_node": "edge-node-01"})
+	restored := record(map[string]any{"ingress_host": "edge.example.com", "ingress_node": "edge-node-01", "agent_id": "agent-video-1"})
 	require.NotNil(t, restored.IngressHost)
 	require.Equal(t, "edge.example.com", *restored.IngressHost)
 	require.NotNil(t, restored.IngressNode)
 	require.Equal(t, "edge-node-01", *restored.IngressNode)
+	require.NotNil(t, restored.AgentID)
+	require.Equal(t, "agent-video-1", *restored.AgentID)
 
 	legacy := record(map[string]any{"ip": "203.0.113.1"})
 	require.Nil(t, legacy.IngressHost)
 	require.Nil(t, legacy.IngressNode)
+	require.Nil(t, legacy.AgentID)
 }

@@ -31,6 +31,7 @@ func TestGrokVideoCreatePersistsTaskForSettlement(t *testing.T) {
 	c, w := grokMediaSlotContext(context.Background(), true)
 	c.Request.Header.Set("X-Linky-Ingress-Host", "Edge.Example.com")
 	c.Request.Header.Set("X-Linky-Ingress-Node", "edge-node-01")
+	c.Request.Header.Set("X-Claude-Code-Agent-Id", "agent-video-1")
 	h.GrokVideoGeneration(c)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	slots.assertReleased(t)
@@ -48,6 +49,7 @@ func TestGrokVideoCreatePersistsTaskForSettlement(t *testing.T) {
 	require.Empty(t, bindings.pending)
 	require.Equal(t, "edge.example.com", task.RequestSnapshot["ingress_host"], "后台结算要靠快照恢复入口来源")
 	require.Equal(t, "edge-node-01", task.RequestSnapshot["ingress_node"])
+	require.Equal(t, "agent-video-1", task.RequestSnapshot["agent_id"])
 }
 
 // 上游明确拒绝创建：任务终止为 create_failed，不占用任务 ID。
