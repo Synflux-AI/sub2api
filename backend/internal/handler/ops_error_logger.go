@@ -1639,7 +1639,7 @@ func logOpsStreamErrorValue(c *gin.Context, ops *service.OpsService, wireStatus 
 
 	ingressHost, ingressNode := ingressSourceFromGin(c)
 	sessionID := streamErr.SessionID
-	if sessionID == "" {
+	if sessionID == "" && streamErr.Turn <= 0 {
 		sessionID = service.ExtractClientSessionID(c)
 	}
 	agentID := streamErr.AgentID
@@ -1734,7 +1734,11 @@ func logOpsStreamErrorValue(c *gin.Context, ops *service.OpsService, wireStatus 
 		entry.ClientIP = &clientIP
 	}
 
-	enqueueOpsErrorLog(opsErrorLogRequestContext(c), ops, entry)
+	enqueueCtx := opsErrorLogRequestContext(c)
+	if streamErr.Turn > 0 {
+		enqueueCtx = service.WithoutClientSessionIDFallback(enqueueCtx)
+	}
+	enqueueOpsErrorLog(enqueueCtx, ops, entry)
 }
 
 func applyOpsStreamErrorSnapshot(entry *service.OpsInsertErrorLogInput, streamErr service.OpsStreamError) {

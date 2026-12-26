@@ -75,3 +75,33 @@ func TestRequestLogger_ExtractsClientAgentID(t *testing.T) {
 		})
 	}
 }
+
+func TestRequestLogger_MountsSessionIDFallbackSlotWithoutMutatingRequest(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	r := gin.New()
+	r.Use(RequestLogger())
+
+	r.POST("/v1/responses", func(c *gin.Context) {
+		origReq := c.Request
+
+		service.SetOpenAIClientSessionIDFallback(c, []byte(`{"prompt_cache_key":"pck-1"}`))
+		require.Same(t, origReq, c.Request)
+		require.Equal(t, "pck-1", service.ExtractClientSessionID(c))
+
+		service.SetOpenAIClientSessionIDFallback(c, []byte(`{"prompt_cache_key":"pck-2"}`))
+		require.Same(t, origReq, c.Request)
+		require.Equal(t, "pck-2", service.ExtractClientSessionID(c))
+
+		service.SetOpenAIClientSessionIDFallback(c, []byte(`{}`))
+		require.Same(t, origReq, c.Request)
+		require.Equal(t, "", service.ExtractClientSessionID(c))
+
+		c.Status(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+}

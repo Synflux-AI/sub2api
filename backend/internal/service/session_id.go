@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
@@ -85,6 +86,46 @@ func ExtractClientSessionID(c *gin.Context) string {
 	return ClientSessionIDFallbackFromContext(c.Request.Context())
 }
 
+// WithClientSessionIDFallbackSlot attaches a concurrency-safe atomic fallback slot
+// onto ctx so subsequent WebSocket turns can update or clear session_id without
+// reassigning *gin.Context.Request across goroutines. Idempotent when a slot is
+// already present.
+func WithClientSessionIDFallbackSlot(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if slot, ok := ctx.Value(ctxkey.SessionIDFallback).(*atomic.Pointer[string]); ok && slot != nil {
+		return ctx
+	}
+	slot := &atomic.Pointer[string]{}
+	if existing := ClientSessionIDFallbackFromContext(ctx); existing != "" {
+		slot.Store(&existing)
+	}
+	return context.WithValue(ctx, ctxkey.SessionIDFallback, slot)
+}
+
+// EnsureClientSessionIDFallbackSlot mounts an atomic fallback slot on
+// c.Request.Context() if one is not already installed. Call from single-goroutine
+// request setup before starting concurrent WebSocket relay goroutines.
+func EnsureClientSessionIDFallbackSlot(c *gin.Context) {
+	if c == nil || c.Request == nil {
+		return
+	}
+	if slot, ok := c.Request.Context().Value(ctxkey.SessionIDFallback).(*atomic.Pointer[string]); ok && slot != nil {
+		return
+	}
+	c.Request = c.Request.WithContext(WithClientSessionIDFallbackSlot(c.Request.Context()))
+}
+
+// WithoutClientSessionIDFallback returns a child context that shadows any parent
+// session_id fallback value or atomic slot without mutating the parent.
+func WithoutClientSessionIDFallback(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return context.WithValue(ctx, ctxkey.SessionIDFallback, "")
+}
+
 // WithClientSessionIDFallback attaches a sanitized body-derived session_id fallback
 // onto ctx. Empty or invalid values leave ctx unchanged.
 func WithClientSessionIDFallback(ctx context.Context, raw string) context.Context {
@@ -103,17 +144,39 @@ func ClientSessionIDFallbackFromContext(ctx context.Context) string {
 	if ctx == nil {
 		return ""
 	}
-	raw, _ := ctx.Value(ctxkey.SessionIDFallback).(string)
-	return sanitizeSessionID(raw)
+	switch v := ctx.Value(ctxkey.SessionIDFallback).(type) {
+	case *atomic.Pointer[string]:
+		if v == nil {
+			return ""
+		}
+		if p := v.Load(); p != nil {
+			return sanitizeSessionID(*p)
+		}
+		return ""
+	case string:
+		return sanitizeSessionID(v)
+	default:
+		return ""
+	}
 }
 
 // SetClientSessionIDFallback writes a sanitized body-derived session_id fallback onto
-// c.Request.Context(). Empty or invalid values are ignored.
+// c.Request.Context(). When a concurrency-safe atomic slot is mounted (via
+// RequestLogger or EnsureClientSessionIDFallbackSlot), it atomically stores the
+// value (or nil to clear on empty/invalid input) without reassigning c.Request.
 func SetClientSessionIDFallback(c *gin.Context, raw string) {
 	if c == nil || c.Request == nil {
 		return
 	}
 	sanitized := sanitizeSessionID(raw)
+	if slot, ok := c.Request.Context().Value(ctxkey.SessionIDFallback).(*atomic.Pointer[string]); ok && slot != nil {
+		if sanitized == "" {
+			slot.Store(nil)
+			return
+		}
+		slot.Store(&sanitized)
+		return
+	}
 	if sanitized == "" {
 		return
 	}
@@ -166,9 +229,10 @@ func ExtractAnthropicBodySessionIDFallback(body []byte) string {
 }
 
 // SetOpenAIClientSessionIDFallback populates the body-derived session_id fallback from
-// prompt_cache_key when no valid explicit session header is present.
+// prompt_cache_key when no valid explicit session header is present. When an atomic
+// fallback slot is mounted, an empty/missing prompt_cache_key clears the prior value.
 func SetOpenAIClientSessionIDFallback(c *gin.Context, body []byte) {
-	if c == nil || c.Request == nil || len(body) == 0 || ExtractClientSessionIDFromHeader(c) != "" {
+	if c == nil || c.Request == nil || ExtractClientSessionIDFromHeader(c) != "" {
 		return
 	}
 	SetClientSessionIDFallback(c, ExtractOpenAIBodySessionIDFallback(body))
@@ -177,7 +241,7 @@ func SetOpenAIClientSessionIDFallback(c *gin.Context, body []byte) {
 // SetAnthropicClientSessionIDFallback populates the body-derived session_id fallback
 // from parsed metadata.user_id when no valid explicit session header is present.
 func SetAnthropicClientSessionIDFallback(c *gin.Context, body []byte) {
-	if c == nil || c.Request == nil || len(body) == 0 || ExtractClientSessionIDFromHeader(c) != "" {
+	if c == nil || c.Request == nil || ExtractClientSessionIDFromHeader(c) != "" {
 		return
 	}
 	SetClientSessionIDFallback(c, ExtractAnthropicBodySessionIDFallback(body))
@@ -186,7 +250,7 @@ func SetAnthropicClientSessionIDFallback(c *gin.Context, body []byte) {
 // SetAnthropicMetadataSessionIDFallback populates the body-derived session_id fallback
 // from a pre-parsed metadata.user_id string when no valid explicit session header is present.
 func SetAnthropicMetadataSessionIDFallback(c *gin.Context, rawUserID string) {
-	if c == nil || c.Request == nil || rawUserID == "" || ExtractClientSessionIDFromHeader(c) != "" {
+	if c == nil || c.Request == nil || ExtractClientSessionIDFromHeader(c) != "" {
 		return
 	}
 	SetClientSessionIDFallback(c, ExtractAnthropicMetadataSessionIDFallback(rawUserID))

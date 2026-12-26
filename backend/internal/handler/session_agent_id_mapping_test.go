@@ -138,3 +138,77 @@ func TestBuildCyberOpsEntries_PreserveSessionAndAgent(t *testing.T) {
 	require.Equal(t, "sess-cyber-1", sessionEntry.SessionID)
 	require.Equal(t, "agent-cyber-1", sessionEntry.AgentID)
 }
+
+func TestOpsErrorLoggerMiddleware_WSStreamErrorDoesNotBackfillLaterTurnSessionID(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	setupOpsErrorLogTestQueue(t, 4)
+
+	ops := service.NewOpsService(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+
+	t.Run("turn 1 empty snapshot is not polluted by turn 2 prompt_cache_key", func(t *testing.T) {
+		r := gin.New()
+		r.Use(middleware2.RequestLogger())
+		r.GET("/v1/responses", OpsErrorLoggerMiddleware(ops), func(c *gin.Context) {
+			service.SetOpenAIClientTransport(c, service.OpenAIClientTransportWS)
+			origReq := c.Request
+
+			service.BeginOpsStreamTurn(c, 1)
+			service.SetOpenAIClientSessionIDFallback(c, []byte(`{"type":"response.create","model":"gpt-5.4"}`))
+			service.MarkOpsStreamError(c, "upstream_error", "turn 1 failed", http.StatusBadGateway)
+
+			service.BeginOpsStreamTurn(c, 2)
+			service.SetOpenAIClientSessionIDFallback(c, []byte(`{"type":"response.create","model":"gpt-5.4","prompt_cache_key":"pck-turn-2"}`))
+			service.MarkOpsStreamError(c, "upstream_error", "turn 2 failed", http.StatusBadGateway)
+
+			require.Same(t, origReq, c.Request)
+			c.Status(http.StatusOK)
+		})
+
+		req := httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+		req.Header.Set("X-Trace-Id", "trace-ws-1")
+		req.Header.Set("X-Claude-Code-Agent-Id", "agent-ws-1")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusOK, rec.Code)
+		job1 := <-opsErrorLogQueue
+		job2 := <-opsErrorLogQueue
+		require.Equal(t, "turn 1 failed", job1.entry.ErrorMessage)
+		require.Empty(t, job1.entry.SessionID)
+		require.Equal(t, "agent-ws-1", job1.entry.AgentID)
+		require.Equal(t, "trace-ws-1", job1.entry.TraceID)
+
+		require.Equal(t, "turn 2 failed", job2.entry.ErrorMessage)
+		require.Equal(t, "pck-turn-2", job2.entry.SessionID)
+		require.Equal(t, "agent-ws-1", job2.entry.AgentID)
+		require.Equal(t, "trace-ws-1", job2.entry.TraceID)
+	})
+
+	t.Run("turn 2 missing prompt_cache_key clears turn 1 fallback slot", func(t *testing.T) {
+		r := gin.New()
+		r.Use(middleware2.RequestLogger())
+		r.GET("/v1/responses", OpsErrorLoggerMiddleware(ops), func(c *gin.Context) {
+			service.SetOpenAIClientTransport(c, service.OpenAIClientTransportWS)
+
+			service.BeginOpsStreamTurn(c, 1)
+			service.SetOpenAIClientSessionIDFallback(c, []byte(`{"type":"response.create","model":"gpt-5.4","prompt_cache_key":"pck-turn-1"}`))
+			service.MarkOpsStreamError(c, "upstream_error", "turn 1 failed", http.StatusBadGateway)
+
+			service.BeginOpsStreamTurn(c, 2)
+			service.SetOpenAIClientSessionIDFallback(c, []byte(`{"type":"response.create","model":"gpt-5.4"}`))
+			service.MarkOpsStreamError(c, "upstream_error", "turn 2 failed", http.StatusBadGateway)
+
+			c.Status(http.StatusOK)
+		})
+
+		req := httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusOK, rec.Code)
+		job1 := <-opsErrorLogQueue
+		job2 := <-opsErrorLogQueue
+		require.Equal(t, "pck-turn-1", job1.entry.SessionID)
+		require.Empty(t, job2.entry.SessionID)
+	})
+}

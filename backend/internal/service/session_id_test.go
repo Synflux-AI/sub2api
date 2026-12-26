@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -340,4 +341,87 @@ func TestExtractClientAgentIDFromHeader(t *testing.T) {
 		c.Request = c.Request.WithContext(WithClientAgentID(c.Request.Context(), "ctx-agent"))
 		require.Equal(t, "ctx-agent", ExtractClientAgentID(c))
 	})
+}
+
+func TestClientSessionIDFallbackSlot_ConcurrentWSReadWriteNoRace(t *testing.T) {
+	c := newSessionHeaderContext(t, nil)
+	EnsureClientSessionIDFallbackSlot(c)
+	origReq := c.Request
+
+	payloads := [][]byte{
+		[]byte(`{"type":"response.create","model":"gpt-5.4","prompt_cache_key":"pck-turn-1"}`),
+		[]byte(`{"type":"response.create","model":"gpt-5.4","prompt_cache_key":"pck-turn-2"}`),
+		[]byte(`{"type":"response.create","model":"gpt-5.4"}`),
+		nil,
+	}
+	allowed := map[string]bool{
+		"":           true,
+		"pck-turn-1": true,
+		"pck-turn-2": true,
+	}
+
+	const iterations = 200
+	var wg sync.WaitGroup
+	errCh := make(chan string, 16)
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := range iterations {
+			SetOpenAIClientSessionIDFallback(c, payloads[i%len(payloads)])
+		}
+	}()
+
+	for range 3 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range iterations {
+				if v := ExtractClientSessionID(c); !allowed[v] {
+					select {
+					case errCh <- "ExtractClientSessionID=" + v:
+					default:
+					}
+				}
+				if v := ClientSessionIDFallbackFromContext(c.Request.Context()); !allowed[v] {
+					select {
+					case errCh <- "ClientSessionIDFallbackFromContext=" + v:
+					default:
+					}
+				}
+				var streamErr OpsStreamError
+				snapshotOpsStreamErrorContext(c, &streamErr)
+				if !allowed[streamErr.SessionID] {
+					select {
+					case errCh <- "snapshotOpsStreamErrorContext=" + streamErr.SessionID:
+					default:
+					}
+				}
+			}
+		}()
+	}
+
+	wg.Wait()
+	close(errCh)
+	for msg := range errCh {
+		t.Fatalf("unexpected fallback value: %s", msg)
+	}
+	require.Same(t, origReq, c.Request, "atomic fallback slot must never reassign c.Request")
+}
+
+func TestWithoutClientSessionIDFallback_ShadowsSlotWithoutMutatingParent(t *testing.T) {
+	parentSlotCtx := WithClientSessionIDFallbackSlot(context.Background())
+	c := newSessionHeaderContext(t, nil)
+	c.Request = c.Request.WithContext(parentSlotCtx)
+	SetClientSessionIDFallback(c, "pck-slot")
+	require.Equal(t, "pck-slot", ClientSessionIDFallbackFromContext(parentSlotCtx))
+
+	shadowedSlot := WithoutClientSessionIDFallback(parentSlotCtx)
+	require.Equal(t, "", ClientSessionIDFallbackFromContext(shadowedSlot))
+	require.Equal(t, "pck-slot", ClientSessionIDFallbackFromContext(parentSlotCtx))
+
+	parentStrCtx := WithClientSessionIDFallback(context.Background(), "pck-str")
+	shadowedStr := WithoutClientSessionIDFallback(parentStrCtx)
+	require.Equal(t, "", ClientSessionIDFallbackFromContext(shadowedStr))
+	require.Equal(t, "pck-str", ClientSessionIDFallbackFromContext(parentStrCtx))
 }
