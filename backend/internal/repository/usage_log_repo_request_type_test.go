@@ -125,6 +125,7 @@ func TestUsageLogRepositoryCreateSyncRequestTypeAndLegacyFields(t *testing.T) {
 			sqlmock.AnyArg(), // moderation_error
 			sqlmock.AnyArg(), // ingress_host
 			sqlmock.AnyArg(), // ingress_node
+			sqlmock.AnyArg(), // agent_id
 			createdAt,
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "created_at"}).AddRow(int64(99), createdAt))
@@ -241,6 +242,7 @@ func TestUsageLogRepositoryCreate_PersistsServiceTier(t *testing.T) {
 			sqlmock.AnyArg(), // moderation_error
 			sqlmock.AnyArg(), // ingress_host
 			sqlmock.AnyArg(), // ingress_node
+			sqlmock.AnyArg(), // agent_id
 			createdAt,
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "created_at"}).AddRow(int64(100), createdAt))
@@ -267,7 +269,7 @@ func TestBuildUsageLogBestEffortInsertQuery_IncludesRequestedModelColumn(t *test
 	require.Contains(t, query, "INSERT INTO usage_logs (")
 	require.Contains(t, query, "\n\t\t\tmodel,\n\t\t\trequested_model,\n\t\t\tupstream_model,\n\t\t\tupstream_response_model,\n\t\t\tupstream_model_mismatch,")
 	require.Contains(t, query, "\n\t\t\trequest_id,\n\t\t\tmodel,\n\t\t\trequested_model,\n\t\t\tupstream_model,\n\t\t\tupstream_response_model,\n\t\t\tupstream_model_mismatch,")
-	require.Contains(t, query, "\n\t\t\tsession_id,\n\t\t\ttrace_id,\n\t\t\timage_response_format,\n\t\t\tfinish_reason,\n\t\t\tresponse_outcome,\n\t\t\tnative_compaction_v2,\n\t\t\tcache_creation_30m_tokens,\n\t\t\tcache_creation_12h_tokens,\n\t\t\timage_quality,\n\t\t\timage_reference_count,\n\t\t\timage_mode,\n\t\t\tbilling_waived_reason,\n\t\t\tmoderation_status,\n\t\t\tmoderation_highest_score,\n\t\t\tmoderation_highest_category,\n\t\t\tmoderation_input_tokens,\n\t\t\tmoderation_error,\n\t\t\tingress_host,\n\t\t\tingress_node,\n\t\t\tcreated_at")
+	require.Contains(t, query, "\n\t\t\tsession_id,\n\t\t\ttrace_id,\n\t\t\timage_response_format,\n\t\t\tfinish_reason,\n\t\t\tresponse_outcome,\n\t\t\tnative_compaction_v2,\n\t\t\tcache_creation_30m_tokens,\n\t\t\tcache_creation_12h_tokens,\n\t\t\timage_quality,\n\t\t\timage_reference_count,\n\t\t\timage_mode,\n\t\t\tbilling_waived_reason,\n\t\t\tmoderation_status,\n\t\t\tmoderation_highest_score,\n\t\t\tmoderation_highest_category,\n\t\t\tmoderation_input_tokens,\n\t\t\tmoderation_error,\n\t\t\tingress_host,\n\t\t\tingress_node,\n\t\t\tagent_id,\n\t\t\tcreated_at")
 	require.Len(t, args, len(prepared.args))
 	require.Equal(t, prepared.args[5], args[5])
 }
@@ -323,8 +325,8 @@ func TestPrepareUsageLogInsert_PersistsNativeCompactionV2WithoutChangingRequestT
 	prepared := prepareUsageLogInsert(log)
 
 	require.Len(t, prepared.args, len(usageLogInsertArgTypes))
-	require.Equal(t, "boolean", usageLogInsertArgTypes[len(usageLogInsertArgTypes)-15])
-	require.Equal(t, true, prepared.args[len(prepared.args)-15])
+	require.Equal(t, "boolean", usageLogInsertArgTypes[len(usageLogInsertArgTypes)-16])
+	require.Equal(t, true, prepared.args[len(prepared.args)-16])
 	require.Equal(t, int16(service.RequestTypeStream), prepared.args[30])
 	require.Equal(t, service.RequestTypeStream, log.RequestType)
 	require.True(t, log.Stream)
@@ -361,7 +363,7 @@ func TestPrepareUsageLogInsert_PersistsImageSizeMetadata(t *testing.T) {
 	breakdownJSON, ok := prepared.args[46].(string)
 	require.True(t, ok)
 	require.JSONEq(t, `{"1K":1,"4K":1}`, breakdownJSON)
-	require.Equal(t, sql.NullString{String: responseFormat, Valid: true}, prepared.args[len(prepared.args)-18])
+	require.Equal(t, sql.NullString{String: responseFormat, Valid: true}, prepared.args[len(prepared.args)-19])
 }
 
 func TestCoalesceTrimmedString(t *testing.T) {
@@ -1098,6 +1100,7 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			sql.NullString{},  // moderation_error
 			sql.NullString{},  // ingress_host
 			sql.NullString{},  // ingress_node
+			sql.NullString{},  // agent_id
 			now,
 		}})
 		require.NoError(t, err)
@@ -1201,6 +1204,7 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			sql.NullString{},  // moderation_error
 			sql.NullString{},  // ingress_host
 			sql.NullString{},  // ingress_node
+			sql.NullString{},  // agent_id
 			now,
 		}})
 		require.NoError(t, err)
@@ -1285,6 +1289,7 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			sql.NullString{},  // moderation_error
 			sql.NullString{},  // ingress_host
 			sql.NullString{},  // ingress_node
+			sql.NullString{},  // agent_id
 			now,
 		}})
 		require.NoError(t, err)
@@ -1370,6 +1375,7 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			sql.NullString{},  // moderation_error
 			sql.NullString{},  // ingress_host
 			sql.NullString{},  // ingress_node
+			sql.NullString{},  // agent_id
 			now,
 		}})
 		require.NoError(t, err)

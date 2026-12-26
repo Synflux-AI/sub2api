@@ -77,6 +77,7 @@ func TestBatchImagePublicService_Submit(t *testing.T) {
 		svc, repo, queue, gemini, _ := newTestBatchImagePublicService(true)
 		req := validBatchImageSubmitRequest()
 		req.SessionID = batchImageStringPtr("batch-session-123")
+		req.AgentID = batchImageStringPtr("batch-agent-123")
 
 		got, err := svc.Submit(ctx, testBatchImageOwner(), req, "")
 		require.NoError(t, err)
@@ -112,6 +113,7 @@ func TestBatchImagePublicService_Submit(t *testing.T) {
 		require.InDelta(t, 0.125, job.BillableUnitPrice, 1e-12)
 		require.InDelta(t, 0.15, job.HoldUnitPrice, 1e-12)
 		require.Equal(t, "batch-session-123", batchImageDerefString(job.SessionID))
+		require.Equal(t, "batch-agent-123", batchImageDerefString(job.AgentID))
 	})
 
 	t.Run("combines user group image rate account rate discount and hold margin", func(t *testing.T) {
@@ -443,15 +445,18 @@ func TestBatchImagePublicService_Submit(t *testing.T) {
 		svc, repo, queue, gemini, _ := newTestBatchImagePublicService(true)
 		req := validBatchImageSubmitRequest()
 		req.SessionID = batchImageStringPtr("original-session")
+		req.AgentID = batchImageStringPtr("original-agent")
 
 		first, err := svc.Submit(ctx, testBatchImageOwner(), req, "client-key")
 		require.NoError(t, err)
 		req.SessionID = batchImageStringPtr("retry-session")
+		req.AgentID = batchImageStringPtr("retry-agent")
 		second, err := svc.Submit(ctx, testBatchImageOwner(), req, "client-key")
 		require.NoError(t, err)
 
 		require.Equal(t, first.ID, second.ID)
 		require.Equal(t, "original-session", batchImageDerefString(repo.jobs[first.ID].SessionID))
+		require.Equal(t, "original-agent", batchImageDerefString(repo.jobs[first.ID].AgentID))
 		require.Len(t, gemini.submits, 1)
 		require.Equal(t, []string{first.ID}, queue.enqueued)
 	})

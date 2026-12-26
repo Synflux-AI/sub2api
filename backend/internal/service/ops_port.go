@@ -131,6 +131,8 @@ type OpsInsertErrorLogInput struct {
 	UserAgent   string
 	IngressHost string
 	IngressNode string
+	SessionID   string
+	AgentID     string
 
 	ErrorPhase        string
 	ErrorType         string

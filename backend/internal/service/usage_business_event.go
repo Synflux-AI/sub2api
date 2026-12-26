@@ -116,6 +116,7 @@ func emitUsageBusinessEvent(ctx context.Context, log *UsageLog) {
 	usageAppendStringPtr(&fields, "ingress_host", log.IngressHost)
 	usageAppendStringPtr(&fields, "ingress_node", log.IngressNode)
 	usageAppendStringPtr(&fields, "session_id", log.SessionID)
+	usageAppendStringPtr(&fields, "agent_id", log.AgentID)
 
 	// Media
 	appendIf(zap.Int("image_count", log.ImageCount), log.ImageCount != 0)

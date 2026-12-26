@@ -94,6 +94,8 @@ func emitOpsErrorBusinessEvent(ctx context.Context, entry *service.OpsInsertErro
 	appendNonEmpty(&fields, "user_agent", normalizeOpsPersistentUserAgent(entry.UserAgent))
 	appendNonEmpty(&fields, "ingress_host", ingresssource.Normalize(entry.IngressHost))
 	appendNonEmpty(&fields, "ingress_node", ingresssource.Normalize(entry.IngressNode))
+	appendNonEmpty(&fields, "session_id", service.SanitizeSessionID(entry.SessionID))
+	appendNonEmpty(&fields, "agent_id", service.SanitizeSessionID(entry.AgentID))
 
 	// Classification
 	appendNonEmpty(&fields, "error_phase", entry.ErrorPhase)

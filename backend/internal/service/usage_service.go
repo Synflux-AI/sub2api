@@ -102,6 +102,7 @@ func (s *UsageService) Create(ctx context.Context, req CreateUsageLogRequest) (*
 		TraceID:               usageTraceID(ctx),
 		IngressHost:           ingressHost,
 		IngressNode:           ingressNode,
+		AgentID:               usageAgentID(ctx),
 		Model:                 req.Model,
 		InputTokens:           req.InputTokens,
 		OutputTokens:          req.OutputTokens,

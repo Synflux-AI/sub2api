@@ -37,6 +37,18 @@ func optionalIngressSourcePtr(raw string) *string {
 	return &normalized
 }
 
+func optionalSanitizedSessionIDPtr(raw string) *string {
+	sanitized := sanitizeSessionID(raw)
+	if sanitized == "" {
+		return nil
+	}
+	return &sanitized
+}
+
+func usageAgentID(ctx context.Context) *string {
+	return optionalSanitizedSessionIDPtr(ClientAgentIDFromContext(ctx))
+}
+
 func optionalStringValue(value *string) string {
 	if value == nil {
 		return ""

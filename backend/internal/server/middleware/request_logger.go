@@ -8,6 +8,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ingresssource"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/traceid"
+	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -52,6 +53,7 @@ func RequestLogger() gin.HandlerFunc {
 			c.GetHeader(ingresssource.HostHeader),
 			c.GetHeader(ingresssource.NodeHeader),
 		)
+		ctx = service.WithClientAgentID(ctx, service.ExtractClientAgentIDFromHeader(c.Request.Header))
 
 		// 这个 base logger 会通过 ctx 流到全仓的业务日志上（logger.C / logger.CtxPrintf），
 		// 因此只绑请求级关联字段，不预绑通用 component：业务侧要追加自己的 component，

@@ -79,6 +79,7 @@ func fullUsageLog() *UsageLog {
 		IngressHost:  usageStr("edge.example.com"),
 		IngressNode:  usageStr("edge-node-1"),
 		SessionID:    usageStr("sess-xyz"),
+		AgentID:      usageStr("agent-xyz"),
 
 		CacheTTLOverridden: true,
 
@@ -183,6 +184,7 @@ func TestUsageBusinessEventProjectsSearchDimensions(t *testing.T) {
 		"ingress_host":             "edge.example.com",
 		"ingress_node":             "edge-node-1",
 		"session_id":               "sess-xyz",
+		"agent_id":                 "agent-xyz",
 		"image_count":              float64(2),
 		"image_size":               "1024x1024",
 		"video_count":              float64(1),
@@ -225,7 +227,7 @@ func TestUsageBusinessEventSchemaSnapshot(t *testing.T) {
 		"input_tokens", "ip_address", "long_context_billing_applied", "model",
 		"model_mapping_chain", "output_cost", "output_tokens",
 		"rate_multiplier", "reasoning_effort", "request_type",
-		"requested_model", "service_tier", "session_id", "stream",
+		"requested_model", "service_tier", "session_id", "agent_id", "stream",
 		"subscription_id", "total_cost", "upstream_endpoint", "upstream_model",
 		"user_agent", "user_id", "video_count", "video_duration_seconds",
 		"video_resolution",
@@ -261,7 +263,7 @@ func TestUsageBusinessEventOmitsEmptyOptionalFields(t *testing.T) {
 
 	for _, key := range []string{
 		"trace_id", "request_id", "client_request_id", "db_id",
-		"user_agent", "ip_address", "ingress_host", "ingress_node", "session_id", "group_id", "subscription_id",
+		"user_agent", "ip_address", "ingress_host", "ingress_node", "session_id", "agent_id", "group_id", "subscription_id",
 		"channel_id", "upstream_model", "model_mapping_chain", "billing_tier",
 		"billing_mode", "service_tier", "reasoning_effort", "inbound_endpoint",
 		"upstream_endpoint", "duration_ms", "first_token_ms",
