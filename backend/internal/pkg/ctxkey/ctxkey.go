@@ -118,4 +118,7 @@ const (
 
 	// AgentID 存储从请求头提取的子 Agent 标识（Claude Code / Codex 子 Agent）。
 	AgentID Key = "ctx_agent_id"
+
+	// ContentMeta 存储请求内容分类元数据（content_kind / content_initiator，纯枚举，不含正文或摘要）。
+	ContentMeta Key = "ctx_content_meta"
 )

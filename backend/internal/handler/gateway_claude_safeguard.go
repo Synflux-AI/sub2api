@@ -106,6 +106,9 @@ func (h *GatewayHandler) rejectGatewayCyberSessionBlocked(c *gin.Context, apiKey
 		meta.IngressHost, meta.IngressNode = ingressSourceFromGin(c)
 		meta.SessionID = service.ExtractClientSessionID(c)
 		meta.AgentID = service.ExtractClientAgentID(c)
+		contentMeta := service.ExtractClientContentMeta(c)
+		meta.ContentKind = contentMeta.Kind
+		meta.ContentInitiator = contentMeta.Initiator
 		if apiKey.User != nil {
 			meta.UserID = apiKey.User.ID
 		}
@@ -219,6 +222,7 @@ func (h *GatewayHandler) recordGatewayCyberPolicyIfMarked(
 	}
 	sessionID := service.ExtractClientSessionID(c)
 	agentID := service.ExtractClientAgentID(c)
+	contentMeta := service.ExtractClientContentMeta(c)
 	ingressHost, ingressNode := ingressSourceFromGin(c)
 	upstreamModel := strings.TrimSpace(c.GetString(service.OpsUpstreamModelKey))
 	if pricingAt.IsZero() {
@@ -227,25 +231,27 @@ func (h *GatewayHandler) recordGatewayCyberPolicyIfMarked(
 	requestPayloadHash := service.HashUsageRequestPayload(requestBody)
 
 	opsMeta := cyberPolicyOpsErrorMeta{
-		RequestID:       requestID,
-		ClientRequestID: clientRequestID,
-		Platform:        platform,
-		Model:           model,
-		RequestPath:     requestPath,
-		Stream:          stream,
-		InboundEndpoint: inboundEndpoint,
-		UserAgent:       userAgent,
-		IngressHost:     ingressHost,
-		IngressNode:     ingressNode,
-		SessionID:       sessionID,
-		AgentID:         agentID,
-		APIKeyPrefix:    apiKeyPrefix,
-		UserID:          userID,
-		APIKeyID:        apiKeyID,
-		AccountID:       accountID,
-		GroupID:         groupID,
-		ClientIP:        clientIPStr,
-		CreatedAt:       time.Now(),
+		RequestID:        requestID,
+		ClientRequestID:  clientRequestID,
+		Platform:         platform,
+		Model:            model,
+		RequestPath:      requestPath,
+		Stream:           stream,
+		InboundEndpoint:  inboundEndpoint,
+		UserAgent:        userAgent,
+		IngressHost:      ingressHost,
+		IngressNode:      ingressNode,
+		SessionID:        sessionID,
+		AgentID:          agentID,
+		ContentKind:      contentMeta.Kind,
+		ContentInitiator: contentMeta.Initiator,
+		APIKeyPrefix:     apiKeyPrefix,
+		UserID:           userID,
+		APIKeyID:         apiKeyID,
+		AccountID:        accountID,
+		GroupID:          groupID,
+		ClientIP:         clientIPStr,
+		CreatedAt:        time.Now(),
 	}
 
 	cyberLogOnly := h.gatewayCyberPolicyLogOnly(requestCtx, c, apiKey, model)
@@ -272,6 +278,11 @@ func (h *GatewayHandler) recordGatewayCyberPolicyIfMarked(
 	recordCategory := mark.EffectiveCategory()
 	// gin 会复用 *gin.Context，goroutine 启动前快照带链路标识的上下文。
 	correlationCtx := context.WithoutCancel(opsErrorLogRequestContext(c))
+	if contentMeta.IsEmpty() {
+		correlationCtx = service.WithoutClientContentMeta(correlationCtx)
+	} else {
+		correlationCtx = service.WithClientContentMeta(correlationCtx, contentMeta)
+	}
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

@@ -49,6 +49,27 @@ func usageAgentID(ctx context.Context) *string {
 	return optionalSanitizedSessionIDPtr(ClientAgentIDFromContext(ctx))
 }
 
+func optionalContentKindPtr(raw string) *string {
+	normalized := NormalizeContentKind(raw)
+	if normalized == "" {
+		return nil
+	}
+	return &normalized
+}
+
+func optionalContentInitiatorPtr(raw string) *string {
+	normalized := NormalizeContentInitiator(raw)
+	if normalized == "" {
+		return nil
+	}
+	return &normalized
+}
+
+func usageContentMeta(ctx context.Context) (*string, *string) {
+	meta := ClientContentMetaFromContext(ctx)
+	return optionalContentKindPtr(meta.Kind), optionalContentInitiatorPtr(meta.Initiator)
+}
+
 func optionalStringValue(value *string) string {
 	if value == nil {
 		return ""

@@ -183,6 +183,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 	}
 	body = parsedReq.Body.Bytes()
 	service.SetAnthropicMetadataSessionIDFallback(c, parsedReq.MetadataUserID)
+	service.SetAnthropicClientContentMeta(c, body)
 	reqModel := parsedReq.Model
 	reqStream := parsedReq.Stream
 	bindRequestedReasoningEffort(c, body, reqModel)

@@ -1670,6 +1670,7 @@ func (s *GatewayService) buildRecordUsageLog(
 		)
 	}
 	ingressHost, ingressNode := usageIngressSource(ctx)
+	contentKind, contentInitiator := usageContentMeta(ctx)
 	usageLog := &UsageLog{
 		UserID:                   user.ID,
 		APIKeyID:                 apiKey.ID,
@@ -1719,6 +1720,8 @@ func (s *GatewayService) buildRecordUsageLog(
 		IngressNode:              ingressNode,
 		SessionID:                optionalSanitizedSessionIDPtr(input.SessionID),
 		AgentID:                  usageAgentID(ctx),
+		ContentKind:              contentKind,
+		ContentInitiator:         contentInitiator,
 		GroupID:                  apiKey.GroupID,
 		SubscriptionID:           optionalSubscriptionID(subscription),
 		CreatedAt:                time.Now(),

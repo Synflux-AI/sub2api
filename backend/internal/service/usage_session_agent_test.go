@@ -93,3 +93,65 @@ func TestOpenAIRecordUsage_PersistsAgentIDFromContext(t *testing.T) {
 	require.NotNil(t, usageRepoAbsent.lastLog)
 	require.Nil(t, usageRepoAbsent.lastLog.AgentID)
 }
+
+func TestRecordUsage_PersistsContentMetaFromContext(t *testing.T) {
+	t.Run("gateway", func(t *testing.T) {
+		repo := &openAIRecordUsageLogRepoStub{inserted: true}
+		svc := newGatewayRecordUsageServiceForTest(repo, &openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{})
+		ctx := WithClientContentMeta(context.Background(), ContentMeta{Kind: ContentKindBoth, Initiator: ContentInitiatorSubagent})
+		err := svc.RecordUsage(ctx, &RecordUsageInput{
+			Result:  &ForwardResult{RequestID: "req_gw_kind", Usage: ClaudeUsage{InputTokens: 1, OutputTokens: 1}, Model: "claude-sonnet-4", Duration: time.Second},
+			APIKey:  &APIKey{ID: 101},
+			User:    &User{ID: 201},
+			Account: &Account{ID: 301},
+		})
+		require.NoError(t, err)
+		require.NotNil(t, repo.lastLog)
+		require.NotNil(t, repo.lastLog.ContentKind)
+		require.Equal(t, ContentKindBoth, *repo.lastLog.ContentKind)
+		require.NotNil(t, repo.lastLog.ContentInitiator)
+		require.Equal(t, ContentInitiatorSubagent, *repo.lastLog.ContentInitiator)
+
+		repoAbsent := &openAIRecordUsageLogRepoStub{inserted: true}
+		svcAbsent := newGatewayRecordUsageServiceForTest(repoAbsent, &openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{})
+		err = svcAbsent.RecordUsage(context.Background(), &RecordUsageInput{
+			Result:  &ForwardResult{RequestID: "req_gw_no_kind", Usage: ClaudeUsage{InputTokens: 1, OutputTokens: 1}, Model: "claude-sonnet-4", Duration: time.Second},
+			APIKey:  &APIKey{ID: 101},
+			User:    &User{ID: 201},
+			Account: &Account{ID: 301},
+		})
+		require.NoError(t, err)
+		require.Nil(t, repoAbsent.lastLog.ContentKind)
+		require.Nil(t, repoAbsent.lastLog.ContentInitiator)
+	})
+
+	t.Run("openai", func(t *testing.T) {
+		repo := &openAIRecordUsageLogRepoStub{inserted: true}
+		svc := newOpenAIRecordUsageServiceForTest(repo, &openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{}, nil)
+		ctx := WithClientContentMeta(context.Background(), ContentMeta{Kind: ContentKindTool, Initiator: ContentInitiatorMain})
+		err := svc.RecordUsage(ctx, &OpenAIRecordUsageInput{
+			Result:  &OpenAIForwardResult{RequestID: "req_oai_kind", Usage: OpenAIUsage{InputTokens: 1, OutputTokens: 1}, Model: "gpt-5.4", Duration: time.Second},
+			APIKey:  &APIKey{ID: 102},
+			User:    &User{ID: 202},
+			Account: &Account{ID: 302},
+		})
+		require.NoError(t, err)
+		require.NotNil(t, repo.lastLog)
+		require.NotNil(t, repo.lastLog.ContentKind)
+		require.Equal(t, ContentKindTool, *repo.lastLog.ContentKind)
+		require.NotNil(t, repo.lastLog.ContentInitiator)
+		require.Equal(t, ContentInitiatorMain, *repo.lastLog.ContentInitiator)
+
+		repoAbsent := &openAIRecordUsageLogRepoStub{inserted: true}
+		svcAbsent := newOpenAIRecordUsageServiceForTest(repoAbsent, &openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{}, nil)
+		err = svcAbsent.RecordUsage(context.Background(), &OpenAIRecordUsageInput{
+			Result:  &OpenAIForwardResult{RequestID: "req_oai_no_kind", Usage: OpenAIUsage{InputTokens: 1, OutputTokens: 1}, Model: "gpt-5.4", Duration: time.Second},
+			APIKey:  &APIKey{ID: 102},
+			User:    &User{ID: 202},
+			Account: &Account{ID: 302},
+		})
+		require.NoError(t, err)
+		require.Nil(t, repoAbsent.lastLog.ContentKind)
+		require.Nil(t, repoAbsent.lastLog.ContentInitiator)
+	})
+}

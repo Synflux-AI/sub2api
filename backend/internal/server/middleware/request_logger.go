@@ -55,6 +55,7 @@ func RequestLogger() gin.HandlerFunc {
 		)
 		ctx = service.WithClientAgentID(ctx, service.ExtractClientAgentIDFromHeader(c.Request.Header))
 		ctx = service.WithClientSessionIDFallbackSlot(ctx)
+		ctx = service.WithClientContentMetaSlot(ctx)
 
 		// 这个 base logger 会通过 ctx 流到全仓的业务日志上（logger.C / logger.CtxPrintf），
 		// 因此只绑请求级关联字段，不预绑通用 component：业务侧要追加自己的 component，
@@ -83,6 +84,9 @@ func RequestLogger() gin.HandlerFunc {
 
 		ctx = logger.IntoContext(ctx, requestLogger)
 		c.Request = c.Request.WithContext(ctx)
+		if autoMeta := service.InitialClientContentMetaFromRequest(c.Request); !autoMeta.IsEmpty() {
+			service.SetClientContentMeta(c, autoMeta)
+		}
 		c.Next()
 	}
 }

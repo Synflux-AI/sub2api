@@ -182,18 +182,21 @@ func liveCallIdentity(
 		subscriptionID = &value
 	}
 	ingressHost, ingressNode := ingressSourceFromGin(c)
+	contentMeta := service.ExtractClientContentMeta(c)
 	return service.LiveCallIdentity{
-		APIKeyID:        apiKey.ID,
-		UserID:          userID,
-		GroupID:         apiKey.GroupID,
-		SubscriptionID:  subscriptionID,
-		UserAgent:       c.GetHeader("User-Agent"),
-		IPAddress:       ip.GetClientIP(c),
-		IngressHost:     ingressHost,
-		IngressNode:     ingressNode,
-		SessionID:       service.ExtractClientSessionID(c),
-		AgentID:         service.ExtractClientAgentID(c),
-		InboundEndpoint: GetInboundEndpoint(c),
+		APIKeyID:         apiKey.ID,
+		UserID:           userID,
+		GroupID:          apiKey.GroupID,
+		SubscriptionID:   subscriptionID,
+		UserAgent:        c.GetHeader("User-Agent"),
+		IPAddress:        ip.GetClientIP(c),
+		IngressHost:      ingressHost,
+		IngressNode:      ingressNode,
+		SessionID:        service.ExtractClientSessionID(c),
+		AgentID:          service.ExtractClientAgentID(c),
+		ContentKind:      contentMeta.Kind,
+		ContentInitiator: contentMeta.Initiator,
+		InboundEndpoint:  GetInboundEndpoint(c),
 	}
 }
 

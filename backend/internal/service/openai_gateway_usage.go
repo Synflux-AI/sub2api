@@ -647,6 +647,7 @@ fixedCostResolved:
 	// 添加 SessionID（客户端显式会话标识；缺失/无效时保持 nil）
 	usageLog.SessionID = optionalSanitizedSessionIDPtr(input.SessionID)
 	usageLog.AgentID = usageAgentID(ctx)
+	usageLog.ContentKind, usageLog.ContentInitiator = usageContentMeta(ctx)
 	usageLog.BillingWaivedReason = optionalTrimmedStringPtr(waivedReason)
 
 	if apiKey.GroupID != nil {
