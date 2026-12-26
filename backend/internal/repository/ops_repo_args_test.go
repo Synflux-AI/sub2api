@@ -25,17 +25,19 @@ func TestOpsInsertErrorLogArgsPreservesExplicitZeroUpstreamStatus(t *testing.T) 
 func TestOpsInsertErrorLogArgsRequestAttributes(t *testing.T) {
 	zeroMs := 0
 	args := opsInsertErrorLogArgs(&service.OpsInsertErrorLogInput{
-		DurationMs:  &zeroMs,
-		IngressHost: "edge.example.com",
-		IngressNode: "edge-node-1",
-		SessionID:   "sess-ops-1",
-		AgentID:     "agent-ops-1",
+		DurationMs:       &zeroMs,
+		IngressHost:      "edge.example.com",
+		IngressNode:      "edge-node-1",
+		SessionID:        "sess-ops-1",
+		AgentID:          "agent-ops-1",
+		ContentKind:      "ask",
+		ContentInitiator: "main",
 		OpsRequestAttributes: service.OpsRequestAttributes{
 			ReasoningEffort: "high", ServiceTier: "priority",
 			ImageSize: "2K", ImageInputSize: "1536x1024", ImageResponseFormat: "url", ImageCount: 2,
 		},
 	})
-	require.Len(t, args, 50)
+	require.Len(t, args, 52)
 	require.Equal(t, []any{
 		sql.NullInt64{Int64: 0, Valid: true}, // 测到的 0ms 不是 NULL
 		sql.NullString{String: "high", Valid: true},
@@ -48,6 +50,8 @@ func TestOpsInsertErrorLogArgsRequestAttributes(t *testing.T) {
 		sql.NullString{String: "edge-node-1", Valid: true},
 		sql.NullString{String: "sess-ops-1", Valid: true},
 		sql.NullString{String: "agent-ops-1", Valid: true},
+		sql.NullString{String: "ask", Valid: true},
+		sql.NullString{String: "main", Valid: true},
 	}, args[39:])
 
 	for i, arg := range opsInsertErrorLogArgs(&service.OpsInsertErrorLogInput{})[39:] {

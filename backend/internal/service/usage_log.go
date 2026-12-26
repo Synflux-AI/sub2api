@@ -203,6 +203,10 @@ type UsageLog struct {
 	SessionID *string
 	// AgentID is the sub-agent identifier extracted from Claude Code or Codex headers.
 	AgentID *string
+	// ContentKind and ContentInitiator are pure-memory enum metadata classifying
+	// the request's newly added content without retaining prompts or summaries.
+	ContentKind      *string
+	ContentInitiator *string
 	// FinishReason 是按固定优先级汇总的标准化结束原因（见 responseoutcome.Reason*），
 	// 仅用于展示与筛选；nil 表示历史行或未采集路径，不能视为 stop。
 	FinishReason *string

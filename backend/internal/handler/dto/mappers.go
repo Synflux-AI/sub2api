@@ -869,6 +869,8 @@ func usageLogFromServiceUser(l *service.UsageLog) UsageLog {
 		IPAddress:                 l.IPAddress,
 		SessionID:                 l.SessionID,
 		AgentID:                   l.AgentID,
+		ContentKind:               l.ContentKind,
+		ContentInitiator:          l.ContentInitiator,
 		CacheTTLOverridden:        l.CacheTTLOverridden,
 		BillingMode:               l.BillingMode,
 		CreatedAt:                 l.CreatedAt,

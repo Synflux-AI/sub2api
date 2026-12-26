@@ -68,9 +68,11 @@ INSERT INTO ops_error_logs (
   ingress_host,
   ingress_node,
   session_id,
-  agent_id
+  agent_id,
+  content_kind,
+  content_initiator
 ) VALUES (
-  $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,$49,$50
+  $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,$49,$50,$51,$52
 )`
 
 func NewOpsRepository(db *sql.DB) service.OpsRepository {
@@ -192,6 +194,8 @@ func opsInsertErrorLogArgs(input *service.OpsInsertErrorLogInput) []any {
 		opsNullString(input.IngressNode),
 		opsNullString(input.SessionID),
 		opsNullString(input.AgentID),
+		opsNullString(input.ContentKind),
+		opsNullString(input.ContentInitiator),
 	}
 }
 
@@ -296,6 +300,8 @@ SELECT
   COALESCE(e.ingress_node, ''),
   COALESCE(e.session_id, ''),
   COALESCE(e.agent_id, ''),
+  COALESCE(e.content_kind, ''),
+  COALESCE(e.content_initiator, ''),
   e.request_type,
   COALESCE(ak.name, ''),
   ak.deleted_at,
@@ -373,6 +379,8 @@ LIMIT $` + itoa(len(args)+1) + ` OFFSET $` + itoa(len(args)+2)
 			&item.IngressNode,
 			&item.SessionID,
 			&item.AgentID,
+			&item.ContentKind,
+			&item.ContentInitiator,
 			&requestType,
 			&apiKeyName,
 			&apiKeyDeletedAt,
@@ -499,6 +507,8 @@ SELECT
   COALESCE(e.ingress_node, ''),
   COALESCE(e.session_id, ''),
   COALESCE(e.agent_id, ''),
+  COALESCE(e.content_kind, ''),
+  COALESCE(e.content_initiator, ''),
   e.auth_latency_ms,
   e.routing_latency_ms,
   e.upstream_latency_ms,
@@ -580,6 +590,8 @@ LIMIT 1`
 		&out.IngressNode,
 		&out.SessionID,
 		&out.AgentID,
+		&out.ContentKind,
+		&out.ContentInitiator,
 		&authLatency,
 		&routingLatency,
 		&upstreamLatency,

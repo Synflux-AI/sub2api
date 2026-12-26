@@ -64,14 +64,16 @@ type OpsErrorLog struct {
 	GroupID     *int64 `json:"group_id"`
 	GroupName   string `json:"group_name"`
 
-	ClientIP    *string `json:"client_ip"`
-	UserAgent   string  `json:"user_agent,omitempty"`
-	IngressHost string  `json:"ingress_host,omitempty"`
-	IngressNode string  `json:"ingress_node,omitempty"`
-	SessionID   string  `json:"session_id,omitempty"`
-	AgentID     string  `json:"agent_id,omitempty"`
-	RequestPath string  `json:"request_path"`
-	Stream      bool    `json:"stream"`
+	ClientIP         *string `json:"client_ip"`
+	UserAgent        string  `json:"user_agent,omitempty"`
+	IngressHost      string  `json:"ingress_host,omitempty"`
+	IngressNode      string  `json:"ingress_node,omitempty"`
+	SessionID        string  `json:"session_id,omitempty"`
+	AgentID          string  `json:"agent_id,omitempty"`
+	ContentKind      string  `json:"content_kind,omitempty"`
+	ContentInitiator string  `json:"content_initiator,omitempty"`
+	RequestPath      string  `json:"request_path"`
+	Stream           bool    `json:"stream"`
 
 	InboundEndpoint  string `json:"inbound_endpoint"`
 	UpstreamEndpoint string `json:"upstream_endpoint"`

@@ -264,6 +264,19 @@ func enqueueOpsErrorLog(ctx context.Context, ops *service.OpsService, entry *ser
 	}
 	entry.SessionID = service.SanitizeSessionID(sessionID)
 	entry.AgentID = service.SanitizeSessionID(agentID)
+	contentKind := entry.ContentKind
+	contentInitiator := entry.ContentInitiator
+	if ctx != nil && (contentKind == "" || contentInitiator == "") {
+		contentMeta := service.ClientContentMetaFromContext(ctx)
+		if contentKind == "" {
+			contentKind = contentMeta.Kind
+		}
+		if contentInitiator == "" {
+			contentInitiator = contentMeta.Initiator
+		}
+	}
+	entry.ContentKind = service.NormalizeContentKind(contentKind)
+	entry.ContentInitiator = service.NormalizeContentInitiator(contentInitiator)
 	if entry.ErrorBody != "" {
 		originalBody := entry.ErrorBody
 		body, truncated := service.SanitizeOpsErrorBodyForQueue(originalBody)
@@ -480,6 +493,7 @@ func estimateOpsErrorLogJobBytes(entry *service.OpsInsertErrorLogInput) int64 {
 		len(entry.RequestedModel) + len(entry.UpstreamModel) + len(entry.UserAgent) +
 		len(entry.IngressHost) + len(entry.IngressNode) +
 		len(entry.SessionID) + len(entry.AgentID) +
+		len(entry.ContentKind) + len(entry.ContentInitiator) +
 		len(entry.ErrorPhase) + len(entry.ErrorType) + len(entry.Severity) +
 		len(entry.ErrorMessage) + len(entry.ErrorBody) + len(entry.ErrorSource) +
 		len(entry.ErrorOwner) + len(entry.APIKeyPrefix) +
@@ -1351,11 +1365,13 @@ func OpsErrorLoggerMiddleware(ops *service.OpsService) gin.HandlerFunc {
 				}
 				return nil
 			}(),
-			UserAgent:   c.GetHeader("User-Agent"),
-			IngressHost: ingressHost,
-			IngressNode: ingressNode,
-			SessionID:   service.ExtractClientSessionID(c),
-			AgentID:     service.ExtractClientAgentID(c),
+			UserAgent:        c.GetHeader("User-Agent"),
+			IngressHost:      ingressHost,
+			IngressNode:      ingressNode,
+			SessionID:        service.ExtractClientSessionID(c),
+			AgentID:          service.ExtractClientAgentID(c),
+			ContentKind:      service.ExtractClientContentMeta(c).Kind,
+			ContentInitiator: service.ExtractClientContentMeta(c).Initiator,
 
 			ErrorPhase:        phase,
 			ErrorType:         normalizedType,
@@ -1483,6 +1499,9 @@ func logOpsRecoveredUpstream(c *gin.Context, ops *service.OpsService, finalStatu
 		entry.IngressHost, entry.IngressNode = ingressSourceFromGin(c)
 		entry.SessionID = service.ExtractClientSessionID(c)
 		entry.AgentID = service.ExtractClientAgentID(c)
+		contentMeta := service.ExtractClientContentMeta(c)
+		entry.ContentKind = contentMeta.Kind
+		entry.ContentInitiator = contentMeta.Initiator
 		if c.Request.URL != nil {
 			entry.RequestPath = c.Request.URL.Path
 		}
@@ -1646,6 +1665,17 @@ func logOpsStreamErrorValue(c *gin.Context, ops *service.OpsService, wireStatus 
 	if agentID == "" {
 		agentID = service.ExtractClientAgentID(c)
 	}
+	contentKind := streamErr.ContentKind
+	contentInitiator := streamErr.ContentInitiator
+	if streamErr.Turn <= 0 && (contentKind == "" || contentInitiator == "") {
+		contentMeta := service.ExtractClientContentMeta(c)
+		if contentKind == "" {
+			contentKind = contentMeta.Kind
+		}
+		if contentInitiator == "" {
+			contentInitiator = contentMeta.Initiator
+		}
+	}
 
 	entry := &service.OpsInsertErrorLogInput{
 		RequestID:       requestID,
@@ -1685,11 +1715,13 @@ func logOpsStreamErrorValue(c *gin.Context, ops *service.OpsService, wireStatus 
 			}
 			return nil
 		}(),
-		UserAgent:   c.GetHeader("User-Agent"),
-		IngressHost: ingressHost,
-		IngressNode: ingressNode,
-		SessionID:   sessionID,
-		AgentID:     agentID,
+		UserAgent:        c.GetHeader("User-Agent"),
+		IngressHost:      ingressHost,
+		IngressNode:      ingressNode,
+		SessionID:        sessionID,
+		AgentID:          agentID,
+		ContentKind:      contentKind,
+		ContentInitiator: contentInitiator,
 
 		ErrorPhase:        phase,
 		ErrorType:         normalizedType,
@@ -1737,6 +1769,7 @@ func logOpsStreamErrorValue(c *gin.Context, ops *service.OpsService, wireStatus 
 	enqueueCtx := opsErrorLogRequestContext(c)
 	if streamErr.Turn > 0 {
 		enqueueCtx = service.WithoutClientSessionIDFallback(enqueueCtx)
+		enqueueCtx = service.WithoutClientContentMeta(enqueueCtx)
 	}
 	enqueueOpsErrorLog(enqueueCtx, ops, entry)
 }

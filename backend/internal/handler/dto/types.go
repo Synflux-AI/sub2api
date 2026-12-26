@@ -781,6 +781,10 @@ type UsageLog struct {
 	SessionID *string `json:"session_id,omitempty"`
 	// AgentID is the sub-agent identifier extracted from client headers. Omitted when absent.
 	AgentID *string `json:"agent_id,omitempty"`
+	// ContentKind and ContentInitiator are pure-memory enum metadata classifying
+	// the request's newly added content. Omitted when absent.
+	ContentKind      *string `json:"content_kind,omitempty"`
+	ContentInitiator *string `json:"content_initiator,omitempty"`
 
 	// Cache TTL Override 标记
 	CacheTTLOverridden bool `json:"cache_ttl_overridden"`

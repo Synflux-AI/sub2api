@@ -107,6 +107,12 @@ func scopedAdminUsageLogResponse(record *service.UsageLog) gin.H {
 	if usage.AgentID != nil {
 		out["agent_id"] = usage.AgentID
 	}
+	if usage.ContentKind != nil {
+		out["content_kind"] = usage.ContentKind
+	}
+	if usage.ContentInitiator != nil {
+		out["content_initiator"] = usage.ContentInitiator
+	}
 	return out
 }
 

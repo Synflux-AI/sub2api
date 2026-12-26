@@ -303,6 +303,8 @@ type OpsStreamError struct {
 	DurationMs        *int
 	SessionID         string
 	AgentID           string
+	ContentKind       string
+	ContentInitiator  string
 }
 
 const maxOpsStreamErrorsPerRequest = 64
@@ -411,6 +413,9 @@ func snapshotOpsStreamErrorContext(c *gin.Context, streamErr *OpsStreamError) {
 	streamErr.DurationMs = OpsRequestElapsedMs(c)
 	streamErr.SessionID = ExtractClientSessionID(c)
 	streamErr.AgentID = ExtractClientAgentID(c)
+	contentMeta := ExtractClientContentMeta(c)
+	streamErr.ContentKind = contentMeta.Kind
+	streamErr.ContentInitiator = contentMeta.Initiator
 	if streamErr.RequestScoped {
 		return
 	}

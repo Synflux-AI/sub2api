@@ -105,3 +105,53 @@ func TestRequestLogger_MountsSessionIDFallbackSlotWithoutMutatingRequest(t *test
 	r.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code)
 }
+
+func TestRequestLogger_MountsContentMetaSlotAndInitializesAutoHeader(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	t.Run("normal request mounts empty slot without mutating request", func(t *testing.T) {
+		r := gin.New()
+		r.Use(RequestLogger())
+
+		r.POST("/v1/responses", func(c *gin.Context) {
+			origReq := c.Request
+			require.True(t, service.ExtractClientContentMeta(c).IsEmpty())
+
+			service.SetOpenAIResponsesClientContentMeta(c, []byte(`{"input":"hello"}`))
+			require.Same(t, origReq, c.Request)
+			require.Equal(t, service.ContentMeta{
+				Kind:      service.ContentKindAsk,
+				Initiator: service.ContentInitiatorMain,
+			}, service.ExtractClientContentMeta(c))
+
+			service.SetClientContentMeta(c, service.ContentMeta{})
+			require.Same(t, origReq, c.Request)
+			require.True(t, service.ExtractClientContentMeta(c).IsEmpty())
+			c.Status(http.StatusOK)
+		})
+
+		req := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+	})
+
+	t.Run("explicit auto header initializes auto metadata", func(t *testing.T) {
+		r := gin.New()
+		r.Use(RequestLogger())
+
+		r.POST("/v1/messages", func(c *gin.Context) {
+			require.Equal(t, service.ContentMeta{
+				Kind:      service.ContentKindAuto,
+				Initiator: service.ContentInitiatorAuto,
+			}, service.ExtractClientContentMeta(c))
+			c.Status(http.StatusOK)
+		})
+
+		req := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+		req.Header.Set("X-Claude-Code-Request-Class", "auxiliary")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+	})
+}

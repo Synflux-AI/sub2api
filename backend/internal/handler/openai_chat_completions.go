@@ -69,6 +69,7 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 		return
 	}
 	service.SetOpenAIClientSessionIDFallback(c, body)
+	service.SetOpenAIChatClientContentMeta(c, body)
 
 	modelResult := gjson.GetBytes(body, "model")
 	if !modelResult.Exists() || modelResult.Type != gjson.String || modelResult.String() == "" {

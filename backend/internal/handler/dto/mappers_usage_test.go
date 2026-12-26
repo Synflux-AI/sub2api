@@ -621,3 +621,41 @@ func TestUsageLogFromService_ExposesSessionAndAgentToUserAndAdmin(t *testing.T) 
 	require.NotContains(t, string(emptyJSON), `"session_id"`)
 	require.NotContains(t, string(emptyJSON), `"agent_id"`)
 }
+
+func TestUsageLogFromService_ExposesContentKindToUserAndAdmin(t *testing.T) {
+	t.Parallel()
+
+	kind := service.ContentKindBoth
+	initiator := service.ContentInitiatorSubagent
+	log := &service.UsageLog{
+		RequestID:        "req_content_kind_dto",
+		Model:            "gpt-5.4",
+		ContentKind:      &kind,
+		ContentInitiator: &initiator,
+	}
+
+	userDTO := UsageLogFromService(log)
+	require.NotNil(t, userDTO.ContentKind)
+	require.Equal(t, kind, *userDTO.ContentKind)
+	require.NotNil(t, userDTO.ContentInitiator)
+	require.Equal(t, initiator, *userDTO.ContentInitiator)
+	userJSON, err := json.Marshal(userDTO)
+	require.NoError(t, err)
+	require.Contains(t, string(userJSON), `"content_kind":"both"`)
+	require.Contains(t, string(userJSON), `"content_initiator":"subagent"`)
+
+	adminDTO := UsageLogFromServiceAdmin(log)
+	require.NotNil(t, adminDTO.ContentKind)
+	require.Equal(t, kind, *adminDTO.ContentKind)
+	require.NotNil(t, adminDTO.ContentInitiator)
+	require.Equal(t, initiator, *adminDTO.ContentInitiator)
+	adminJSON, err := json.Marshal(adminDTO)
+	require.NoError(t, err)
+	require.Contains(t, string(adminJSON), `"content_kind":"both"`)
+	require.Contains(t, string(adminJSON), `"content_initiator":"subagent"`)
+
+	emptyJSON, err := json.Marshal(UsageLogFromService(&service.UsageLog{RequestID: "req_empty_kind", Model: "gpt-5.4"}))
+	require.NoError(t, err)
+	require.NotContains(t, string(emptyJSON), `"content_kind"`)
+	require.NotContains(t, string(emptyJSON), `"content_initiator"`)
+}

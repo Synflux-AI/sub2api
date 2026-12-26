@@ -313,6 +313,9 @@ func usageRecordContext(parent context.Context, base context.Context) context.Co
 	if agentID := service.ClientAgentIDFromContext(parent); agentID != "" {
 		base = service.WithClientAgentID(base, agentID)
 	}
+	if contentMeta := service.ClientContentMetaFromContext(parent); !contentMeta.IsEmpty() {
+		base = service.WithClientContentMeta(base, contentMeta)
+	}
 	if modSummary := service.UsageModerationSummaryFromContext(parent); modSummary != nil {
 		base = service.WithUsageModerationSummary(base, modSummary)
 	}
@@ -548,6 +551,11 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		return
 	}
 	service.SetOpenAIClientSessionIDFallback(c, sessionHashBody)
+	if nativeV2 {
+		service.SetOpenAIResponsesClientContentMeta(c, body)
+	} else {
+		service.SetOpenAIResponsesClientContentMeta(c, sessionHashBody)
+	}
 	service.MarkOpenAIRequestBodyJSONValidated(c)
 
 	// 单次只读扫描顶层校验与路由字段，避免对大请求体重复调用 gjson.GetBytes。
@@ -1574,6 +1582,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 		return
 	}
 	service.SetAnthropicClientSessionIDFallback(c, body)
+	service.SetAnthropicClientContentMeta(c, body)
 
 	modelResult := gjson.GetBytes(body, "model")
 	if !modelResult.Exists() || modelResult.Type != gjson.String || modelResult.String() == "" {
@@ -3127,6 +3136,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	}
 	setOpenAIClientTransportWS(c)
 	service.EnsureClientSessionIDFallbackSlot(c)
+	service.EnsureClientContentMetaSlot(c)
 
 	apiKey, ok := middleware2.GetAPIKeyFromContext(c)
 	if !ok {
@@ -3234,6 +3244,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 		return
 	}
 	service.SetOpenAIClientSessionIDFallback(c, firstMessage)
+	service.SetOpenAIResponsesClientContentMeta(c, firstMessage)
 	reqModel := strings.TrimSpace(gjson.GetBytes(firstMessage, "model").String())
 	if reqModel == "" {
 		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "model is required in first response.create payload")
@@ -3793,6 +3804,9 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				service.ResetOpenAIOAuthAttemptScheduleFailure(c)
 				c.Set(securityAuditWSTurnContextKey, turn)
 				service.BeginOpsStreamTurn(c, turn)
+				if turn > 1 {
+					service.SetClientContentMeta(c, service.ContentMeta{})
+				}
 				model := strings.TrimSpace(originalModel)
 				if model == "" {
 					model = strings.TrimSpace(gjson.GetBytes(payload, "model").String())
@@ -3816,6 +3830,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 					return service.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "invalid websocket request payload", errors.New("invalid json"))
 				}
 				service.SetOpenAIClientSessionIDFallback(c, payload)
+				service.SetOpenAIResponsesClientContentMeta(c, payload)
 				// 分组级模型白名单：后续 turn 同样校验客户端模型（省略 model 时
 				// 沿用会话实际生效模型，含 session.update 轮换后的模型），不通过
 				// 则关闭整条连接，与推理强度 deny 一致。实际生效模型始终参与校验；
@@ -5119,26 +5134,28 @@ const (
 // cyberPolicyOpsErrorMeta carries request-scoped fields captured outside the
 // async goroutine for building the cyber ops_error_logs entry.
 type cyberPolicyOpsErrorMeta struct {
-	RequestID       string
-	ClientRequestID string
-	Platform        string
-	Model           string
-	RequestPath     string
-	Stream          bool
-	InboundEndpoint string
-	UserAgent       string
-	IngressHost     string
-	IngressNode     string
-	SessionID       string
-	AgentID         string
-	APIKeyPrefix    string
-	UserID          int64
-	APIKeyID        int64
-	AccountID       int64
-	GroupID         *int64
-	ClientIP        string
-	CreatedAt       time.Time
-	SessionBlockKey string
+	RequestID        string
+	ClientRequestID  string
+	Platform         string
+	Model            string
+	RequestPath      string
+	Stream           bool
+	InboundEndpoint  string
+	UserAgent        string
+	IngressHost      string
+	IngressNode      string
+	SessionID        string
+	AgentID          string
+	ContentKind      string
+	ContentInitiator string
+	APIKeyPrefix     string
+	UserID           int64
+	APIKeyID         int64
+	AccountID        int64
+	GroupID          *int64
+	ClientIP         string
+	CreatedAt        time.Time
+	SessionBlockKey  string
 	// 请求属性与总耗时在请求内同步快照（落库在异步 goroutine 里）。
 	RequestAttributes service.OpsRequestAttributes
 	DurationMs        *int
@@ -5164,6 +5181,8 @@ func buildCyberPolicyOpsErrorEntry(meta cyberPolicyOpsErrorMeta, mark *service.C
 		IngressNode:       meta.IngressNode,
 		SessionID:         meta.SessionID,
 		AgentID:           meta.AgentID,
+		ContentKind:       meta.ContentKind,
+		ContentInitiator:  meta.ContentInitiator,
 		APIKeyPrefix:      meta.APIKeyPrefix,
 		ErrorPhase:        "request",
 		ErrorType:         errType,
@@ -5223,6 +5242,8 @@ func buildCyberSessionBlockedOpsEntry(meta cyberPolicyOpsErrorMeta) *service.Ops
 		IngressNode:       meta.IngressNode,
 		SessionID:         meta.SessionID,
 		AgentID:           meta.AgentID,
+		ContentKind:       meta.ContentKind,
+		ContentInitiator:  meta.ContentInitiator,
 		APIKeyPrefix:      meta.APIKeyPrefix,
 		ErrorPhase:        "request",
 		ErrorType:         "cyber_policy_session_blocked",
@@ -5414,6 +5435,9 @@ func (h *OpenAIGatewayHandler) enqueueCyberSessionBlockedOpsEntry(c *gin.Context
 	}
 	meta.SessionID = service.ExtractClientSessionID(c)
 	meta.AgentID = service.ExtractClientAgentID(c)
+	contentMeta := service.ExtractClientContentMeta(c)
+	meta.ContentKind = contentMeta.Kind
+	meta.ContentInitiator = contentMeta.Initiator
 	meta.APIKeyID = apiKey.ID
 	meta.GroupID = apiKey.GroupID
 	meta.APIKeyPrefix = keyPrefix(apiKey.Key, 8)
@@ -5500,6 +5524,7 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 	sessionID := service.ExtractClientSessionID(c)
 	headerSessionID := service.ExtractClientSessionIDFromHeader(c)
 	agentID := service.ExtractClientAgentID(c)
+	contentMeta := service.ExtractClientContentMeta(c)
 	nativeCompactionV2 := service.IsOpenAINativeCompactionV2(c)
 	upstreamModel := strings.TrimSpace(c.GetString(service.OpsUpstreamModelKey))
 	pricingAt := service.RequestPricingAtFromContext(requestCtx)
@@ -5508,25 +5533,27 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 		apiKeyPrefix = keyPrefix(apiKey.Key, 8)
 	}
 	opsMeta := cyberPolicyOpsErrorMeta{
-		RequestID:       requestID,
-		ClientRequestID: clientRequestID,
-		Platform:        platform,
-		Model:           model,
-		RequestPath:     requestPath,
-		Stream:          stream,
-		InboundEndpoint: inboundEndpoint,
-		UserAgent:       userAgent,
-		IngressHost:     ingressHost,
-		IngressNode:     ingressNode,
-		SessionID:       sessionID,
-		AgentID:         agentID,
-		APIKeyPrefix:    apiKeyPrefix,
-		UserID:          userID,
-		APIKeyID:        apiKeyID,
-		AccountID:       accountID,
-		GroupID:         groupID,
-		ClientIP:        clientIPStr,
-		CreatedAt:       time.Now(),
+		RequestID:        requestID,
+		ClientRequestID:  clientRequestID,
+		Platform:         platform,
+		Model:            model,
+		RequestPath:      requestPath,
+		Stream:           stream,
+		InboundEndpoint:  inboundEndpoint,
+		UserAgent:        userAgent,
+		IngressHost:      ingressHost,
+		IngressNode:      ingressNode,
+		SessionID:        sessionID,
+		AgentID:          agentID,
+		ContentKind:      contentMeta.Kind,
+		ContentInitiator: contentMeta.Initiator,
+		APIKeyPrefix:     apiKeyPrefix,
+		UserID:           userID,
+		APIKeyID:         apiKeyID,
+		AccountID:        accountID,
+		GroupID:          groupID,
+		ClientIP:         clientIPStr,
+		CreatedAt:        time.Now(),
 
 		RequestAttributes: service.GetOpsRequestAttributes(c),
 		DurationMs:        service.OpsRequestElapsedMs(c),
@@ -5551,6 +5578,11 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 	// observe another request. WithoutCancel keeps the values after the request
 	// context is done — the projection only reads them.
 	correlationCtx := context.WithoutCancel(opsErrorLogRequestContext(c))
+	if contentMeta.IsEmpty() {
+		correlationCtx = service.WithoutClientContentMeta(correlationCtx)
+	} else {
+		correlationCtx = service.WithClientContentMeta(correlationCtx, contentMeta)
+	}
 	promptExcerpt := service.ExtractPostModerationAuditText(
 		service.InferContentModerationProtocol(inboundEndpoint, cyberBlockBody),
 		cyberBlockBody,

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
@@ -20,8 +21,16 @@ func TestUsageRecordContextCarriesAllCorrelationIDs(t *testing.T) {
 	parent = context.WithValue(parent, ctxkey.IngressNode, "Edge-Node-1")
 	parent = context.WithValue(parent, ctxkey.SessionIDFallback, "  sess-fallback-1  ")
 	parent = context.WithValue(parent, ctxkey.AgentID, "  agent-1  ")
+	parent = service.WithClientContentMetaSlot(parent)
+	parentMeta := service.ContentMeta{Kind: service.ContentKindAsk, Initiator: service.ContentInitiatorMain}
+	slot, ok := parent.Value(ctxkey.ContentMeta).(*atomic.Pointer[service.ContentMeta])
+	require.True(t, ok)
+	slot.Store(&parentMeta)
 
 	got := usageRecordContext(parent, context.Background())
+	// Mutating the parent atomic slot after snapshot must not alter the snapshotted context.
+	laterMeta := service.ContentMeta{Kind: service.ContentKindTool, Initiator: service.ContentInitiatorSubagent}
+	slot.Store(&laterMeta)
 
 	require.Equal(t, "trace-abc", got.Value(ctxkey.TraceID))
 	require.Equal(t, "req-def", got.Value(ctxkey.RequestID))
@@ -30,6 +39,7 @@ func TestUsageRecordContextCarriesAllCorrelationIDs(t *testing.T) {
 	require.Equal(t, "edge-node-1", got.Value(ctxkey.IngressNode))
 	require.Equal(t, "sess-fallback-1", got.Value(ctxkey.SessionIDFallback))
 	require.Equal(t, "agent-1", got.Value(ctxkey.AgentID))
+	require.Equal(t, parentMeta, service.ClientContentMetaFromContext(got))
 }
 
 func TestUsageRecordContextTrimsAndSkipsBlankIDs(t *testing.T) {
@@ -54,6 +64,7 @@ func TestUsageRecordContextWithNilParentStaysBare(t *testing.T) {
 	require.Nil(t, got.Value(ctxkey.IngressNode))
 	require.Nil(t, got.Value(ctxkey.SessionIDFallback))
 	require.Nil(t, got.Value(ctxkey.AgentID))
+	require.Nil(t, got.Value(ctxkey.ContentMeta))
 }
 
 func TestWrapUsageRecordTaskContextPropagatesToTask(t *testing.T) {

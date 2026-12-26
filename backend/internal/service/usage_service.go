@@ -93,6 +93,7 @@ func (s *UsageService) Create(ctx context.Context, req CreateUsageLogRequest) (*
 	}
 
 	ingressHost, ingressNode := usageIngressSource(ctx)
+	contentKind, contentInitiator := usageContentMeta(ctx)
 	// 创建使用日志
 	usageLog := &UsageLog{
 		UserID:                req.UserID,
@@ -103,6 +104,8 @@ func (s *UsageService) Create(ctx context.Context, req CreateUsageLogRequest) (*
 		IngressHost:           ingressHost,
 		IngressNode:           ingressNode,
 		AgentID:               usageAgentID(ctx),
+		ContentKind:           contentKind,
+		ContentInitiator:      contentInitiator,
 		Model:                 req.Model,
 		InputTokens:           req.InputTokens,
 		OutputTokens:          req.OutputTokens,

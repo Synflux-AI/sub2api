@@ -69,6 +69,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 		return
 	}
 	service.SetOpenAIClientSessionIDFallback(c, body)
+	service.SetOpenAIChatClientContentMeta(c, body)
 
 	// Extract model and stream
 	modelResult := gjson.GetBytes(body, "model")

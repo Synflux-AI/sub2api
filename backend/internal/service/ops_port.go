@@ -127,12 +127,14 @@ type OpsInsertErrorLogInput struct {
 	UpstreamModel string
 	// RequestType is the granular request type: 0=unknown, 1=sync, 2=stream, 3=ws_v2.
 	// Matches service.RequestType enum semantics from usage_log.go.
-	RequestType *int16
-	UserAgent   string
-	IngressHost string
-	IngressNode string
-	SessionID   string
-	AgentID     string
+	RequestType      *int16
+	UserAgent        string
+	IngressHost      string
+	IngressNode      string
+	SessionID        string
+	AgentID          string
+	ContentKind      string
+	ContentInitiator string
 
 	ErrorPhase        string
 	ErrorType         string

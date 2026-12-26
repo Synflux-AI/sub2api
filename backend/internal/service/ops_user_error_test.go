@@ -126,6 +126,8 @@ func TestToUserErrorRequestDetail_WhitelistAndRedacts(t *testing.T) {
 			UserAgent:        "codex_cli_rs/0.125.0",
 			GroupName:        "grp-a",
 			Stream:           true,
+			ContentKind:      "both",
+			ContentInitiator: "subagent",
 		},
 		ErrorBody:          `{"error":{"message":"upstream failed","type":"server_error"}}`,
 		UpstreamStatusCode: &upstreamStatus,
@@ -162,6 +164,9 @@ func TestToUserErrorRequestDetail_WhitelistAndRedacts(t *testing.T) {
 	}
 	if !out.Stream {
 		t.Errorf("want stream=true")
+	}
+	if out.ContentKind != "both" || out.ContentInitiator != "subagent" {
+		t.Errorf("want content_kind=both content_initiator=subagent, got %q %q", out.ContentKind, out.ContentInitiator)
 	}
 
 	// 序列化后不含敏感字段
