@@ -348,6 +348,86 @@ func (r *usageLogRepository) GetAccountWindowStats(ctx context.Context, accountI
 	return stats, nil
 }
 
+func resolveAccountTodayAndWindowBounds(todayStart, windowStart time.Time) (today, window, minStart time.Time) {
+	today = todayStart
+	if today.IsZero() {
+		today = timezone.Today()
+	}
+	window = windowStart
+	if window.IsZero() {
+		window = today
+	}
+	minStart = today
+	if window.Before(minStart) {
+		minStart = window
+	}
+	return today, window, minStart
+}
+
+func buildAccountTodayAndWindowStatsQuery() string {
+	return `
+		SELECT
+			COUNT(*) FILTER (WHERE created_at >= $2) as today_requests,
+			COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens) FILTER (WHERE created_at >= $2), 0) as today_tokens,
+			COALESCE(SUM(input_tokens) FILTER (WHERE created_at >= $2), 0) as today_input_tokens,
+			COALESCE(SUM(cache_creation_tokens) FILTER (WHERE created_at >= $2), 0) as today_cache_creation_tokens,
+			COALESCE(SUM(cache_read_tokens) FILTER (WHERE created_at >= $2), 0) as today_cache_read_tokens,
+			COALESCE(SUM(COALESCE(account_stats_cost, total_cost) * COALESCE(account_rate_multiplier, 1)) FILTER (WHERE created_at >= $2), 0) as today_cost,
+			COALESCE(SUM(total_cost) FILTER (WHERE created_at >= $2), 0) as today_standard_cost,
+			COALESCE(SUM(actual_cost) FILTER (WHERE created_at >= $2), 0) as today_user_cost,
+			COUNT(*) FILTER (WHERE created_at >= $3) as window_requests,
+			COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens) FILTER (WHERE created_at >= $3), 0) as window_tokens,
+			COALESCE(SUM(input_tokens) FILTER (WHERE created_at >= $3), 0) as window_input_tokens,
+			COALESCE(SUM(cache_creation_tokens) FILTER (WHERE created_at >= $3), 0) as window_cache_creation_tokens,
+			COALESCE(SUM(cache_read_tokens) FILTER (WHERE created_at >= $3), 0) as window_cache_read_tokens,
+			COALESCE(SUM(COALESCE(account_stats_cost, total_cost) * COALESCE(account_rate_multiplier, 1)) FILTER (WHERE created_at >= $3), 0) as window_cost,
+			COALESCE(SUM(total_cost) FILTER (WHERE created_at >= $3), 0) as window_standard_cost,
+			COALESCE(SUM(actual_cost) FILTER (WHERE created_at >= $3), 0) as window_user_cost
+		FROM usage_logs
+		WHERE account_id = $1 AND created_at >= $4
+	`
+}
+
+// GetAccountTodayAndWindowStats 在单次索引范围扫描中同时返回账号今日与指定窗口统计。
+// 过滤条件直接使用预计算的 minStart ($4)，避免 LEAST() 阻碍索引范围扫描或分区裁剪。
+func (r *usageLogRepository) GetAccountTodayAndWindowStats(
+	ctx context.Context,
+	accountID int64,
+	todayStart, windowStart time.Time,
+) (*usagestats.AccountStats, *usagestats.AccountStats, error) {
+	today, window, minStart := resolveAccountTodayAndWindowBounds(todayStart, windowStart)
+
+	todayStats := &usagestats.AccountStats{}
+	windowStats := &usagestats.AccountStats{}
+	if err := scanSingleRow(
+		ctx,
+		r.sql,
+		buildAccountTodayAndWindowStatsQuery(),
+		[]any{accountID, today, window, minStart},
+		&todayStats.Requests,
+		&todayStats.Tokens,
+		&todayStats.InputTokens,
+		&todayStats.CacheCreationTokens,
+		&todayStats.CacheReadTokens,
+		&todayStats.Cost,
+		&todayStats.StandardCost,
+		&todayStats.UserCost,
+		&windowStats.Requests,
+		&windowStats.Tokens,
+		&windowStats.InputTokens,
+		&windowStats.CacheCreationTokens,
+		&windowStats.CacheReadTokens,
+		&windowStats.Cost,
+		&windowStats.StandardCost,
+		&windowStats.UserCost,
+	); err != nil {
+		return nil, nil, err
+	}
+	todayStats.CacheHitRate = usagestats.CacheHitRate(todayStats.InputTokens, todayStats.CacheReadTokens, todayStats.CacheCreationTokens)
+	windowStats.CacheHitRate = usagestats.CacheHitRate(windowStats.InputTokens, windowStats.CacheReadTokens, windowStats.CacheCreationTokens)
+	return todayStats, windowStats, nil
+}
+
 // GetAccountWindowStatsBatch 批量获取同一窗口起点下多个账号的统计数据。
 // 返回 map[accountID]*AccountStats，未命中的账号会返回零值统计，便于上层直接复用。
 func (r *usageLogRepository) GetAccountWindowStatsBatch(ctx context.Context, accountIDs []int64, startTime time.Time) (map[int64]*usagestats.AccountStats, error) {

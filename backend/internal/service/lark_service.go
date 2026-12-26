@@ -7,10 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
 )
 
 const (
@@ -58,21 +62,24 @@ func NewLarkServiceWithHTTPClient(client *http.Client) *LarkService {
 
 // OpenAIOAuthOverloadQuarantineNotifyInfo holds fields rendered in the Codex OAuth overload quarantine card.
 type OpenAIOAuthOverloadQuarantineNotifyInfo struct {
-	AccountID           int64
-	AccountName         string
-	ProxySummary        string
-	WeeklyUsedPercent   *float64
-	Action              string // "shadow" or "disable_schedulable"
-	TriggerMode         string
-	OverloadedCount     int
-	RouteRateLimitCount int
-	TotalSamples        int
-	OverloadRate        float64
-	ConsecutiveCount    int
-	WindowSeconds       int
-	QuarantineUntil     time.Time
-	QuarantineCount     int
-	Reason              string
+	AccountID             int64
+	AccountName           string
+	ProxySummary          string
+	WeeklyUsedPercent     *float64
+	TodayUsageStats       *usagestats.AccountStats
+	SevenDayUsageStats    *usagestats.AccountStats
+	SevenDayWindowIsCycle bool   // true 表示对齐 codex_7d_reset_at 的当前 7d 周期；false 表示近 7 天滚动窗口
+	Action                string // "shadow" or "disable_schedulable"
+	TriggerMode           string
+	OverloadedCount       int
+	RouteRateLimitCount   int
+	TotalSamples          int
+	OverloadRate          float64
+	ConsecutiveCount      int
+	WindowSeconds         int
+	QuarantineUntil       time.Time
+	QuarantineCount       int
+	Reason                string
 }
 
 // PaymentOrderNotifyInfo holds the data needed to build a payment order notification card.
@@ -867,6 +874,54 @@ func buildPaymentOrderCard(o *PaymentOrderNotifyInfo) map[string]any {
 	}
 }
 
+func formatQuarantineUsageUSD(amount float64) string {
+	if math.IsNaN(amount) || math.IsInf(amount, 0) {
+		return "-"
+	}
+	if amount == 0 {
+		return "$0.00"
+	}
+	if math.Abs(amount) < 0.01 {
+		return fmt.Sprintf("$%.4f", amount)
+	}
+	return fmt.Sprintf("$%.2f", amount)
+}
+
+func formatQuarantineUsageTokens(tokens int64) string {
+	if tokens < 0 {
+		tokens = 0
+	}
+	switch {
+	case tokens >= 1_000_000_000:
+		return fmt.Sprintf("%.2fB", float64(tokens)/1e9)
+	case tokens >= 1_000_000:
+		return fmt.Sprintf("%.2fM", float64(tokens)/1e6)
+	case tokens >= 1_000:
+		return fmt.Sprintf("%.1fK", float64(tokens)/1e3)
+	default:
+		return strconv.FormatInt(tokens, 10)
+	}
+}
+
+func formatQuarantineAccountUsageStats(stats *usagestats.AccountStats) string {
+	if stats == nil {
+		return "-"
+	}
+	costStr := formatQuarantineUsageUSD(stats.Cost)
+	if costStr == "-" {
+		return "-"
+	}
+	costPart := costStr
+	if userCostStr := formatQuarantineUsageUSD(stats.UserCost); userCostStr != "-" && userCostStr != costStr {
+		costPart = fmt.Sprintf("%s (实扣 %s)", costStr, userCostStr)
+	}
+	reqs := stats.Requests
+	if reqs < 0 {
+		reqs = 0
+	}
+	return fmt.Sprintf("%s · %d 次 / %s tok", costPart, reqs, formatQuarantineUsageTokens(stats.Tokens))
+}
+
 func buildOpenAIOAuthOverloadQuarantineCard(info *OpenAIOAuthOverloadQuarantineNotifyInfo) map[string]any {
 	headerColor := "orange"
 	titlePrefix := "[SHADOW] Codex 过载观察"
@@ -908,6 +963,11 @@ func buildOpenAIOAuthOverloadQuarantineCard(info *OpenAIOAuthOverloadQuarantineN
 		untilText = info.QuarantineUntil.UTC().Format(time.RFC3339)
 	}
 
+	sevenDayUsageLabel := "近 7 天用量 (账号计费)"
+	if info.SevenDayWindowIsCycle {
+		sevenDayUsageLabel = "7d 周期用量 (账号计费)"
+	}
+
 	fields := []any{
 		map[string]any{
 			"is_short": true,
@@ -916,6 +976,14 @@ func buildOpenAIOAuthOverloadQuarantineCard(info *OpenAIOAuthOverloadQuarantineN
 		map[string]any{
 			"is_short": true,
 			"text":     map[string]any{"tag": "lark_md", "content": fmt.Sprintf("**代理**\n%s", proxySummary)},
+		},
+		map[string]any{
+			"is_short": true,
+			"text":     map[string]any{"tag": "lark_md", "content": fmt.Sprintf("**今日实际用量 (账号计费)**\n%s", formatQuarantineAccountUsageStats(info.TodayUsageStats))},
+		},
+		map[string]any{
+			"is_short": true,
+			"text":     map[string]any{"tag": "lark_md", "content": fmt.Sprintf("**%s**\n%s", sevenDayUsageLabel, formatQuarantineAccountUsageStats(info.SevenDayUsageStats))},
 		},
 		map[string]any{
 			"is_short": true,

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,6 +18,8 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
 	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -1821,13 +1824,15 @@ func TestBuildOpenAIOAuthOverloadQuarantineCard_CompactLayoutWeeklyUsageAndLocke
 		require.True(t, ok)
 		fields, ok := divElem["fields"].([]any)
 		require.True(t, ok)
-		require.Len(t, fields, 4)
+		require.Len(t, fields, 6)
 
 		raw, err := json.Marshal(card)
 		require.NoError(t, err)
 		cardJSON := string(raw)
 		require.Contains(t, cardJSON, "**周用量 (7d)**\\n43%")
 		require.Contains(t, cardJSON, "**代理**\\nproxy-east-01 (203.0.113.10)")
+		require.Contains(t, cardJSON, "**今日实际用量 (账号计费)**\\n-")
+		require.Contains(t, cardJSON, "**近 7 天用量 (账号计费)**\\n-")
 		require.Contains(t, cardJSON, "**过载窗口 (180s)**\\n5 / 20 (25.0%) · 连续 3 次")
 		require.Contains(t, cardJSON, "**静置至**\\n2026-12-15T08:30:00Z")
 		require.NotContains(t, cardJSON, "触发原因")
@@ -2195,11 +2200,13 @@ func TestOpenAIOAuthRouteRateLimitExceeded_SlidingWindowQuarantineExcludeAndAler
 	require.Contains(t, reason, "overloaded=3/5 (60.0%)")
 	require.Contains(t, reason, "route_rate_limit_exceeded=2")
 
-	// 3. Lark card stays compact (4 fields, no left border) and reflects route_rate_limit_exceeded count.
+	// 3. Lark card stays compact (6 fields, no left border) and reflects route_rate_limit_exceeded count.
 	cardRaw, _ := receivedCard.Load().(string)
 	require.NotEmpty(t, cardRaw)
 	require.Contains(t, cardRaw, "3 / 5 (60.0%)")
 	require.Contains(t, cardRaw, "429 route_rate_limit_exceeded 2 次")
+	require.Contains(t, cardRaw, "**今日实际用量 (账号计费)**\\n-")
+	require.Contains(t, cardRaw, "**近 7 天用量 (账号计费)**\\n-")
 	require.NotContains(t, cardRaw, "border")
 
 	var payload map[string]any
@@ -2213,7 +2220,7 @@ func TestOpenAIOAuthRouteRateLimitExceeded_SlidingWindowQuarantineExcludeAndAler
 	require.True(t, ok)
 	fields, ok := divElem["fields"].([]any)
 	require.True(t, ok)
-	require.Len(t, fields, 4)
+	require.Len(t, fields, 6)
 }
 
 type wsDial429ErrorDialer struct {
@@ -2428,4 +2435,511 @@ func TestOpenAIWSDial429_IngressAndPassthrough_RouteRateLimitExceededAndOrdinary
 			require.Equal(t, 1, accountRepo.setRateLimitedCalls)
 		})
 	}
+}
+
+type overloadQuarantineFallbackUsageRepoStub struct {
+	UsageLogRepository
+
+	mu            sync.Mutex
+	todayCalls    int
+	windowCalls   int
+	lastAccountID int64
+	lastStart     time.Time
+	todayFn       func(ctx context.Context, accountID int64) (*usagestats.AccountStats, error)
+	windowFn      func(ctx context.Context, accountID int64, startTime time.Time) (*usagestats.AccountStats, error)
+}
+
+func (r *overloadQuarantineFallbackUsageRepoStub) GetAccountTodayStats(ctx context.Context, accountID int64) (*usagestats.AccountStats, error) {
+	r.mu.Lock()
+	r.todayCalls++
+	r.lastAccountID = accountID
+	fn := r.todayFn
+	r.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, accountID)
+	}
+	return &usagestats.AccountStats{}, nil
+}
+
+func (r *overloadQuarantineFallbackUsageRepoStub) GetAccountWindowStats(ctx context.Context, accountID int64, startTime time.Time) (*usagestats.AccountStats, error) {
+	r.mu.Lock()
+	r.windowCalls++
+	r.lastAccountID = accountID
+	r.lastStart = startTime
+	fn := r.windowFn
+	r.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, accountID, startTime)
+	}
+	return &usagestats.AccountStats{}, nil
+}
+
+type overloadQuarantineCombinedUsageRepoStub struct {
+	UsageLogRepository
+
+	mu            sync.Mutex
+	combinedCalls int
+	lastAccountID int64
+	lastToday     time.Time
+	lastWindow    time.Time
+	combinedFn    func(ctx context.Context, accountID int64, todayStart, windowStart time.Time) (*usagestats.AccountStats, *usagestats.AccountStats, error)
+}
+
+func (r *overloadQuarantineCombinedUsageRepoStub) GetAccountTodayAndWindowStats(
+	ctx context.Context,
+	accountID int64,
+	todayStart, windowStart time.Time,
+) (*usagestats.AccountStats, *usagestats.AccountStats, error) {
+	r.mu.Lock()
+	r.combinedCalls++
+	r.lastAccountID = accountID
+	r.lastToday = todayStart
+	r.lastWindow = windowStart
+	fn := r.combinedFn
+	r.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, accountID, todayStart, windowStart)
+	}
+	return &usagestats.AccountStats{}, &usagestats.AccountStats{}, nil
+}
+
+func TestBuildOpenAIOAuthOverloadQuarantineCard_UsageStatsFormatting(t *testing.T) {
+	require.Equal(t, "-", formatQuarantineUsageUSD(math.NaN()))
+	require.Equal(t, "-", formatQuarantineUsageUSD(math.Inf(1)))
+	require.Equal(t, "-", formatQuarantineUsageUSD(math.Inf(-1)))
+	require.Equal(t, "$0.00", formatQuarantineUsageUSD(0))
+	require.Equal(t, "$0.00", formatQuarantineUsageUSD(math.Copysign(0, -1)))
+	require.Equal(t, "$0.0042", formatQuarantineUsageUSD(0.0042))
+	require.Equal(t, "$18.42", formatQuarantineUsageUSD(18.42))
+
+	require.Equal(t, "0", formatQuarantineUsageTokens(-5))
+	require.Equal(t, "950", formatQuarantineUsageTokens(950))
+	require.Equal(t, "12.5K", formatQuarantineUsageTokens(12_500))
+	require.Equal(t, "24.50M", formatQuarantineUsageTokens(24_500_000))
+	require.Equal(t, "1.25B", formatQuarantineUsageTokens(1_250_000_000))
+
+	require.Equal(t, "-", formatQuarantineAccountUsageStats(nil))
+	require.Equal(t, "-", formatQuarantineAccountUsageStats(&usagestats.AccountStats{Cost: math.NaN()}))
+	require.Equal(t, "$0.00 · 0 次 / 0 tok", formatQuarantineAccountUsageStats(&usagestats.AccountStats{Requests: -3, Tokens: -1}))
+	require.Equal(t, "$18.42 · 126 次 / 24.50M tok", formatQuarantineAccountUsageStats(&usagestats.AccountStats{
+		Requests: 126,
+		Tokens:   24_500_000,
+		Cost:     18.42,
+		UserCost: 18.42,
+	}))
+	require.Equal(t, "$128.40 (实扣 $64.20) · 842 次 / 162.30M tok", formatQuarantineAccountUsageStats(&usagestats.AccountStats{
+		Requests: 842,
+		Tokens:   162_300_000,
+		Cost:     128.40,
+		UserCost: 64.20,
+	}))
+
+	until := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+	used := 52.0
+
+	t.Run("cycle 7d label and compact 6 short fields without border or emoji", func(t *testing.T) {
+		card := buildOpenAIOAuthOverloadQuarantineCard(&OpenAIOAuthOverloadQuarantineNotifyInfo{
+			AccountID:         901,
+			AccountName:       "codex-usage-901",
+			ProxySummary:      "proxy-us-01 (203.0.113.9)",
+			WeeklyUsedPercent: &used,
+			TodayUsageStats: &usagestats.AccountStats{
+				Requests: 126,
+				Tokens:   24_500_000,
+				Cost:     18.42,
+				UserCost: 18.42,
+			},
+			SevenDayUsageStats: &usagestats.AccountStats{
+				Requests: 842,
+				Tokens:   162_300_000,
+				Cost:     128.40,
+				UserCost: 64.20,
+			},
+			SevenDayWindowIsCycle: true,
+			Action:                OpenAIOAuthOverloadActionDisableSchedulable,
+			OverloadedCount:       3,
+			TotalSamples:          5,
+			OverloadRate:          0.6,
+			WindowSeconds:         180,
+			QuarantineUntil:       until,
+			QuarantineCount:       1,
+		})
+
+		elements, ok := card["elements"].([]any)
+		require.True(t, ok)
+		require.Len(t, elements, 1)
+		divElem, ok := elements[0].(map[string]any)
+		require.True(t, ok)
+		fields, ok := divElem["fields"].([]any)
+		require.True(t, ok)
+		require.Len(t, fields, 6)
+		for i, rawField := range fields {
+			f, fOK := rawField.(map[string]any)
+			require.True(t, fOK, "field %d must be object", i)
+			require.Equal(t, true, f["is_short"], "field %d must be is_short=true", i)
+		}
+
+		raw, err := json.Marshal(card)
+		require.NoError(t, err)
+		cardJSON := string(raw)
+		require.Contains(t, cardJSON, "**今日实际用量 (账号计费)**\\n$18.42 · 126 次 / 24.50M tok")
+		require.Contains(t, cardJSON, "**7d 周期用量 (账号计费)**\\n$128.40 (实扣 $64.20) · 842 次 / 162.30M tok")
+		require.NotContains(t, cardJSON, "border")
+		for _, r := range cardJSON {
+			require.False(t, r >= 0x1F300 && r <= 0x1FAFF, "card must not contain emoji rune %U", r)
+		}
+	})
+
+	t.Run("rolling 7d label when not aligned to upstream cycle", func(t *testing.T) {
+		card := buildOpenAIOAuthOverloadQuarantineCard(&OpenAIOAuthOverloadQuarantineNotifyInfo{
+			AccountID:             902,
+			AccountName:           "codex-usage-902",
+			SevenDayWindowIsCycle: false,
+			Action:                OpenAIOAuthOverloadActionShadow,
+			WindowSeconds:         180,
+			QuarantineUntil:       until,
+		})
+		raw, err := json.Marshal(card)
+		require.NoError(t, err)
+		require.Contains(t, string(raw), "**近 7 天用量 (账号计费)**\\n-")
+	})
+}
+
+func TestResolveOpenAIOAuthOverloadSevenDayStart(t *testing.T) {
+	now := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
+	sevenDays := 7 * 24 * time.Hour
+
+	t.Run("valid codex_7d_reset_at aligns to cycle start", func(t *testing.T) {
+		resetAt := now.Add(3 * 24 * time.Hour)
+		start, isCycle := resolveOpenAIOAuthOverloadSevenDayStart(map[string]any{
+			"codex_7d_used_percent": 40.0,
+			"codex_7d_reset_at":     resetAt.Format(time.RFC3339),
+		}, now)
+		require.True(t, isCycle)
+		require.True(t, resetAt.Add(-sevenDays).Equal(start))
+	})
+
+	t.Run("reset_after_seconds anchored on codex_usage_updated_at aligns to cycle start", func(t *testing.T) {
+		updatedAt := now.Add(-1 * time.Hour)
+		resetAt := updatedAt.Add(48 * time.Hour)
+		start, isCycle := resolveOpenAIOAuthOverloadSevenDayStart(map[string]any{
+			"codex_7d_used_percent":        22.0,
+			"codex_7d_reset_after_seconds": float64(48 * 3600),
+			"codex_usage_updated_at":       updatedAt.Format(time.RFC3339),
+		}, now)
+		require.True(t, isCycle)
+		require.True(t, resetAt.Add(-sevenDays).Equal(start))
+	})
+
+	t.Run("expired reset falls back to rolling 7d", func(t *testing.T) {
+		start, isCycle := resolveOpenAIOAuthOverloadSevenDayStart(map[string]any{
+			"codex_7d_used_percent": 80.0,
+			"codex_7d_reset_at":     now.Add(-time.Minute).Format(time.RFC3339),
+		}, now)
+		require.False(t, isCycle)
+		require.True(t, now.Add(-sevenDays).Equal(start))
+	})
+
+	t.Run("future reset beyond 7d falls back to rolling 7d", func(t *testing.T) {
+		start, isCycle := resolveOpenAIOAuthOverloadSevenDayStart(map[string]any{
+			"codex_7d_used_percent": 10.0,
+			"codex_7d_reset_at":     now.Add(8 * 24 * time.Hour).Format(time.RFC3339),
+		}, now)
+		require.False(t, isCycle)
+		require.True(t, now.Add(-sevenDays).Equal(start))
+	})
+
+	t.Run("empty extra falls back to rolling 7d", func(t *testing.T) {
+		start, isCycle := resolveOpenAIOAuthOverloadSevenDayStart(nil, now)
+		require.False(t, isCycle)
+		require.True(t, now.Add(-sevenDays).Equal(start))
+	})
+}
+
+func TestOpenAIOAuthOverloadQuarantine_LarkCardIncludesUsageStats_CombinedFastPath(t *testing.T) {
+	now := time.Date(2026, 12, 26, 8, 30, 0, 0, time.UTC)
+	resetAt := now.Add(48 * time.Hour)
+	var lastCardBody atomic.Value
+	larkServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		lastCardBody.Store(string(b))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":0,"msg":"ok"}`))
+	}))
+	defer larkServer.Close()
+
+	cfg := DefaultOpenAIOAuthOverloadQuarantineSettings()
+	cfg.Enabled = true
+	cfg.ConsecutiveOverloadLimit = 1
+	cfg.Action = OpenAIOAuthOverloadActionDisableSchedulable
+	cfg.NotifyLarkEnabled = true
+	settingSvc := newTestSettingServiceWithOverloadQuarantine(t, cfg, nil)
+	cfgCached := *cfg
+	cfgCached.NotifyLarkWebhookURL = larkServer.URL + "/open-apis/bot/v2/hook/combined-usage-token-1234"
+	settingSvc.storeOpenAIOAuthOverloadQuarantineCache(cfgCached, time.Hour)
+
+	account := &Account{
+		ID:          2101,
+		Name:        "codex-combined-2101",
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
+		Schedulable: true,
+		Extra: map[string]any{
+			"codex_7d_used_percent": 35.0,
+			"codex_7d_reset_at":     resetAt.Format(time.RFC3339),
+		},
+	}
+	accountRepo := newOverloadQuarantineAccountRepoStub(account)
+	usageRepo := &overloadQuarantineCombinedUsageRepoStub{
+		combinedFn: func(_ context.Context, _ int64, _, _ time.Time) (*usagestats.AccountStats, *usagestats.AccountStats, error) {
+			return &usagestats.AccountStats{Requests: 12, Tokens: 120_000, Cost: 1.5, UserCost: 1.5},
+				&usagestats.AccountStats{Requests: 88, Tokens: 2_340_000, Cost: 15.2, UserCost: 7.6},
+				nil
+		},
+	}
+
+	tracker := newOpenAIOAuthOverloadQuarantineTracker()
+	tracker.nowFunc = func() time.Time { return now }
+
+	svc := &OpenAIGatewayService{
+		accountRepo:    accountRepo,
+		usageLogRepo:   usageRepo,
+		settingService: settingSvc,
+	}
+	svc.openaiOAuthOverloadTracker.Store(tracker)
+	svc.SetLarkService(NewLarkServiceWithHTTPClient(larkServer.Client()))
+
+	overloadBody := []byte(`{"error":{"code":"server_is_overloaded","message":"overloaded"}}`)
+	svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusServiceUnavailable, nil, overloadBody, "gpt-5.4")
+	svc.waitOpenAIOAuthOverloadQuarantineAsync()
+
+	require.Len(t, accountRepo.setSchedulableLog, 1)
+	require.False(t, accountRepo.setSchedulableLog[0].schedulable)
+
+	usageRepo.mu.Lock()
+	require.Equal(t, 1, usageRepo.combinedCalls)
+	require.Equal(t, account.ID, usageRepo.lastAccountID)
+	require.True(t, timezone.StartOfDay(now).Equal(usageRepo.lastToday))
+	require.True(t, resetAt.Add(-7*24*time.Hour).Equal(usageRepo.lastWindow))
+	usageRepo.mu.Unlock()
+
+	cardText, _ := lastCardBody.Load().(string)
+	require.Contains(t, cardText, "**今日实际用量 (账号计费)**\\n$1.50 · 12 次 / 120.0K tok")
+	require.Contains(t, cardText, "**7d 周期用量 (账号计费)**\\n$15.20 (实扣 $7.60) · 88 次 / 2.34M tok")
+}
+
+func TestOpenAIOAuthOverloadQuarantine_LarkCardIncludesUsageStats_FallbackAndPartialFailure(t *testing.T) {
+	now := time.Date(2026, 12, 26, 8, 30, 0, 0, time.UTC)
+
+	cases := []struct {
+		name         string
+		todayFn      func(context.Context, int64) (*usagestats.AccountStats, error)
+		windowFn     func(context.Context, int64, time.Time) (*usagestats.AccountStats, error)
+		wantToday    string
+		wantSevenDay string
+	}{
+		{
+			name: "both succeed",
+			todayFn: func(context.Context, int64) (*usagestats.AccountStats, error) {
+				return &usagestats.AccountStats{Requests: 5, Tokens: 950, Cost: 0.005, UserCost: 0.005}, nil
+			},
+			windowFn: func(context.Context, int64, time.Time) (*usagestats.AccountStats, error) {
+				return &usagestats.AccountStats{Requests: 40, Tokens: 500_000, Cost: 4.25, UserCost: 4.25}, nil
+			},
+			wantToday:    "$0.0050 · 5 次 / 950 tok",
+			wantSevenDay: "$4.25 · 40 次 / 500.0K tok",
+		},
+		{
+			name: "today fails preserves seven day",
+			todayFn: func(context.Context, int64) (*usagestats.AccountStats, error) {
+				return nil, errors.New("today query error")
+			},
+			windowFn: func(context.Context, int64, time.Time) (*usagestats.AccountStats, error) {
+				return &usagestats.AccountStats{Requests: 40, Tokens: 500_000, Cost: 4.25, UserCost: 4.25}, nil
+			},
+			wantToday:    "-",
+			wantSevenDay: "$4.25 · 40 次 / 500.0K tok",
+		},
+		{
+			name: "seven day fails preserves today",
+			todayFn: func(context.Context, int64) (*usagestats.AccountStats, error) {
+				return &usagestats.AccountStats{Requests: 5, Tokens: 950, Cost: 0.005, UserCost: 0.005}, nil
+			},
+			windowFn: func(context.Context, int64, time.Time) (*usagestats.AccountStats, error) {
+				return nil, errors.New("window query error")
+			},
+			wantToday:    "$0.0050 · 5 次 / 950 tok",
+			wantSevenDay: "-",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var lastCardBody atomic.Value
+			larkServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				b, _ := io.ReadAll(r.Body)
+				lastCardBody.Store(string(b))
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"code":0,"msg":"ok"}`))
+			}))
+			defer larkServer.Close()
+
+			cfg := DefaultOpenAIOAuthOverloadQuarantineSettings()
+			cfg.Enabled = true
+			cfg.ConsecutiveOverloadLimit = 1
+			cfg.Action = OpenAIOAuthOverloadActionShadow
+			cfg.NotifyLarkEnabled = true
+			settingSvc := newTestSettingServiceWithOverloadQuarantine(t, cfg, nil)
+			cfgCached := *cfg
+			cfgCached.NotifyLarkWebhookURL = larkServer.URL + "/open-apis/bot/v2/hook/fallback-usage-token-1234"
+			settingSvc.storeOpenAIOAuthOverloadQuarantineCache(cfgCached, time.Hour)
+
+			account := &Account{
+				ID:       2102,
+				Name:     "codex-fallback-2102",
+				Platform: PlatformOpenAI,
+				Type:     AccountTypeOAuth,
+			}
+			usageRepo := &overloadQuarantineFallbackUsageRepoStub{
+				todayFn:  tc.todayFn,
+				windowFn: tc.windowFn,
+			}
+			tracker := newOpenAIOAuthOverloadQuarantineTracker()
+			tracker.nowFunc = func() time.Time { return now }
+
+			svc := &OpenAIGatewayService{
+				usageLogRepo:   usageRepo,
+				settingService: settingSvc,
+			}
+			svc.openaiOAuthOverloadTracker.Store(tracker)
+			svc.SetLarkService(NewLarkServiceWithHTTPClient(larkServer.Client()))
+
+			overloadBody := []byte(`{"error":{"code":"server_is_overloaded","message":"overloaded"}}`)
+			svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusServiceUnavailable, nil, overloadBody, "gpt-5.4")
+			svc.waitOpenAIOAuthOverloadQuarantineAsync()
+
+			usageRepo.mu.Lock()
+			require.Equal(t, 1, usageRepo.todayCalls)
+			require.Equal(t, 1, usageRepo.windowCalls)
+			require.True(t, now.Add(-7*24*time.Hour).Equal(usageRepo.lastStart))
+			usageRepo.mu.Unlock()
+
+			cardText, _ := lastCardBody.Load().(string)
+			require.Contains(t, cardText, "**今日实际用量 (账号计费)**\\n"+tc.wantToday)
+			require.Contains(t, cardText, "**近 7 天用量 (账号计费)**\\n"+tc.wantSevenDay)
+		})
+	}
+}
+
+func TestOpenAIOAuthOverloadQuarantine_UsageStatsTimeoutDoesNotBlockQuarantineOrLark(t *testing.T) {
+	now := time.Date(2026, 12, 26, 8, 30, 0, 0, time.UTC)
+	var cardCount atomic.Int32
+	var lastCardBody atomic.Value
+	larkServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		lastCardBody.Store(string(b))
+		cardCount.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":0,"msg":"ok"}`))
+	}))
+	defer larkServer.Close()
+
+	cfg := DefaultOpenAIOAuthOverloadQuarantineSettings()
+	cfg.Enabled = true
+	cfg.ConsecutiveOverloadLimit = 1
+	cfg.Action = OpenAIOAuthOverloadActionDisableSchedulable
+	cfg.NotifyLarkEnabled = true
+	settingSvc := newTestSettingServiceWithOverloadQuarantine(t, cfg, nil)
+	cfgCached := *cfg
+	cfgCached.NotifyLarkWebhookURL = larkServer.URL + "/open-apis/bot/v2/hook/timeout-usage-token-1234"
+	settingSvc.storeOpenAIOAuthOverloadQuarantineCache(cfgCached, time.Hour)
+
+	account := &Account{
+		ID:          2103,
+		Name:        "codex-timeout-2103",
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
+		Schedulable: true,
+	}
+	accountRepo := newOverloadQuarantineAccountRepoStub(account)
+	queryCancelled := make(chan struct{}, 1)
+	var schedDisabledBeforeQuery atomic.Bool
+	var extraUpdatedBeforeQuery atomic.Bool
+	usageRepo := &overloadQuarantineCombinedUsageRepoStub{
+		combinedFn: func(ctx context.Context, _ int64, _, _ time.Time) (*usagestats.AccountStats, *usagestats.AccountStats, error) {
+			accountRepo.mu.Lock()
+			schedDisabledBeforeQuery.Store(len(accountRepo.setSchedulableLog) == 1 && !accountRepo.setSchedulableLog[0].schedulable)
+			extraUpdatedBeforeQuery.Store(len(accountRepo.updateExtraLog) == 1)
+			accountRepo.mu.Unlock()
+			<-ctx.Done()
+			queryCancelled <- struct{}{}
+			return nil, nil, ctx.Err()
+		},
+	}
+
+	tracker := newOpenAIOAuthOverloadQuarantineTracker()
+	tracker.nowFunc = func() time.Time { return now }
+	tracker.usageQueryTimeout = 40 * time.Millisecond
+
+	svc := &OpenAIGatewayService{
+		accountRepo:    accountRepo,
+		usageLogRepo:   usageRepo,
+		settingService: settingSvc,
+	}
+	svc.openaiOAuthOverloadTracker.Store(tracker)
+	svc.SetLarkService(NewLarkServiceWithHTTPClient(larkServer.Client()))
+
+	start := time.Now()
+	overloadBody := []byte(`{"error":{"code":"server_is_overloaded","message":"overloaded"}}`)
+	svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusServiceUnavailable, nil, overloadBody, "gpt-5.4")
+	svc.waitOpenAIOAuthOverloadQuarantineAsync()
+	elapsed := time.Since(start)
+
+	require.True(t, schedDisabledBeforeQuery.Load(), "SetSchedulable(false) must finish before usage query starts")
+	require.True(t, extraUpdatedBeforeQuery.Load(), "UpdateExtra must finish before usage query starts")
+	select {
+	case <-queryCancelled:
+	default:
+		t.Fatal("expected slow usage query context to be cancelled by short timeout")
+	}
+	require.Less(t, elapsed, 2*time.Second)
+	require.Equal(t, int32(1), cardCount.Load())
+
+	cardText, _ := lastCardBody.Load().(string)
+	require.Contains(t, cardText, "**今日实际用量 (账号计费)**\\n-")
+	require.Contains(t, cardText, "**近 7 天用量 (账号计费)**\\n-")
+}
+
+func TestOpenAIOAuthOverloadQuarantine_LarkDisabledSkipsUsageQuery(t *testing.T) {
+	cfg := DefaultOpenAIOAuthOverloadQuarantineSettings()
+	cfg.Enabled = true
+	cfg.ConsecutiveOverloadLimit = 1
+	cfg.Action = OpenAIOAuthOverloadActionDisableSchedulable
+	cfg.NotifyLarkEnabled = false
+	settingSvc := newTestSettingServiceWithOverloadQuarantine(t, cfg, nil)
+
+	account := &Account{
+		ID:          2104,
+		Name:        "codex-nolark-2104",
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeOAuth,
+		Schedulable: true,
+	}
+	accountRepo := newOverloadQuarantineAccountRepoStub(account)
+	usageRepo := &overloadQuarantineCombinedUsageRepoStub{}
+
+	svc := &OpenAIGatewayService{
+		accountRepo:    accountRepo,
+		usageLogRepo:   usageRepo,
+		settingService: settingSvc,
+	}
+
+	overloadBody := []byte(`{"error":{"code":"server_is_overloaded","message":"overloaded"}}`)
+	svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusServiceUnavailable, nil, overloadBody, "gpt-5.4")
+	svc.waitOpenAIOAuthOverloadQuarantineAsync()
+
+	require.Len(t, accountRepo.setSchedulableLog, 1)
+	usageRepo.mu.Lock()
+	require.Zero(t, usageRepo.combinedCalls)
+	usageRepo.mu.Unlock()
 }
