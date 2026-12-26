@@ -29,9 +29,9 @@ func TestPrepareUsageLogInsert_IngressSourceArgWiring(t *testing.T) {
 	})
 	require.Len(t, prepared.args, len(usageLogInsertArgTypes))
 
-	// 尾序：..., moderation_error, ingress_host, ingress_node, created_at。
+	// 尾序：..., moderation_error, ingress_host, ingress_node, agent_id, created_at。
 	n := len(prepared.args)
-	hostIdx, nodeIdx := n-3, n-2
+	hostIdx, nodeIdx := n-4, n-3
 	require.Equal(t, "text", usageLogInsertArgTypes[hostIdx])
 	require.Equal(t, "text", usageLogInsertArgTypes[nodeIdx])
 	require.Equal(t, sql.NullString{String: host, Valid: true}, prepared.args[hostIdx])
@@ -104,7 +104,7 @@ func TestOpsRepo_InsertAndScanIngressSource(t *testing.T) {
 		mock.ExpectQuery(`SELECT COUNT\(\*\) FROM ops_error_logs e`).
 			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 
-		cols := make([]string, 40)
+		cols := make([]string, 42)
 		for i := range cols {
 			cols[i] = "c"
 		}
@@ -115,7 +115,7 @@ func TestOpsRepo_InsertAndScanIngressSource(t *testing.T) {
 				"client-req-1", "req-1", "trace-1", "bad gateway",
 				int64(11), "u@example.com", "", int64(22), int64(33), "acct-1", int64(44), "grp-1",
 				"203.0.113.1", "/v1/responses", true, "/v1/responses", "/v1/responses", "gpt-5.4", "gpt-5.4",
-				"sdk/1.0", "edge.example.com", "edge-node-1", int64(2), "key-1", nil, "up-req-1",
+				"sdk/1.0", "edge.example.com", "edge-node-1", "sess-1", "agent-1", int64(2), "key-1", nil, "up-req-1",
 			))
 
 		list, err := repo.ListErrorLogs(context.Background(), &service.OpsErrorLogFilter{Page: 1, PageSize: 20})
@@ -132,7 +132,7 @@ func TestOpsRepo_InsertAndScanIngressSource(t *testing.T) {
 		t.Cleanup(func() { _ = db.Close() })
 
 		repo := NewOpsRepository(db)
-		cols := make([]string, 51)
+		cols := make([]string, 53)
 		for i := range cols {
 			cols[i] = "c"
 		}
@@ -145,7 +145,7 @@ func TestOpsRepo_InsertAndScanIngressSource(t *testing.T) {
 				int64(502), "err", "detail", "[]", false,
 				int64(11), "u@example.com", "", int64(22), int64(33), "acct-1", int64(44), "grp-1",
 				"203.0.113.1", "/v1/responses", true, "/v1/responses", "/v1/responses", "gpt-5.4", "gpt-5.4",
-				int64(2), "sdk/1.0", "direct.example.com", "direct-node-1",
+				int64(2), "sdk/1.0", "direct.example.com", "direct-node-1", "sess-2", "agent-2",
 				int64(1), int64(2), int64(3), int64(4), int64(5),
 				"sk-test1", "key-1", nil, "up-req-1",
 			))

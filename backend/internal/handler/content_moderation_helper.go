@@ -102,7 +102,7 @@ func buildContentModerationInput(c *gin.Context, apiKey *service.APIKey, subject
 	turn, _ := securityAuditWSTurn(c)
 	input := service.ContentModerationCheckInput{
 		PenaltyID:       moderationPenaltyID(c, turn),
-		ClientSessionID: service.ExtractClientSessionID(c),
+		ClientSessionID: service.ExtractClientSessionIDFromHeader(c),
 		RequestID:       contentModerationRequestID(c.Request.Context()),
 		UserID:          subject.UserID,
 		Endpoint:        GetInboundEndpoint(c),

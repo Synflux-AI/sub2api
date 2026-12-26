@@ -68,6 +68,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 		h.chatCompletionsErrorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
 		return
 	}
+	service.SetOpenAIClientSessionIDFallback(c, body)
 
 	// Extract model and stream
 	modelResult := gjson.GetBytes(body, "model")

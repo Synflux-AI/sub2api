@@ -238,6 +238,8 @@ func (s *OpenAIGatewayService) CreateLiveCall(
 			IPAddress:             identity.IPAddress,
 			IngressHost:           identity.IngressHost,
 			IngressNode:           identity.IngressNode,
+			SessionID:             identity.SessionID,
+			AgentID:               identity.AgentID,
 			InboundEndpoint:       identity.InboundEndpoint,
 			AttestationCiphertext: attestationCiphertext,
 		}
@@ -891,6 +893,8 @@ func (s *OpenAIGatewayService) finalizeLiveCall(record *LiveCallRecord) {
 		IPAddress:        &ipAddress,
 		IngressHost:      optionalIngressSourcePtr(record.IngressHost),
 		IngressNode:      optionalIngressSourcePtr(record.IngressNode),
+		SessionID:        optionalSanitizedSessionIDPtr(record.SessionID),
+		AgentID:          optionalSanitizedSessionIDPtr(record.AgentID),
 		InboundEndpoint:  &inboundEndpoint,
 		UpstreamEndpoint: &upstreamEndpoint,
 		CreatedAt:        record.CreatedAt,

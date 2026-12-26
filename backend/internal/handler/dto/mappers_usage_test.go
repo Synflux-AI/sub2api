@@ -583,3 +583,41 @@ func TestUsageLogFromService_KeepsIngressSourceAdminOnly(t *testing.T) {
 	require.Contains(t, string(adminJSON), `"ingress_host":"edge.example.com"`)
 	require.Contains(t, string(adminJSON), `"ingress_node":"edge-node-1"`)
 }
+
+func TestUsageLogFromService_ExposesSessionAndAgentToUserAndAdmin(t *testing.T) {
+	t.Parallel()
+
+	sessionID := "sess-public-1"
+	agentID := "agent-public-1"
+	log := &service.UsageLog{
+		RequestID: "req_session_agent_dto",
+		Model:     "gpt-5.4",
+		SessionID: &sessionID,
+		AgentID:   &agentID,
+	}
+
+	userDTO := UsageLogFromService(log)
+	require.NotNil(t, userDTO.SessionID)
+	require.Equal(t, sessionID, *userDTO.SessionID)
+	require.NotNil(t, userDTO.AgentID)
+	require.Equal(t, agentID, *userDTO.AgentID)
+	userJSON, err := json.Marshal(userDTO)
+	require.NoError(t, err)
+	require.Contains(t, string(userJSON), `"session_id":"sess-public-1"`)
+	require.Contains(t, string(userJSON), `"agent_id":"agent-public-1"`)
+
+	adminDTO := UsageLogFromServiceAdmin(log)
+	require.NotNil(t, adminDTO.SessionID)
+	require.Equal(t, sessionID, *adminDTO.SessionID)
+	require.NotNil(t, adminDTO.AgentID)
+	require.Equal(t, agentID, *adminDTO.AgentID)
+	adminJSON, err := json.Marshal(adminDTO)
+	require.NoError(t, err)
+	require.Contains(t, string(adminJSON), `"session_id":"sess-public-1"`)
+	require.Contains(t, string(adminJSON), `"agent_id":"agent-public-1"`)
+
+	emptyJSON, err := json.Marshal(UsageLogFromService(&service.UsageLog{RequestID: "req_empty", Model: "gpt-5.4"}))
+	require.NoError(t, err)
+	require.NotContains(t, string(emptyJSON), `"session_id"`)
+	require.NotContains(t, string(emptyJSON), `"agent_id"`)
+}

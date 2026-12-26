@@ -112,4 +112,10 @@ const (
 
 	// IngressNode 记录入站边缘/网关注入的承接节点标识（X-Linky-Ingress-Node）。
 	IngressNode Key = "ctx_ingress_node"
+
+	// SessionIDFallback 存储从请求体兜底提取的会话标识（仅在没有任何有效显式请求头时生效）。
+	SessionIDFallback Key = "ctx_session_id_fallback"
+
+	// AgentID 存储从请求头提取的子 Agent 标识（Claude Code / Codex 子 Agent）。
+	AgentID Key = "ctx_agent_id"
 )

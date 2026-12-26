@@ -307,6 +307,12 @@ func usageRecordContext(parent context.Context, base context.Context) context.Co
 	if host, node := ingresssource.HostFromContext(parent), ingresssource.NodeFromContext(parent); host != "" || node != "" {
 		base = ingresssource.WithContext(base, host, node)
 	}
+	if fallbackSessionID := service.ClientSessionIDFallbackFromContext(parent); fallbackSessionID != "" {
+		base = service.WithClientSessionIDFallback(base, fallbackSessionID)
+	}
+	if agentID := service.ClientAgentIDFromContext(parent); agentID != "" {
+		base = service.WithClientAgentID(base, agentID)
+	}
 	if modSummary := service.UsageModerationSummaryFromContext(parent); modSummary != nil {
 		base = service.WithUsageModerationSummary(base, modSummary)
 	}
@@ -541,6 +547,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
 		return
 	}
+	service.SetOpenAIClientSessionIDFallback(c, sessionHashBody)
 	service.MarkOpenAIRequestBodyJSONValidated(c)
 
 	// 单次只读扫描顶层校验与路由字段，避免对大请求体重复调用 gjson.GetBytes。
@@ -1566,6 +1573,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 		h.anthropicErrorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
 		return
 	}
+	service.SetAnthropicClientSessionIDFallback(c, body)
 
 	modelResult := gjson.GetBytes(body, "model")
 	if !modelResult.Exists() || modelResult.Type != gjson.String || modelResult.String() == "" {
@@ -3224,6 +3232,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "invalid JSON payload")
 		return
 	}
+	service.SetOpenAIClientSessionIDFallback(c, firstMessage)
 	reqModel := strings.TrimSpace(gjson.GetBytes(firstMessage, "model").String())
 	if reqModel == "" {
 		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "model is required in first response.create payload")
@@ -3805,6 +3814,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				if !gjson.ValidBytes(payload) {
 					return service.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "invalid websocket request payload", errors.New("invalid json"))
 				}
+				service.SetOpenAIClientSessionIDFallback(c, payload)
 				// 分组级模型白名单：后续 turn 同样校验客户端模型（省略 model 时
 				// 沿用会话实际生效模型，含 session.update 轮换后的模型），不通过
 				// 则关闭整条连接，与推理强度 deny 一致。实际生效模型始终参与校验；
@@ -5118,6 +5128,8 @@ type cyberPolicyOpsErrorMeta struct {
 	UserAgent       string
 	IngressHost     string
 	IngressNode     string
+	SessionID       string
+	AgentID         string
 	APIKeyPrefix    string
 	UserID          int64
 	APIKeyID        int64
@@ -5149,6 +5161,8 @@ func buildCyberPolicyOpsErrorEntry(meta cyberPolicyOpsErrorMeta, mark *service.C
 		UserAgent:         meta.UserAgent,
 		IngressHost:       meta.IngressHost,
 		IngressNode:       meta.IngressNode,
+		SessionID:         meta.SessionID,
+		AgentID:           meta.AgentID,
 		APIKeyPrefix:      meta.APIKeyPrefix,
 		ErrorPhase:        "request",
 		ErrorType:         errType,
@@ -5206,6 +5220,8 @@ func buildCyberSessionBlockedOpsEntry(meta cyberPolicyOpsErrorMeta) *service.Ops
 		UserAgent:         meta.UserAgent,
 		IngressHost:       meta.IngressHost,
 		IngressNode:       meta.IngressNode,
+		SessionID:         meta.SessionID,
+		AgentID:           meta.AgentID,
 		APIKeyPrefix:      meta.APIKeyPrefix,
 		ErrorPhase:        "request",
 		ErrorType:         "cyber_policy_session_blocked",
@@ -5395,6 +5411,8 @@ func (h *OpenAIGatewayHandler) enqueueCyberSessionBlockedOpsEntry(c *gin.Context
 		meta.ClientIP = strings.TrimSpace(ip.GetClientIP(c))
 		meta.IngressHost, meta.IngressNode = ingressSourceFromGin(c)
 	}
+	meta.SessionID = service.ExtractClientSessionID(c)
+	meta.AgentID = service.ExtractClientAgentID(c)
 	meta.APIKeyID = apiKey.ID
 	meta.GroupID = apiKey.GroupID
 	meta.APIKeyPrefix = keyPrefix(apiKey.Key, 8)
@@ -5479,6 +5497,8 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 	}
 	// 提前拍成标量，避免在下方 goroutine 内访问 gin.Context。
 	sessionID := service.ExtractClientSessionID(c)
+	headerSessionID := service.ExtractClientSessionIDFromHeader(c)
+	agentID := service.ExtractClientAgentID(c)
 	nativeCompactionV2 := service.IsOpenAINativeCompactionV2(c)
 	upstreamModel := strings.TrimSpace(c.GetString(service.OpsUpstreamModelKey))
 	pricingAt := service.RequestPricingAtFromContext(requestCtx)
@@ -5497,6 +5517,8 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 		UserAgent:       userAgent,
 		IngressHost:     ingressHost,
 		IngressNode:     ingressNode,
+		SessionID:       sessionID,
+		AgentID:         agentID,
 		APIKeyPrefix:    apiKeyPrefix,
 		UserID:          userID,
 		APIKeyID:        apiKeyID,
@@ -5512,7 +5534,7 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 	if mark.Code == "content_policy" && !cyberLogOnly {
 		cmSvc.CooldownUpstreamSession(requestCtx, service.ContentModerationCheckInput{
 			APIKeyID: apiKeyID, UserID: userID, GroupID: groupID, AccountID: accountID,
-			Model: model, ClientSessionID: sessionID, Body: cyberBlockBody,
+			Model: model, ClientSessionID: headerSessionID, Body: cyberBlockBody,
 		})
 	}
 	if gwSvc != nil && apiKey != nil && !cyberLogOnly && mark.Code != "content_policy" {

@@ -252,6 +252,18 @@ func enqueueOpsErrorLog(ctx context.Context, ops *service.OpsService, entry *ser
 	}
 	entry.IngressHost = ingresssource.Normalize(ingressHost)
 	entry.IngressNode = ingresssource.Normalize(ingressNode)
+	sessionID := entry.SessionID
+	agentID := entry.AgentID
+	if ctx != nil {
+		if sessionID == "" {
+			sessionID = service.ClientSessionIDFallbackFromContext(ctx)
+		}
+		if agentID == "" {
+			agentID = service.ClientAgentIDFromContext(ctx)
+		}
+	}
+	entry.SessionID = service.SanitizeSessionID(sessionID)
+	entry.AgentID = service.SanitizeSessionID(agentID)
 	if entry.ErrorBody != "" {
 		originalBody := entry.ErrorBody
 		body, truncated := service.SanitizeOpsErrorBodyForQueue(originalBody)
@@ -467,6 +479,7 @@ func estimateOpsErrorLogJobBytes(entry *service.OpsInsertErrorLogInput) int64 {
 		len(entry.InboundEndpoint) + len(entry.UpstreamEndpoint) +
 		len(entry.RequestedModel) + len(entry.UpstreamModel) + len(entry.UserAgent) +
 		len(entry.IngressHost) + len(entry.IngressNode) +
+		len(entry.SessionID) + len(entry.AgentID) +
 		len(entry.ErrorPhase) + len(entry.ErrorType) + len(entry.Severity) +
 		len(entry.ErrorMessage) + len(entry.ErrorBody) + len(entry.ErrorSource) +
 		len(entry.ErrorOwner) + len(entry.APIKeyPrefix) +
@@ -1341,6 +1354,8 @@ func OpsErrorLoggerMiddleware(ops *service.OpsService) gin.HandlerFunc {
 			UserAgent:   c.GetHeader("User-Agent"),
 			IngressHost: ingressHost,
 			IngressNode: ingressNode,
+			SessionID:   service.ExtractClientSessionID(c),
+			AgentID:     service.ExtractClientAgentID(c),
 
 			ErrorPhase:        phase,
 			ErrorType:         normalizedType,
@@ -1466,6 +1481,8 @@ func logOpsRecoveredUpstream(c *gin.Context, ops *service.OpsService, finalStatu
 	if c.Request != nil {
 		entry.UserAgent = c.GetHeader("User-Agent")
 		entry.IngressHost, entry.IngressNode = ingressSourceFromGin(c)
+		entry.SessionID = service.ExtractClientSessionID(c)
+		entry.AgentID = service.ExtractClientAgentID(c)
 		if c.Request.URL != nil {
 			entry.RequestPath = c.Request.URL.Path
 		}
@@ -1621,6 +1638,14 @@ func logOpsStreamErrorValue(c *gin.Context, ops *service.OpsService, wireStatus 
 	}
 
 	ingressHost, ingressNode := ingressSourceFromGin(c)
+	sessionID := streamErr.SessionID
+	if sessionID == "" {
+		sessionID = service.ExtractClientSessionID(c)
+	}
+	agentID := streamErr.AgentID
+	if agentID == "" {
+		agentID = service.ExtractClientAgentID(c)
+	}
 
 	entry := &service.OpsInsertErrorLogInput{
 		RequestID:       requestID,
@@ -1663,6 +1688,8 @@ func logOpsStreamErrorValue(c *gin.Context, ops *service.OpsService, wireStatus 
 		UserAgent:   c.GetHeader("User-Agent"),
 		IngressHost: ingressHost,
 		IngressNode: ingressNode,
+		SessionID:   sessionID,
+		AgentID:     agentID,
 
 		ErrorPhase:        phase,
 		ErrorType:         normalizedType,
