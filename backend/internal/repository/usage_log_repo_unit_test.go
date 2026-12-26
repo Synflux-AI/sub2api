@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/stretchr/testify/require"
 )
@@ -64,4 +65,52 @@ func TestBuildUsageLogBatchInsertQuery_UsesConflictDoNothing(t *testing.T) {
 
 	require.Contains(t, query, "ON CONFLICT (request_id, api_key_id) DO NOTHING")
 	require.NotContains(t, strings.ToUpper(query), "DO UPDATE")
+}
+
+func TestResolveAccountTodayAndWindowBounds(t *testing.T) {
+	baseToday := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	earlierWindow := baseToday.Add(-5 * 24 * time.Hour)
+	laterWindow := baseToday.Add(2 * time.Hour)
+
+	t.Run("window earlier than today uses window as minStart", func(t *testing.T) {
+		today, window, minStart := resolveAccountTodayAndWindowBounds(baseToday, earlierWindow)
+		require.True(t, baseToday.Equal(today))
+		require.True(t, earlierWindow.Equal(window))
+		require.True(t, earlierWindow.Equal(minStart))
+	})
+
+	t.Run("today earlier than window uses today as minStart", func(t *testing.T) {
+		today, window, minStart := resolveAccountTodayAndWindowBounds(baseToday, laterWindow)
+		require.True(t, baseToday.Equal(today))
+		require.True(t, laterWindow.Equal(window))
+		require.True(t, baseToday.Equal(minStart))
+	})
+
+	t.Run("zero window falls back to today", func(t *testing.T) {
+		today, window, minStart := resolveAccountTodayAndWindowBounds(baseToday, time.Time{})
+		require.True(t, baseToday.Equal(today))
+		require.True(t, baseToday.Equal(window))
+		require.True(t, baseToday.Equal(minStart))
+	})
+
+	t.Run("zero today falls back to timezone today", func(t *testing.T) {
+		before := timezone.Today()
+		today, window, minStart := resolveAccountTodayAndWindowBounds(time.Time{}, time.Time{})
+		after := timezone.Today()
+		require.False(t, today.IsZero())
+		require.True(t, today.Equal(before) || today.Equal(after))
+		require.True(t, today.Equal(window))
+		require.True(t, today.Equal(minStart))
+	})
+}
+
+func TestBuildAccountTodayAndWindowStatsQuery(t *testing.T) {
+	query := buildAccountTodayAndWindowStatsQuery()
+	require.Contains(t, query, "WHERE account_id = $1 AND created_at >= $4")
+	require.NotContains(t, strings.ToUpper(query), "LEAST(")
+	require.Contains(t, query, "FILTER (WHERE created_at >= $2)")
+	require.Contains(t, query, "FILTER (WHERE created_at >= $3)")
+	require.Contains(t, query, "COALESCE(account_stats_cost, total_cost) * COALESCE(account_rate_multiplier, 1)")
+	require.Contains(t, query, "total_cost")
+	require.Contains(t, query, "actual_cost")
 }

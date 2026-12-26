@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
 	"github.com/Wei-Shaw/sub2api/internal/util/urlvalidator"
 	"github.com/gin-gonic/gin"
 )
@@ -34,6 +36,7 @@ const (
 	openAIOAuthOverloadQuarantineErrorTTL  = 5 * time.Second
 	openAIOAuthOverloadQuarantineDBTimeout = 2 * time.Second
 	openAIOAuthOverloadAsyncOpTimeout      = 10 * time.Second
+	openAIOAuthOverloadUsageQueryTimeout   = 1500 * time.Millisecond
 	// Short wave debounce for disable_schedulable so concurrent in-flight
 	// overload storms do not trigger duplicate DB writes, decoupled from
 	// alert_cooldown_minutes (which throttles Lark alerts and shadow logs).
@@ -730,10 +733,15 @@ type openAIOAuthOverloadTriggerDecision struct {
 	sendLark            bool
 }
 
+type accountTodayAndWindowStatsReader interface {
+	GetAccountTodayAndWindowStats(ctx context.Context, accountID int64, todayStart, windowStart time.Time) (*usagestats.AccountStats, *usagestats.AccountStats, error)
+}
+
 type openAIOAuthOverloadQuarantineTracker struct {
-	states  sync.Map // int64(accountID) -> *openAIOAuthOverloadAccountState
-	nowFunc func() time.Time
-	asyncWG sync.WaitGroup
+	states            sync.Map // int64(accountID) -> *openAIOAuthOverloadAccountState
+	nowFunc           func() time.Time
+	usageQueryTimeout time.Duration
+	asyncWG           sync.WaitGroup
 }
 
 func newOpenAIOAuthOverloadQuarantineTracker() *openAIOAuthOverloadQuarantineTracker {
@@ -747,6 +755,13 @@ func (t *openAIOAuthOverloadQuarantineTracker) now() time.Time {
 		return t.nowFunc()
 	}
 	return time.Now()
+}
+
+func (t *openAIOAuthOverloadQuarantineTracker) usageQueryTimeoutDuration() time.Duration {
+	if t != nil && t.usageQueryTimeout > 0 {
+		return t.usageQueryTimeout
+	}
+	return openAIOAuthOverloadUsageQueryTimeout
 }
 
 func (t *openAIOAuthOverloadQuarantineTracker) stateFor(accountID int64) *openAIOAuthOverloadAccountState {
@@ -1306,7 +1321,7 @@ func (s *OpenAIGatewayService) executeOpenAIOAuthOverloadQuarantineAction(
 			"projected_quarantine_until", untilStr,
 		)
 		if decision.sendLark {
-			s.sendOpenAIOAuthOverloadLarkCard(opCtx, displayAccount, settings, decision, reason, 0)
+			s.sendOpenAIOAuthOverloadLarkCard(opCtx, tracker, displayAccount, settings, decision, reason, 0)
 		}
 		return
 	}
@@ -1383,12 +1398,79 @@ func (s *OpenAIGatewayService) executeOpenAIOAuthOverloadQuarantineAction(
 	)
 
 	if decision.sendLark {
-		s.sendOpenAIOAuthOverloadLarkCard(opCtx, displayAccount, settings, decision, reason, quarantineCount)
+		s.sendOpenAIOAuthOverloadLarkCard(opCtx, tracker, displayAccount, settings, decision, reason, quarantineCount)
 	}
+}
+
+func resolveOpenAIOAuthOverloadSevenDayStart(extra map[string]any, now time.Time) (time.Time, bool) {
+	const sevenDays = 7 * 24 * time.Hour
+	if progress := buildCodexUsageProgressFromExtra(extra, "7d", now); progress != nil &&
+		progress.ResetsAt != nil && now.Before(*progress.ResetsAt) {
+		start := progress.ResetsAt.Add(-sevenDays)
+		if !start.After(now) {
+			return start, true
+		}
+	}
+	return now.Add(-sevenDays), false
+}
+
+func (s *OpenAIGatewayService) fetchOpenAIOAuthOverloadUsageStats(
+	ctx context.Context,
+	tracker *openAIOAuthOverloadQuarantineTracker,
+	account *Account,
+) (*usagestats.AccountStats, *usagestats.AccountStats, bool) {
+	var extra map[string]any
+	if account != nil {
+		extra = account.Extra
+	}
+	now := tracker.now()
+	windowStart, isCycle := resolveOpenAIOAuthOverloadSevenDayStart(extra, now)
+	if s == nil || s.usageLogRepo == nil || account == nil || account.ID <= 0 {
+		return nil, nil, isCycle
+	}
+
+	todayStart := timezone.StartOfDay(now)
+	queryCtx, cancel := context.WithTimeout(ctx, tracker.usageQueryTimeoutDuration())
+	defer cancel()
+
+	if reader, ok := s.usageLogRepo.(accountTodayAndWindowStatsReader); ok {
+		todayStats, windowStats, err := reader.GetAccountTodayAndWindowStats(queryCtx, account.ID, todayStart, windowStart)
+		if err != nil {
+			slog.Warn("openai_oauth_overload_quarantine_usage_stats_failed",
+				"account_id", account.ID,
+				"error", err,
+			)
+			return nil, nil, isCycle
+		}
+		return todayStats, windowStats, isCycle
+	}
+
+	var todayStats, windowStats *usagestats.AccountStats
+	if stats, err := s.usageLogRepo.GetAccountTodayStats(queryCtx, account.ID); err != nil {
+		slog.Warn("openai_oauth_overload_quarantine_usage_stats_failed",
+			"account_id", account.ID,
+			"window", "today",
+			"error", err,
+		)
+	} else {
+		todayStats = stats
+	}
+
+	if stats, err := s.usageLogRepo.GetAccountWindowStats(queryCtx, account.ID, windowStart); err != nil {
+		slog.Warn("openai_oauth_overload_quarantine_usage_stats_failed",
+			"account_id", account.ID,
+			"window", "7d",
+			"error", err,
+		)
+	} else {
+		windowStats = stats
+	}
+	return todayStats, windowStats, isCycle
 }
 
 func (s *OpenAIGatewayService) sendOpenAIOAuthOverloadLarkCard(
 	ctx context.Context,
+	tracker *openAIOAuthOverloadQuarantineTracker,
 	account *Account,
 	settings OpenAIOAuthOverloadQuarantineSettings,
 	decision openAIOAuthOverloadTriggerDecision,
@@ -1425,22 +1507,27 @@ func (s *OpenAIGatewayService) sendOpenAIOAuthOverloadLarkCard(
 		return
 	}
 
+	todayUsage, sevenDayUsage, sevenDayIsCycle := s.fetchOpenAIOAuthOverloadUsageStats(ctx, tracker, account)
+
 	info := &OpenAIOAuthOverloadQuarantineNotifyInfo{
-		AccountID:           account.ID,
-		AccountName:         account.Name,
-		ProxySummary:        formatAccountProxySummary(account),
-		WeeklyUsedPercent:   extractAccountCodexWeeklyUsedPercent(account.Extra),
-		Action:              decision.action,
-		TriggerMode:         decision.triggerMode,
-		OverloadedCount:     decision.overloadedCount,
-		RouteRateLimitCount: decision.routeRateLimitCount,
-		TotalSamples:        decision.totalSamples,
-		OverloadRate:        decision.overloadRate,
-		ConsecutiveCount:    decision.consecutiveCount,
-		WindowSeconds:       decision.windowSeconds,
-		QuarantineUntil:     decision.quarantineUntil,
-		QuarantineCount:     quarantineCount,
-		Reason:              reason,
+		AccountID:             account.ID,
+		AccountName:           account.Name,
+		ProxySummary:          formatAccountProxySummary(account),
+		WeeklyUsedPercent:     extractAccountCodexWeeklyUsedPercent(account.Extra),
+		TodayUsageStats:       todayUsage,
+		SevenDayUsageStats:    sevenDayUsage,
+		SevenDayWindowIsCycle: sevenDayIsCycle,
+		Action:                decision.action,
+		TriggerMode:           decision.triggerMode,
+		OverloadedCount:       decision.overloadedCount,
+		RouteRateLimitCount:   decision.routeRateLimitCount,
+		TotalSamples:          decision.totalSamples,
+		OverloadRate:          decision.overloadRate,
+		ConsecutiveCount:      decision.consecutiveCount,
+		WindowSeconds:         decision.windowSeconds,
+		QuarantineUntil:       decision.quarantineUntil,
+		QuarantineCount:       quarantineCount,
+		Reason:                reason,
 	}
 	if err := larkSvc.SendOpenAIOAuthOverloadQuarantineCard(ctx, larkCfg, info); err != nil {
 		// Never print raw webhook URL in logs.
