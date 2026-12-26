@@ -551,7 +551,11 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		return
 	}
 	service.SetOpenAIClientSessionIDFallback(c, sessionHashBody)
-	service.SetOpenAIResponsesClientContentMeta(c, sessionHashBody)
+	if nativeV2 {
+		service.SetOpenAIResponsesClientContentMeta(c, body)
+	} else {
+		service.SetOpenAIResponsesClientContentMeta(c, sessionHashBody)
+	}
 	service.MarkOpenAIRequestBodyJSONValidated(c)
 
 	// 单次只读扫描顶层校验与路由字段，避免对大请求体重复调用 gjson.GetBytes。
@@ -3800,6 +3804,9 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				service.ResetOpenAIOAuthAttemptScheduleFailure(c)
 				c.Set(securityAuditWSTurnContextKey, turn)
 				service.BeginOpsStreamTurn(c, turn)
+				if turn > 1 {
+					service.SetClientContentMeta(c, service.ContentMeta{})
+				}
 				model := strings.TrimSpace(originalModel)
 				if model == "" {
 					model = strings.TrimSpace(gjson.GetBytes(payload, "model").String())

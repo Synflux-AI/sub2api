@@ -579,7 +579,9 @@ func classifyTextParts(client ContentClient, source contentSource, text string) 
 	if source == contentSourceUser && client == ContentClientCodex {
 		trimmed := strings.TrimSpace(text)
 		for _, m := range codexContentContextMarkers {
-			if strings.HasPrefix(trimmed, m[0]) && strings.Index(trimmed, m[1]) == len(trimmed)-len(m[1]) {
+			if len(trimmed) >= len(m[0])+len(m[1]) &&
+				strings.HasPrefix(trimmed, m[0]) &&
+				strings.Index(trimmed[len(m[0]):], m[1]) == len(trimmed)-len(m[0])-len(m[1]) {
 				source = contentSourceContext
 				break
 			}
@@ -687,6 +689,14 @@ func classifyGeminiV1Beta(raw []byte, origin ContentOrigin) ContentMeta {
 	totalParts := 0
 	for _, entry := range entries[newStart:newEnd] {
 		if entry.role == "system" {
+			continue
+		}
+		if entry.role == "function" || entry.role == "tool" {
+			totalParts++
+			if totalParts > maxContentParts {
+				return unknown
+			}
+			hasTool = true
 			continue
 		}
 		over := false
