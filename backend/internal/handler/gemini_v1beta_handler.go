@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -586,6 +587,7 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 
 	// 判断是否真的绑定了粘性会话：有 sessionKey 且已经绑定到某个账号
 	hasBoundSession := sessionKey != "" && sessionBoundAccountID > 0
+	sessionRequiresCleanForGemini := false
 
 	maxAccountSwitches := h.maxAccountSwitchesGemini
 	var cachedContentExclusions map[int64]struct{}
@@ -683,18 +685,20 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 
 		// 检测账号切换：如果粘性会话绑定的账号与当前选择的账号不同，清除 thoughtSignature
 		// 注意：Gemini 原生 API 的 thoughtSignature 与具体上游账号强相关；跨账号透传会导致 400。
+		// Claude 模型不接受 Gemini 的 dummy 签名，按最终映射模型跳过改写。
 		if sessionBoundAccountID > 0 && sessionBoundAccountID != account.ID {
 			reqLog.Info("gemini.sticky_session_account_switched",
 				zap.Int64("from_account_id", sessionBoundAccountID),
 				zap.Int64("to_account_id", account.ID),
-				zap.Bool("clean_thought_signature", true),
+				zap.Bool("clean_thought_signature", service.GeminiNativeAllowsDummyThoughtSignature(account, modelName, body)),
 			)
-			body = service.CleanGeminiNativeThoughtSignatures(body)
+			sessionRequiresCleanForGemini = true
 			sessionBoundAccountID = account.ID
 		} else if sessionBoundAccountID == 0 {
-			// 查不到绑定不代表换了号（会话哈希每轮都变、摘要链只在内存存 5 分钟），签名原样转发；
-			// 真被上游拒（Invalid thought signature）时由 ForwardNative 清洗后同号重试。
-			// 记录本次请求中首次选择到的账号，便于同一请求内 failover 时检测切换。
+			// Antigravity 的托管账号在绑定丢失时可能已切换，按最终模型逐次清理。
+			// 原生转发保留真签名，由 ForwardNative 在上游拒绝后同号清洗重试。
+			sessionRequiresCleanForGemini = account.Platform == service.PlatformAntigravity &&
+				account.Type != service.AccountTypeAPIKey && sessionKey != "" && bytes.Contains(body, []byte(`"thoughtSignature"`))
 			sessionBoundAccountID = account.ID
 		}
 
@@ -781,9 +785,14 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 		// 账号槽位/等待计数需要在超时或断开时安全回收
 		accountReleaseFunc = wrapReleaseOnDone(c.Request.Context(), accountReleaseFunc)
 
+		attemptBody := body
+		if sessionRequiresCleanForGemini && service.GeminiNativeAllowsDummyThoughtSignature(account, modelName, body) {
+			attemptBody = service.CleanGeminiNativeThoughtSignatures(body)
+		}
+
 		// 5) forward (根据平台分流)
 		var result *service.ForwardResult
-		writerSizeBeforeForward := c.Writer.Size()
+		writerSizeBeforeForward := service.OpenAICompactKeepaliveAdjustedWrittenSize(c)
 		requestCtx := c.Request.Context()
 		if fs.SwitchCount > 0 {
 			requestCtx = service.WithAccountSwitchCount(requestCtx, fs.SwitchCount, h.metadataBridgeEnabled())
@@ -797,12 +806,12 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 				modelName,
 				action,
 				stream,
-				body,
+				attemptBody,
 				hasBoundSession,
 				service.WithForwardGeminiSession(sessionGroupID, sessionKey),
 			)
 		} else {
-			result, err = h.geminiCompatService.ForwardNative(requestCtx, c, account, modelName, action, stream, body)
+			result, err = h.geminiCompatService.ForwardNative(requestCtx, c, account, modelName, action, stream, attemptBody)
 		}
 		if accountReleaseFunc != nil {
 			accountReleaseFunc()
@@ -867,7 +876,7 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 		stampForwardResponseOutcome(c, result)
 
 		// 使用量记录通过有界 worker 池提交，避免请求热路径创建无界 goroutine。
-		requestPayloadHash := service.HashUsageRequestPayload(body)
+		requestPayloadHash := service.HashUsageRequestPayload(attemptBody)
 		inboundEndpoint := GetInboundEndpoint(c)
 		upstreamEndpoint := GetUpstreamEndpoint(c, account.Platform)
 		// ForceCacheBilling 提前拍成标量，避免 worker 闭包保活 failover 状态里的响应体。

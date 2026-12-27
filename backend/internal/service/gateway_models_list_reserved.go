@@ -16,21 +16,21 @@ func reservedScopedModelsCacheKey(baseKey string, userID int64) string {
 }
 
 // lookupModelsListCache 返回命中的模型列表；基础键是保留标记但用户键未命中时，返回应写入的用户键。
-func (s *GatewayService) lookupModelsListCache(ctx context.Context, baseKey string) ([]string, bool, string) {
+func (s *GatewayService) lookupModelsListCache(ctx context.Context, baseKey string, shared bool) ([]string, bool, string) {
 	cached, found := s.modelsListCache.Get(baseKey)
 	if !found {
 		return nil, false, ""
 	}
-	if models, ok := cached.([]string); ok {
-		return cloneStringSlice(models), true, ""
+	if entry, ok := cached.(modelsListCacheEntry); ok && entry.shared == shared {
+		return cloneStringSlice(entry.models), true, ""
 	}
 	if _, scoped := cached.(reservedScopedModelsMarker); !scoped {
 		return nil, false, ""
 	}
 	userKey := reservedScopedModelsCacheKey(baseKey, reservedRequestUserID(ctx))
 	if cached, found := s.modelsListCache.Get(userKey); found {
-		if models, ok := cached.([]string); ok {
-			return cloneStringSlice(models), true, ""
+		if entry, ok := cached.(modelsListCacheEntry); ok && entry.shared == shared {
+			return cloneStringSlice(entry.models), true, ""
 		}
 	}
 	return nil, false, userKey

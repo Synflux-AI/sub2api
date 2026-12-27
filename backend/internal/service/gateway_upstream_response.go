@@ -940,7 +940,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 			}
 		}
 
-		if eventName == "error" {
+		if eventName == "error" || (eventName == "" && strings.HasPrefix(strings.TrimSpace(dataLine), "{") && strings.EqualFold(strings.TrimSpace(gjson.Get(dataLine, "type").String()), "error")) {
 			// 提前返回前先交给结束原因观测器：否则 error_type 丢失，#409 免收的审计日志
 			// 与 response_outcome 都分不清「上游报错」和「缺终态」。
 			if dataLine != "" {
@@ -1264,7 +1264,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 
 				// usage 与首 token 时间按原事件算一次，还原器可能把这一事件拆成多个块或整段扣住。
 				if data != "" {
-					if firstTokenMs == nil && data != "[DONE]" {
+					if firstTokenMs == nil && data != "[DONE]" && !anthropicStreamDataIsPing(data) {
 						ms := int(time.Since(startTime).Milliseconds())
 						firstTokenMs = &ms
 					}

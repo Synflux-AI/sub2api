@@ -45,7 +45,7 @@ export const hasImageInputCost = (row: ImageInputCostRow | null | undefined): bo
 // --- Image size / billing helpers ---
 
 const knownImageSizeSources = new Set(['output', 'input', 'default', 'legacy'])
-const knownImageBillingSizes = new Set(['1K', '2K', '4K', 'mixed'])
+const knownImageBillingSizes = new Set(['1K', '2K', '4K', '8K', 'mixed'])
 
 type ImageUsageRow = Pick<
   UsageLog,
@@ -93,7 +93,7 @@ export const formatImageSizeBreakdown = (row: ImageUsageRow | null | undefined):
   }
   // 标准尺寸档在前；按像素计价的模型（如 Seedream）用管理员自定义档位名（含 "layer:" 拆层前缀），
   // 按名称排在后面，不能被过滤掉。
-  const standard = ['1K', '2K', '4K']
+  const standard = ['1K', '2K', '4K', '8K']
   const custom = Object.keys(breakdown)
     .filter((tier) => !standard.includes(tier))
     .sort((a, b) => a.localeCompare(b))

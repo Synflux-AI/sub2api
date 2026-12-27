@@ -102,10 +102,16 @@ func (r *contentModerationTestRepo) CountFlaggedByUserSince(ctx context.Context,
 	count := 0
 	seen := make(map[string]bool)
 	for _, log := range r.logs {
-		if log.UserID == nil || *log.UserID != userID || !log.Flagged || log.Action == ContentModerationActionHashBlock || log.Action == ContentModerationActionSessionBlock {
+		if log.UserID == nil || *log.UserID != userID || !log.Flagged || log.Action == ContentModerationActionHashBlock || log.Action == ContentModerationActionSessionBlock || log.Action == ContentModerationActionImageSafety {
 			continue
 		}
-		if excludeCyberPolicy && log.Action == ContentModerationActionCyberPolicy {
+		if log.Mode == ContentModerationModeCyberLogOnly || log.Mode == ContentModerationModeRiskControlLogOnly {
+			continue
+		}
+		if excludeCyberPolicy &&
+			(log.Action == ContentModerationActionCyberPolicy ||
+				log.Action == ContentModerationActionClaudeSafeguard ||
+				log.Action == ContentModerationActionOpenAISafety) {
 			continue
 		}
 		if log.PenaltyID != "" {

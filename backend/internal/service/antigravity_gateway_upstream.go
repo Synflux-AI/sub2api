@@ -386,12 +386,11 @@ func (s *AntigravityGatewayService) streamUpstreamResponseWithRules(ctx context.
 				if eventType != "ping" {
 					failoverUnsafeOutputForwarded = true
 				}
-			}
-
-			// 记录首 token 时间
-			if firstTokenMs == nil && len(line) > 0 {
-				ms := int(time.Since(startTime).Milliseconds())
-				firstTokenMs = &ms
+				// 记录首 token 时间
+				if firstTokenMs == nil && !anthropicStreamDataIsPing(data) {
+					ms := int(time.Since(startTime).Milliseconds())
+					firstTokenMs = &ms
+				}
 			}
 
 			// 尝试从 message_delta 或 message_stop 事件提取 usage
