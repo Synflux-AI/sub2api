@@ -470,22 +470,22 @@ func TestOpenAIGatewayService_LegacyAndPreviousResponseDrain(t *testing.T) {
 	}
 
 	// Legacy selectAccountForModelWithExclusions: sticky hits 1, new session picks 2.
-	stickyAcc, stickyHit, err := svc.selectAccountForModelWithExclusionsStickyHit(ctx, &groupID, PlatformOpenAI, "old-legacy", "gpt-5", nil, false, 0, "", false)
+	stickyAcc, stickyHit, _, err := svc.selectAccountForModelWithExclusionsStickyHit(ctx, &groupID, PlatformOpenAI, "old-legacy", "gpt-5", nil, false, 0, "", "", false, OpenAIUpstreamTransportAny)
 	require.NoError(t, err)
 	require.True(t, stickyHit)
 	require.Equal(t, int64(1), stickyAcc.ID)
 
-	newAcc, newStickyHit, err := svc.selectAccountForModelWithExclusionsStickyHit(ctx, &groupID, PlatformOpenAI, "new-legacy", "gpt-5", nil, false, 0, "", false)
+	newAcc, newStickyHit, _, err := svc.selectAccountForModelWithExclusionsStickyHit(ctx, &groupID, PlatformOpenAI, "new-legacy", "gpt-5", nil, false, 0, "", "", false, OpenAIUpstreamTransportAny)
 	require.NoError(t, err)
 	require.False(t, newStickyHit)
 	require.Equal(t, int64(2), newAcc.ID)
 
 	// Load-aware legacy path: sticky hits 1, new session picks 2.
-	selSticky, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "old-legacy", "gpt-5", nil, false, "", false, OpenAIUpstreamTransportAny)
+	selSticky, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "old-legacy", "gpt-5", nil, false, "", "", false, OpenAIUpstreamTransportAny)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), selSticky.Account.ID)
 
-	selNew, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "new-loadaware", "gpt-5", nil, false, "", false, OpenAIUpstreamTransportAny)
+	selNew, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "new-loadaware", "gpt-5", nil, false, "", "", false, OpenAIUpstreamTransportAny)
 	require.NoError(t, err)
 	require.Equal(t, int64(2), selNew.Account.ID)
 
@@ -1150,24 +1150,24 @@ func TestAccountDrain_NoStickyTTLRefreshWhileDraining_NormalRefreshWhenNotDraini
 			cfg:                &config.Config{RunMode: config.RunModeStandard},
 		}
 
-		acc, hit, err := svc.selectAccountForModelWithExclusionsStickyHit(ctx, &groupID, PlatformOpenAI, "legacy-drain", "gpt-5", nil, false, 0, "", false)
+		acc, hit, _, err := svc.selectAccountForModelWithExclusionsStickyHit(ctx, &groupID, PlatformOpenAI, "legacy-drain", "gpt-5", nil, false, 0, "", "", false, OpenAIUpstreamTransportAny)
 		require.NoError(t, err)
 		require.True(t, hit)
 		require.Equal(t, int64(1), acc.ID)
 		require.Equal(t, 0, cache.refreshCounts["openai:legacy-drain"])
 
-		sel, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "legacy-drain", "gpt-5", nil, false, "", false, OpenAIUpstreamTransportAny)
+		sel, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "legacy-drain", "gpt-5", nil, false, "", "", false, OpenAIUpstreamTransportAny)
 		require.NoError(t, err)
 		require.Equal(t, int64(1), sel.Account.ID)
 		require.Equal(t, 0, cache.refreshCounts["openai:legacy-drain"])
 
-		accNorm, hitNorm, err := svc.selectAccountForModelWithExclusionsStickyHit(ctx, &groupID, PlatformOpenAI, "legacy-normal", "gpt-5", nil, false, 0, "", false)
+		accNorm, hitNorm, _, err := svc.selectAccountForModelWithExclusionsStickyHit(ctx, &groupID, PlatformOpenAI, "legacy-normal", "gpt-5", nil, false, 0, "", "", false, OpenAIUpstreamTransportAny)
 		require.NoError(t, err)
 		require.True(t, hitNorm)
 		require.Equal(t, int64(2), accNorm.ID)
 		require.Equal(t, 1, cache.refreshCounts["openai:legacy-normal"])
 
-		selNorm, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "legacy-normal", "gpt-5", nil, false, "", false, OpenAIUpstreamTransportAny)
+		selNorm, err := svc.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "legacy-normal", "gpt-5", nil, false, "", "", false, OpenAIUpstreamTransportAny)
 		require.NoError(t, err)
 		require.Equal(t, int64(2), selNorm.Account.ID)
 		require.Equal(t, 2, cache.refreshCounts["openai:legacy-normal"])

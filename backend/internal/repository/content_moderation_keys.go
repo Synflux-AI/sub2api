@@ -20,8 +20,8 @@ func moderationKeyStats(ctx context.Context, db sqlExecutor, userID int64, keyID
    FROM content_moderation_logs
    WHERE user_id=$1 AND ($2::bigint IS NULL OR api_key_id=$2) AND flagged
      AND created_at >= LEAST($3::timestamptz,$4::timestamptz,$5::timestamptz)
-     AND action NOT IN ('hash_block', 'session_block') AND mode NOT IN ('cyber_log_only','risk_control_log_only')
-     AND (NOT $6::boolean OR action NOT IN ('cyber_policy', 'claude_safeguard') OR auto_banned)
+     AND action NOT IN ('hash_block', 'session_block', 'image_safety') AND mode NOT IN ('cyber_log_only','risk_control_log_only')
+     AND (NOT $6::boolean OR action NOT IN ('cyber_policy', 'claude_safeguard', 'openai_safety') OR auto_banned)
  ), penalties AS (
    SELECT api_key_id,MIN(created_at) AS occurred_at,BOOL_OR(
        (highest_category IN ('sexual/minors','illicit/violent') AND highest_score >= 0.9)

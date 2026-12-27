@@ -51,7 +51,7 @@ func TestModerationKeyBanTransaction(t *testing.T) {
 		m.ExpectBegin()
 		m.ExpectQuery("SELECT role,status FROM users").WithArgs(uid).WillReturnRows(sqlmock.NewRows([]string{"role", "status"}).AddRow(tc.role, service.StatusActive))
 		m.ExpectQuery("INSERT INTO content_moderation_logs").WillReturnRows(sqlmock.NewRows([]string{"id", "created_at"}).AddRow(1, time.Now()))
-		m.ExpectQuery(regexp.QuoteMeta("action NOT IN ('hash_block', 'session_block')")).WithArgs(uid, kid, sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), false).WillReturnRows(sqlmock.NewRows([]string{"id", "name", "total", "burst", "severe", "reason", "at"}).AddRow(kid, "test", 5, 5, 0, "", nil))
+		m.ExpectQuery(regexp.QuoteMeta("action NOT IN ('hash_block', 'session_block', 'image_safety')")).WithArgs(uid, kid, sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), false).WillReturnRows(sqlmock.NewRows([]string{"id", "name", "total", "burst", "severe", "reason", "at"}).AddRow(kid, "test", 5, 5, 0, "", nil))
 		m.ExpectQuery("UPDATE api_keys SET status='inactive'").WithArgs(kid, uid, "burst").WillReturnRows(sqlmock.NewRows([]string{"key"}).AddRow("test-key"))
 		if tc.role != service.RoleAdmin && tc.threshold > 0 {
 			m.ExpectQuery("SELECT COUNT.*DISTINCT api_key_id").WithArgs(uid, kid, sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(tc.others))
@@ -160,7 +160,7 @@ func TestContentModerationRepositoryCountFlaggedByUserSince_ExcludesHashBlock(t 
 
 	repo := NewContentModerationRepository(db)
 	since := time.Now().Add(-time.Hour)
-	mock.ExpectQuery(regexp.QuoteMeta("AND action NOT IN ('hash_block', 'session_block')")).
+	mock.ExpectQuery(regexp.QuoteMeta("AND action NOT IN ('hash_block', 'session_block', 'image_safety')")).
 		WithArgs(int64(1001), since, false, "").
 		WillReturnRows(sqlmock.NewRows([]string{"count", "seen"}).AddRow(2, false))
 
@@ -178,7 +178,7 @@ func TestContentModerationRepositoryCountFlaggedByUserSince_ExcludesCyberPolicyW
 
 	repo := NewContentModerationRepository(db)
 	since := time.Now().Add(-time.Hour)
-	mock.ExpectQuery(regexp.QuoteMeta("AND ($3::bool IS FALSE OR action NOT IN ('cyber_policy', 'claude_safeguard'))")).
+	mock.ExpectQuery(regexp.QuoteMeta("AND ($3::bool IS FALSE OR action NOT IN ('cyber_policy', 'claude_safeguard', 'openai_safety'))")).
 		WithArgs(int64(1001), since, true, "").
 		WillReturnRows(sqlmock.NewRows([]string{"count", "seen"}).AddRow(3, false))
 

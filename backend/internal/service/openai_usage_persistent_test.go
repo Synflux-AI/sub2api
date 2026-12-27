@@ -52,9 +52,9 @@ func TestUsageRequestedReasoningEffortPersistent(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			body := []byte(`{"type":"response.create","reasoning":` + test.reasoning + `,"input":[` + test.input + `]}`)
 			meta := newOpenAIWSPassthroughUsageMeta(persistentModel, body)
-			meta.captureRequestedReasoningEffort(body)
+			meta.captureRequestedReasoningEffort(body, persistentModel)
 			require.Equal(t, test.want, optionalStringValue(meta.requestedReasoningEffort.Load()))
-			meta.captureRequestedReasoningEffort([]byte(`{"type":"response.create","model":"other","reasoning":{"effort":"disabled"},"input":[` + nativeInput + `]}`))
+			meta.captureRequestedReasoningEffort([]byte(`{"type":"response.create","model":"other","reasoning":{"effort":"disabled"},"input":[`+nativeInput+`]}`), "other", "other")
 			require.Nil(t, meta.requestedReasoningEffort.Load())
 		})
 	}

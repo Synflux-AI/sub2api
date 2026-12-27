@@ -680,6 +680,10 @@ readLoop:
 			}
 		case "response.incomplete":
 			MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, message, "")
+		default:
+			if IsOpenAIRefusalStreamEvent(eventType, message) {
+				MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, message, "")
+			}
 		}
 		if policyCode == "content_policy" || (policyCode == "cyber_policy" && eventType == "error") {
 			// 策略拒绝优先于 server_error、限流及续链恢复，禁止重放当前请求。

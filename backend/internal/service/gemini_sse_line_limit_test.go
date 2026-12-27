@@ -27,7 +27,7 @@ func TestGeminiStreamsRejectOversizedUpstreamLines(t *testing.T) {
 
 	run := map[string]func(c *gin.Context, resp *http.Response) error{
 		"native": func(c *gin.Context, resp *http.Response) error {
-			_, err := svc.handleNativeStreamingResponse(context.Background(), c, resp, &Account{ID: 1}, time.Now(), false, "", "")
+			_, err := svc.handleNativeStreamingResponse(context.Background(), c, resp, &Account{ID: 1}, time.Now(), false, "", "", nil)
 			return err
 		},
 		"messages": func(c *gin.Context, resp *http.Response) error {
