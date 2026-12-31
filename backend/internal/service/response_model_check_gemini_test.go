@@ -96,14 +96,6 @@ func requireResponseModelCheckAborted(t *testing.T, env *responseModelCheckTestE
 	require.Equal(t, ResponseModelCheckStageMidStreamAbort, logs[0].ResponseModelCheck.Stage)
 }
 
-func requireNoResponseModelCheckLogs(t *testing.T, env *responseModelCheckTestEnv) {
-	t.Helper()
-	time.Sleep(50 * time.Millisecond)
-	env.repo.mu.Lock()
-	defer env.repo.mu.Unlock()
-	require.Empty(t, env.repo.logs)
-}
-
 func blockGeminiConfig() *ResponseModelCheckConfig {
 	return blockAllResponseModelCheckConfig(ResponseModelCheckModeBlock, true, false)
 }

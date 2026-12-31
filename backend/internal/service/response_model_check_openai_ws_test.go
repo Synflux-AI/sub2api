@@ -45,14 +45,6 @@ func withResponseModelCheckOpenAIContext(c *gin.Context, clientModel string, acc
 	c.Set(ginContextKeyAPIKey, &APIKey{ID: 21, UserID: 31, GroupID: &groupID, Name: "test-key"})
 }
 
-func requireNoResponseModelCheckLogs(t *testing.T, env *responseModelCheckTestEnv) {
-	t.Helper()
-	time.Sleep(50 * time.Millisecond)
-	env.repo.mu.Lock()
-	defer env.repo.mu.Unlock()
-	require.Empty(t, env.repo.logs)
-}
-
 // ── WS v2（HTTP 客户端、WS 上游） ──
 
 func runResponseModelCheckForwardV2(t *testing.T, events ...string) (*OpenAIForwardResult, error, *httptest.ResponseRecorder, *gin.Context) {

@@ -351,3 +351,11 @@ func TestAnthropicNonStreamResponseModelMismatchFailsOver(t *testing.T) {
 	require.True(t, failoverErr.IsResponseModelCheckFailure())
 	require.Empty(t, rec.Body.String())
 }
+
+func requireNoResponseModelCheckLogs(t *testing.T, env *responseModelCheckTestEnv) {
+	t.Helper()
+	time.Sleep(50 * time.Millisecond)
+	env.repo.mu.Lock()
+	defer env.repo.mu.Unlock()
+	require.Empty(t, env.repo.logs)
+}
