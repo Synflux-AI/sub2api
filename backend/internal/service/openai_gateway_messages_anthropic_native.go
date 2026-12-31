@@ -332,6 +332,9 @@ func (s *OpenAIGatewayService) handleNativeAnthropicBufferedResponse(
 		observer = beginUpstreamResponseModelObservation(c)
 	}
 	observer.ObserveAnthropic(body)
+	if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+		return nil, failoverErr
+	}
 
 	var raw json.RawMessage
 	if err := json.Unmarshal(body, &raw); err != nil {
@@ -553,6 +556,21 @@ func (s *OpenAIGatewayService) handleNativeAnthropicStreamingResponse(
 			if data, ok := extractAnthropicSSEDataLine(line); ok {
 				trimmed := strings.TrimSpace(data)
 				observer.ObserveAnthropic([]byte(trimmed))
+				// 后置校验：逐行中继、不做缓冲，message_start 的 event: 行在其 data 被观测前
+				// 已写给客户端，此时只能中断；没有 event: 行且只写过心跳时仍可换号。
+				if gateErr := responseModelCheckStreamGate(observer); gateErr != nil {
+					rmcErr := resolveOpenAIStreamResponseModelViolation(c, gateErr, openAIStreamClientOutputStarted(c, false), func(_ int, message string) {
+						if clientDisconnected {
+							return
+						}
+						if _, err := io.WriteString(w, buildAnthropicStreamErrorSSE("api_error", message)); err == nil {
+							flusher.Flush()
+						}
+					})
+					// 中断时 message_start 携带的输入用量随部分结果落库（免收客户费用）。
+					parseSSEUsagePassthrough(data, usage, forceOpenAISemanticUsage)
+					return responseModelCheckReturn(s.nativeAnthropicStreamResult(c, resp, usage, firstTokenMs, clientDisconnected, originalModel, billingModel, upstreamModel, reasoningEffort, startTime), rmcErr)
+				}
 				if anthropicStreamEventIsTerminal("", trimmed) {
 					sawTerminalEvent = true
 				}
@@ -624,7 +642,10 @@ func (s *OpenAIGatewayService) handleNativeAnthropicStreamingResponse(
 				resetKeepaliveTimer()
 				continue
 			}
-			if _, err := fmt.Fprint(w, "event: ping\ndata: {\"type\": \"ping\"}\n\n"); err != nil {
+			// 心跳不是语义输出：计入心跳字节，保持换号判定口径（openAIStreamClientOutputStarted）。
+			n, err := fmt.Fprint(w, "event: ping\ndata: {\"type\": \"ping\"}\n\n")
+			recordOpenAIStreamKeepaliveBytes(c, n)
+			if err != nil {
 				clientDisconnected = true
 				logger.LegacyPrintf("service.gateway", "[CN Anthropic 直通] Client disconnected during keepalive ping, continue draining upstream for usage: account=%d", account.ID)
 				continue

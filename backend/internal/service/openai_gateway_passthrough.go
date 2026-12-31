@@ -2688,6 +2688,24 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 			trimmedData := strings.TrimSpace(data)
 			rawEventType := effectiveOpenAISSEEventType(dataBytes, pendingSSEEventType)
 			observer.ObserveOpenAI(dataBytes, rawEventType)
+			// 后置校验：判定在本行写出之前；pendingLines 里尚未提交的前导事件随换号丢弃。
+			if gateErr := responseModelCheckStreamGate(observer); gateErr != nil {
+				stopKeepalive()
+				outputStarted := openAIStreamClientOutputStarted(c, clientOutputStarted)
+				return responseModelCheckReturn(resultWithUsage(), resolveOpenAIStreamResponseModelViolation(c, gateErr, outputStarted, func(_ int, message string) {
+					if clientDisconnected || failureDelivered {
+						return
+					}
+					pendingLines = pendingLines[:0]
+					if _, err := fmt.Fprint(w, buildOpenAIResponsesModelCheckFailedSSE(responseID, originalModel, createdAtTracker.Value(), 0, message)); err != nil {
+						clientDisconnected = true
+						return
+					}
+					failureDelivered = true
+					flushPending = true
+					flushPendingOutput()
+				}))
+			}
 			if needModelReplace {
 				line = s.replaceModelInSSELine(line, mappedModel, originalModel)
 				if replacedData, replaced := extractOpenAISSEDataLine(line); replaced {
@@ -3065,6 +3083,10 @@ func (s *OpenAIGatewayService) handleNonStreamingResponsePassthrough(
 		observeOpenAISSEBody(observer, string(body))
 	} else {
 		observer.ObserveOpenAI(body, strings.TrimSpace(gjson.GetBytes(body, "type").String()))
+	}
+	// 后置校验：整包（含 SSE→JSON）写出前判定。
+	if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+		return nil, failoverErr
 	}
 
 	// Detect SSE responses from upstream and convert to JSON.

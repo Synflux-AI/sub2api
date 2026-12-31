@@ -272,7 +272,26 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsAnthropic(
 	scan := s.scanCCStream(c, resp, account, upstreamModel, "openai messages chat fallback", requestID, startTime, emitChunk)
 	usage := scan.Usage
 
-	if scan.Err != nil {
+	var streamErr error
+	if scan.ModelCheckErr != nil {
+		// 后置校验：响应头延迟到首个事件才提交，未交付语义内容时换号；已交付时写
+		// Anthropic event:error 结束（不补 message_stop），部分用量照常带出。
+		streamErr = resolveOpenAIStreamResponseModelViolation(c, scan.ModelCheckErr, openAIStreamClientOutputStarted(c, false), func(_ int, message string) {
+			if clientDisconnected {
+				return
+			}
+			writeStreamHeaders()
+			if _, err := fmt.Fprint(c.Writer, buildAnthropicStreamErrorSSE("api_error", message)); err == nil {
+				c.Writer.Flush()
+			}
+		})
+		if !IsResponseModelCheckAborted(streamErr) {
+			return nil, streamErr
+		}
+	} else if scan.Err != nil {
+		streamErr = fmt.Errorf("stream usage incomplete: %w", scan.Err)
+	}
+	if streamErr != nil {
 		// Broken upstream read: skip finalization so no synthetic message_stop
 		// masks the truncation, and surface the error to flag usage incomplete
 		// (mirrors forwardResponsesViaRawChatCompletions).
@@ -293,7 +312,7 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsAnthropic(
 			FirstTokenMs:                  scan.FirstTokenMs,
 			ClientDisconnect:              clientDisconnected,
 			ImageCountUnmeasured:          true,
-		}, fmt.Errorf("stream usage incomplete: %w", scan.Err)
+		}, streamErr
 	}
 
 	// Finalize: close open blocks + emit message_delta/message_stop.

@@ -378,6 +378,7 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 	refusalDetector := newOpenAIChatSilentRefusalDetector(requestBodyLen)
 	var terminal openAIRawStreamTerminalState
 	var streamRuleErr *UpstreamFailoverError
+	var modelCheckErr error
 	// 账号 model_mapping 的反向回写：出站把 originalModel 改成 upstreamModel，
 	// 回程必须还原，否则上游真实模型名会原样泄漏给下游（级联部署下会继续传染，
 	// 表现为下游 upstream_model_mismatch 误报）。
@@ -426,6 +427,16 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 			} else {
 				eventType := strings.TrimSpace(gjson.Get(payload, "type").String())
 				observer.ObserveOpenAI([]byte(payload), eventType)
+				// 后置校验：判定在本行写出之前；pendingLines 里尚未提交的 chunk 随换号丢弃。
+				if gateErr := responseModelCheckStreamGate(observer); gateErr != nil {
+					modelCheckErr = resolveOpenAIStreamResponseModelViolation(c, gateErr, openAIStreamClientOutputStarted(c, clientOutputStarted), func(status int, message string) {
+						pendingLines = pendingLines[:0]
+						if !clientDisconnected {
+							writeChatCompletionsError(c, status, "api_error", message)
+						}
+					})
+					return true, nil
+				}
 				MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, []byte(payload), requestID)
 				usageOnlyChunk := isOpenAIChatUsageOnlyStreamChunk(payload)
 				if u := extractCCStreamUsage(payload); u != nil {
@@ -554,6 +565,9 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 			FirstTokenMs:                  firstTokenMs,
 			ImageCountUnmeasured:          true,
 		}
+	}
+	if modelCheckErr != nil {
+		return responseModelCheckReturn(resultWithUsage(), modelCheckErr)
 	}
 	if streamRuleErr != nil {
 		return resultWithUsage(), streamRuleErr
@@ -701,6 +715,9 @@ func (s *OpenAIGatewayService) bufferRawChatCompletions(
 		observer = beginUpstreamResponseModelObservation(c)
 	}
 	observer.ObserveOpenAI(respBody, strings.TrimSpace(gjson.GetBytes(respBody, "type").String()))
+	if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+		return nil, failoverErr
+	}
 	MarkOpenAIUpstreamSafetyEvent(c, resp.StatusCode, respBody, requestID)
 
 	var usage OpenAIUsage
