@@ -1132,6 +1132,9 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 			if err != nil {
 				return nil, s.writeClaudeError(c, http.StatusBadGateway, "upstream_error", "Failed to read upstream stream")
 			}
+			if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+				return nil, failoverErr
+			}
 			collectedBytes, _ := json.Marshal(collected)
 			observeGeminiImageOutputs(c, collectedBytes)
 			claudeResp, usageObj2 := convertGeminiToClaudeMessage(collected, originalModel, collectedBytes, false)
@@ -1777,6 +1780,9 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 			if err != nil {
 				return nil, s.writeGoogleError(c, http.StatusBadGateway, "Failed to read upstream stream")
 			}
+			if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+				return nil, failoverErr
+			}
 			s.finalizeGeminiSSESignal(c, account, false, requestID, best, stats.dataEvents > 0, stats.fallback)
 			b, _ := json.Marshal(collected)
 			observeGeminiImageOutputs(c, b)
@@ -2393,6 +2399,9 @@ func (s *GeminiMessagesCompatService) handleNonStreamingResponse(c *gin.Context,
 		observer = beginUpstreamResponseModelObservation(c)
 	}
 	observer.ObserveGemini(unwrappedBody)
+	if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+		return nil, failoverErr
+	}
 	observeGeminiImageOutputs(c, unwrappedBody)
 
 	if renderWithAntigravity {
@@ -2506,6 +2515,8 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(
 	if !ok {
 		return nil, errors.New("streaming not supported")
 	}
+	// 本函数不写心跳，进入后写出的任何字节（含 thinking 块）都是语义内容，后置校验据此判断能否换号。
+	writerSizeBeforeStream := c.Writer.Size()
 
 	messageID := generateAnthropicMsgID()
 	messageStart := map[string]any{
@@ -2599,6 +2610,11 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(
 			observer = beginUpstreamResponseModelObservation(c)
 		}
 		observer.ObserveGemini(unwrappedBytes)
+		if gateErr := responseModelCheckStreamGate(observer); gateErr != nil {
+			outputStarted := semanticEventForwarded || c.Writer.Size() != writerSizeBeforeStream
+			return &geminiStreamResult{usage: &usage, firstTokenMs: firstTokenMs},
+				resolveGeminiStreamResponseModelViolation(c, gateErr, outputStarted, writeGeminiMessagesStreamTerminalError)
+		}
 		observeGeminiImageOutputs(c, unwrappedBytes)
 		if statusCode, errorBody, isError := geminiStreamErrorPayload(unwrappedBytes); isError {
 			message := extractUpstreamErrorMessage(errorBody)
@@ -3265,6 +3281,9 @@ func (s *GeminiMessagesCompatService) handleNativeNonStreamingResponse(c *gin.Co
 		observer = beginUpstreamResponseModelObservation(c)
 	}
 	observer.ObserveGemini(respBody)
+	if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+		return nil, failoverErr
+	}
 	if observeGrounding != nil {
 		observeGrounding(respBody)
 	}
@@ -3412,6 +3431,12 @@ func (s *GeminiMessagesCompatService) handleNativeStreamingResponse(
 						observeGrounding(rawBytes)
 					}
 					observer.ObserveGemini(rawBytes)
+					// 空行、注释与 data: "" 心跳照常即时透传，不计入 failoverUnsafeOutputForwarded，
+					// 因此首个 chunk 模型不一致时仍可换号。
+					if gateErr := responseModelCheckStreamGate(observer); gateErr != nil {
+						return &geminiNativeStreamResult{usage: usage, firstTokenMs: firstTokenMs},
+							resolveGeminiStreamResponseModelViolation(c, gateErr, failoverUnsafeOutputForwarded, writeGeminiNativeStreamResponseModelAbort)
+					}
 					observeGeminiImageOutputs(c, rawBytes)
 
 					if gjson.GetBytes(rawBytes, "candidates.0.finishReason").String() != "" {

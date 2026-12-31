@@ -329,6 +329,9 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsOpenAI(
 		if err != nil {
 			return nil, s.writeGeminiOpenAIError(c, opts.protocol, http.StatusBadGateway, "upstream_error", "Failed to read upstream stream")
 		}
+		if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+			return nil, failoverErr
+		}
 		collectedBytes, _ := json.Marshal(collected)
 		responsesResp, usageObj2, err := geminiResponseToResponses(collected, originalModel, collectedBytes, usageObj)
 		if err != nil {
@@ -546,6 +549,9 @@ func (s *GeminiMessagesCompatService) handleOpenAINonStreamingResponseFromGemini
 		}
 	}
 	upstreamResponseModelObserverFromContext(c).ObserveGemini(respBody)
+	if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+		return nil, failoverErr
+	}
 
 	var geminiResp map[string]any
 	if err := json.Unmarshal(respBody, &geminiResp); err != nil {
@@ -785,7 +791,14 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 							rawBytes = innerBytes
 						}
 					}
-					upstreamResponseModelObserverFromContext(c).ObserveGemini(rawBytes)
+					observer := upstreamResponseModelObserverFromContext(c)
+					observer.ObserveGemini(rawBytes)
+					// 判定在本 chunk 的任何事件写出之前；首个 chunk 不一致时什么都没写，可换号。
+					if gateErr := responseModelCheckStreamGate(observer); gateErr != nil {
+						return streamResult(), resolveGeminiStreamResponseModelViolation(c, gateErr, semanticEventForwarded, func(c *gin.Context, status int, message string) {
+							writeGeminiOpenAIStreamTerminalError(c, opts.protocol, status, message)
+						})
+					}
 					if statusCode, errorBody, isError := geminiStreamErrorPayload(rawBytes); isError {
 						message := extractUpstreamErrorMessage(errorBody)
 						if ruleErr := s.geminiStreamErrorHandlingRuleOverride(
