@@ -803,6 +803,10 @@ func (s *OpenAIGatewayService) forwardOpenAIAPIKeyVideoRead(
 	if ctx.Err() != nil {
 		return billableResult(true), ctx.Err()
 	}
+	// 后置校验：整包响应尚未写给客户端，上游声明了不一致模型时直接换号。
+	if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+		return nil, failoverErr
+	}
 
 	if workingLease != nil {
 		_ = workingLease.SetInferResponseBytes(0)

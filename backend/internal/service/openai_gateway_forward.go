@@ -1240,6 +1240,16 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			}
 			return wsResult, nil
 		}
+		if IsResponseModelCheckAborted(wsErr) {
+			// 后置校验中途拦截：response.failed 已写出，带回部分用量照常落库（免收客户费用）。
+			if wsResult != nil {
+				wsResult.UpstreamModel = upstreamModel
+				if wsResult.BillingModel == "" {
+					wsResult.BillingModel = billingModel
+				}
+			}
+			return wsResult, wsErr
+		}
 		s.writeOpenAIWSFallbackErrorResponse(c, account, wsErr)
 		return nil, wsErr
 	}

@@ -1264,6 +1264,8 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	}
 	imageTracker := newOpenAIWSPassthroughImageTracker()
 	failureAccountSideEffectsApplied := false
+	// 后置校验按轮观测：只在 upstream→client 协程的 BeforeWriteClient 里读写，终止事件后重置。
+	var responseModelCheckObserver *upstreamResponseModelObserver
 	relayResult, relayExit := openaiwsv2.RunEntry(openaiwsv2.EntryInput{
 		Ctx:                ctx,
 		ClientConn:         policyClientConn,
@@ -1382,7 +1384,13 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					return nil
 				}
 				imageTracker.Observe(msgType, payload)
-				eventType, _, _ := parseOpenAIWSEventEnvelope(payload)
+				eventType, eventResponseID, _ := parseOpenAIWSEventEnvelope(payload)
+				if rmcErr := s.checkOpenAIWSPassthroughResponseModel(ctx, c, clientConn, &responseModelCheckObserver, eventType, eventResponseID, payload, wroteDownstream || completedTurns.Load() > 0, func() string {
+					requestModel, _ := usageMeta.turnModels("")
+					return requestModel
+				}); rmcErr != nil {
+					return rmcErr
+				}
 				if eventType == "response.created" {
 					failureAccountSideEffectsApplied = false
 				}

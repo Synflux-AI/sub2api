@@ -935,6 +935,9 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 		fastBlockedErr      *OpenAIFastBlockedError
 		validationInputErr  error
 		preUploadFailover   *UpstreamFailoverError
+		// responseModelFailover 是后置校验的换号错误。内部轮次整包收齐后才合成最终响应，
+		// 客户端此前一个字节都没收到，任一轮声明了不一致模型都可直接换号。
+		responseModelFailover *UpstreamFailoverError
 	)
 
 	resultModel := forwardInputModel
@@ -1258,12 +1261,20 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		// 本轮上游声明已喂入 gin context 上的观测器（Forward 入口 arm）；不一致即停止后续轮次。
+		if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+			responseModelFailover = failoverErr
+			return nil, failoverErr
+		}
 		return turnJSON, nil
 	})
 
 	if runErr != nil {
 		if ctx.Err() != nil {
 			return partialResultOrNil(true), ctx.Err()
+		}
+		if responseModelFailover != nil {
+			return nil, responseModelFailover
 		}
 		if fastBlockedErr != nil {
 			writeOpenAIFastPolicyBlockedResponse(c, fastBlockedErr)
