@@ -297,7 +297,26 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsResponses(
 		writeEvents(events)
 	})
 
-	if scan.Err != nil {
+	var streamErr error
+	if scan.ModelCheckErr != nil {
+		// 后置校验：响应头延迟到首个事件才提交，未交付语义内容时换号；已交付时写
+		// response.failed 结束（不补 [DONE]），部分用量照常带出。
+		streamErr = resolveOpenAIStreamResponseModelViolation(c, scan.ModelCheckErr, openAIStreamClientOutputStarted(c, false), func(_ int, message string) {
+			if clientDisconnected {
+				return
+			}
+			writeStreamHeaders()
+			if _, err := fmt.Fprint(c.Writer, buildOpenAIResponsesModelCheckFailedSSE(state.ResponseID, originalModel, state.Created, int64(state.SequenceNumber), message)); err == nil {
+				c.Writer.Flush()
+			}
+		})
+		if !IsResponseModelCheckAborted(streamErr) {
+			return nil, streamErr
+		}
+	} else if scan.Err != nil {
+		streamErr = fmt.Errorf("stream usage incomplete: %w", scan.Err)
+	}
+	if streamErr != nil {
 		return &OpenAIForwardResult{
 			RequestID:                     requestID,
 			UpstreamHeaders:               resp.Header,
@@ -314,7 +333,7 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsResponses(
 			Duration:                      time.Since(startTime),
 			FirstTokenMs:                  scan.FirstTokenMs,
 			ImageCountUnmeasured:          true,
-		}, fmt.Errorf("stream usage incomplete: %w", scan.Err)
+		}, streamErr
 	}
 	if err := state.ValidateToolCallArguments(); err != nil {
 		return &OpenAIForwardResult{

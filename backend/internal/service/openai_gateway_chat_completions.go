@@ -835,6 +835,10 @@ func (s *OpenAIGatewayService) handleChatBufferedStreamingResponse(
 	priorModels.apply(observer)
 	observer.Observe(finalResponse.Model, true)
 	observer.ObserveServiceTier(finalResponse.ServiceTier, true)
+	// 后置校验：整包转换写出前判定。
+	if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+		return nil, failoverErr
+	}
 	if strings.TrimSpace(finalResponse.Status) == "failed" {
 		payload := terminalRawPayload
 		if len(payload) == 0 {
@@ -1034,6 +1038,7 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 	refusalDetector := newOpenAIChatSilentRefusalDetector(requestBodyLen)
 	var streamFailoverErr *UpstreamFailoverError
 	var streamNonFailoverErr error
+	var modelCheckErr error
 	terminalEventType := ""
 	// Grok chat bridge reuses Responses SSE; count native search tools for surcharge.
 	searchCount := 0
@@ -1104,6 +1109,16 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 			return false
 		}
 		observer.ObserveOpenAI([]byte(payload), event.Type)
+		// 后置校验：判定在本事件转换写出之前；pendingSSE 里尚未提交的 chunk 随换号丢弃。
+		if gateErr := responseModelCheckStreamGate(observer); gateErr != nil {
+			modelCheckErr = resolveOpenAIStreamResponseModelViolation(c, gateErr, openAIStreamClientOutputStarted(c, clientOutputStarted), func(status int, message string) {
+				pendingSSE = pendingSSE[:0]
+				if !clientDisconnected {
+					writeChatCompletionsError(c, status, "api_error", message)
+				}
+			})
+			return true
+		}
 		imageCounter.AddSSEData([]byte(payload))
 		refusalDetector.ObservePayload([]byte(payload))
 		s.parseSSEUsageBytesWithType([]byte(payload), event.Type, &usage)
@@ -1279,6 +1294,9 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 	}
 
 	finalizeStream := func() (*OpenAIForwardResult, error) {
+		if modelCheckErr != nil {
+			return responseModelCheckReturn(resultWithUsage(), modelCheckErr)
+		}
 		if streamFailoverErr != nil {
 			if c == nil || c.Writer == nil || !c.Writer.Written() {
 				return nil, streamFailoverErr

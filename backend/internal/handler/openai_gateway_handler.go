@@ -1479,6 +1479,10 @@ func shouldSkipOpenAIAccountFailureReport(c *gin.Context, err error) bool {
 	if service.IsOpsRequestScopedError(c) || service.HasOpsClientBusinessLimited(c) || openaivideo.IsAccountNeutralError(err) || service.IsReasoningEffortPolicyDenied(err) {
 		return true
 	}
+	// 后置校验中途拦截不计入账号调度失败：与换号路径一致，不产生账号健康副作用。
+	if service.IsResponseModelCheckAborted(err) {
+		return true
+	}
 	var fastBlocked *service.OpenAIFastBlockedError
 	return errors.As(err, &fastBlocked)
 }

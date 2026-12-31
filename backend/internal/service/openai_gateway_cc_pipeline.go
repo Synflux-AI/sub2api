@@ -337,6 +337,9 @@ type ccStreamScanState struct {
 	// Usage 为 include_usage chunk 中最近一次出现的用量（上游可能重复发送，
 	// 总是保留最新值）；终态事件中的用量由调用方在 finalize 阶段自行覆盖。
 	Usage OpenAIUsage
+	// ModelCheckErr 为后置校验拦截（*ResponseModelViolationError）：判定发生在该 chunk
+	// 交给 emit 之前，读循环随即停止；调用方按自身「是否已交付语义内容」口径处置。
+	ModelCheckErr error
 	// FirstTokenMs 为首个实际输出 chunk（排除 usage-only chunk）的到达时延。
 	FirstTokenMs *int
 	// SawDone 表示上游发出了 [DONE] 哨兵。
@@ -389,6 +392,10 @@ func (s *OpenAIGatewayService) scanCCStream(
 		// 事件与无类型 body 报告实际处理档位）。
 		if observer := upstreamResponseModelObserverFromContext(c); observer != nil {
 			observer.ObserveOpenAI([]byte(payload), "")
+			if gateErr := responseModelCheckStreamGate(observer); gateErr != nil {
+				st.ModelCheckErr = gateErr
+				return true
+			}
 		}
 		MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, []byte(payload), requestID)
 
@@ -501,6 +508,9 @@ func (s *OpenAIGatewayService) readCCUpstreamJSONResponse(
 	// CC JSON 无 type 字段，按 untyped payload 观察（上游约束）。
 	if observer := upstreamResponseModelObserverFromContext(c); observer != nil {
 		observer.ObserveOpenAI(respBody, "")
+	}
+	if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+		return nil, OpenAIUsage{}, failoverErr
 	}
 	MarkOpenAIUpstreamSafetyEvent(c, resp.StatusCode, respBody, resp.Header.Get("x-request-id"))
 
