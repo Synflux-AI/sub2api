@@ -523,7 +523,7 @@ func (h *ContentModerationHandler) GetResponseModelCheckConfig(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
-	response.Success(c, cfg)
+	response.Success(c, h.service.ResponseModelCheckConfigView(c.Request.Context(), cfg))
 }
 
 // UpdateResponseModelCheckConfig 整体替换后置校验配置。
@@ -538,5 +538,5 @@ func (h *ContentModerationHandler) UpdateResponseModelCheckConfig(c *gin.Context
 		response.ErrorFrom(c, err)
 		return
 	}
-	response.Success(c, cfg)
+	response.Success(c, h.service.ResponseModelCheckConfigView(c.Request.Context(), cfg))
 }

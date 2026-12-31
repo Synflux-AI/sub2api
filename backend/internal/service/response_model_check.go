@@ -471,3 +471,38 @@ func truncateResponseModel(model string) string {
 	}
 	return model
 }
+
+// ResponseModelCheckConfigView 是管理端读取视图：在配置之外回填规则里用户与排除账号的简要信息，
+// 供页面显示名称而非裸 ID。已删除的账号、用户不返回。
+type ResponseModelCheckConfigView struct {
+	*ResponseModelCheckConfig
+	RuleUsers        []ContentModerationUser            `json:"rule_users"`
+	ExcludedAccounts []ContentModerationExcludedAccount `json:"excluded_accounts"`
+}
+
+// ResponseModelCheckConfigView 读取配置并回填名称；回填失败不影响配置本身返回。
+func (s *ContentModerationService) ResponseModelCheckConfigView(ctx context.Context, cfg *ResponseModelCheckConfig) *ResponseModelCheckConfigView {
+	view := &ResponseModelCheckConfigView{ResponseModelCheckConfig: cfg, RuleUsers: []ContentModerationUser{}, ExcludedAccounts: []ContentModerationExcludedAccount{}}
+	if s == nil || s.repo == nil || cfg == nil {
+		return view
+	}
+	var userIDs []int64
+	for _, r := range cfg.Rules {
+		userIDs = append(userIDs, r.UserFilter.UserIDs...)
+	}
+	if userIDs = normalizeInt64IDs(userIDs); len(userIDs) > 0 {
+		if users, err := s.repo.ListModerationUsersByIDs(ctx, userIDs); err == nil && users != nil {
+			view.RuleUsers = users
+		} else if err != nil {
+			slog.Warn("response_model_check.list_rule_users_failed", "error", err)
+		}
+	}
+	if len(cfg.ExcludedAccountIDs) > 0 {
+		if accounts, err := s.repo.ListModerationAccountsByIDs(ctx, cfg.ExcludedAccountIDs); err == nil && accounts != nil {
+			view.ExcludedAccounts = accounts
+		} else if err != nil {
+			slog.Warn("response_model_check.list_excluded_accounts_failed", "error", err)
+		}
+	}
+	return view
+}
