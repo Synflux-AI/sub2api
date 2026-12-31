@@ -202,8 +202,9 @@ func (r *contentModerationRepository) CountFlaggedByUserSince(ctx context.Contex
 	if userID <= 0 {
 		return 0, false, nil
 	}
-	// SQL 中的上游拒绝 action 字面量须与 service.ContentModerationAction* 保持一致。
-	// 'cyber_log_only' / 'risk_control_log_only' 为白名单或仅留证模式；这些事件保留证据但绝不转化为封号处罚。
+	// SQL 中的上游拒绝 action / highest_category 字面量须与 service.ContentModeration* 保持一致。
+	// 'cyber_log_only' / 'risk_control_log_only' 为白名单或仅留证模式；这些事件（含历史已落库的
+	// openai_safety:invalid_prompt）保留证据但绝不转化为封号处罚。
 	var count int
 	var seen bool
 	// 先按请求归组，再比较窗口和封号边界。延迟落库的观察结果沿用首次命中的时间。
@@ -218,6 +219,7 @@ WITH last_auto_ban AS (
     WHERE user_id = $1
       AND flagged = TRUE
       AND action NOT IN ('hash_block', 'session_block', 'image_safety')
+      AND highest_category <> 'openai_safety:invalid_prompt'
       AND mode <> 'cyber_log_only'
       AND mode <> 'risk_control_log_only'
       AND ($3::bool IS FALSE OR action NOT IN ('cyber_policy', 'claude_safeguard', 'openai_safety'))

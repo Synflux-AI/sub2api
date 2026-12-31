@@ -196,7 +196,7 @@ type ContentModerationConfig struct {
 	ModelFilter               ContentModerationModelFilter `json:"model_filter"`
 	// CyberPolicyExcludeFromBanCount 为 true 时，上游安全/护栏拒绝（cyber_policy、claude_safeguard、
 	// openai_safety）不参与自动封号计数：当次不判定封号，且历史上游拒绝行在
-	// CountFlaggedByUserSince 中被排除（生图 image_safety 始终仅留证不计入封号）。
+	// CountFlaggedByUserSince 中被排除（生图 image_safety 与 openai_safety:invalid_prompt 始终仅留证不计入封号）。
 	// 默认 false（计入，与默认封号策略一致；旧配置 JSON 无此字段时反序列化为 false）。
 	CyberPolicyExcludeFromBanCount bool `json:"cyber_policy_exclude_from_ban_count"`
 }
@@ -595,7 +595,7 @@ type ContentModerationRepository interface {
 	CreateLog(ctx context.Context, log *ContentModerationLog) error
 	ListLogs(ctx context.Context, filter ContentModerationLogFilter) ([]ContentModerationLog, *pagination.PaginationResult, error)
 	// CountFlaggedByUserSince 返回窗口内去重后的违规数，以及当前处罚标识是否已有计次记录（含封号前）。
-	// 排除 hash_block、session_block、image_safety 和仅记录模式，按配置排除上游安全拒绝。
+	// 排除 hash_block、session_block、image_safety、openai_safety:invalid_prompt 和仅记录模式，按配置排除上游安全拒绝。
 	CountFlaggedByUserSince(ctx context.Context, userID int64, since time.Time, excludeCyberPolicy bool, currentPenaltyID string) (int, bool, error)
 	CleanupExpiredLogs(ctx context.Context, hitBefore time.Time, nonHitBefore time.Time) (*ContentModerationCleanupResult, error)
 	// UpdateLogEmailSent 回写邮件发送结果（F7：CreateLog 先行后补 EmailSent）。
