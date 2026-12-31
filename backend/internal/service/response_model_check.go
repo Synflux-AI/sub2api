@@ -58,7 +58,7 @@ type ResponseModelCheckRule struct {
 	ModelFilter ContentModerationModelFilter `json:"model_filter"`
 	UserFilter  ContentModerationUserFilter  `json:"user_filter"`
 	// Block 为 true 时在 block 模式下拦截（换号或中断）；Alert 为 true 时写入的拦截日志
-	// 带告警标记，由 linky-ops 发飞书。两者都为 false 时仅记录。
+	// 带告警标记，供外部告警服务读取并发送通知。两者都为 false 时仅记录。
 	Block bool `json:"block"`
 	Alert bool `json:"alert"`
 }
