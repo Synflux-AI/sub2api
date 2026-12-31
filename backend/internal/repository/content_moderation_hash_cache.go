@@ -2,6 +2,8 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -21,19 +23,39 @@ func NewContentModerationHashCache(rdb *redis.Client) service.ContentModerationH
 
 const cooldownPrefix = "content_moderation:session:v1:"
 
-func (c *contentModerationHashCache) StartSessionCooldown(ctx context.Context, key string, ttl time.Duration) error {
+func (c *contentModerationHashCache) StartSessionCooldown(ctx context.Context, key string, ttl time.Duration, meta *service.SessionCooldownMetadata) error {
 	if c == nil || c.rdb == nil || key == "" || ttl <= 0 {
 		return nil
 	}
-	return c.rdb.SetNX(ctx, cooldownPrefix+key, "1", ttl).Err()
+	payload := "1"
+	if meta != nil {
+		if raw, err := json.Marshal(meta); err == nil {
+			payload = string(raw)
+		}
+	}
+	return c.rdb.SetNX(ctx, cooldownPrefix+key, payload, ttl).Err()
 }
 
-func (c *contentModerationHashCache) SessionCoolingDown(ctx context.Context, key string) (bool, error) {
+func (c *contentModerationHashCache) SessionCoolingDown(ctx context.Context, key string) (bool, *service.SessionCooldownMetadata, error) {
 	if c == nil || c.rdb == nil || key == "" {
-		return false, nil
+		return false, nil, nil
 	}
-	n, err := c.rdb.Exists(ctx, cooldownPrefix+key).Result()
-	return n > 0, err
+	raw, err := c.rdb.Get(ctx, cooldownPrefix+key).Result()
+	if errors.Is(err, redis.Nil) {
+		return false, nil, nil
+	}
+	if err != nil {
+		return false, nil, err
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "1" || !strings.HasPrefix(trimmed, "{") {
+		return true, nil, nil
+	}
+	var meta service.SessionCooldownMetadata
+	if err := json.Unmarshal([]byte(trimmed), &meta); err != nil {
+		return true, nil, nil
+	}
+	return true, &meta, nil
 }
 
 func (c *contentModerationHashCache) RecordFlaggedInputHash(ctx context.Context, inputHash string) error {

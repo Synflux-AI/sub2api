@@ -79,7 +79,9 @@ func TestGatewayCacheCyberBlockWritesScopeLengthsAndExactKeysTogether(t *testing
 
 	matched, err := store.FindCyberSessionBlocked(ctx, []string{"missing", "block-1", "block-2"})
 	require.NoError(t, err)
-	require.Equal(t, "block-1", matched)
+	require.NotNil(t, matched)
+	require.Equal(t, "block-1", matched.Key)
+	require.Nil(t, matched.Source)
 	require.Greater(t, server.TTL(cyberSessionScopePrefix+"scope-1"), time.Duration(0))
 	require.Greater(t, server.TTL(cyberSessionTranscriptLengthsKey(7)), time.Duration(0))
 	require.Equal(t, server.TTL(cyberSessionBlockPrefix+"block-1"), server.TTL(cyberSessionBlockPrefix+"block-2"))
@@ -97,7 +99,46 @@ func TestGatewayCacheCyberBlockWithoutScopeSkipsTranscriptIndex(t *testing.T) {
 	require.False(t, server.Exists(cyberSessionTranscriptLengthsKey(7)))
 	matched, err := store.FindCyberSessionBlocked(ctx, []string{"explicit"})
 	require.NoError(t, err)
-	require.Equal(t, "explicit", matched)
+	require.NotNil(t, matched)
+	require.Equal(t, "explicit", matched.Key)
+	require.Nil(t, matched.Source)
+}
+
+func TestGatewayCacheCyberBlockSourceRoundTripAndLegacyCompat(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	store, ok := NewGatewayCache(client).(service.CyberSessionBlockStore)
+	require.True(t, ok)
+
+	ctx := context.Background()
+	src := &service.CyberSessionBlockSource{
+		TraceID:    "trace-cyber-src",
+		RequestID:  "req-cyber-src",
+		Action:     service.ContentModerationActionCyberPolicy,
+		Category:   "cyber_policy",
+		Model:      "gpt-5",
+		OccurredAt: "2026-12-31T10:00:00Z",
+		SessionID:  "sess-cyber-1",
+	}
+	require.NoError(t, store.SetCyberSessionBlocked(ctx, service.CyberSessionBlock{
+		APIKeyID: 7,
+		Keys:     []string{"with-source"},
+		Source:   src,
+	}, time.Minute))
+
+	hit, err := store.FindCyberSessionBlocked(ctx, []string{"with-source"})
+	require.NoError(t, err)
+	require.Equal(t, &service.CyberSessionBlockHit{Key: "with-source", Source: src}, hit)
+
+	for name, raw := range map[string]string{"legacy": "1", "invalid_json": "{broken"} {
+		t.Run(name, func(t *testing.T) {
+			require.NoError(t, server.Set(cyberSessionBlockPrefix+name, raw))
+			hit, err := store.FindCyberSessionBlocked(ctx, []string{name})
+			require.NoError(t, err)
+			require.Equal(t, &service.CyberSessionBlockHit{Key: name}, hit)
+		})
+	}
 }
 
 func TestGatewayCacheCyberBlockCommandsAreBoundedAndLookupShortCircuits(t *testing.T) {
@@ -125,6 +166,7 @@ func TestGatewayCacheCyberBlockCommandsAreBoundedAndLookupShortCircuits(t *testi
 	lookup[cyberSessionRedisCommandMaxKeys+3] = keys[cyberSessionRedisCommandMaxKeys+3]
 	matched, err := store.FindCyberSessionBlocked(ctx, lookup)
 	require.NoError(t, err)
-	require.Equal(t, keys[cyberSessionRedisCommandMaxKeys+3], matched)
+	require.NotNil(t, matched)
+	require.Equal(t, keys[cyberSessionRedisCommandMaxKeys+3], matched.Key)
 	require.Equal(t, []int{cyberSessionRedisCommandMaxKeys, cyberSessionRedisCommandMaxKeys}, hook.mgetKeyCounts)
 }

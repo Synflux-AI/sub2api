@@ -15,9 +15,9 @@ func (h *OpenAIGatewayHandler) cyberPolicyLogOnly(c *gin.Context, apiKey *servic
 }
 
 // HTTP 和 WebSocket 均跳过仅留证用户的会话封禁。
-func (h *OpenAIGatewayHandler) findBlockedCyberSessionForAPIKey(c *gin.Context, apiKey *service.APIKey, body []byte) string {
+func (h *OpenAIGatewayHandler) findBlockedCyberSessionForAPIKey(c *gin.Context, apiKey *service.APIKey, body []byte) *service.CyberSessionBlockHit {
 	if apiKey == nil || h.cyberPolicyLogOnly(c, apiKey, gjson.GetBytes(body, "model").String()) {
-		return ""
+		return nil
 	}
 	return findBlockedCyberSessionKey(c.Request.Context(), h.gatewayService, apiKey.ID, c, body)
 }

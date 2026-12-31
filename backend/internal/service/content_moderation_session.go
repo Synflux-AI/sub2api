@@ -12,43 +12,91 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-const defaultSessionCooldownTTL = 3600
+const (
+	defaultSessionCooldownTTL = 3600
+
+	sessionCooldownMatchByHeader             = "header"
+	sessionCooldownMatchByBodySession        = "body_session"
+	sessionCooldownMatchByMetadataUserID     = "metadata_user_id"
+	sessionCooldownMatchByPromptCacheUserTxt = "prompt_cache_user_text"
+	sessionCooldownMatchByFirstUserText      = "first_user_text"
+)
+
+type SessionCooldownMetadata struct {
+	SessionKey      string `json:"session_key,omitempty"`
+	MatchBy         string `json:"match_by,omitempty"`
+	SourceTraceID   string `json:"source_trace_id,omitempty"`
+	SourceRequestID string `json:"source_request_id,omitempty"`
+	SourceAction    string `json:"source_action,omitempty"`
+	SourceCategory  string `json:"source_category,omitempty"`
+	SourceAt        string `json:"source_at,omitempty"`
+	SessionID       string `json:"session_id,omitempty"`
+}
+
+type moderationSessionMatch struct {
+	Key               string
+	MatchBy           string
+	ExplicitSessionID string
+}
 
 func (cfg *ContentModerationConfig) validSessionCooldownTTL() bool {
 	return cfg.SessionCooldownTTLSeconds >= 1 && cfg.SessionCooldownTTLSeconds <= 86400
 }
 
-func moderationSessionKey(apiKeyID int64, header string, body []byte) string {
+func resolveModerationSession(apiKeyID int64, header string, body []byte) moderationSessionMatch {
 	if apiKeyID <= 0 {
-		return ""
+		return moderationSessionMatch{}
 	}
 	key := func(raw string) string {
 		digest := sha256.Sum256([]byte(raw))
 		return strconv.FormatInt(apiKeyID, 10) + ":" + hex.EncodeToString(digest[:])
 	}
 	if header = strings.TrimSpace(header); header != "" {
-		return key("id:" + header)
+		return moderationSessionMatch{
+			Key:               key("id:" + header),
+			MatchBy:           sessionCooldownMatchByHeader,
+			ExplicitSessionID: sanitizeSessionID(header),
+		}
 	}
 	payload := openAIRequestPayloadView(body)
 	for _, field := range []string{"session_id", "conversation_id", "conversation.id", "conversation", "previous_response_id"} {
 		value := payload.Get(field)
 		if value.Type == gjson.String && strings.TrimSpace(value.Str) != "" {
-			return key("id:" + strings.TrimSpace(value.Str))
+			trimmed := strings.TrimSpace(value.Str)
+			return moderationSessionMatch{
+				Key:               key("id:" + trimmed),
+				MatchBy:           sessionCooldownMatchByBodySession,
+				ExplicitSessionID: sanitizeSessionID(trimmed),
+			}
 		}
 	}
 	if parsed := ParseMetadataUserID(payload.Get("metadata.user_id").Str); parsed != nil {
 		if session := strings.TrimSpace(parsed.SessionID); session != "" {
-			return key("id:" + session)
+			return moderationSessionMatch{
+				Key:               key("id:" + session),
+				MatchBy:           sessionCooldownMatchByMetadataUserID,
+				ExplicitSessionID: sanitizeSessionID(session),
+			}
 		}
 	}
 	// 缓存键可能由整个应用共享，只用于区分首条文本相同的对话。
 	if text := firstModerationUserText(payload); text != "" {
 		if cache := strings.TrimSpace(payload.Get("prompt_cache_key").Str); cache != "" {
-			return key("cache:" + strconv.Itoa(len(cache)) + ":" + cache + text)
+			return moderationSessionMatch{
+				Key:     key("cache:" + strconv.Itoa(len(cache)) + ":" + cache + text),
+				MatchBy: sessionCooldownMatchByPromptCacheUserTxt,
+			}
 		}
-		return key("user:" + text)
+		return moderationSessionMatch{
+			Key:     key("user:" + text),
+			MatchBy: sessionCooldownMatchByFirstUserText,
+		}
 	}
-	return ""
+	return moderationSessionMatch{}
+}
+
+func moderationSessionKey(apiKeyID int64, header string, body []byte) string {
+	return resolveModerationSession(apiKeyID, header, body).Key
 }
 
 // 只采用首轮用户文本，排除公共系统提示、工具返回值和客户端注入的提醒。
@@ -100,8 +148,8 @@ func moderationUserText(content gjson.Result) string {
 	return strings.Join(parts, "\n")
 }
 
-func (s *ContentModerationService) checkSessionCooldown(ctx context.Context, input ContentModerationCheckInput, cfg *ContentModerationConfig, key string) *ContentModerationDecision {
-	hit, err := s.hashCache.SessionCoolingDown(ctx, key)
+func (s *ContentModerationService) checkSessionCooldown(ctx context.Context, input ContentModerationCheckInput, cfg *ContentModerationConfig, match moderationSessionMatch) *ContentModerationDecision {
+	hit, srcMeta, err := s.hashCache.SessionCoolingDown(ctx, match.Key)
 	if err != nil {
 		slog.Warn("content_moderation.session_read_failed", "error", err)
 		return nil
@@ -111,29 +159,61 @@ func (s *ContentModerationService) checkSessionCooldown(ctx context.Context, inp
 	}
 	s.recordPreBlockSyncMetric(0, ContentModerationActionSessionBlock)
 	input.TraceID = ModerationTraceID(ctx, input.TraceID, input.RequestID)
+	input.sessionKey = match.Key
+	cooldownMeta := &SessionCooldownMetadata{
+		SessionKey: match.Key,
+		MatchBy:    match.MatchBy,
+		SessionID:  match.ExplicitSessionID,
+	}
+	if srcMeta != nil {
+		cooldownMeta.SourceTraceID = srcMeta.SourceTraceID
+		cooldownMeta.SourceRequestID = srcMeta.SourceRequestID
+		cooldownMeta.SourceAction = srcMeta.SourceAction
+		cooldownMeta.SourceCategory = srcMeta.SourceCategory
+		cooldownMeta.SourceAt = srcMeta.SourceAt
+		if cooldownMeta.SessionID == "" &&
+			srcMeta.MatchBy != sessionCooldownMatchByPromptCacheUserTxt &&
+			srcMeta.MatchBy != sessionCooldownMatchByFirstUserText {
+			cooldownMeta.SessionID = sanitizeSessionID(srcMeta.SessionID)
+		}
+	}
 	log := s.buildLog(input, cfg, ContentModerationActionSessionBlock, true, "session", 1, map[string]float64{"session": 1}, "", nil, nil, "")
+	log.EngineMeta = &ContentModerationEngineMeta{SessionCooldown: cooldownMeta}
 	s.enqueueRecord(input, cfg, log, "", false, false)
 	return &ContentModerationDecision{Blocked: true, Flagged: true, Message: cfg.BlockMessage, StatusCode: cfg.BlockStatus, Action: ContentModerationActionSessionBlock}
 }
 
-func (s *ContentModerationService) startSessionCooldown(ctx context.Context, cfg *ContentModerationConfig, key string) {
+func (s *ContentModerationService) startSessionCooldown(ctx context.Context, cfg *ContentModerationConfig, key string, meta *SessionCooldownMetadata) {
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 500*time.Millisecond)
 	defer cancel()
-	if err := s.hashCache.StartSessionCooldown(writeCtx, key, time.Duration(cfg.SessionCooldownTTLSeconds)*time.Second); err != nil {
+	if err := s.hashCache.StartSessionCooldown(writeCtx, key, time.Duration(cfg.SessionCooldownTTLSeconds)*time.Second, meta); err != nil {
 		slog.Warn("content_moderation.session_write_failed", "error", err)
 	}
 }
 
 // 上游拒绝独立于本地审核采样，在异步留证前同步生效。
-func (s *ContentModerationService) CooldownUpstreamSession(ctx context.Context, input ContentModerationCheckInput) {
+func (s *ContentModerationService) CooldownUpstreamSession(ctx context.Context, input ContentModerationCheckInput) string {
 	if s == nil || s.hashCache == nil {
-		return
+		return ""
 	}
 	snapshot, err := s.loadRuntimeSnapshot(ctx)
 	if err != nil || !snapshot.riskControlEnabled || !snapshot.config.SessionCooldownEnabled || snapshot.isAccountExcluded(input.AccountID) || snapshot.upstreamLogOnly(input.UserID, input.GroupID, input.Model) {
-		return
+		return ""
 	}
-	if key := moderationSessionKey(input.APIKeyID, input.ClientSessionID, input.Body); key != "" {
-		s.startSessionCooldown(ctx, snapshot.config, key)
+	match := resolveModerationSession(input.APIKeyID, input.ClientSessionID, input.Body)
+	if match.Key == "" {
+		return ""
 	}
+	meta := &SessionCooldownMetadata{
+		SessionKey:      match.Key,
+		MatchBy:         match.MatchBy,
+		SourceTraceID:   ModerationTraceID(ctx, input.TraceID, input.RequestID),
+		SourceRequestID: input.RequestID,
+		SourceAction:    "upstream_block",
+		SourceCategory:  "content_policy",
+		SourceAt:        s.now().UTC().Format(time.RFC3339Nano),
+		SessionID:       match.ExplicitSessionID,
+	}
+	s.startSessionCooldown(ctx, snapshot.config, match.Key, meta)
+	return match.Key
 }

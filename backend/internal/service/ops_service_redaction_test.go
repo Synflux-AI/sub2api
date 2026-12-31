@@ -97,3 +97,28 @@ func TestShrinkToEssentials_IncludesThinking(t *testing.T) {
 		t.Fatalf("expected thinking to be included in essentials: %#v", out)
 	}
 }
+
+func TestIsSensitiveKey_CyberSessionTraceFieldsNotRedacted(t *testing.T) {
+	t.Parallel()
+
+	for _, key := range []string{"session_block_key", "source_session_id"} {
+		if isSensitiveKey(key) {
+			t.Fatalf("expected key %q to NOT be treated as sensitive", key)
+		}
+	}
+	for _, key := range []string{"session", "session_token", "session_id", "api_key"} {
+		if !isSensitiveKey(key) {
+			t.Fatalf("expected key %q to remain sensitive", key)
+		}
+	}
+
+	raw := []byte(`{"session_block_key":"abc123","match_by":"explicit","source_trace_id":"t1","source_request_id":"r1","source_action":"cyber_policy","source_category":"cyber_policy","source_model":"gpt-5","source_at":"2026-12-31T10:00:00Z","source_session_id":"sess-1"}`)
+	out, _, _ := sanitizeAndTrimJSONPayload(raw, 10*1024)
+	var got map[string]string
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("unmarshal sanitized output: %v", err)
+	}
+	if got["session_block_key"] != "abc123" || got["source_session_id"] != "sess-1" || got["source_trace_id"] != "t1" {
+		t.Fatalf("unexpected sanitized cyber session body: %#v", got)
+	}
+}

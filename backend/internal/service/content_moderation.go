@@ -400,6 +400,7 @@ type ContentModerationModelFilter struct {
 
 type ContentModerationCheckInput struct {
 	ClientSessionID    string
+	sessionKey         string
 	PenaltyID          string
 	riskControlLogOnly bool // Captured at admission and retained by asynchronous tasks.
 	TraceID            string
@@ -488,6 +489,7 @@ type ContentModerationLog struct {
 	EngineMeta        *ContentModerationEngineMeta `json:"engine_meta,omitempty"`
 	ID                int64                        `json:"id"`
 	TraceID           string                       `json:"trace_id"`
+	SessionKey        string                       `json:"session_key,omitempty"`
 	RequestID         string                       `json:"request_id"`
 	UserID            *int64                       `json:"user_id,omitempty"`
 	UserEmail         string                       `json:"user_email"`
@@ -519,6 +521,7 @@ type ContentModerationLog struct {
 
 type ContentModerationLogFilter struct {
 	TraceID          string
+	SessionKey       string
 	UserID, APIKeyID *int64
 	Pagination       pagination.PaginationParams
 	Result           string
@@ -614,8 +617,8 @@ type ContentModerationRepository interface {
 }
 
 type ContentModerationHashCache interface {
-	StartSessionCooldown(ctx context.Context, key string, ttl time.Duration) error
-	SessionCoolingDown(ctx context.Context, key string) (bool, error)
+	StartSessionCooldown(ctx context.Context, key string, ttl time.Duration, meta *SessionCooldownMetadata) error
+	SessionCoolingDown(ctx context.Context, key string) (bool, *SessionCooldownMetadata, error)
 	RecordFlaggedInputHash(ctx context.Context, inputHash string) error
 	HasFlaggedInputHash(ctx context.Context, inputHash string) (bool, error)
 	DeleteFlaggedInputHash(ctx context.Context, inputHash string) (bool, error)
@@ -1171,15 +1174,26 @@ func (s *ContentModerationService) Check(ctx context.Context, input ContentModer
 		return allow, nil
 	}
 	cfg := runtimeSnapshot.config
+	input.TraceID = ModerationTraceID(ctx, input.TraceID, input.RequestID)
 	if cfg.SessionCooldownEnabled && s.hashCache != nil && !runtimeSnapshot.upstreamLogOnly(input.UserID, input.GroupID, input.Model) {
-		key := moderationSessionKey(input.APIKeyID, input.ClientSessionID, input.Body)
-		if key != "" {
-			if hit := s.checkSessionCooldown(ctx, input, cfg, key); hit != nil {
+		sessionMatch := resolveModerationSession(input.APIKeyID, input.ClientSessionID, input.Body)
+		if sessionMatch.Key != "" {
+			input.sessionKey = sessionMatch.Key
+			if hit := s.checkSessionCooldown(ctx, input, cfg, sessionMatch); hit != nil {
 				return hit, nil
 			}
 			defer func() {
 				if decision != nil && decision.Blocked && cfg.Mode == ContentModerationModePreBlock {
-					s.startSessionCooldown(ctx, cfg, key)
+					s.startSessionCooldown(ctx, cfg, sessionMatch.Key, &SessionCooldownMetadata{
+						SessionKey:      sessionMatch.Key,
+						MatchBy:         sessionMatch.MatchBy,
+						SourceTraceID:   input.TraceID,
+						SourceRequestID: input.RequestID,
+						SourceAction:    decision.Action,
+						SourceCategory:  decision.HighestCategory,
+						SourceAt:        s.now().UTC().Format(time.RFC3339Nano),
+						SessionID:       sessionMatch.ExplicitSessionID,
+					})
 				}
 			}()
 		}
@@ -1213,7 +1227,6 @@ func (s *ContentModerationService) Check(ctx context.Context, input ContentModer
 			"model", input.Model)
 		return allow, nil
 	}
-	input.TraceID = ModerationTraceID(ctx, input.TraceID, input.RequestID)
 	_, input.riskControlLogOnly = runtimeSnapshot.allowlistedUsers[input.UserID]
 	// Keep audit evidence while ensuring all local rejection paths allow trusted users.
 	defer func() {
@@ -2585,6 +2598,7 @@ func (s *ContentModerationService) buildLog(input ContentModerationCheckInput, c
 	return &ContentModerationLog{
 		PenaltyID:         input.PenaltyID,
 		TraceID:           input.TraceID,
+		SessionKey:        input.sessionKey,
 		RequestID:         input.RequestID,
 		UserID:            userID,
 		UserEmail:         input.UserEmail,
@@ -3740,6 +3754,7 @@ type CyberPolicyRecordInput struct {
 	ContentBlocked  bool
 	LogOnly         bool // Trusted platform user: retain evidence without penalties or notifications.
 	TraceID         string
+	SessionKey      string
 	RequestID       string
 	UserID          int64
 	UserEmail       string
@@ -3813,6 +3828,7 @@ func (s *ContentModerationService) RecordCyberPolicyEvent(ctx context.Context, i
 	log := &ContentModerationLog{
 		PenaltyID:       in.PenaltyID,
 		TraceID:         ModerationTraceID(ctx, in.TraceID, in.RequestID),
+		SessionKey:      strings.TrimSpace(in.SessionKey),
 		RequestID:       in.RequestID,
 		UserID:          userID,
 		UserEmail:       in.UserEmail,

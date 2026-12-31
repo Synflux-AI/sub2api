@@ -22,16 +22,28 @@ import (
 type cooldownTestCache struct {
 	service.ContentModerationHashCache
 	keys sync.Map
+	meta sync.Map
 }
 
-func (c *cooldownTestCache) StartSessionCooldown(_ context.Context, key string, _ time.Duration) error {
+func (c *cooldownTestCache) StartSessionCooldown(_ context.Context, key string, _ time.Duration, meta *service.SessionCooldownMetadata) error {
 	c.keys.Store(key, true)
+	if meta != nil {
+		cp := *meta
+		c.meta.Store(key, &cp)
+	}
 	return nil
 }
 
-func (c *cooldownTestCache) SessionCoolingDown(_ context.Context, key string) (bool, error) {
+func (c *cooldownTestCache) SessionCoolingDown(_ context.Context, key string) (bool, *service.SessionCooldownMetadata, error) {
 	_, hit := c.keys.Load(key)
-	return hit, nil
+	if !hit {
+		return false, nil, nil
+	}
+	if v, ok := c.meta.Load(key); ok {
+		cp := *v.(*service.SessionCooldownMetadata)
+		return true, &cp, nil
+	}
+	return true, nil, nil
 }
 
 type cooldownAuditRepo struct {
@@ -61,6 +73,11 @@ func (r *cooldownAuditRepo) requireSessionBlock(t *testing.T) {
 	require.Eventually(t, func() bool { return len(r.logSnapshot()) == 1 }, time.Second, 10*time.Millisecond)
 	log := r.logSnapshot()[0]
 	require.Equal(t, service.ContentModerationActionSessionBlock, log.Action)
+	require.NotEmpty(t, log.SessionKey)
+	require.NotNil(t, log.EngineMeta)
+	require.NotNil(t, log.EngineMeta.SessionCooldown)
+	require.Equal(t, log.SessionKey, log.EngineMeta.SessionCooldown.SessionKey)
+	require.Equal(t, "upstream_block", log.EngineMeta.SessionCooldown.SourceAction)
 	require.Zero(t, log.ViolationCount)
 	require.Zero(t, r.violations.Load())
 }

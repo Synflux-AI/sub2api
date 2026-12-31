@@ -1,12 +1,17 @@
 package handler
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/Wei-Shaw/sub2api/internal/testutil"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -170,6 +175,52 @@ func TestBuildCyberSessionBlockedOpsEntry(t *testing.T) {
 		SessionBlockKey: "abc123",
 	})
 	require.Equal(t, "session_block_key=abc123", entryWithKey.ErrorBody)
+
+	entryWithSource := buildCyberSessionBlockedOpsEntry(cyberPolicyOpsErrorMeta{
+		RequestID: "req-10", Model: "gpt-5", RequestPath: "/openai/v1/responses",
+		SessionBlockKey: "abc123",
+		SessionBlockHit: &service.CyberSessionBlockHit{
+			Key:     "abc123",
+			MatchBy: service.CyberSessionBlockMatchByExplicit,
+			Source: &service.CyberSessionBlockSource{
+				TraceID:    "trace-src-1",
+				RequestID:  "req-src-1",
+				Action:     service.ContentModerationActionCyberPolicy,
+				Category:   "cyber_policy",
+				Model:      "gpt-5",
+				OccurredAt: "2026-12-31T10:00:00Z",
+				SessionID:  "sess-src-1",
+			},
+		},
+	})
+	var body map[string]string
+	require.NoError(t, json.Unmarshal([]byte(entryWithSource.ErrorBody), &body))
+	require.Equal(t, map[string]string{
+		"session_block_key": "abc123",
+		"match_by":          "explicit",
+		"source_trace_id":   "trace-src-1",
+		"source_request_id": "req-src-1",
+		"source_action":     "cyber_policy",
+		"source_category":   "cyber_policy",
+		"source_model":      "gpt-5",
+		"source_at":         "2026-12-31T10:00:00Z",
+		"source_session_id": "sess-src-1",
+	}, body)
+
+	entryLegacyHit := buildCyberSessionBlockedOpsEntry(cyberPolicyOpsErrorMeta{
+		RequestID: "req-11", Model: "gpt-5", RequestPath: "/openai/v1/responses",
+		SessionBlockKey: "abc123",
+		SessionBlockHit: &service.CyberSessionBlockHit{
+			Key:     "abc123",
+			MatchBy: service.CyberSessionBlockMatchByTranscript,
+		},
+	})
+	var legacyBody map[string]string
+	require.NoError(t, json.Unmarshal([]byte(entryLegacyHit.ErrorBody), &legacyBody))
+	require.Equal(t, map[string]string{
+		"session_block_key": "abc123",
+		"match_by":          "transcript",
+	}, legacyBody)
 }
 
 // TestRejectIfCyberSessionBlocked_FailOpen verifies fail-open paths: nil handler
@@ -258,4 +309,102 @@ func TestModerationEventIDUsesServerNonceAndTurn(t *testing.T) {
 	other := newTestGinContext()
 	other.Request = c.Request
 	require.NotEqual(t, first, moderationPenaltyID(other, 1))
+}
+
+func TestRecordCyberPolicyIfMarked_SessionTraceability(t *testing.T) {
+	t.Run("content_policy_shares_session_key_and_trace_id", func(t *testing.T) {
+		modRepo := &captureModerationRepo{}
+		cache := &cooldownTestCache{}
+		cmSvc := service.NewContentModerationService(
+			&staticHandlerSettingRepo{values: map[string]string{
+				service.SettingKeyRiskControlEnabled:      "true",
+				service.SettingKeyContentModerationConfig: `{"session_cooldown_enabled":true,"all_groups":true}`,
+			}},
+			modRepo, cache, nil, nil, nil, nil, nil,
+		)
+		t.Cleanup(cmSvc.Stop)
+		h := &OpenAIGatewayHandler{contentModerationService: cmSvc}
+		c := newTestGinContext()
+		req := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		req.Header.Set("Session_ID", "sess-content-policy")
+		req = req.WithContext(context.WithValue(req.Context(), ctxkey.TraceID, "trace-content-1"))
+		c.Request = req
+		c.Writer.Header().Set("X-Request-Id", "req-content-1")
+		apiKey := &service.APIKey{ID: 12, UserID: 34, User: &service.User{ID: 34, Email: "u@example.com"}}
+		service.MarkOpsCyberPolicy(c, service.CyberPolicyMark{
+			Code:           "content_policy",
+			Action:         "upstream_block",
+			Message:        "blocked",
+			UpstreamStatus: http.StatusBadRequest,
+		})
+		h.recordCyberPolicyIfMarked(c, apiKey, &service.Account{ID: 3, Platform: service.PlatformOpenAI}, nil, "gpt-5", false, []byte(`{"input":"blocked"}`), service.ChannelUsageFields{}, "")
+
+		require.Eventually(t, func() bool { return len(modRepo.snapshot()) == 1 }, 2*time.Second, 10*time.Millisecond)
+		log := modRepo.snapshot()[0]
+		require.NotEmpty(t, log.SessionKey)
+		require.Equal(t, "trace-content-1", log.TraceID)
+		hit, meta, err := cache.SessionCoolingDown(context.Background(), log.SessionKey)
+		require.NoError(t, err)
+		require.True(t, hit)
+		require.NotNil(t, meta)
+		require.Equal(t, log.SessionKey, meta.SessionKey)
+		require.Equal(t, "trace-content-1", meta.SourceTraceID)
+		require.Equal(t, "req-content-1", meta.SourceRequestID)
+		require.Equal(t, "upstream_block", meta.SourceAction)
+		require.Equal(t, "content_policy", meta.SourceCategory)
+		require.Equal(t, "sess-content-policy", meta.SessionID)
+	})
+
+	t.Run("cyber_policy_sets_source_and_prefixed_session_key", func(t *testing.T) {
+		modRepo := &captureModerationRepo{}
+		cmSvc := service.NewContentModerationService(
+			&staticHandlerSettingRepo{values: map[string]string{
+				service.SettingKeyRiskControlEnabled: "true",
+			}},
+			modRepo, nil, nil, nil, nil, nil, nil,
+		)
+		t.Cleanup(cmSvc.Stop)
+		gwCache := testutil.NewRedisGatewayCache(t)
+		settingSvc := service.NewSettingService(&staticHandlerSettingRepo{values: map[string]string{
+			service.SettingKeyCyberSessionBlockEnabled:    "true",
+			service.SettingKeyCyberSessionBlockTTLSeconds: "60",
+		}}, nil)
+		gwSvc := service.NewOpenAIGatewayService(
+			nil, nil, nil, nil, nil, nil, gwCache, nil, nil, nil, nil, nil, nil, nil, nil,
+			nil, nil, nil, nil, nil, settingSvc, nil,
+		)
+		h := &OpenAIGatewayHandler{contentModerationService: cmSvc, gatewayService: gwSvc}
+		c := newTestGinContext()
+		body := []byte(`{"model":"gpt-5","input":"blocked"}`)
+		req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(string(body)))
+		req.Header.Set("Session_ID", "sess-cyber-1")
+		req = req.WithContext(context.WithValue(req.Context(), ctxkey.TraceID, "trace-cyber-1"))
+		c.Request = req
+		c.Writer.Header().Set("X-Request-Id", "req-cyber-1")
+		apiKey := &service.APIKey{ID: 19, UserID: 45, User: &service.User{ID: 45, Email: "u@example.com"}}
+		service.MarkOpsCyberPolicy(c, service.CyberPolicyMark{
+			Code:           "cyber_policy",
+			Message:        "blocked",
+			UpstreamStatus: http.StatusOK,
+		})
+		h.recordCyberPolicyIfMarked(c, apiKey, &service.Account{ID: 4, Platform: service.PlatformOpenAI}, nil, "gpt-5", false, body, service.ChannelUsageFields{}, "")
+
+		require.Eventually(t, func() bool { return len(modRepo.snapshot()) == 1 }, 2*time.Second, 10*time.Millisecond)
+		expectedKey := service.CyberSessionExplicitBlockKey(apiKey.ID, c, body)
+		log := modRepo.snapshot()[0]
+		require.Equal(t, "cyber:"+expectedKey, log.SessionKey)
+		require.Equal(t, "trace-cyber-1", log.TraceID)
+		hit := gwSvc.FindCyberSessionBlockedForRequest(context.Background(), apiKey.ID, c, body, "203.0.113.1", "agent/1.0")
+		require.NotNil(t, hit)
+		require.Equal(t, expectedKey, hit.Key)
+		require.Equal(t, service.CyberSessionBlockMatchByExplicit, hit.MatchBy)
+		require.NotNil(t, hit.Source)
+		require.Equal(t, "trace-cyber-1", hit.Source.TraceID)
+		require.Equal(t, "req-cyber-1", hit.Source.RequestID)
+		require.Equal(t, service.ContentModerationActionCyberPolicy, hit.Source.Action)
+		require.Equal(t, "cyber_policy", hit.Source.Category)
+		require.Equal(t, "gpt-5", hit.Source.Model)
+		require.Equal(t, "sess-cyber-1", hit.Source.SessionID)
+		require.NotEmpty(t, hit.Source.OccurredAt)
+	})
 }

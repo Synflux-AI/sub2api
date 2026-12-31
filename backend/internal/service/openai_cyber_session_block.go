@@ -12,6 +12,31 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const (
+	CyberSessionBlockMatchByExplicit   = "explicit"
+	CyberSessionBlockMatchByTranscript = "transcript"
+)
+
+// CyberSessionBlockSource stores the originating hit metadata alongside the
+// block key in Redis for session traceability.
+type CyberSessionBlockSource struct {
+	TraceID    string `json:"trace_id,omitempty"`
+	RequestID  string `json:"request_id,omitempty"`
+	Action     string `json:"action,omitempty"`
+	Category   string `json:"category,omitempty"`
+	Model      string `json:"model,omitempty"`
+	OccurredAt string `json:"occurred_at,omitempty"`
+	SessionID  string `json:"session_id,omitempty"`
+}
+
+// CyberSessionBlockHit reports a matched session block key, how the current
+// request matched it, and optional source metadata loaded from Redis.
+type CyberSessionBlockHit struct {
+	Key     string
+	MatchBy string
+	Source  *CyberSessionBlockSource
+}
+
 // CyberSessionBlockStore 是 cyber 会话屏蔽表的存取接口。
 // repository 层 gatewayCache 附带实现（类型断言探测接入，不改 GatewayCache
 // 共享接口）；测试 stub 不实现时屏蔽能力自动降级关闭。
@@ -20,7 +45,7 @@ type CyberSessionBlockStore interface {
 	// CyberSessionTranscriptLengths returns the recorded transcript block
 	// lengths of the API key, or none when the source scope is inactive.
 	CyberSessionTranscriptLengths(ctx context.Context, apiKeyID int64, scopeKey string) ([]int, error)
-	FindCyberSessionBlocked(ctx context.Context, keys []string) (string, error)
+	FindCyberSessionBlocked(ctx context.Context, keys []string) (*CyberSessionBlockHit, error)
 }
 
 // CyberSessionBlock is one cyber hit to persist. Keys are exact block keys;
@@ -31,6 +56,7 @@ type CyberSessionBlock struct {
 	ScopeKey          string
 	Keys              []string
 	TranscriptLengths []int
+	Source            *CyberSessionBlockSource
 }
 
 // CyberSessionExplicitBlockKey returns an inexpensive exact key when the
@@ -120,43 +146,48 @@ func (s *OpenAIGatewayService) MarkCyberSessionBlocked(ctx context.Context, bloc
 
 // FindCyberSessionBlockedForRequest applies explicit-first lookup followed by
 // scope-gated transcript matching. All failures remain fail-open.
-func (s *OpenAIGatewayService) FindCyberSessionBlockedForRequest(ctx context.Context, apiKeyID int64, c *gin.Context, body []byte, clientIP, userAgent string) string {
+func (s *OpenAIGatewayService) FindCyberSessionBlockedForRequest(ctx context.Context, apiKeyID int64, c *gin.Context, body []byte, clientIP, userAgent string) *CyberSessionBlockHit {
 	enabled, _ := s.CyberSessionBlockRuntime(ctx)
 	if !enabled {
-		return ""
+		return nil
 	}
 	store := s.cyberSessionBlockStore()
 	if store == nil {
-		return ""
+		return nil
 	}
 	if explicitKey := CyberSessionExplicitBlockKey(apiKeyID, c, body); explicitKey != "" {
-		key, err := store.FindCyberSessionBlocked(ctx, []string{explicitKey})
+		hit, err := store.FindCyberSessionBlocked(ctx, []string{explicitKey})
 		if err != nil {
 			logger.LegacyPrintf("service.openai_gateway", "cyber explicit session read failed: err=%v", err)
-			return ""
+			return nil
 		}
-		if key != "" {
-			return key
+		if hit != nil && hit.Key != "" {
+			hit.MatchBy = CyberSessionBlockMatchByExplicit
+			return hit
 		}
 	}
 	lengths, err := store.CyberSessionTranscriptLengths(ctx, apiKeyID, CyberSessionScopeKey(apiKeyID, clientIP, userAgent))
 	if err != nil {
 		logger.LegacyPrintf("service.openai_gateway", "cyber session scope read failed: err=%v", err)
-		return ""
+		return nil
 	}
 	// Blocked prefixes are recomputed only at their recorded lengths, so any
 	// number of appended items still reaches them and history length alone
 	// never decides a block.
 	keys := cyberSessionTranscriptKeysAt(apiKeyID, body, lengths)
 	if len(keys) == 0 {
-		return ""
+		return nil
 	}
-	key, err := store.FindCyberSessionBlocked(ctx, keys)
+	hit, err := store.FindCyberSessionBlocked(ctx, keys)
 	if err != nil {
 		logger.LegacyPrintf("service.openai_gateway", "cyber session block batch read failed: err=%v", err)
-		return ""
+		return nil
 	}
-	return key
+	if hit != nil && hit.Key != "" {
+		hit.MatchBy = CyberSessionBlockMatchByTranscript
+		return hit
+	}
+	return nil
 }
 
 func (s *GatewayService) cyberSessionBlockStore() CyberSessionBlockStore {
@@ -202,38 +233,43 @@ func (s *GatewayService) MarkCyberSessionBlocked(ctx context.Context, block Cybe
 }
 
 // FindCyberSessionBlockedForRequest checks whether the session is locally blocked on Anthropic/generic gateway paths.
-func (s *GatewayService) FindCyberSessionBlockedForRequest(ctx context.Context, apiKeyID int64, c *gin.Context, body []byte, clientIP, userAgent string) string {
+func (s *GatewayService) FindCyberSessionBlockedForRequest(ctx context.Context, apiKeyID int64, c *gin.Context, body []byte, clientIP, userAgent string) *CyberSessionBlockHit {
 	enabled, _ := s.CyberSessionBlockRuntime(ctx)
 	if !enabled {
-		return ""
+		return nil
 	}
 	store := s.cyberSessionBlockStore()
 	if store == nil {
-		return ""
+		return nil
 	}
 	if explicitKey := CyberSessionExplicitBlockKey(apiKeyID, c, body); explicitKey != "" {
-		key, err := store.FindCyberSessionBlocked(ctx, []string{explicitKey})
+		hit, err := store.FindCyberSessionBlocked(ctx, []string{explicitKey})
 		if err != nil {
 			logger.LegacyPrintf("service.gateway", "cyber explicit session read failed: err=%v", err)
-			return ""
+			return nil
 		}
-		if key != "" {
-			return key
+		if hit != nil && hit.Key != "" {
+			hit.MatchBy = CyberSessionBlockMatchByExplicit
+			return hit
 		}
 	}
 	lengths, err := store.CyberSessionTranscriptLengths(ctx, apiKeyID, CyberSessionScopeKey(apiKeyID, clientIP, userAgent))
 	if err != nil {
 		logger.LegacyPrintf("service.gateway", "cyber session scope read failed: err=%v", err)
-		return ""
+		return nil
 	}
 	keys := cyberSessionTranscriptKeysAt(apiKeyID, body, lengths)
 	if len(keys) == 0 {
-		return ""
+		return nil
 	}
-	key, err := store.FindCyberSessionBlocked(ctx, keys)
+	hit, err := store.FindCyberSessionBlocked(ctx, keys)
 	if err != nil {
 		logger.LegacyPrintf("service.gateway", "cyber session block batch read failed: err=%v", err)
-		return ""
+		return nil
 	}
-	return key
+	if hit != nil && hit.Key != "" {
+		hit.MatchBy = CyberSessionBlockMatchByTranscript
+		return hit
+	}
+	return nil
 }

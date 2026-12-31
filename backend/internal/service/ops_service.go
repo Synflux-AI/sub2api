@@ -939,7 +939,9 @@ func isSensitiveKey(key string) bool {
 		"total_tokens",
 		"token_count",
 		"cache_creation_input_tokens",
-		"cache_read_input_tokens":
+		"cache_read_input_tokens",
+		"session_block_key",
+		"source_session_id":
 		return false
 	}
 

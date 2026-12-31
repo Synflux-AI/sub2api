@@ -193,6 +193,7 @@ func requireRecordedHashCount(t *testing.T, cache *contentModerationTestHashCach
 
 type contentModerationTestHashCache struct {
 	cooldowns     map[string]time.Duration
+	cooldownMeta  map[string]*SessionCooldownMetadata
 	mu            sync.Mutex
 	hashes        map[string]struct{}
 	recorded      []string

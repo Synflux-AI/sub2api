@@ -258,10 +258,11 @@ func (h *ContentModerationHandler) ListLogs(c *gin.Context) {
 			PageSize:  pageSize,
 			SortOrder: pagination.SortOrderDesc,
 		},
-		TraceID:  strings.TrimSpace(c.Query("trace_id")),
-		Result:   c.Query("result"),
-		Endpoint: c.Query("endpoint"),
-		Search:   c.Query("search"),
+		TraceID:    strings.TrimSpace(c.Query("trace_id")),
+		SessionKey: strings.TrimSpace(c.Query("session_key")),
+		Result:     c.Query("result"),
+		Endpoint:   c.Query("endpoint"),
+		Search:     c.Query("search"),
 	}
 	if raw := strings.TrimSpace(c.Query("group_id")); raw != "" {
 		groupID, err := strconv.ParseInt(raw, 10, 64)
