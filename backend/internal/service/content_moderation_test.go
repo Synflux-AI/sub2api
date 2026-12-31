@@ -105,6 +105,9 @@ func (r *contentModerationTestRepo) CountFlaggedByUserSince(ctx context.Context,
 		if log.UserID == nil || *log.UserID != userID || !log.Flagged || log.Action == ContentModerationActionHashBlock || log.Action == ContentModerationActionSessionBlock || log.Action == ContentModerationActionImageSafety {
 			continue
 		}
+		if strings.EqualFold(strings.TrimSpace(log.HighestCategory), ContentModerationOpenAISafetyInvalidPromptCategory) {
+			continue
+		}
 		if log.Mode == ContentModerationModeCyberLogOnly || log.Mode == ContentModerationModeRiskControlLogOnly {
 			continue
 		}
