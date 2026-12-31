@@ -47,6 +47,7 @@ func withResponseModelCheckOpenAIContext(c *gin.Context, clientModel string, acc
 
 // ── WS v2（HTTP 客户端、WS 上游） ──
 
+//nolint:staticcheck // 测试辅助函数按「结果、错误、副产物」顺序返回，便于断言
 func runResponseModelCheckForwardV2(t *testing.T, events ...string) (*OpenAIForwardResult, error, *httptest.ResponseRecorder, *gin.Context) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
@@ -121,6 +122,7 @@ func TestOpenAIWSv2ResponseModelMismatchAbortsAfterOutput(t *testing.T) {
 
 // ── WS↔HTTP 桥接 ──
 
+//nolint:staticcheck // 测试辅助函数按「结果、错误、副产物」顺序返回，便于断言
 func runResponseModelCheckBridgeTurn(t *testing.T, turn int, sse string) (*OpenAIForwardResult, error, [][]byte) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
@@ -149,7 +151,7 @@ func runResponseModelCheckBridgeTurn(t *testing.T, turn int, sse string) (*OpenA
 func rmcSSE(events ...string) string {
 	var b strings.Builder
 	for _, e := range events {
-		b.WriteString("data: " + e + "\n\n")
+		_, _ = b.WriteString("data: " + e + "\n\n")
 	}
 	return b.String()
 }
@@ -422,6 +424,7 @@ func TestOpenAIWSPassthroughResponseModelCheck(t *testing.T) {
 
 // ── Codex video_read（整包收齐后才回复客户端） ──
 
+//nolint:staticcheck // 测试辅助函数按「结果、错误、副产物」顺序返回，便于断言
 func runResponseModelCheckAPIKeyVideoRead(t *testing.T, responseModel string) (*OpenAIForwardResult, error, *httptest.ResponseRecorder) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)

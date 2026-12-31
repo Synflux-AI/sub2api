@@ -247,7 +247,7 @@ func recordResponseModelCheckEvent(c *gin.Context, v *ResponseModelViolation, st
 }
 
 func buildResponseModelCheckLog(c *gin.Context, v *ResponseModelViolation, stage string) *ContentModerationLog {
-	var reqCtx context.Context = context.Background()
+	reqCtx := context.Background()
 	endpoint := ""
 	if c.Request != nil {
 		reqCtx = c.Request.Context()
