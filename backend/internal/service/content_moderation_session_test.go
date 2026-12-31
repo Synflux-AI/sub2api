@@ -268,9 +268,10 @@ func TestModerationSessionPreBlockTraceabilityAndLegacyHit(t *testing.T) {
 		logs := requireContentModerationLogCount(t, repo, 2)
 		var srcLog, hitLog ContentModerationLog
 		for _, l := range logs {
-			if l.Action == ContentModerationActionKeywordBlock {
+			switch l.Action {
+			case ContentModerationActionKeywordBlock:
 				srcLog = l
-			} else if l.Action == ContentModerationActionSessionBlock {
+			case ContentModerationActionSessionBlock:
 				hitLog = l
 			}
 		}
@@ -323,9 +324,10 @@ func TestModerationSessionPreBlockTraceabilityAndLegacyHit(t *testing.T) {
 		logs := requireContentModerationLogCount(t, repo, 2)
 		var srcLog, hitLog ContentModerationLog
 		for _, l := range logs {
-			if l.Action == ContentModerationActionHashBlock {
+			switch l.Action {
+			case ContentModerationActionHashBlock:
 				srcLog = l
-			} else if l.Action == ContentModerationActionSessionBlock {
+			case ContentModerationActionSessionBlock:
 				hitLog = l
 			}
 		}
@@ -371,9 +373,10 @@ func TestModerationSessionPreBlockTraceabilityAndLegacyHit(t *testing.T) {
 		logs := requireContentModerationLogCount(t, repo, 2)
 		var srcLog, hitLog ContentModerationLog
 		for _, l := range logs {
-			if l.Action == ContentModerationActionBlock {
+			switch l.Action {
+			case ContentModerationActionBlock:
 				srcLog = l
-			} else if l.Action == ContentModerationActionSessionBlock {
+			case ContentModerationActionSessionBlock:
 				hitLog = l
 			}
 		}

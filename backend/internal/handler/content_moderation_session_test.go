@@ -40,8 +40,10 @@ func (c *cooldownTestCache) SessionCoolingDown(_ context.Context, key string) (b
 		return false, nil, nil
 	}
 	if v, ok := c.meta.Load(key); ok {
-		cp := *v.(*service.SessionCooldownMetadata)
-		return true, &cp, nil
+		if m, ok := v.(*service.SessionCooldownMetadata); ok && m != nil {
+			cp := *m
+			return true, &cp, nil
+		}
 	}
 	return true, nil, nil
 }
