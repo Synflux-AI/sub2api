@@ -480,12 +480,17 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 	var usage *ClaudeUsage
 	var firstTokenMs *int
 	var clientDisconnect bool
+	// 后置校验中途拦截：终止错误事件已写出，带回已观测到的部分用量照常落库（免收客户费用）。
+	var responseModelCheckAbortErr error
 	if claudeReq.Stream {
 		// 客户端要求流式，直接透传转换
 		streamRes, err := s.handleClaudeStreamingResponse(c, resp, startTime, originalModel, antigravityStreamRuleOptions{ctx: ctx, account: account, reqModel: originalModel})
 		if err != nil {
 			logger.LegacyPrintf("service.antigravity_gateway", "%s status=stream_error error=%v", prefix, err)
-			return nil, err
+			if streamRes == nil || !geminiResponseModelCheckAbortKeepsUsage(err, streamRes.usage) {
+				return nil, err
+			}
+			responseModelCheckAbortErr = err
 		}
 		usage = streamRes.usage
 		firstTokenMs = streamRes.firstTokenMs
@@ -513,7 +518,7 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 		Duration:                      time.Since(startTime),
 		FirstTokenMs:                  firstTokenMs,
 		ClientDisconnect:              clientDisconnect,
-	}, nil
+	}, responseModelCheckAbortErr
 }
 
 func isSignatureRelatedError(respBody []byte) bool {

@@ -1111,6 +1111,8 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 	var firstTokenMs *int
 	clientDisconnect := false
 	streamFinished := false
+	// 后置校验中途拦截：终止错误事件已写出，带回已观测到的部分用量照常落库（免收客户费用）。
+	var responseModelCheckAbortErr error
 	if req.Stream {
 		var streamRes *geminiStreamResult
 		if renderWithAntigravity {
@@ -1119,7 +1121,10 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 			streamRes, err = s.handleStreamingResponse(ctx, c, resp, account, startTime, originalModel, mappedModel)
 		}
 		if err != nil {
-			return nil, err
+			if streamRes == nil || !geminiResponseModelCheckAbortKeepsUsage(err, streamRes.usage) {
+				return nil, err
+			}
+			responseModelCheckAbortErr = err
 		}
 		usage = streamRes.usage
 		firstTokenMs = streamRes.firstTokenMs
@@ -1156,7 +1161,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 	imageSize := normalizeOpenAIImageSizeTier(imageInputSize)
 	imageCount := resolveGeminiImageCount(c, originalModel, mappedModel)
 	// 客户端在收到结束分片前断开时只计已送达的图片：Claude 兼容流不向客户端转发图片。
-	if clientDisconnect && !streamFinished {
+	if (clientDisconnect && !streamFinished) || responseModelCheckAbortErr != nil {
 		imageCount = 0
 	}
 
@@ -1179,7 +1184,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 		ImageSize:                     imageSize,
 		ImageInputSize:                imageInputSize,
 		UpstreamPriceMultiplier:       VertexUpstreamPriceMultiplier(account, mappedModel, ""),
-	}, nil
+	}, responseModelCheckAbortErr
 }
 
 func isGeminiSignatureRelatedError(respBody []byte) bool {
@@ -1754,10 +1759,15 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 		observeGrounding = groundingQueries.observe
 	}
 
+	// 后置校验中途拦截：终止错误事件已写出，带回已观测到的部分用量照常落库（免收客户费用）。
+	var responseModelCheckAbortErr error
 	if stream {
 		streamRes, err := s.handleNativeStreamingResponse(ctx, c, resp, account, startTime, isOAuth, mappedModel, requestID, observeGrounding)
 		if err != nil {
-			return nil, err
+			if streamRes == nil || !geminiResponseModelCheckAbortKeepsUsage(err, streamRes.usage) {
+				return nil, err
+			}
+			responseModelCheckAbortErr = err
 		}
 		usage = streamRes.usage
 		firstTokenMs = streamRes.firstTokenMs
@@ -1805,8 +1815,8 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 	imageInputSize := s.extractImageInputSize(body)
 	imageSize := normalizeOpenAIImageSizeTier(imageInputSize)
 	imageCount := resolveGeminiImageCount(c, originalModel, mappedModel)
-	// 客户端在收到结束分片前断开时只计已送达的图片。
-	if clientDisconnect && !streamFinished {
+	// 客户端在收到结束分片前断开（或后置校验中途拦截）时只计已送达的图片。
+	if (clientDisconnect && !streamFinished) || responseModelCheckAbortErr != nil {
 		imageCount = observedGeminiImageOutputs(c)
 	}
 
@@ -1837,7 +1847,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 		ImageInputSize:                imageInputSize,
 		geminiGroundingQueryCount:     queryCount,
 		UpstreamPriceMultiplier:       VertexUpstreamPriceMultiplier(account, mappedModel, cachedContentLocation),
-	}, nil
+	}, responseModelCheckAbortErr
 }
 
 // checkErrorPolicyInLoop 在重试循环内对上游错误响应检查错误策略，resp 已重建可直接使用。
@@ -2479,6 +2489,14 @@ func (s *GeminiMessagesCompatService) handleStreamingResponseWithAntigravity(
 		},
 	}, geminiVertexResponseOptions)
 	if err != nil {
+		// 后置校验中途拦截：带回已观测到的部分用量，由 Forward 照常落库（免收客户费用）。
+		if geminiResponseModelCheckAbortKeepsUsage(err, usage) {
+			partial := &geminiStreamResult{usage: usage}
+			if streamRes != nil {
+				partial.firstTokenMs = streamRes.firstTokenMs
+			}
+			return partial, err
+		}
 		return nil, err
 	}
 	// 与 handleStreamingResponse 一致：客户端断开前没有可计费输出时按读取失败返回，不记零用量。

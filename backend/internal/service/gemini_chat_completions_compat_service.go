@@ -315,10 +315,15 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsOpenAI(
 	var firstTokenMs *int
 	clientDisconnect := false
 	streamFinished := false
+	// 后置校验中途拦截：终止错误帧已写出，带回已观测到的部分用量照常落库（免收客户费用）。
+	var responseModelCheckAbortErr error
 	if clientStream {
 		streamRes, err := s.handleOpenAIStreamingResponseFromGemini(ctx, c, resp, account, startTime, originalModel, mappedModel, account.Type == AccountTypeOAuth, opts)
 		if err != nil {
-			return nil, err
+			if streamRes == nil || !geminiResponseModelCheckAbortKeepsUsage(err, streamRes.usage) {
+				return nil, err
+			}
+			responseModelCheckAbortErr = err
 		}
 		usage = streamRes.usage
 		firstTokenMs = streamRes.firstTokenMs
@@ -363,8 +368,8 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsOpenAI(
 	if isImageGenerationModel(originalModel) {
 		imageCount = 1
 	}
-	// 客户端在收到结束分片前断开时只计已送达的图片：Chat 流不向客户端转发图片。
-	if clientDisconnect && !streamFinished {
+	// 客户端在收到结束分片前断开（或后置校验中途拦截）时只计已送达的图片：Chat 流不向客户端转发图片。
+	if (clientDisconnect && !streamFinished) || responseModelCheckAbortErr != nil {
 		imageCount = 0
 	}
 
@@ -385,7 +390,7 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsOpenAI(
 		ClientDisconnect: clientDisconnect,
 
 		UpstreamPriceMultiplier: VertexUpstreamPriceMultiplier(account, mappedModel, ""),
-	}, nil
+	}, responseModelCheckAbortErr
 }
 
 func (s *GeminiMessagesCompatService) buildGeminiChatCompletionsUpstreamRequestFunc(
@@ -796,7 +801,7 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 					// 判定在本 chunk 的任何事件写出之前；首个 chunk 不一致时什么都没写，可换号。
 					if gateErr := responseModelCheckStreamGate(observer); gateErr != nil {
 						return streamResult(), resolveGeminiStreamResponseModelViolation(c, gateErr, semanticEventForwarded, func(c *gin.Context, status int, message string) {
-							writeGeminiOpenAIStreamTerminalError(c, opts.protocol, status, message)
+							writeGeminiOpenAIStreamResponseModelAbort(c, opts.protocol, status, message)
 						})
 					}
 					if statusCode, errorBody, isError := geminiStreamErrorPayload(rawBytes); isError {
@@ -1068,6 +1073,12 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 }
 
 func writeChatCompletionsStreamTerminalError(c *gin.Context, statusCode int, message string) {
+	writeChatCompletionsStreamTerminalErrorFrame(c, statusCode, message, true)
+}
+
+// writeChatCompletionsStreamTerminalErrorFrame 写 Chat Completions 流内错误帧；withDone 决定
+// 是否在错误帧后补 data: [DONE]（后置校验中途拦截不补，与 OpenAI Chat 中途中断口径一致）。
+func writeChatCompletionsStreamTerminalErrorFrame(c *gin.Context, statusCode int, message string, withDone bool) {
 	if c == nil || c.Writer == nil {
 		return
 	}
@@ -1084,7 +1095,11 @@ func writeChatCompletionsStreamTerminalError(c *gin.Context, statusCode int, mes
 	c.Header("Connection", "keep-alive")
 	c.Header("X-Accel-Buffering", "no")
 	payload, _ := json.Marshal(map[string]any{"error": map[string]any{"type": errorType, "message": message}})
-	_, _ = fmt.Fprintf(c.Writer, "data: %s\n\ndata: [DONE]\n\n", payload)
+	if withDone {
+		_, _ = fmt.Fprintf(c.Writer, "data: %s\n\ndata: [DONE]\n\n", payload)
+	} else {
+		_, _ = fmt.Fprintf(c.Writer, "data: %s\n\n", payload)
+	}
 	c.Writer.Flush()
 	MarkResponseCommitted(c)
 }

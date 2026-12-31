@@ -375,6 +375,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 	upstreamPassthroughModel := ""
 	imageCount := 0
 	var imageOutputSizes []string
+	var responseModelCheckAbortErr error
 	for {
 		actualModel := strings.TrimSpace(gjson.GetBytes(body, "model").String())
 		if actualModel == "" {
@@ -480,6 +481,11 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 
 		if reqStream {
 			result, handleErr := s.handleStreamingResponsePassthrough(ctx, resp, c, account, startTime, reqModel, actualModel)
+			if handleErr != nil && IsResponseModelCheckAborted(handleErr) && result != nil && openAIUsageHasTokens(result.usage) {
+				// 后置校验中途拦截：response.failed 已写出，带回已观测到的部分用量照常落库（免收客户费用）。
+				responseModelCheckAbortErr = handleErr
+				handleErr = nil
+			}
 			if handleErr != nil {
 				if retryBody, _, retry := s.applyOpenAIPassthroughCompactFallbackFromSignal(
 					c, account, requestedModel, body, handleErr, compactModelFallbackRetried, resp,
@@ -574,7 +580,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		forwardResult.ImageOutputSizes = imageOutputSizes
 		forwardResult.BillingModel = imageBillingModel
 	}
-	return forwardResult, nil
+	return forwardResult, responseModelCheckAbortErr
 }
 
 func (s *OpenAIGatewayService) buildUpstreamRequestOpenAIPassthrough(
@@ -2692,7 +2698,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 			if gateErr := responseModelCheckStreamGate(observer); gateErr != nil {
 				stopKeepalive()
 				outputStarted := openAIStreamClientOutputStarted(c, clientOutputStarted)
-				return responseModelCheckReturn(resultWithUsage(), resolveOpenAIStreamResponseModelViolation(c, gateErr, outputStarted, func(_ int, message string) {
+				rmcErr := resolveOpenAIStreamResponseModelViolation(c, gateErr, outputStarted, func(_ int, message string) {
 					if clientDisconnected || failureDelivered {
 						return
 					}
@@ -2704,7 +2710,12 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 					failureDelivered = true
 					flushPending = true
 					flushPendingOutput()
-				}))
+				})
+				if IsResponseModelCheckAborted(rmcErr) {
+					// 被拦截事件（模型中途改口时通常是终止事件）未写给客户端，但带着上游已计量的 usage：并入部分用量。
+					s.parseSSEUsageBytesWithType(dataBytes, rawEventType, usage)
+				}
+				return responseModelCheckReturn(resultWithUsage(), rmcErr)
 			}
 			if needModelReplace {
 				line = s.replaceModelInSSELine(line, mappedModel, originalModel)

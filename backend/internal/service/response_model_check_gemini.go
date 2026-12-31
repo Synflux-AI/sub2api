@@ -37,6 +37,13 @@ func resolveGeminiStreamResponseModelViolation(c *gin.Context, gateErr error, ou
 	}
 }
 
+// geminiResponseModelCheckAbortKeepsUsage 报告流式转发返回的错误是否为后置校验中途拦截、且已观测到
+// 上游计量的 token：是则 Forward 带着部分用量组装结果，与该错误一并返回，由 handler 照常落库
+// （结束原因带免单标记，免收客户费用）。其余错误（含换号错误）一律不带结果，保持原有口径。
+func geminiResponseModelCheckAbortKeepsUsage(err error, usage *ClaudeUsage) bool {
+	return IsResponseModelCheckAborted(err) && usage.hasObservedTokens()
+}
+
 // geminiCollectResponseModelCheck 用于「收集完整上游流再整包写出」的路径：逐 chunk 观测后调用，
 // 发现需要拦截的不一致立即返回换号错误，不必等上游生成完；仅记录时返回 nil。
 func geminiCollectResponseModelCheck(c *gin.Context, observer *upstreamResponseModelObserver) *UpstreamFailoverError {
@@ -51,6 +58,16 @@ func geminiCollectResponseModelCheck(c *gin.Context, observer *upstreamResponseM
 // writeGeminiNativeStreamResponseModelAbort 适配 writeGeminiNativeStreamTerminalError 的签名。
 func writeGeminiNativeStreamResponseModelAbort(c *gin.Context, _ int, message string) {
 	writeGeminiNativeStreamTerminalError(c, message)
+}
+
+// writeGeminiOpenAIStreamResponseModelAbort 是 Gemini→Chat/Responses 兼容流的后置校验中途拦截终止帧：
+// Responses 沿用流内 error 事件；Chat 只写错误帧、不补 data: [DONE]，避免客户端把中断当成正常结束。
+func writeGeminiOpenAIStreamResponseModelAbort(c *gin.Context, protocol geminiOpenAIProtocol, status int, message string) {
+	if protocol == geminiOpenAIProtocolResponses {
+		writeResponsesStreamTerminalError(c, status, message)
+		return
+	}
+	writeChatCompletionsStreamTerminalErrorFrame(c, status, message, false)
 }
 
 // writeGeminiInteractionsStreamTerminalError 写 Interactions 流内终止错误事件，格式与上游

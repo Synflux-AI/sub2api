@@ -339,17 +339,23 @@ func (s *GeminiMessagesCompatService) ForwardInteractions(
 	interactionFailed := false
 	var interactionID string
 	var terminalPayload []byte
+	// 后置校验中途拦截：终止错误事件已写出，带回已观测到的部分用量照常落库（免收客户费用）。
+	var responseModelCheckAbortErr error
 
 	if stream && strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
 		streamRes, err := s.handleInteractionsStreamingResponse(c, resp, startTime, account, requestID)
 		if err != nil {
-			return nil, "", err
+			if streamRes == nil || !geminiResponseModelCheckAbortKeepsUsage(err, streamRes.usage) {
+				return nil, "", err
+			}
+			responseModelCheckAbortErr = err
 		}
 		usage = streamRes.usage
 		firstTokenMs = streamRes.firstTokenMs
 		clientDisconnect = streamRes.clientDisconnect
 		streamFinished = streamRes.finished
-		interactionFailed = streamRes.failed
+		// 中途拦截的交互不可续接：按失败处理，不回传 interaction id，也不按终态推断图片数。
+		interactionFailed = streamRes.failed || responseModelCheckAbortErr != nil
 		interactionID = streamRes.interactionID
 		terminalPayload = streamRes.lastInteractionBody
 	} else {
@@ -395,7 +401,7 @@ func (s *GeminiMessagesCompatService) ForwardInteractions(
 		ImageSize:                     imageSize,
 		ImageInputSize:                imageInputSize,
 		UpstreamPriceMultiplier:       VertexUpstreamPriceMultiplier(account, mappedModel, ""),
-	}, interactionID, nil
+	}, interactionID, responseModelCheckAbortErr
 }
 
 func (s *GeminiMessagesCompatService) handleInteractionsNonStreamingResponse(
