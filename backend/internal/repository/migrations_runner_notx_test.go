@@ -423,3 +423,13 @@ func TestContentModerationTraceIndexRetry(t *testing.T) {
 	require.NoError(t, prepareNonTransactionalMigration(context.Background(), db, moderationTraceIDIndexMigration))
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+func TestContentModerationSessionKeyIndexRetry(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	mock.ExpectQuery("SELECT EXISTS").WithArgs(moderationSessionKeyIndex).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
+	mock.ExpectExec("DROP INDEX CONCURRENTLY IF EXISTS idx_content_moderation_logs_session_key_created_at").WillReturnResult(sqlmock.NewResult(0, 0))
+	require.NoError(t, prepareNonTransactionalMigration(context.Background(), db, moderationSessionKeyIndexMigration))
+	require.NoError(t, mock.ExpectationsWereMet())
+}

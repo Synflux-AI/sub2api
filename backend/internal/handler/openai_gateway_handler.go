@@ -3521,10 +3521,10 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 
 	// The first response.create frame is available here, so explicit IDs are
 	// checked directly and body-derived sessions use the coarse scope gate.
-	if cyberBlockKey := h.findBlockedCyberSessionForAPIKey(c, apiKey, firstMessage); cyberBlockKey != "" {
+	if cyberBlockHit := h.findBlockedCyberSessionForAPIKey(c, apiKey, firstMessage); cyberBlockHit != nil && cyberBlockHit.Key != "" {
 		writeCyberSessionBlockedWSError(c.Request.Context(), wsConn)
 		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "session blocked by cyber-security policy")
-		h.enqueueCyberSessionBlockedOpsEntry(c, apiKey, reqModel, cyberBlockKey)
+		h.enqueueCyberSessionBlockedOpsEntry(c, apiKey, reqModel, cyberBlockHit)
 		return
 	}
 	cyberBlockedThisConn := false
@@ -5400,6 +5400,7 @@ type cyberPolicyOpsErrorMeta struct {
 	ClientIP         string
 	CreatedAt        time.Time
 	SessionBlockKey  string
+	SessionBlockHit  *service.CyberSessionBlockHit
 	// 请求属性与总耗时在请求内同步快照（落库在异步 goroutine 里）。
 	RequestAttributes service.OpsRequestAttributes
 	DurationMs        *int
@@ -5466,6 +5467,18 @@ func buildCyberPolicyOpsErrorEntry(meta cyberPolicyOpsErrorMeta, mark *service.C
 // 双语单串：网关客户端面向中英用户，且本错误无 i18n 协商通道。
 const cyberSessionBlockedClientMsg = "该会话已被网络安全策略屏蔽，请开启新会话 / This session is blocked by cyber-security policy, please start a new session"
 
+type cyberSessionBlockedOpsBody struct {
+	SessionBlockKey string `json:"session_block_key,omitempty"`
+	MatchBy         string `json:"match_by,omitempty"`
+	SourceTraceID   string `json:"source_trace_id,omitempty"`
+	SourceRequestID string `json:"source_request_id,omitempty"`
+	SourceAction    string `json:"source_action,omitempty"`
+	SourceCategory  string `json:"source_category,omitempty"`
+	SourceModel     string `json:"source_model,omitempty"`
+	SourceAt        string `json:"source_at,omitempty"`
+	SourceSessionID string `json:"source_session_id,omitempty"`
+}
+
 // buildCyberSessionBlockedOpsEntry builds the ops_error_logs entry for a request
 // rejected locally by the cyber session block (F5a). Distinct error_type from
 // upstream `cyber_policy`; never feeds moderation logs / violation counting
@@ -5503,8 +5516,32 @@ func buildCyberSessionBlockedOpsEntry(meta cyberPolicyOpsErrorMeta) *service.Ops
 		DurationMs:           meta.DurationMs,
 		OpsRequestAttributes: meta.RequestAttributes,
 	}
-	if meta.SessionBlockKey != "" {
+	if meta.SessionBlockHit != nil && (meta.SessionBlockHit.MatchBy != "" || meta.SessionBlockHit.Source != nil) {
+		body := cyberSessionBlockedOpsBody{
+			SessionBlockKey: meta.SessionBlockHit.Key,
+			MatchBy:         meta.SessionBlockHit.MatchBy,
+		}
+		if body.SessionBlockKey == "" {
+			body.SessionBlockKey = meta.SessionBlockKey
+		}
+		if src := meta.SessionBlockHit.Source; src != nil {
+			body.SourceTraceID = src.TraceID
+			body.SourceRequestID = src.RequestID
+			body.SourceAction = src.Action
+			body.SourceCategory = src.Category
+			body.SourceModel = src.Model
+			body.SourceAt = src.OccurredAt
+			body.SourceSessionID = src.SessionID
+		}
+		if raw, err := json.Marshal(body); err == nil {
+			entry.ErrorBody = string(raw)
+		} else if body.SessionBlockKey != "" {
+			entry.ErrorBody = "session_block_key=" + body.SessionBlockKey
+		}
+	} else if meta.SessionBlockKey != "" {
 		entry.ErrorBody = "session_block_key=" + meta.SessionBlockKey
+	} else if meta.SessionBlockHit != nil && meta.SessionBlockHit.Key != "" {
+		entry.ErrorBody = "session_block_key=" + meta.SessionBlockHit.Key
 	}
 	if meta.UserID > 0 {
 		entry.UserID = &meta.UserID
@@ -5600,12 +5637,12 @@ func (h *OpenAIGatewayHandler) rejectIfCyberSessionBlocked(c *gin.Context, apiKe
 	if enabled, _ := h.gatewayService.CyberSessionBlockRuntime(c.Request.Context()); !enabled {
 		return false
 	}
-	key := h.findBlockedCyberSessionForAPIKey(c, apiKey, body)
-	if key == "" {
+	hit := h.findBlockedCyberSessionForAPIKey(c, apiKey, body)
+	if hit == nil || hit.Key == "" {
 		return false
 	}
 	writeCyberSessionBlockedResponse(c, format)
-	h.enqueueCyberSessionBlockedOpsEntry(c, apiKey, model, key)
+	h.enqueueCyberSessionBlockedOpsEntry(c, apiKey, model, hit)
 	return true
 }
 
@@ -5625,9 +5662,9 @@ func buildCyberSessionBlock(apiKeyID int64, c *gin.Context, body []byte) service
 	return block
 }
 
-func findBlockedCyberSessionKey(ctx context.Context, gatewayService *service.OpenAIGatewayService, apiKeyID int64, c *gin.Context, body []byte) string {
+func findBlockedCyberSessionKey(ctx context.Context, gatewayService *service.OpenAIGatewayService, apiKeyID int64, c *gin.Context, body []byte) *service.CyberSessionBlockHit {
 	if gatewayService == nil {
-		return ""
+		return nil
 	}
 	clientIP, userAgent := "", ""
 	if c != nil {
@@ -5646,15 +5683,21 @@ func cyberSessionScopeKey(apiKeyID int64, c *gin.Context) string {
 
 // enqueueCyberSessionBlockedOpsEntry captures request meta and enqueues the
 // ops_error_logs entry for a locally blocked request.
-func (h *OpenAIGatewayHandler) enqueueCyberSessionBlockedOpsEntry(c *gin.Context, apiKey *service.APIKey, model string, sessionBlockKey string) {
+func (h *OpenAIGatewayHandler) enqueueCyberSessionBlockedOpsEntry(c *gin.Context, apiKey *service.APIKey, model string, hit *service.CyberSessionBlockHit) {
 	if h.opsService == nil {
 		return
+	}
+	sessionBlockKey := ""
+	if hit != nil {
+		sessionBlockKey = hit.Key
 	}
 	// The dedicated cyber_session_blocked entry owns Ops semantics for this
 	// request; suppress the generic middleware record of the same 403 response.
 	c.Set(opsDedicatedErrorRecordedKey, true)
 	meta := cyberPolicyOpsErrorMeta{
-		Model: model, InboundEndpoint: GetInboundEndpoint(c), CreatedAt: time.Now(), SessionBlockKey: sessionBlockKey,
+		Model: model, InboundEndpoint: GetInboundEndpoint(c), CreatedAt: time.Now(),
+		SessionBlockKey:   sessionBlockKey,
+		SessionBlockHit:   hit,
 		RequestAttributes: service.GetOpsRequestAttributes(c), DurationMs: service.OpsRequestElapsedMs(c),
 	}
 	meta.RequestID = c.Writer.Header().Get("X-Request-Id")
@@ -5802,21 +5845,6 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 		RequestAttributes: service.GetOpsRequestAttributes(c),
 		DurationMs:        service.OpsRequestElapsedMs(c),
 	}
-	cyberLogOnly := h.cyberPolicyLogOnly(c, apiKey, model)
-	if mark.Code == "content_policy" && !cyberLogOnly {
-		cmSvc.CooldownUpstreamSession(requestCtx, service.ContentModerationCheckInput{
-			APIKeyID: apiKeyID, UserID: userID, GroupID: groupID, AccountID: accountID,
-			Model: model, ClientSessionID: headerSessionID, Body: cyberBlockBody,
-		})
-	}
-	if gwSvc != nil && apiKey != nil && !cyberLogOnly && mark.Code != "content_policy" {
-		block := buildCyberSessionBlock(apiKey.ID, c, cyberBlockBody)
-		if len(block.Keys) > 0 {
-			blockCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-			gwSvc.MarkCyberSessionBlocked(blockCtx, block)
-			cancel()
-		}
-	}
 	// Snapshot the correlation-carrying context before the goroutine starts: gin
 	// pools *gin.Context and reassigns c.Request, so reading it later could
 	// observe another request. WithoutCancel keeps the values after the request
@@ -5827,6 +5855,7 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 	} else {
 		correlationCtx = service.WithClientContentMeta(correlationCtx, contentMeta)
 	}
+	traceID := service.ModerationTraceID(correlationCtx, "", requestID)
 	promptExcerpt := service.ExtractPostModerationAuditText(
 		service.InferContentModerationProtocol(inboundEndpoint, cyberBlockBody),
 		cyberBlockBody,
@@ -5834,6 +5863,33 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 	recordProvider := mark.EffectiveProvider(accountPlatform)
 	recordAction := mark.EffectiveAction()
 	recordCategory := mark.EffectiveCategory()
+	cyberLogOnly := h.cyberPolicyLogOnly(c, apiKey, model)
+	var sessionKey string
+	if mark.Code == "content_policy" && !cyberLogOnly && cmSvc != nil {
+		sessionKey = cmSvc.CooldownUpstreamSession(requestCtx, service.ContentModerationCheckInput{
+			TraceID: traceID, RequestID: requestID,
+			APIKeyID: apiKeyID, UserID: userID, GroupID: groupID, AccountID: accountID,
+			Model: model, ClientSessionID: headerSessionID, Body: cyberBlockBody,
+		})
+	}
+	if gwSvc != nil && apiKey != nil && !cyberLogOnly && mark.Code != "content_policy" {
+		block := buildCyberSessionBlock(apiKey.ID, c, cyberBlockBody)
+		if len(block.Keys) > 0 {
+			block.Source = &service.CyberSessionBlockSource{
+				TraceID:    traceID,
+				RequestID:  requestID,
+				Action:     recordAction,
+				Category:   recordCategory,
+				Model:      model,
+				OccurredAt: time.Now().UTC().Format(time.RFC3339Nano),
+				SessionID:  sessionID,
+			}
+			sessionKey = "cyber:" + block.Keys[0]
+			blockCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+			gwSvc.MarkCyberSessionBlocked(blockCtx, block)
+			cancel()
+		}
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -5841,7 +5897,8 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 			cmSvc.RecordCyberPolicyEvent(ctx, service.CyberPolicyRecordInput{
 				PenaltyID:       penaltyID,
 				ContentBlocked:  mark.Code == "content_policy",
-				TraceID:         service.ModerationTraceID(correlationCtx, "", requestID),
+				TraceID:         traceID,
+				SessionKey:      sessionKey,
 				LogOnly:         cyberLogOnly,
 				RequestID:       requestID,
 				UserID:          userID,

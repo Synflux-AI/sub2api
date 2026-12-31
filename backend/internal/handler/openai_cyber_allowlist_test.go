@@ -83,7 +83,7 @@ func testCyberLogOnlySession(t *testing.T, settings map[string]string) {
 	}
 	matched, err := store.FindCyberSessionBlocked(ctx, transcriptKeys)
 	require.NoError(t, err)
-	require.Empty(t, matched, "the cyber response must not write new transcript blocks")
+	require.Nil(t, matched, "the cyber response must not write new transcript blocks")
 	require.NoError(t, harness.clientConn.Write(ctx, coderws.MessageText, payload))
 	_, event, err = harness.clientConn.Read(ctx)
 	require.NoError(t, err)

@@ -308,7 +308,19 @@ func TestOpsErrorLoggerMiddleware_DedicatedCyberSessionBlockRecordsExactlyOnce(t
 	router := gin.New()
 	router.Use(OpsErrorLoggerMiddleware(ops))
 	router.POST("/v1/responses", func(c *gin.Context) {
-		h.enqueueCyberSessionBlockedOpsEntry(c, apiKey, "gpt-test", "session-block-hash")
+		h.enqueueCyberSessionBlockedOpsEntry(c, apiKey, "gpt-test", &service.CyberSessionBlockHit{
+			Key:     "session-block-hash",
+			MatchBy: service.CyberSessionBlockMatchByExplicit,
+			Source: &service.CyberSessionBlockSource{
+				TraceID:    "trace-src",
+				RequestID:  "req-src",
+				Action:     service.ContentModerationActionCyberPolicy,
+				Category:   "cyber_policy",
+				Model:      "gpt-test",
+				OccurredAt: "2026-12-31T10:00:00Z",
+				SessionID:  "sess-1",
+			},
+		})
 		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{
 			"type": "permission_error", "code": "session_blocked_by_cyber_policy", "message": "blocked",
 		}})
@@ -322,6 +334,9 @@ func TestOpsErrorLoggerMiddleware_DedicatedCyberSessionBlockRecordsExactlyOnce(t
 	job := <-opsErrorLogQueue
 	require.Equal(t, "cyber_policy_session_blocked", job.entry.ErrorType)
 	require.Equal(t, http.StatusForbidden, job.entry.StatusCode)
+	require.Contains(t, job.entry.ErrorBody, `"session_block_key":"session-block-hash"`)
+	require.Contains(t, job.entry.ErrorBody, `"source_session_id":"sess-1"`)
+	require.NotContains(t, job.entry.ErrorBody, "[REDACTED]")
 }
 
 func TestOpsErrorLoggerMiddleware_OrdinaryPermissionStillRecords(t *testing.T) {

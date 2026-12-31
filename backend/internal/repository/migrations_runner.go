@@ -61,6 +61,8 @@ const usageLogsUpstreamModelMismatchIndexMigration = "195_add_usage_log_upstream
 const usageLogsUpstreamModelMismatchIndex = "idx_usage_logs_upstream_model_mismatch_created_at"
 const moderationTraceIDIndexMigration = "265_content_moderation_trace_id_index_notx.sql"
 const moderationTraceIDIndex = "idx_content_moderation_logs_trace_id"
+const moderationSessionKeyIndexMigration = "276_content_moderation_session_key_index_notx.sql"
+const moderationSessionKeyIndex = "idx_content_moderation_logs_session_key_created_at"
 
 const opsSystemLogsTraceIDIndexMigration = "221_add_ops_system_logs_trace_id_index_notx.sql"
 const opsSystemLogsTraceIDIndex = "idx_ops_system_logs_trace_id"
@@ -311,6 +313,8 @@ func prepareNonTransactionalMigration(ctx context.Context, db migrationConnectio
 		return dropInvalidIndexIfPresent(ctx, db, usageLogsUpstreamModelMismatchIndex)
 	case moderationTraceIDIndexMigration:
 		return dropInvalidIndexIfPresent(ctx, db, moderationTraceIDIndex)
+	case moderationSessionKeyIndexMigration:
+		return dropInvalidIndexIfPresent(ctx, db, moderationSessionKeyIndex)
 	case opsSystemLogsTraceIDIndexMigration:
 		return dropInvalidIndexIfPresent(ctx, db, opsSystemLogsTraceIDIndex)
 	case usageLogsEffectiveModelIndexesMigration:
