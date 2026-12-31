@@ -146,6 +146,9 @@ func (s *GatewayService) ForwardAsResponses(
 		proxyURL = account.Proxy.URL()
 	}
 
+	// 后置校验以「发给上游的模型」为基准，必须在出站前登记。
+	SetOpsUpstreamModel(c, mappedModel)
+
 	// 10. Build and send the request, recovering a concurrent token rotation once.
 	var upstreamReq *http.Request
 	var forwardedBody []byte
@@ -620,6 +623,10 @@ func (s *GatewayService) handleResponsesBufferedStreamingResponse(
 		}
 
 		observer.ObserveAnthropic([]byte(payload))
+		// 整包转换前不向客户端写任何字节，拦截一律换号。
+		if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+			return nil, failoverErr
+		}
 		MarkClaudeRefusalPayload(c, "", []byte(payload), &usage)
 		streamStatus.observe(&event, payload)
 		if streamStatus.upstreamErrType != "" {
@@ -779,6 +786,7 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 	var firstTokenMs *int
 	firstChunk := true
 	writerSizeBeforeStream := c.Writer.Size()
+	var rmcViolation *ResponseModelViolation
 
 	stream := newAnthropicCompatStream(s.cfg, c, resp, "forward_as_responses", requestID)
 	defer stream.stop()
@@ -924,6 +932,10 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 			}
 
 			observer.ObserveAnthropic(payload)
+			if err := responseModelCheckStreamGate(observer); err != nil {
+				rmcViolation = responseModelViolationFromError(err)
+				break
+			}
 			MarkClaudeRefusalPayload(c, "", payload, &usage)
 			stream.observe(&event, string(payload))
 			if stream.upstreamErrType != "" {
@@ -931,9 +943,20 @@ func (s *GatewayService) handleResponsesStreamingResponse(
 			}
 			processEvent(&event)
 		}
-		if stream.upstreamErrType != "" {
+		if stream.upstreamErrType != "" || rmcViolation != nil {
 			break
 		}
+	}
+
+	if rmcViolation != nil {
+		// 上游 ping 不产生 Responses 事件，本路径也没有本机心跳，写出即语义内容。
+		outputStarted := IsResponseCommitted(c) || !streamOnlyWroteKeepalive(c, writerSizeBeforeStream, 0)
+		return finishAnthropicCompatResponseModelViolation(c, rmcViolation, outputStarted, resultWithUsage(), func(status int, message string) {
+			writeAnthropicCompatResponsesStreamFailure(c, state, clientToolRestorer, &anthropicCompatStreamFailure{
+				err: ErrResponseModelCheckAborted, errType: "api_error", message: message,
+			})
+			MarkOpsStreamError(c, "api_error", message, status)
+		})
 	}
 
 	flushToolNameCarry(c, c.Writer.Size() != writerSizeBeforeStream, toolNameRestorer, processEvent)

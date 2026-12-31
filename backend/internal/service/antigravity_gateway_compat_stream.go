@@ -477,6 +477,11 @@ func (s *AntigravityGatewayService) handleAntigravityCompatStreamWithTiming(
 			}
 			resetAntigravityCompatTimer(timeoutTimer, timeout)
 			s.observeAntigravityGeminiSSELine(c, event.line)
+			// 判定在本行转换出的事件写给客户端之前；首字前保活 ping 与尚在 pendingEvents
+			// 里的事件都不算交付，仍可换号。
+			if v := responseModelViolationFromError(responseModelCheckStreamGate(upstreamResponseModelObserverFromContext(c))); v != nil {
+				return session.collectResult(false), handleAntigravityCompatStreamResponseModelViolation(c, adapter, writer, v, session.meaningfulData)
+			}
 			if statusCode, errorBody, message, isError := s.antigravityCompatStreamLineError(event.line); isError {
 				if ruleErr := s.antigravityStreamErrorHandlingRuleOverride(
 					ctx, c, account, resp.Header, statusCode, errorBody, reqModel, message, false, session.semanticOutput,
