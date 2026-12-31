@@ -370,6 +370,9 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		logger.CtxPrintf(ctx, "service.gateway", "Model mapping applied: %s -> %s (account: %s, source=%s)", originalModel, mappedModel, account.Name, mappingSource)
 	}
 
+	// 后置校验以「发给上游的模型」为基准，必须在出站前登记。
+	SetOpsUpstreamModel(c, reqModel)
+
 	if s.shouldInjectAnthropicCacheTTL1h(ctx, account) {
 		if err := replaceBody(injectAnthropicCacheControlTTL1h(body)); err != nil {
 			return nil, err
@@ -1009,6 +1012,9 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	if reqStream {
 		writerSizeBeforeStream := c.Writer.Size()
 		streamResult, err := s.handleStreamingResponse(ctx, resp, c, account, startTime, originalModel, reqModel, shouldMimicClaudeCode)
+		if result, rmcErr, handled := s.handleAnthropicStreamResponseModelViolation(c, resp, streamResult, err, writerSizeBeforeStream, originalModel, mappedModel, startTime); handled {
+			return result, rmcErr
+		}
 		var sseErr *sseStreamErrorEventError
 		if err != nil && errors.As(err, &sseErr) {
 			keepaliveBytes := 0
@@ -1076,6 +1082,9 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 					resp = retryResp
 					writerSizeBeforeStream = c.Writer.Size()
 					streamResult, err = s.handleStreamingResponse(ctx, resp, c, account, startTime, originalModel, reqModel, shouldMimicClaudeCode)
+					if result, rmcErr, handled := s.handleAnthropicStreamResponseModelViolation(c, resp, streamResult, err, writerSizeBeforeStream, originalModel, mappedModel, startTime); handled {
+						return result, rmcErr
+					}
 					sseErr = nil
 					if err != nil && errors.As(err, &sseErr) {
 						keepaliveBytes = 0

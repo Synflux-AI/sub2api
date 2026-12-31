@@ -299,3 +299,38 @@ func int64PtrIfPositive(v int64) *int64 {
 	}
 	return &v
 }
+
+// ResponseModelViolationError 由流式处理循环在发现需要拦截的不一致时返回；外层知道
+// 「是否已向客户端交付语义内容」，据此调用 ResolveResponseModelViolation 决定换号或中断。
+type ResponseModelViolationError struct {
+	Violation *ResponseModelViolation
+}
+
+func (e *ResponseModelViolationError) Error() string { return "response model mismatch" }
+
+// responseModelCheckStreamGate 在流式路径每次喂入观测器之后调用：
+//   - 没有新的不一致：返回 nil；
+//   - 仅记录（观察模式或规则未勾选拦截）：写日志后返回 nil，流照常继续；
+//   - 需要拦截：返回 *ResponseModelViolationError，调用方停止转发并交给外层处置。
+func responseModelCheckStreamGate(observer *upstreamResponseModelObserver) error {
+	v := observer.TakeResponseModelViolation()
+	if v == nil {
+		return nil
+	}
+	if !v.Block {
+		recordResponseModelCheckEvent(observer.check.c, v, ResponseModelCheckStageObserve)
+		return nil
+	}
+	return &ResponseModelViolationError{Violation: v}
+}
+
+// responseModelCheckBeforeOutput 用于尚未向客户端写任何字节的路径（非流式、整包转换）：
+// 需要拦截时返回换号错误，否则（含仅记录）返回 nil。
+func responseModelCheckBeforeOutput(c *gin.Context) *UpstreamFailoverError {
+	v := takeResponseModelViolation(c)
+	if v == nil {
+		return nil
+	}
+	_, failoverErr := ResolveResponseModelViolation(c, v, false)
+	return failoverErr
+}
