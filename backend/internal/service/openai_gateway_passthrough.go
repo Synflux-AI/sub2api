@@ -2703,7 +2703,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 						return
 					}
 					pendingLines = pendingLines[:0]
-					if _, err := fmt.Fprint(w, buildOpenAIResponsesModelCheckFailedSSE(responseID, originalModel, createdAtTracker.Value(), 0, message)); err != nil {
+					if _, err := fmt.Fprint(w, buildOpenAIResponsesModelCheckFailedSSE(responseID, originalModel, createdAtTracker.Value(), openAIBlockedEventSequenceNumber(dataBytes), message)); err != nil {
 						clientDisconnected = true
 						return
 					}

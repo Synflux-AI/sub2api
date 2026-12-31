@@ -285,10 +285,20 @@ func (s *AntigravityGatewayService) handleGeminiStreamingResponse(c *gin.Context
 			s.observeAntigravityGeminiSSELine(c, line)
 			// 心跳与空行不计入 failoverUnsafeOutputForwarded，首个 chunk 模型不一致时仍可换号。
 			if gateErr := responseModelCheckStreamGate(upstreamResponseModelObserverFromContext(c)); gateErr != nil {
-				return &antigravityStreamResult{usage: usage, firstTokenMs: firstTokenMs},
-					resolveGeminiStreamResponseModelViolation(c, gateErr, failoverUnsafeOutputForwarded, func(_ *gin.Context, _ int, message string) {
-						sendErrorEvent(message)
-					})
+				rmcErr := resolveGeminiStreamResponseModelViolation(c, gateErr, failoverUnsafeOutputForwarded, func(_ *gin.Context, _ int, message string) {
+					sendErrorEvent(message)
+				})
+				if IsResponseModelCheckAborted(rmcErr) {
+					// 被拦截 chunk 未写给客户端，但带着上游累计的 usageMetadata：中途拦截时并入部分用量。
+					if data, ok := extractOpenAISSEDataLine(line); ok {
+						if inner, parseErr := s.unwrapV1InternalResponse([]byte(strings.TrimSpace(data))); parseErr == nil && inner != nil {
+							if u := counters.observe(inner); u != nil {
+								usage = u
+							}
+						}
+					}
+				}
+				return &antigravityStreamResult{usage: usage, firstTokenMs: firstTokenMs}, rmcErr
 			}
 			trimmed := strings.TrimRight(line, "\r\n")
 			if strings.HasPrefix(trimmed, "data:") {
@@ -1331,10 +1341,18 @@ func streamGeminiSSEAsClaude(c *gin.Context, resp *http.Response, startTime time
 				hooks.observeLine(ev.line)
 				// 判定在本行转换出的 Claude 事件写出之前；只写过 ping 心跳仍可换号。
 				if gateErr := responseModelCheckStreamGate(upstreamResponseModelObserverFromContext(c)); gateErr != nil {
-					return &antigravityStreamResult{usage: finishUsage(), firstTokenMs: firstTokenMs},
-						resolveGeminiStreamResponseModelViolation(c, gateErr, failoverUnsafeOutputForwarded, func(_ *gin.Context, _ int, message string) {
-							sendErrorEvent(message)
-						})
+					rmcErr := resolveGeminiStreamResponseModelViolation(c, gateErr, failoverUnsafeOutputForwarded, func(_ *gin.Context, _ int, message string) {
+						sendErrorEvent(message)
+					})
+					if IsResponseModelCheckAborted(rmcErr) {
+						// 被拦截 chunk 未写给客户端，但带着上游累计的 usageMetadata：中途拦截时并入部分用量。
+						if data, ok := extractOpenAISSEDataLine(ev.line); ok {
+							if observed := counters.observeEnvelope([]byte(strings.TrimSpace(data))); observed != nil {
+								cumulativeUsage = observed
+							}
+						}
+					}
+					return &antigravityStreamResult{usage: finishUsage(), firstTokenMs: firstTokenMs}, rmcErr
 				}
 			}
 			if data, ok := extractOpenAISSEDataLine(ev.line); ok {

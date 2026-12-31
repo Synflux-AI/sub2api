@@ -1237,6 +1237,10 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				if !clientDisconnected {
 					_ = writeClientMessage(buildOpenAIWSResponseModelCheckFailedEvent(responseID, originalModel))
 				}
+				// 被拦截事件（模型中途改口时通常是终止事件）未写给客户端，但带着上游已计量的 usage：并入本轮用量。
+				if openAIWSMessageShouldParseUsage(eventType, upstreamMessage) {
+					parseOpenAIWSResponseUsageFromCompletedEvent(upstreamMessage, &usage)
+				}
 				return buildTurnResult("response.failed"), wrapOpenAIWSIngressTurnError("response_model_check", newOpenAIWSResponseModelCheckAbortError(), true)
 			}
 			if eventType != "" {

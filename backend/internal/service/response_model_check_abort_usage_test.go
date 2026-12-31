@@ -404,3 +404,42 @@ func TestOpenAIWSPassthroughAbortReportsTurnPartialUsage(t *testing.T) {
 		t.Fatal("passthrough turn was not reported")
 	}
 }
+
+// ── OpenAI Responses 上游 → Chat / Messages 桥：usage 只在被拦截的终止事件里 ──
+
+//nolint:staticcheck // 测试辅助函数按「结果、错误、副产物」顺序返回，便于断言
+func runOpenAIBridgeForwardRMC(t *testing.T, messages bool) (*OpenAIForwardResult, error, *httptest.ResponseRecorder, *gin.Context) {
+	t.Helper()
+	c, rec := newResponseModelCheckGinContext(t, "gpt-test", 125)
+	upstream := &rmcEchoUpstream{body: rmcResponsesStreamTerminalSwap}
+	svc := &OpenAIGatewayService{cfg: &config.Config{}, httpUpstream: upstream}
+	account := &Account{
+		ID: 125, Name: "rmc-openai-bridge", Platform: PlatformOpenAI, Type: AccountTypeOAuth, Concurrency: 1,
+		Credentials: map[string]any{"access_token": "oauth-token", "chatgpt_account_id": "chatgpt-acc"},
+		Status:      StatusActive, Schedulable: true, RateMultiplier: f64p(1),
+	}
+	if messages {
+		result, err := svc.ForwardAsAnthropic(context.Background(), c, account,
+			[]byte(`{"model":"gpt-test","stream":true,"max_tokens":32,"messages":[{"role":"user","content":"hi"}]}`), "", "")
+		return result, err, rec, c
+	}
+	result, err := svc.ForwardAsChatCompletions(context.Background(), c, account,
+		[]byte(`{"model":"gpt-test","stream":true,"messages":[{"role":"user","content":"hi"}]}`), "", "")
+	return result, err, rec, c
+}
+
+func TestOpenAIChatCompletionsBridgeAbortMergesTerminalUsage(t *testing.T) {
+	installResponseModelCheckProvider(t, blockAllResponseModelCheckConfig(ResponseModelCheckModeBlock, true, false))
+	result, err, rec, c := runOpenAIBridgeForwardRMC(t, false)
+	requireOpenAIAbortedPartialUsage(t, c, result, err, 3, 2)
+	require.Contains(t, rec.Body.String(), "hello there")
+	require.NotContains(t, rec.Body.String(), "[DONE]")
+}
+
+func TestOpenAIMessagesBridgeAbortMergesTerminalUsage(t *testing.T) {
+	installResponseModelCheckProvider(t, blockAllResponseModelCheckConfig(ResponseModelCheckModeBlock, true, false))
+	result, err, rec, c := runOpenAIBridgeForwardRMC(t, true)
+	requireOpenAIAbortedPartialUsage(t, c, result, err, 3, 2)
+	require.Contains(t, rec.Body.String(), "event: error")
+	require.NotContains(t, rec.Body.String(), "message_stop")
+}

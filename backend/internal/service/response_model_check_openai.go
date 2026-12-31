@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 // resolveOpenAIStreamResponseModelViolation 处置 OpenAI 网关 HTTP 流式路径里
@@ -40,6 +41,12 @@ func responseModelCheckReturn[T any](partial *T, err error) (*T, error) {
 		return partial, err
 	}
 	return nil, err
+}
+
+// openAIBlockedEventSequenceNumber 取被拦截事件的 sequence_number：该事件不会写给客户端，
+// 由合成的 response.failed 顶替它的序号，客户端看到的序号保持单调递增。
+func openAIBlockedEventSequenceNumber(data []byte) int64 {
+	return gjson.GetBytes(data, "sequence_number").Int()
 }
 
 // buildOpenAIResponsesModelCheckFailedSSE 构造后置校验中途拦截时 Responses 流的

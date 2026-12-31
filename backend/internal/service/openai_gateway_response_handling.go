@@ -668,7 +668,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 						clientDisconnected = true
 						return
 					}
-					if _, err := writePendingString(buildOpenAIResponsesModelCheckFailedSSE(responseID, originalModel, createdAtStamper.Value(), 0, message)); err != nil {
+					if _, err := writePendingString(buildOpenAIResponsesModelCheckFailedSSE(responseID, originalModel, createdAtStamper.Value(), openAIBlockedEventSequenceNumber(dataBytes), message)); err != nil {
 						clientDisconnected = true
 						return
 					}

@@ -800,9 +800,16 @@ func (s *GeminiMessagesCompatService) handleOpenAIStreamingResponseFromGemini(
 					observer.ObserveGemini(rawBytes)
 					// 判定在本 chunk 的任何事件写出之前；首个 chunk 不一致时什么都没写，可换号。
 					if gateErr := responseModelCheckStreamGate(observer); gateErr != nil {
-						return streamResult(), resolveGeminiStreamResponseModelViolation(c, gateErr, semanticEventForwarded, func(c *gin.Context, status int, message string) {
+						rmcErr := resolveGeminiStreamResponseModelViolation(c, gateErr, semanticEventForwarded, func(c *gin.Context, status int, message string) {
 							writeGeminiOpenAIStreamResponseModelAbort(c, opts.protocol, status, message)
 						})
+						if IsResponseModelCheckAborted(rmcErr) {
+							// 被拦截 chunk 未写给客户端，但带着上游累计的 usageMetadata：中途拦截时并入部分用量。
+							if u := counters.observe(rawBytes); u != nil {
+								usage = *u
+							}
+						}
+						return streamResult(), rmcErr
 					}
 					if statusCode, errorBody, isError := geminiStreamErrorPayload(rawBytes); isError {
 						message := extractUpstreamErrorMessage(errorBody)

@@ -1117,6 +1117,10 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 					writeChatCompletionsError(c, status, "api_error", message)
 				}
 			})
+			if IsResponseModelCheckAborted(modelCheckErr) {
+				// 被拦截事件（模型中途改口时通常是终止事件）未写给客户端，但带着上游已计量的 usage：并入部分用量。
+				s.parseSSEUsageBytesWithType([]byte(payload), event.Type, &usage)
+			}
 			return true
 		}
 		imageCounter.AddSSEData([]byte(payload))

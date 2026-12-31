@@ -70,6 +70,16 @@ func writeGeminiOpenAIStreamResponseModelAbort(c *gin.Context, protocol geminiOp
 	writeChatCompletionsStreamTerminalErrorFrame(c, status, message, false)
 }
 
+// WriteGeminiStreamResponseModelCheckExhausted 供 handler 在「后置校验换号耗尽、但流式响应已提交」
+// 时写流内终止错误帧：此时 200 SSE 已经写出（只写过心跳），不能再写 JSON 错误体。
+func WriteGeminiStreamResponseModelCheckExhausted(c *gin.Context, interactions bool, status int, message string) {
+	if interactions {
+		writeGeminiInteractionsStreamTerminalError(c, status, message)
+		return
+	}
+	writeGeminiNativeStreamTerminalError(c, message)
+}
+
 // writeGeminiInteractionsStreamTerminalError 写 Interactions 流内终止错误事件，格式与上游
 // Interactions SSE 的错误事件一致（event: error + event_type=error）。
 func writeGeminiInteractionsStreamTerminalError(c *gin.Context, _ int, message string) {

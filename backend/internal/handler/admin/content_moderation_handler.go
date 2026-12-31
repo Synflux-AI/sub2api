@@ -528,7 +528,9 @@ func (h *ContentModerationHandler) GetResponseModelCheckConfig(c *gin.Context) {
 
 // UpdateResponseModelCheckConfig 整体替换后置校验配置。
 func (h *ContentModerationHandler) UpdateResponseModelCheckConfig(c *gin.Context) {
-	var req service.ResponseModelCheckConfig
+	// 在默认值上绑定：请求里缺省的字段取默认值，而不是 Go 零值。否则旧客户端漏传
+	// ignore_version_variants / ignore_mapping 会把默认开启的口径静默关掉。
+	req := *service.DefaultResponseModelCheckConfig()
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return

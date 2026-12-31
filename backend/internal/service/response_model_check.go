@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
 
@@ -44,6 +45,7 @@ const (
 	responseModelCheckRuntimeCacheTTL           = 5 * time.Second
 	responseModelCheckRuntimeRefreshTimeout     = 3 * time.Second
 	responseModelCheckRecordTimeout             = 5 * time.Second
+	responseModelCheckMaxConcurrentRecords      = 32
 	responseModelCheckModelMaxLength            = 200
 	responseModelCheckWildcardPair              = "*"
 	responseModelCheckEquivalentPairAnyPlatform = ""
@@ -138,8 +140,8 @@ func (cfg *ResponseModelCheckConfig) normalize() {
 	pairs := make([]ResponseModelEquivalentPair, 0, len(cfg.EquivalentPairs))
 	seen := make(map[ResponseModelEquivalentPair]struct{}, len(cfg.EquivalentPairs))
 	for _, p := range cfg.EquivalentPairs {
-		p.Sent = strings.ToLower(strings.TrimSpace(p.Sent))
-		p.Response = strings.ToLower(strings.TrimSpace(p.Response))
+		p.Sent = collapseResponseModelWildcards(strings.ToLower(strings.TrimSpace(p.Sent)))
+		p.Response = collapseResponseModelWildcards(strings.ToLower(strings.TrimSpace(p.Response)))
 		p.Platform = strings.ToLower(strings.TrimSpace(p.Platform))
 		if p.Sent == "" && p.Response == "" {
 			continue
@@ -192,6 +194,9 @@ func (s *ContentModerationService) validateResponseModelCheckConfig(ctx context.
 		}
 		if p.Sent == responseModelCheckWildcardPair && p.Response == responseModelCheckWildcardPair {
 			return infraerrors.BadRequest("INVALID_RESPONSE_MODEL_CHECK_PAIR", "不允许 * → * 的等价模型对，它会让校验整体失效")
+		}
+		if p.Platform != responseModelCheckEquivalentPairAnyPlatform && !domain.IsConcretePlatform(p.Platform) {
+			return infraerrors.BadRequest("INVALID_RESPONSE_MODEL_CHECK_PAIR", fmt.Sprintf("等价模型对的平台 %q 无效", p.Platform))
 		}
 	}
 	if cfg.BlockStatus < 400 || cfg.BlockStatus > 599 {
@@ -293,6 +298,17 @@ func compileResponseModelCheckSnapshot(cfg *ResponseModelCheckConfig) *responseM
 	return snap
 }
 
+var responseModelWildcardRun = regexp.MustCompile(`\*{2,}`)
+
+// collapseResponseModelWildcards 把连续的 * 折叠成一个：** 与 * 语义相同，
+// 不折叠的话 ** → * 能绕过「禁止 * → *」的校验。
+func collapseResponseModelWildcards(pattern string) string {
+	if !strings.Contains(pattern, "**") {
+		return pattern
+	}
+	return responseModelWildcardRun.ReplaceAllString(pattern, "*")
+}
+
 func compileResponseModelWildcard(pattern string) *regexp.Regexp {
 	parts := strings.Split(strings.ToLower(pattern), "*")
 	for i, part := range parts {
@@ -325,7 +341,7 @@ func (s *ContentModerationService) storeResponseModelCheckSnapshot(cfg *Response
 }
 
 // loadResponseModelCheckSnapshot 读缓存快照；过期时异步刷新、继续用旧值，首次加载同步读。
-// 读失败时返回 nil，调用方按「不校验」放行：校验是附加保护，不能因配置读失败拦正常流量。
+// 读失败时按「不校验」放行：校验是附加保护，不能因配置读失败拦正常流量。
 func (s *ContentModerationService) loadResponseModelCheckSnapshot() *responseModelCheckSnapshot {
 	if s == nil || s.settingRepo == nil {
 		return nil
@@ -360,7 +376,12 @@ func (s *ContentModerationService) refreshResponseModelCheckSnapshot() *response
 			s.responseModelCheck.snapshot.Store(&retry)
 			return &retry
 		}
-		return nil
+		// 首次加载就失败（启动时库抖动、存储的 JSON 无法解析）：缓存一份 off 快照，
+		// 按「不校验」放行并推迟到下一个 TTL 后台重试。否则每个请求都会排队抢 refreshMu
+		// 同步查库，单次最多阻塞 refresh 超时，整个网关被串行化。
+		fallback := compileResponseModelCheckSnapshot(DefaultResponseModelCheckConfig())
+		s.responseModelCheck.snapshot.Store(fallback)
+		return fallback
 	}
 	snap := compileResponseModelCheckSnapshot(cfg)
 	s.responseModelCheck.snapshot.Store(snap)

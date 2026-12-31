@@ -629,6 +629,10 @@ readLoop:
 			if reqStream && !clientDisconnected {
 				emitStreamMessage(buildOpenAIWSResponseModelCheckFailedEvent(firstNonEmpty(responseID, eventResponseID), originalModel), true)
 			}
+			// 被拦截事件（模型中途改口时通常是终止事件）未写给客户端，但带着上游已计量的 usage：并入本轮用量。
+			if openAIWSMessageShouldParseUsage(eventType, message) {
+				parseOpenAIWSResponseUsageFromCompletedEvent(message, usage)
+			}
 			return resultWithUsage(), ErrResponseModelCheckAborted
 		}
 		eventCount++

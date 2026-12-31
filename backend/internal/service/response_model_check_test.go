@@ -359,3 +359,46 @@ func requireNoResponseModelCheckLogs(t *testing.T, env *responseModelCheckTestEn
 	defer env.repo.mu.Unlock()
 	require.Empty(t, env.repo.logs)
 }
+
+func TestResponseModelCheckWildcardRunsCannotBypassStarPair(t *testing.T) {
+	svc := &ContentModerationService{settingRepo: &contentModerationTestSettingRepo{}}
+	ctx := context.Background()
+
+	for _, pair := range []ResponseModelEquivalentPair{{Sent: "**", Response: "*"}, {Sent: "*", Response: "***"}, {Sent: "**", Response: "**"}} {
+		cfg := DefaultResponseModelCheckConfig()
+		cfg.EquivalentPairs = []ResponseModelEquivalentPair{pair}
+		_, err := svc.UpdateResponseModelCheckConfig(ctx, cfg)
+		require.Error(t, err, "%+v must be rejected like * -> *", pair)
+	}
+
+	cfg := DefaultResponseModelCheckConfig()
+	cfg.EquivalentPairs = []ResponseModelEquivalentPair{{Sent: "claude-**", Response: "glm-*"}}
+	saved, err := svc.UpdateResponseModelCheckConfig(ctx, cfg)
+	require.NoError(t, err)
+	require.Equal(t, "claude-*", saved.EquivalentPairs[0].Sent)
+}
+
+func TestResponseModelCheckPairPlatformValidated(t *testing.T) {
+	svc := &ContentModerationService{settingRepo: &contentModerationTestSettingRepo{}}
+	ctx := context.Background()
+
+	cfg := DefaultResponseModelCheckConfig()
+	cfg.EquivalentPairs = []ResponseModelEquivalentPair{{Sent: "a", Response: "b", Platform: "anthropc"}}
+	_, err := svc.UpdateResponseModelCheckConfig(ctx, cfg)
+	require.Error(t, err, "misspelled platform would silently never match")
+
+	cfg.EquivalentPairs = []ResponseModelEquivalentPair{{Sent: "a", Response: "b", Platform: " Anthropic "}}
+	saved, err := svc.UpdateResponseModelCheckConfig(ctx, cfg)
+	require.NoError(t, err)
+	require.Equal(t, PlatformAnthropic, saved.EquivalentPairs[0].Platform)
+}
+
+// 首次加载失败时缓存一份 off 快照：放行流量，且后续请求不再同步查库排队。
+func TestResponseModelCheckSnapshotFirstLoadFailureCachesOff(t *testing.T) {
+	svc := &ContentModerationService{settingRepo: &contentModerationTestSettingRepo{values: map[string]string{SettingKeyResponseModelCheckConfig: "{not json"}}}
+	snap := svc.loadResponseModelCheckSnapshot()
+	require.NotNil(t, snap)
+	require.Equal(t, ResponseModelCheckModeOff, snap.config.Mode)
+	require.Same(t, snap, svc.responseModelCheck.snapshot.Load(), "fallback must be cached")
+	require.Same(t, snap, svc.loadResponseModelCheckSnapshot(), "within TTL no further synchronous load")
+}

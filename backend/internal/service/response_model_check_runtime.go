@@ -237,7 +237,16 @@ func recordResponseModelCheckEvent(c *gin.Context, v *ResponseModelViolation, st
 		"client_model", v.ClientModel,
 		"request_id", log.RequestID,
 	)
+	// 写库并发有上限：上游系统性返回别名时（observe 模式下每个请求都会命中），
+	// 不能每条都起一个 goroutine 无背压地打数据库。槽位占满时丢弃本条落库，上面的 Warn 日志仍保留现场。
+	select {
+	case responseModelCheckRecordSlots <- struct{}{}:
+	default:
+		slog.Warn("response_model_check.create_log_dropped", "request_id", log.RequestID, "reason", "record_slots_full")
+		return
+	}
 	go func() {
+		defer func() { <-responseModelCheckRecordSlots }()
 		ctx, cancel := context.WithTimeout(context.Background(), responseModelCheckRecordTimeout)
 		defer cancel()
 		if err := provider.repo.CreateLog(ctx, log); err != nil {
@@ -245,6 +254,9 @@ func recordResponseModelCheckEvent(c *gin.Context, v *ResponseModelViolation, st
 		}
 	}()
 }
+
+// responseModelCheckRecordSlots 限制同时进行的拦截日志写库数。
+var responseModelCheckRecordSlots = make(chan struct{}, responseModelCheckMaxConcurrentRecords)
 
 func buildResponseModelCheckLog(c *gin.Context, v *ResponseModelViolation, stage string) *ContentModerationLog {
 	reqCtx := context.Background()

@@ -967,6 +967,14 @@ func (h *GatewayHandler) handleGeminiFailoverExhausted(c *gin.Context, failoverE
 		return
 	}
 	if status, message, ok := responseModelCheckExhausted(c, failoverErr); ok {
+		if c.Writer.Written() {
+			// 流式路径在首个 chunk 判定前已提交 200 SSE（透传过心跳）：只能写流内错误帧。
+			service.WriteGeminiStreamResponseModelCheckExhausted(c, strings.HasSuffix(c.FullPath(), "/interactions"), status, message)
+			return
+		}
+		// 尚未写出：去掉流式路径预设的 SSE Content-Type，否则 gin 不会覆盖，
+		// 客户端收到的是 text/event-stream 头配 JSON 错误体。
+		c.Writer.Header().Del("Content-Type")
 		googleError(c, status, message)
 		return
 	}

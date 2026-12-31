@@ -2630,8 +2630,14 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(
 		observer.ObserveGemini(unwrappedBytes)
 		if gateErr := responseModelCheckStreamGate(observer); gateErr != nil {
 			outputStarted := semanticEventForwarded || c.Writer.Size() != writerSizeBeforeStream
-			return &geminiStreamResult{usage: &usage, firstTokenMs: firstTokenMs},
-				resolveGeminiStreamResponseModelViolation(c, gateErr, outputStarted, writeGeminiMessagesStreamTerminalError)
+			rmcErr := resolveGeminiStreamResponseModelViolation(c, gateErr, outputStarted, writeGeminiMessagesStreamTerminalError)
+			if IsResponseModelCheckAborted(rmcErr) {
+				// 被拦截 chunk 未写给客户端，但带着上游累计的 usageMetadata：中途拦截时并入部分用量。
+				if u := counters.observe(unwrappedBytes); u != nil {
+					usage = *u
+				}
+			}
+			return &geminiStreamResult{usage: &usage, firstTokenMs: firstTokenMs}, rmcErr
 		}
 		observeGeminiImageOutputs(c, unwrappedBytes)
 		if statusCode, errorBody, isError := geminiStreamErrorPayload(unwrappedBytes); isError {
