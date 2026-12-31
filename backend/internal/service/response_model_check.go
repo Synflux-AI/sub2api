@@ -31,21 +31,21 @@ const (
 	ContentModerationActionResponseModelMismatch = "response_model_mismatch"
 
 	// 拦截日志 check_stage 取值。
-	ResponseModelCheckStageObserve            = "observe"
-	ResponseModelCheckStagePreOutputFailover  = "pre_output_failover"
-	ResponseModelCheckStageMidStreamAbort     = "mid_stream_abort"
-	defaultResponseModelCheckBlockStatus      = http.StatusBadGateway
-	defaultResponseModelCheckBlockMessage     = "上游返回的模型与请求不一致，已拦截本次请求，请稍后重试"
-	maxResponseModelCheckRules                = 50
-	maxResponseModelCheckEquivalentPairs      = 200
-	maxResponseModelCheckExcludedAccounts     = 500
-	maxResponseModelCheckPatternLength        = 128
-	maxResponseModelCheckBlockMessageLength   = 500
-	responseModelCheckRuntimeCacheTTL         = 5 * time.Second
-	responseModelCheckRuntimeRefreshTimeout   = 3 * time.Second
-	responseModelCheckRecordTimeout           = 5 * time.Second
-	responseModelCheckModelMaxLength          = 200
-	responseModelCheckWildcardPair            = "*"
+	ResponseModelCheckStageObserve              = "observe"
+	ResponseModelCheckStagePreOutputFailover    = "pre_output_failover"
+	ResponseModelCheckStageMidStreamAbort       = "mid_stream_abort"
+	defaultResponseModelCheckBlockStatus        = http.StatusBadGateway
+	defaultResponseModelCheckBlockMessage       = "上游返回的模型与请求不一致，已拦截本次请求，请稍后重试"
+	maxResponseModelCheckRules                  = 50
+	maxResponseModelCheckEquivalentPairs        = 200
+	maxResponseModelCheckExcludedAccounts       = 500
+	maxResponseModelCheckPatternLength          = 128
+	maxResponseModelCheckBlockMessageLength     = 500
+	responseModelCheckRuntimeCacheTTL           = 5 * time.Second
+	responseModelCheckRuntimeRefreshTimeout     = 3 * time.Second
+	responseModelCheckRecordTimeout             = 5 * time.Second
+	responseModelCheckModelMaxLength            = 200
+	responseModelCheckWildcardPair              = "*"
 	responseModelCheckEquivalentPairAnyPlatform = ""
 )
 
