@@ -41,6 +41,9 @@ type upstreamResponseModelObserver struct {
 	// outcome 观测上游响应如何结束（拒答 / 截断 / 内容过滤 / 工具调用等），
 	// 与模型、服务层级共用同一组原始上游载荷喂入点，因此天然按尝试/WS 轮次隔离。
 	outcome *responseoutcome.Observer
+
+	// check 是后置校验（响应模型一致性）状态；本次尝试不在校验范围内时为 nil。
+	check *responseModelCheckState
 }
 
 func (o *upstreamResponseModelObserver) Observe(model string, terminal bool) {
@@ -52,6 +55,7 @@ func (o *upstreamResponseModelObserver) Observe(model string, terminal bool) {
 	if current != "" && !strings.EqualFold(current, model) {
 		o.conflict = true
 	}
+	o.check.observe(model)
 	if terminal {
 		o.terminal = model
 		return
@@ -205,7 +209,14 @@ func (o *upstreamResponseModelObserver) ResponseOutcome() *responseoutcome.Outco
 	if o == nil {
 		return nil
 	}
-	return o.outcome.Snapshot()
+	outcome := o.outcome.Snapshot()
+	if o.responseModelCheckAborted() {
+		if outcome == nil {
+			outcome = &responseoutcome.Outcome{}
+		}
+		outcome.ResponseModelCheckAborted = true
+	}
+	return outcome
 }
 
 func (o *upstreamResponseModelObserver) Conflict() bool {
@@ -213,7 +224,7 @@ func (o *upstreamResponseModelObserver) Conflict() bool {
 }
 
 func beginUpstreamResponseModelObservation(c *gin.Context) *upstreamResponseModelObserver {
-	observer := &upstreamResponseModelObserver{}
+	observer := &upstreamResponseModelObserver{check: armResponseModelCheck(c)}
 	if c != nil {
 		c.Set(upstreamResponseModelObserverContextKey, observer)
 	}

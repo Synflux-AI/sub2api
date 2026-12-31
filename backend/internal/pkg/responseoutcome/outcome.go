@@ -155,6 +155,9 @@ type Outcome struct {
 	MissingFinishReason bool `json:"missing_finish_reason,omitempty"`
 	// ClientDisconnected 表示客户端在响应过程中断开；网关继续读完上游时结束原因仍取上游终态。
 	ClientDisconnected bool `json:"client_disconnected,omitempty"`
+	// ResponseModelCheckAborted 表示网关因上游返回模型与请求不一致（后置校验）中途中断了响应：
+	// 客户端看到的是失败，计费据此免收客户费用，token 仍照常落库供对账。
+	ResponseModelCheckAborted bool `json:"response_model_check_aborted,omitempty"`
 }
 
 // FinishReason 按固定优先级把多项事实汇总为一个标准化原因：
@@ -200,7 +203,7 @@ func (o *Outcome) FinishReason() string {
 // rawReasons 把原始字段逐项映射为标准化原因（可能多个，例如多 choice）。
 func (o *Outcome) rawReasons() []string {
 	var out []string
-	if o.ErrorType != "" {
+	if o.ErrorType != "" || o.ResponseModelCheckAborted {
 		out = append(out, ReasonFailed)
 	}
 	switch o.Protocol {

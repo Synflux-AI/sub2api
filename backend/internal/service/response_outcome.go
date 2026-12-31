@@ -52,6 +52,10 @@ func usageResponseOutcomeForStorage(outcome *responseoutcome.Outcome) *responseo
 // 一次失败，因此该请求不向客户收费（actual_cost=0），token 与标准价仍照常落库供对账。
 const BillingWaivedReasonStreamErrorBeforeContent = "stream_error_before_content"
 
+// BillingWaivedReasonResponseModelMismatch 标记后置校验因上游返回模型与请求不一致而中途
+// 中断的请求：客户端看到的是失败，不向客户收费，token 与标准价照常落库。
+const BillingWaivedReasonResponseModelMismatch = "response_model_mismatch"
+
 // streamErrorBillingWaivedReason 判定一条用量是否属于「报错但已回报 input」而应免收客户
 // 费用，返回非空原因即免收。只认 Anthropic Messages 流式响应，并且同时满足：
 //   - 流以错误结束，且有正面证据：观察到流内 error 事件；或既没有 message_stop 终态、
@@ -62,6 +66,10 @@ const BillingWaivedReasonStreamErrorBeforeContent = "stream_error_before_content
 //
 // 观测缺失（outcome 为 nil）时一律不免收，保持原有计费口径。
 func streamErrorBillingWaivedReason(stream bool, outcome *responseoutcome.Outcome) string {
+	// 后置校验中途拦截：网关主动中断并报错，不分协议、不分流式与否一律免收客户费用。
+	if outcome != nil && outcome.ResponseModelCheckAborted {
+		return BillingWaivedReasonResponseModelMismatch
+	}
 	if !stream || outcome == nil || outcome.Protocol != responseoutcome.ProtocolAnthropicMessages {
 		return ""
 	}

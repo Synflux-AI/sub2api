@@ -62,22 +62,37 @@ func insertModerationLog(ctx context.Context, db interface {
 	if log.UpstreamLatencyMS != nil {
 		latency = *log.UpstreamLatencyMS
 	}
+	var checkAccountID, checkSentModel, checkResponseModel, checkStage, checkBytes any
+	checkAlert := false
+	if rc := log.ResponseModelCheck; rc != nil {
+		if rc.AccountID > 0 {
+			checkAccountID = rc.AccountID
+		}
+		checkSentModel = rc.SentModel
+		checkResponseModel = rc.ResponseModel
+		checkStage = rc.Stage
+		checkBytes = rc.BytesWritten
+		checkAlert = rc.Alert
+	}
 	err = db.QueryRowContext(ctx, `
 INSERT INTO content_moderation_logs (
     request_id, user_id, user_email, api_key_id, api_key_name, group_id, group_name,
     endpoint, provider, model, mode, action, flagged, highest_category, highest_score,
     category_scores, threshold_snapshot, input_excerpt, upstream_latency_ms, error,
-    violation_count, auto_banned, email_sent, queue_delay_ms, matched_keyword, engine_meta, auto_banned_scope, penalty_id, trace_id
+    violation_count, auto_banned, email_sent, queue_delay_ms, matched_keyword, engine_meta, auto_banned_scope, penalty_id, trace_id,
+    upstream_account_id, upstream_sent_model, upstream_response_model, check_stage, bytes_written, alert
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7,
     $8, $9, $10, $11, $12, $13, $14, $15,
     $16::jsonb, $17::jsonb, $18, $19, $20,
-    $21, $22, $23, $24, $25, $26::jsonb, $27, $28, NULLIF($29, '')
+    $21, $22, $23, $24, $25, $26::jsonb, $27, $28, NULLIF($29, ''),
+    $30, $31, $32, $33, $34, $35
 ) RETURNING id, created_at`,
 		log.RequestID, userID, log.UserEmail, apiKeyID, log.APIKeyName, groupID, log.GroupName,
 		log.Endpoint, log.Provider, log.Model, log.Mode, log.Action, log.Flagged, log.HighestCategory, log.HighestScore,
 		string(categoryScores), string(thresholdSnapshot), log.InputExcerpt, latency, log.Error,
 		log.ViolationCount, log.AutoBanned, log.EmailSent, nullableIntPtr(log.QueueDelayMS), log.MatchedKeyword, engineMeta, log.AutoBannedScope, log.PenaltyID, log.TraceID,
+		checkAccountID, checkSentModel, checkResponseModel, checkStage, checkBytes, checkAlert,
 	).Scan(&log.ID, &log.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("insert content moderation log: %w", err)
@@ -111,9 +126,11 @@ SELECT
     l.id, l.request_id, l.user_id, l.user_email, l.api_key_id, l.api_key_name, l.group_id, l.group_name,
     l.endpoint, l.provider, l.model, l.mode, l.action, l.flagged, l.highest_category, l.highest_score,
     l.category_scores, l.threshold_snapshot, l.input_excerpt, l.upstream_latency_ms, l.error,
-    l.violation_count, l.auto_banned, l.email_sent, COALESCE(u.status, ''), l.queue_delay_ms, l.matched_keyword, l.created_at, l.engine_meta, CASE WHEN l.auto_banned AND l.auto_banned_scope='' THEN 'user' ELSE l.auto_banned_scope END, COALESCE(l.trace_id, '')
+    l.violation_count, l.auto_banned, l.email_sent, COALESCE(u.status, ''), l.queue_delay_ms, l.matched_keyword, l.created_at, l.engine_meta, CASE WHEN l.auto_banned AND l.auto_banned_scope='' THEN 'user' ELSE l.auto_banned_scope END, COALESCE(l.trace_id, ''),
+    l.upstream_account_id, COALESCE(a.name, ''), COALESCE(l.upstream_sent_model, ''), COALESCE(l.upstream_response_model, ''), COALESCE(l.check_stage, ''), l.bytes_written, l.alert
 FROM content_moderation_logs l
-LEFT JOIN users u ON u.id = l.user_id `+whereSQL+`
+LEFT JOIN users u ON u.id = l.user_id
+LEFT JOIN accounts a ON a.id = l.upstream_account_id `+whereSQL+`
 ORDER BY l.created_at DESC, l.id DESC
 LIMIT $`+fmt.Sprint(len(queryArgs)-1)+` OFFSET $`+fmt.Sprint(len(queryArgs)),
 		queryArgs...,
@@ -128,6 +145,9 @@ LIMIT $`+fmt.Sprint(len(queryArgs)-1)+` OFFSET $`+fmt.Sprint(len(queryArgs)),
 		var item service.ContentModerationLog
 		var userID, apiKeyID, groupID, latency, queueDelay sql.NullInt64
 		var scoresRaw, thresholdsRaw, engineRaw []byte
+		var checkAccountID, checkBytes sql.NullInt64
+		var checkAccountName, checkSentModel, checkResponseModel, checkStage string
+		var checkAlert bool
 		if err := rows.Scan(
 			&item.ID,
 			&item.RequestID,
@@ -158,6 +178,7 @@ LIMIT $`+fmt.Sprint(len(queryArgs)-1)+` OFFSET $`+fmt.Sprint(len(queryArgs)),
 			&item.MatchedKeyword,
 			&item.CreatedAt,
 			&engineRaw, &item.AutoBannedScope, &item.TraceID,
+			&checkAccountID, &checkAccountName, &checkSentModel, &checkResponseModel, &checkStage, &checkBytes, &checkAlert,
 		); err != nil {
 			return nil, nil, fmt.Errorf("scan content moderation log: %w", err)
 		}
@@ -190,6 +211,17 @@ LIMIT $`+fmt.Sprint(len(queryArgs)-1)+` OFFSET $`+fmt.Sprint(len(queryArgs)),
 				return nil, nil, fmt.Errorf("decode moderation engine metadata: %w", err)
 			}
 		}
+		if item.Action == service.ContentModerationActionResponseModelMismatch || checkStage != "" {
+			item.ResponseModelCheck = &service.ContentModerationResponseModelCheck{
+				AccountID:     checkAccountID.Int64,
+				AccountName:   checkAccountName,
+				SentModel:     checkSentModel,
+				ResponseModel: checkResponseModel,
+				Stage:         checkStage,
+				BytesWritten:  checkBytes.Int64,
+				Alert:         checkAlert,
+			}
+		}
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -218,7 +250,7 @@ WITH last_auto_ban AS (
     FROM content_moderation_logs
     WHERE user_id = $1
       AND flagged = TRUE
-      AND action NOT IN ('hash_block', 'session_block', 'image_safety')
+      AND action NOT IN ('hash_block', 'session_block', 'image_safety', 'response_model_mismatch')
       AND highest_category <> 'openai_safety:invalid_prompt'
       AND mode <> 'cyber_log_only'
       AND mode <> 'risk_control_log_only'
@@ -300,6 +332,9 @@ func buildContentModerationLogWhere(filter service.ContentModerationLogFilter) (
 		where = append(where, "l.action IN ('block', 'keyword_block', 'hash_block', 'session_block', 'upstream_block', 'cyber_policy', 'image_safety')")
 	case "pass", "allow":
 		where = append(where, "l.flagged = FALSE AND l.error = ''")
+	case "response_model_mismatch":
+		// 后置校验命中独立成类：不属于内容拦截，也不是审核引擎错误。
+		where = append(where, "l.action = 'response_model_mismatch'")
 	case "error":
 		// Post-upstream safety/cyber/safeguard hits keep the upstream rejection in
 		// error; they are flagged hits, not moderation engine failures. Literals
@@ -314,9 +349,9 @@ func buildContentModerationLogWhere(filter service.ContentModerationLogFilter) (
 	}
 	if search := strings.TrimSpace(filter.Search); search != "" {
 		like := "%" + search + "%"
-		args = append(args, like, like, like, like, like)
-		idx := len(args) - 4
-		where = append(where, fmt.Sprintf("(l.request_id ILIKE $%d OR l.user_email ILIKE $%d OR l.api_key_name ILIKE $%d OR l.model ILIKE $%d OR l.input_excerpt ILIKE $%d)", idx, idx+1, idx+2, idx+3, idx+4))
+		args = append(args, like, like, like, like, like, like, like)
+		idx := len(args) - 6
+		where = append(where, fmt.Sprintf("(l.request_id ILIKE $%d OR l.user_email ILIKE $%d OR l.api_key_name ILIKE $%d OR l.model ILIKE $%d OR l.input_excerpt ILIKE $%d OR l.upstream_sent_model ILIKE $%d OR l.upstream_response_model ILIKE $%d)", idx, idx+1, idx+2, idx+3, idx+4, idx+5, idx+6))
 	}
 	if filter.From != nil && !filter.From.IsZero() {
 		add("l.created_at >= $%d", *filter.From)

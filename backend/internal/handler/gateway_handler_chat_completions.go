@@ -736,6 +736,10 @@ func (h *GatewayHandler) handleCCFailoverExhausted(c *gin.Context, lastErr *serv
 		}
 		h.chatCompletionsErrorResponse(c, status, errType, message)
 	}
+	if status, message, ok := responseModelCheckExhausted(c, lastErr); ok {
+		writeError(status, "upstream_error", message)
+		return
+	}
 	if lastErr != nil {
 		applyRateLimitRetryAfter(c, lastErr, h.cfg)
 	}

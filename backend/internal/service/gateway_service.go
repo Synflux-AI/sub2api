@@ -864,6 +864,9 @@ const (
 	GatewayFailureStageInference            GatewayFailureStage = "inference"
 	GatewayFailureStageAccountAuth          GatewayFailureStage = "account_auth"
 	GatewayFailureStageRequestCompatibility GatewayFailureStage = "request_compatibility"
+	// GatewayFailureStageResponseModelCheck 表示后置校验发现上游返回模型与请求不一致，
+	// 在尚未向客户端输出前换号。与账号健康无关，不上报调度失败、不冷却账号。
+	GatewayFailureStageResponseModelCheck GatewayFailureStage = "response_model_check"
 )
 
 // GatewayFailureScope identifies whether selecting another account can help.
@@ -955,6 +958,9 @@ func (e *UpstreamFailoverError) Error() string {
 	if e != nil && e.Stage == GatewayFailureStageRequestCompatibility {
 		return fmt.Sprintf("request compatibility failure: %s (failover)", e.Reason)
 	}
+	if e != nil && e.Stage == GatewayFailureStageResponseModelCheck {
+		return "response model mismatch (failover)"
+	}
 	return fmt.Sprintf("upstream error: %d (failover)", e.StatusCode)
 }
 
@@ -970,7 +976,7 @@ func (e *UpstreamFailoverError) IsCredentialFailure() bool {
 // credential failures and local request incompatibility from being misattributed
 // to account health. Legacy and inference failures retain their existing behavior.
 func (e *UpstreamFailoverError) ShouldReportAccountScheduleFailure() bool {
-	if e == nil || e.Stage == GatewayFailureStageRequestCompatibility || e.ScheduleFailureReported {
+	if e == nil || e.Stage == GatewayFailureStageRequestCompatibility || e.Stage == GatewayFailureStageResponseModelCheck || e.ScheduleFailureReported {
 		return false
 	}
 	return !e.IsCredentialFailure() || e.Scope == GatewayFailureScopeAccount

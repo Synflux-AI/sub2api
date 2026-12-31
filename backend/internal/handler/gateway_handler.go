@@ -2432,6 +2432,10 @@ func (h *GatewayHandler) handleConcurrencyError(c *gin.Context, err error, slotT
 }
 
 func (h *GatewayHandler) handleFailoverExhausted(c *gin.Context, failoverErr *service.UpstreamFailoverError, platform string, streamStarted bool) {
+	if status, message, ok := responseModelCheckExhausted(c, failoverErr); ok {
+		h.handleStreamingAwareError(c, status, "api_error", message, streamStarted || c.Writer.Written())
+		return
+	}
 	statusCode := failoverErr.StatusCode
 	responseBody := failoverErr.ResponseBody
 	if failoverErr.ExhaustedAction == service.ErrorHandlingExhaustedActionPassthrough &&
