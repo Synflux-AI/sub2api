@@ -38,7 +38,7 @@ func anthropicTestNonStreamBody(model string) string {
 	return `{"id":"msg_test","type":"message","role":"assistant","model":"` + model + `","content":[{"type":"text","text":"hi"}],"usage":{"input_tokens":3,"output_tokens":1}}`
 }
 
-func requireResponseModelCheckFailover(t *testing.T, result *ForwardResult, err error) *UpstreamFailoverError {
+func requireGatewayRMCFailover(t *testing.T, result *ForwardResult, err error) *UpstreamFailoverError {
 	t.Helper()
 	require.Nil(t, result, "failover errors never carry a billable result")
 	var failoverErr *UpstreamFailoverError
@@ -50,7 +50,7 @@ func requireResponseModelCheckFailover(t *testing.T, result *ForwardResult, err 
 	return failoverErr
 }
 
-func requireResponseModelCheckAborted(t *testing.T, c *gin.Context, err error) {
+func requireGatewayRMCAborted(t *testing.T, c *gin.Context, err error) {
 	t.Helper()
 	require.True(t, IsResponseModelCheckAborted(err), "want abort, got %v", err)
 	require.True(t, IsResponseCommitted(c), "handler must not append another error frame")
@@ -60,7 +60,7 @@ func requireResponseModelCheckAborted(t *testing.T, c *gin.Context, err error) {
 	require.Equal(t, BillingWaivedReasonResponseModelMismatch, streamErrorBillingWaivedReason(true, outcome))
 }
 
-func requireNoResponseModelCheckLogs(t *testing.T, env *responseModelCheckTestEnv) {
+func requireNoGatewayRMCLogs(t *testing.T, env *responseModelCheckTestEnv) {
 	t.Helper()
 	time.Sleep(50 * time.Millisecond)
 	env.repo.mu.Lock()
@@ -68,7 +68,7 @@ func requireNoResponseModelCheckLogs(t *testing.T, env *responseModelCheckTestEn
 	require.Empty(t, env.repo.logs)
 }
 
-func newTestUpstreamResponse(body string) *http.Response {
+func newGatewayRMCUpstreamResponse(body string) *http.Response {
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(body))}
 }
 
@@ -77,7 +77,7 @@ func newTestUpstreamResponse(body string) *http.Response {
 func runAnthropicPassthroughRMC(t *testing.T, c *gin.Context, upstreamBody, sentModel, clientModel string, stream bool) (*ForwardResult, error) {
 	t.Helper()
 	beginUpstreamResponseModelObservation(c)
-	resp := newTestUpstreamResponse(upstreamBody)
+	resp := newGatewayRMCUpstreamResponse(upstreamBody)
 	if !stream {
 		resp.Header.Set("Content-Type", "application/json")
 	}
@@ -95,7 +95,7 @@ func TestAnthropicPassthroughStreamResponseModelMismatchFailsOverBeforeOutput(t 
 	c, rec := newResponseModelCheckGinContext(t, "claude-test-opus", 501)
 
 	result, err := runAnthropicPassthroughRMC(t, c, anthropicTestStream("claude-test-haiku"), "claude-test-opus", "claude-test-opus", true)
-	requireResponseModelCheckFailover(t, result, err)
+	requireGatewayRMCFailover(t, result, err)
 	require.Empty(t, rec.Body.String(), "message_start must not reach the client")
 	require.Equal(t, "claude-test-opus", c.GetString(OpsUpstreamModelKey))
 
@@ -125,7 +125,7 @@ func TestAnthropicPassthroughStreamMappedModelMatchIsUntouched(t *testing.T) {
 	_, err := runAnthropicPassthroughRMC(t, c, anthropicTestStream("claude-test-opus"), "claude-test-opus", "claude-test-alias", true)
 	require.NoError(t, err)
 	require.Contains(t, rec.Body.String(), "message_stop")
-	requireNoResponseModelCheckLogs(t, env)
+	requireNoGatewayRMCLogs(t, env)
 }
 
 func TestAnthropicPassthroughStreamResponseModelMismatchAbortsAfterOutput(t *testing.T) {
@@ -133,7 +133,7 @@ func TestAnthropicPassthroughStreamResponseModelMismatchAbortsAfterOutput(t *tes
 	c, rec := newResponseModelCheckGinContext(t, "claude-test-opus", 501)
 
 	result, err := runAnthropicPassthroughRMC(t, c, anthropicLateModelTestStream("claude-test-haiku"), "claude-test-opus", "claude-test-opus", true)
-	requireResponseModelCheckAborted(t, c, err)
+	requireGatewayRMCAborted(t, c, err)
 	require.NotNil(t, result, "partial usage is kept (billing waived)")
 	require.Equal(t, 9, result.Usage.InputTokens)
 	body := rec.Body.String()
@@ -151,7 +151,7 @@ func TestAnthropicPassthroughNonStreamResponseModelMismatchFailsOver(t *testing.
 	c, rec := newResponseModelCheckGinContext(t, "claude-test-opus", 501)
 
 	result, err := runAnthropicPassthroughRMC(t, c, anthropicTestNonStreamBody("claude-test-haiku"), "claude-test-opus", "claude-test-opus", false)
-	requireResponseModelCheckFailover(t, result, err)
+	requireGatewayRMCFailover(t, result, err)
 	require.Empty(t, rec.Body.String())
 }
 
@@ -161,7 +161,7 @@ func runAnthropicCCStreamRMC(t *testing.T, c *gin.Context, upstreamBody string) 
 	t.Helper()
 	SetOpsUpstreamModel(c, "claude-test-opus")
 	svc := &GatewayService{cfg: &config.Config{}}
-	return svc.handleCCStreamingFromAnthropic(newTestUpstreamResponse(upstreamBody), c, "claude-test-opus", "claude-test-opus", nil, time.Now(), false)
+	return svc.handleCCStreamingFromAnthropic(newGatewayRMCUpstreamResponse(upstreamBody), c, "claude-test-opus", "claude-test-opus", nil, time.Now(), false)
 }
 
 func TestAnthropicCCStreamResponseModelMismatchFailsOverAfterPingOnly(t *testing.T) {
@@ -169,7 +169,7 @@ func TestAnthropicCCStreamResponseModelMismatchFailsOverAfterPingOnly(t *testing
 	c, rec := newResponseModelCheckGinContext(t, "claude-test-opus", 501)
 
 	result, err := runAnthropicCCStreamRMC(t, c, anthropicUpstreamPingTestEvent+anthropicTestStream("claude-test-haiku"))
-	requireResponseModelCheckFailover(t, result, err)
+	requireGatewayRMCFailover(t, result, err)
 	require.Equal(t, ": ping\n\n", rec.Body.String(), "only the heartbeat reached the client")
 	require.False(t, IsResponseCommitted(c))
 
@@ -196,7 +196,7 @@ func TestAnthropicCCStreamResponseModelMatchIsUntouched(t *testing.T) {
 	_, err := runAnthropicCCStreamRMC(t, c, anthropicTestStream("claude-test-opus-20260102"))
 	require.NoError(t, err)
 	require.Contains(t, rec.Body.String(), "[DONE]")
-	requireNoResponseModelCheckLogs(t, env)
+	requireNoGatewayRMCLogs(t, env)
 }
 
 func TestAnthropicCCStreamResponseModelMismatchAbortsAfterOutput(t *testing.T) {
@@ -204,7 +204,7 @@ func TestAnthropicCCStreamResponseModelMismatchAbortsAfterOutput(t *testing.T) {
 	c, rec := newResponseModelCheckGinContext(t, "claude-test-opus", 501)
 
 	result, err := runAnthropicCCStreamRMC(t, c, anthropicLateModelTestStream("claude-test-haiku"))
-	requireResponseModelCheckAborted(t, c, err)
+	requireGatewayRMCAborted(t, c, err)
 	require.NotNil(t, result, "partial usage is kept (billing waived)")
 	require.Equal(t, 9, result.Usage.InputTokens)
 	body := rec.Body.String()
@@ -223,8 +223,8 @@ func TestAnthropicCCBufferedResponseModelMismatchFailsOver(t *testing.T) {
 	SetOpsUpstreamModel(c, "claude-test-opus")
 
 	svc := &GatewayService{cfg: &config.Config{}}
-	result, err := svc.handleCCBufferedFromAnthropic(newTestUpstreamResponse(anthropicTestStream("claude-test-haiku")), c, "claude-test-opus", "claude-test-opus", nil, time.Now(), false)
-	requireResponseModelCheckFailover(t, result, err)
+	result, err := svc.handleCCBufferedFromAnthropic(newGatewayRMCUpstreamResponse(anthropicTestStream("claude-test-haiku")), c, "claude-test-opus", "claude-test-opus", nil, time.Now(), false)
+	requireGatewayRMCFailover(t, result, err)
 	require.Empty(t, rec.Body.String())
 }
 
@@ -234,7 +234,7 @@ func runAnthropicResponsesStreamRMC(t *testing.T, c *gin.Context, upstreamBody s
 	t.Helper()
 	SetOpsUpstreamModel(c, "claude-test-opus")
 	svc := &GatewayService{cfg: &config.Config{}}
-	return svc.handleResponsesStreamingResponse(newTestUpstreamResponse(upstreamBody), c, "claude-test-opus", "claude-test-opus", nil, time.Now(), apicompat.ResponsesClientToolMapping{}, false)
+	return svc.handleResponsesStreamingResponse(newGatewayRMCUpstreamResponse(upstreamBody), c, "claude-test-opus", "claude-test-opus", nil, time.Now(), apicompat.ResponsesClientToolMapping{}, false)
 }
 
 func TestAnthropicResponsesStreamResponseModelMismatchFailsOverBeforeOutput(t *testing.T) {
@@ -242,7 +242,7 @@ func TestAnthropicResponsesStreamResponseModelMismatchFailsOverBeforeOutput(t *t
 	c, rec := newResponseModelCheckGinContext(t, "claude-test-opus", 501)
 
 	result, err := runAnthropicResponsesStreamRMC(t, c, anthropicUpstreamPingTestEvent+anthropicTestStream("claude-test-haiku"))
-	requireResponseModelCheckFailover(t, result, err)
+	requireGatewayRMCFailover(t, result, err)
 	require.Empty(t, rec.Body.String())
 
 	logs := env.waitLogs(t, 1)
@@ -268,7 +268,7 @@ func TestAnthropicResponsesStreamResponseModelMatchIsUntouched(t *testing.T) {
 	_, err := runAnthropicResponsesStreamRMC(t, c, anthropicTestStream("claude-test-opus"))
 	require.NoError(t, err)
 	require.Contains(t, rec.Body.String(), "response.completed")
-	requireNoResponseModelCheckLogs(t, env)
+	requireNoGatewayRMCLogs(t, env)
 }
 
 func TestAnthropicResponsesStreamResponseModelMismatchAbortsAfterOutput(t *testing.T) {
@@ -276,7 +276,7 @@ func TestAnthropicResponsesStreamResponseModelMismatchAbortsAfterOutput(t *testi
 	c, rec := newResponseModelCheckGinContext(t, "claude-test-opus", 501)
 
 	result, err := runAnthropicResponsesStreamRMC(t, c, anthropicLateModelTestStream("claude-test-haiku"))
-	requireResponseModelCheckAborted(t, c, err)
+	requireGatewayRMCAborted(t, c, err)
 	require.NotNil(t, result, "partial usage is kept (billing waived)")
 	require.Equal(t, 9, result.Usage.InputTokens)
 	body := rec.Body.String()
@@ -295,8 +295,8 @@ func TestAnthropicResponsesBufferedResponseModelMismatchFailsOver(t *testing.T) 
 	SetOpsUpstreamModel(c, "claude-test-opus")
 
 	svc := &GatewayService{cfg: &config.Config{}}
-	result, err := svc.handleResponsesBufferedStreamingResponse(newTestUpstreamResponse(anthropicTestStream("claude-test-haiku")), c, "claude-test-opus", "claude-test-opus", nil, time.Now(), apicompat.ResponsesClientToolMapping{}, false)
-	requireResponseModelCheckFailover(t, result, err)
+	result, err := svc.handleResponsesBufferedStreamingResponse(newGatewayRMCUpstreamResponse(anthropicTestStream("claude-test-haiku")), c, "claude-test-opus", "claude-test-opus", nil, time.Now(), apicompat.ResponsesClientToolMapping{}, false)
+	requireGatewayRMCFailover(t, result, err)
 	require.Empty(t, rec.Body.String())
 }
 
@@ -304,7 +304,7 @@ func TestAnthropicResponsesBufferedResponseModelMismatchFailsOver(t *testing.T) 
 
 func runAntigravityUpstreamRMC(t *testing.T, c *gin.Context, upstreamBody string, stream bool) (*ForwardResult, error) {
 	t.Helper()
-	resp := newTestUpstreamResponse(upstreamBody)
+	resp := newGatewayRMCUpstreamResponse(upstreamBody)
 	if !stream {
 		resp.Header.Set("Content-Type", "application/json")
 	}
@@ -322,7 +322,7 @@ func TestAntigravityUpstreamStreamResponseModelMismatchFailsOverBeforeOutput(t *
 	c, rec := newResponseModelCheckGinContext(t, "claude-test-opus", 501)
 
 	result, err := runAntigravityUpstreamRMC(t, c, anthropicTestStream("claude-test-haiku"), true)
-	requireResponseModelCheckFailover(t, result, err)
+	requireGatewayRMCFailover(t, result, err)
 	require.Empty(t, rec.Body.String(), "the held event: line and message_start must not reach the client")
 	require.Equal(t, "claude-test-opus", c.GetString(OpsUpstreamModelKey))
 
@@ -349,7 +349,7 @@ func TestAntigravityUpstreamStreamResponseModelMatchIsUntouched(t *testing.T) {
 	_, err := runAntigravityUpstreamRMC(t, c, anthropicTestStream("claude-test-opus"), true)
 	require.NoError(t, err)
 	require.Contains(t, rec.Body.String(), "message_stop")
-	requireNoResponseModelCheckLogs(t, env)
+	requireNoGatewayRMCLogs(t, env)
 }
 
 func TestAntigravityUpstreamStreamResponseModelMismatchAbortsAfterOutput(t *testing.T) {
@@ -357,7 +357,7 @@ func TestAntigravityUpstreamStreamResponseModelMismatchAbortsAfterOutput(t *test
 	c, rec := newResponseModelCheckGinContext(t, "claude-test-opus", 501)
 
 	result, err := runAntigravityUpstreamRMC(t, c, anthropicLateModelTestStream("claude-test-haiku"), true)
-	requireResponseModelCheckAborted(t, c, err)
+	requireGatewayRMCAborted(t, c, err)
 	require.Nil(t, result, "this path never returned partial usage on stream errors")
 	body := rec.Body.String()
 	require.Contains(t, body, "text_delta")
@@ -375,7 +375,7 @@ func TestAntigravityUpstreamNonStreamResponseModelMismatchFailsOver(t *testing.T
 	c, rec := newResponseModelCheckGinContext(t, "claude-test-opus", 501)
 
 	result, err := runAntigravityUpstreamRMC(t, c, anthropicTestNonStreamBody("claude-test-haiku"), false)
-	requireResponseModelCheckFailover(t, result, err)
+	requireGatewayRMCFailover(t, result, err)
 	require.Empty(t, rec.Body.String())
 }
 
@@ -398,7 +398,7 @@ func runAntigravityCompatStreamRMC(t *testing.T, c *gin.Context, upstreamBody st
 	beginUpstreamResponseModelObservation(c)
 	SetOpsUpstreamModel(c, "gemini-test-pro")
 	svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, nil)
-	return svc.handleAntigravityCompatStream(context.Background(), c, newTestUpstreamResponse(upstreamBody), nil, time.Now(), "gemini-test-pro", "gemini-test-pro", newAntigravityChatStreamAdapter("gemini-test-pro", false), "test")
+	return svc.handleAntigravityCompatStream(context.Background(), c, newGatewayRMCUpstreamResponse(upstreamBody), nil, time.Now(), "gemini-test-pro", "gemini-test-pro", newAntigravityChatStreamAdapter("gemini-test-pro", false), "test")
 }
 
 func TestAntigravityCompatStreamResponseModelMismatchFailsOverBeforeOutput(t *testing.T) {
@@ -406,7 +406,7 @@ func TestAntigravityCompatStreamResponseModelMismatchFailsOverBeforeOutput(t *te
 	c, rec := newResponseModelCheckGinContext(t, "gemini-test-pro", 501)
 
 	_, err := runAntigravityCompatStreamRMC(t, c, antigravityCompatGeminiChunk("gemini-test-flash", "hi", true))
-	requireResponseModelCheckFailover(t, nil, err)
+	requireGatewayRMCFailover(t, nil, err)
 	require.Empty(t, rec.Body.String())
 
 	logs := env.waitLogs(t, 1)
@@ -432,7 +432,7 @@ func TestAntigravityCompatStreamResponseModelMatchIsUntouched(t *testing.T) {
 	_, err := runAntigravityCompatStreamRMC(t, c, antigravityCompatGeminiChunk("gemini-test-pro", "hi", true))
 	require.NoError(t, err)
 	require.Contains(t, rec.Body.String(), "[DONE]")
-	requireNoResponseModelCheckLogs(t, env)
+	requireNoGatewayRMCLogs(t, env)
 }
 
 func TestAntigravityCompatStreamResponseModelMismatchAbortsAfterOutput(t *testing.T) {
@@ -440,7 +440,7 @@ func TestAntigravityCompatStreamResponseModelMismatchAbortsAfterOutput(t *testin
 	c, rec := newResponseModelCheckGinContext(t, "gemini-test-pro", 501)
 
 	_, err := runAntigravityCompatStreamRMC(t, c, antigravityCompatGeminiChunk("", "hi", false)+antigravityCompatGeminiChunk("gemini-test-flash", " there", true))
-	requireResponseModelCheckAborted(t, c, err)
+	requireGatewayRMCAborted(t, c, err)
 	body := rec.Body.String()
 	require.Contains(t, body, `"hi"`)
 	require.Contains(t, body, defaultResponseModelCheckBlockMessage)
