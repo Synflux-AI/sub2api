@@ -146,6 +146,9 @@ func (s *GatewayService) ForwardAsChatCompletions(
 		proxyURL = account.Proxy.URL()
 	}
 
+	// 后置校验以「发给上游的模型」为基准，必须在出站前登记。
+	SetOpsUpstreamModel(c, mappedModel)
+
 	// 10. Build and send the request, recovering a concurrent token rotation once.
 	var upstreamReq *http.Request
 	var forwardedBody []byte
@@ -448,6 +451,10 @@ func (s *GatewayService) handleCCBufferedFromAnthropic(
 		}
 
 		observer.ObserveAnthropic([]byte(payload))
+		// 整包转换前不向客户端写任何字节，拦截一律换号。
+		if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+			return nil, failoverErr
+		}
 		MarkClaudeRefusalPayload(c, "", []byte(payload), &usage)
 		streamStatus.observe(&event, payload)
 		if streamStatus.upstreamErrType != "" {
@@ -602,6 +609,10 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 	var firstTokenMs *int
 	firstChunk := true
 	writerSizeBeforeStream := c.Writer.Size()
+	// pingBytes 是转写上游 ping 的 SSE 注释字节：不是语义输出，后置校验判定
+	// 「是否已交付内容」时扣掉，只写过 ping 仍可换号。
+	pingBytes := 0
+	var rmcViolation *ResponseModelViolation
 
 	stream := newAnthropicCompatStream(s.cfg, c, resp, "forward_as_cc", requestID)
 	defer stream.stop()
@@ -646,7 +657,9 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 			if stream.clientDisconnected {
 				return
 			}
-			if _, err := fmt.Fprint(c.Writer, ": ping\n\n"); err != nil {
+			n, err := fmt.Fprint(c.Writer, ": ping\n\n")
+			pingBytes += n
+			if err != nil {
 				stream.markClientDisconnected()
 				return
 			}
@@ -728,6 +741,10 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 			ccState.IncludeUsage = ccState.IncludeUsage || anthropicChatStreamHasUsage(&event, string(payload))
 
 			observer.ObserveAnthropic(payload)
+			if err := responseModelCheckStreamGate(observer); err != nil {
+				rmcViolation = responseModelViolationFromError(err)
+				break
+			}
 			MarkClaudeRefusalPayload(c, "", payload, &usage)
 			stream.observe(&event, string(payload))
 			if stream.upstreamErrType != "" {
@@ -735,9 +752,16 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 			}
 			processAnthropicEvent(&event)
 		}
-		if stream.upstreamErrType != "" {
+		if stream.upstreamErrType != "" || rmcViolation != nil {
 			break
 		}
+	}
+
+	if rmcViolation != nil {
+		outputStarted := IsResponseCommitted(c) || !streamOnlyWroteKeepalive(c, writerSizeBeforeStream, pingBytes)
+		return finishAnthropicCompatResponseModelViolation(c, rmcViolation, outputStarted, resultWithUsage(), func(status int, message string) {
+			writeGatewayCCError(c, status, "api_error", message)
+		})
 	}
 
 	flushToolNameCarry(c, c.Writer.Size() != writerSizeBeforeStream, toolNameRestorer, processAnthropicEvent)
