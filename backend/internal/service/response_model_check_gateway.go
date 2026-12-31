@@ -61,7 +61,7 @@ func finishAnthropicCompatResponseModelViolation(c *gin.Context, v *ResponseMode
 
 // handleAntigravityUpstreamResponseModelViolation 处置 Antigravity 上游透传（Claude 协议）流式里的
 // 后置校验拦截，返回交给 ForwardUpstream 的错误：未交付语义内容时为换号错误；否则写出
-// Anthropic event:error 后返回 ErrResponseModelCheckAborted。该路径流式出错时本就不带部分用量。
+// Anthropic event:error 后返回 ErrResponseModelCheckAborted；ForwardUpstream 据此带回已观测到的部分用量（免收客户费用）。
 func handleAntigravityUpstreamResponseModelViolation(c *gin.Context, cw *antigravityClientWriter, v *ResponseModelViolation, outputStarted bool) error {
 	action, failoverErr := ResolveResponseModelViolation(c, v, outputStarted)
 	if action == ResponseModelCheckFailover {
@@ -79,7 +79,7 @@ func handleAntigravityUpstreamResponseModelViolation(c *gin.Context, cw *antigra
 
 // handleAntigravityCompatStreamResponseModelViolation 处置 Antigravity Chat Completions / Responses
 // 兼容流里的后置校验拦截：未向客户端交付语义内容时返回换号错误；否则用该路径既有的终止错误帧
-// （adapter.WriteError）结束，返回 ErrResponseModelCheckAborted。该路径流式出错时本就不带部分用量。
+// （adapter.WriteError）结束，返回 ErrResponseModelCheckAborted；consumeAntigravityCompatResponse 据此带回已观测到的部分用量（免收客户费用）。
 func handleAntigravityCompatStreamResponseModelViolation(c *gin.Context, adapter antigravityCompatStreamAdapter, writer *antigravityClientWriter, v *ResponseModelViolation, outputStarted bool) error {
 	action, failoverErr := ResolveResponseModelViolation(c, v, outputStarted)
 	if action == ResponseModelCheckFailover {

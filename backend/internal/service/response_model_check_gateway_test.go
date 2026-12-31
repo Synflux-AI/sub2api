@@ -358,7 +358,7 @@ func TestAntigravityUpstreamStreamResponseModelMismatchAbortsAfterOutput(t *test
 
 	result, err := runAntigravityUpstreamRMC(t, c, anthropicLateModelTestStream("claude-test-haiku"), true)
 	requireGatewayRMCAborted(t, c, err)
-	require.Nil(t, result, "this path never returned partial usage on stream errors")
+	require.NotNil(t, result, "mid-stream abort keeps the partial usage (customer cost waived)")
 	body := rec.Body.String()
 	require.Contains(t, body, "text_delta")
 	require.Contains(t, body, "event: error")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/responseoutcome"
 	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 )
@@ -60,8 +61,8 @@ func newOpenAIWSResponseModelCheckAbortError() error {
 // 的后置校验。透传本身不经 upstreamResponseModelObserver，这里按轮维护一个只做模型校验的
 // 观测器：未在校验范围内时只付出每轮一次 arm 的开销，不解析帧。
 //   - 首轮且本轮未写出：返回换号错误，由 relay 退出后交给 handler 换号；
-//   - 其余情况：写本轮 response.failed 后返回关闭错误结束会话。透传在 relay 失败时不回传
-//     未结束轮次的用量，本轮部分用量随之不落库（与透传其他中途失败一致）。
+//   - 其余情况：写本轮 response.failed 后返回关闭错误结束会话。被拦截帧自带的 usage 由
+//     buildOpenAIWSPassthroughResponseModelAbortResult 带出，交给 AfterTurn 落库（免收客户费用）。
 func (s *OpenAIGatewayService) checkOpenAIWSPassthroughResponseModel(
 	ctx context.Context,
 	c *gin.Context,
@@ -98,4 +99,26 @@ func (s *OpenAIGatewayService) checkOpenAIWSPassthroughResponseModel(
 		return newOpenAIWSResponseModelCheckAbortError()
 	}
 	return nil
+}
+
+// buildOpenAIWSPassthroughResponseModelAbortResult 为 WS v2 透传中途拦截的本轮构造部分用量结果。
+// 被拦截的帧在 relay 观测之前就被拒绝，其 usage 不会进入 relay 的累计；这里直接从该帧解析
+// （上游通常只在终止事件里回报 usage，模型中途改变时拦截恰好发生在终止事件上）。
+// 没有观测到任何 token 时返回 nil，不落空用量行。ResponseOutcome 恒带后置校验免单标记。
+func buildOpenAIWSPassthroughResponseModelAbortResult(payload []byte, responseID, requestModel, upstreamModel, responseModel string) *OpenAIForwardResult {
+	var usage OpenAIUsage
+	parseOpenAIWSResponseUsageFromCompletedEvent(payload, &usage)
+	if !openAIUsageHasTokens(&usage) {
+		return nil
+	}
+	return &OpenAIForwardResult{
+		RequestID:             responseID,
+		Usage:                 usage,
+		Model:                 requestModel,
+		UpstreamModel:         openAIWSDifferentModel(requestModel, upstreamModel),
+		UpstreamResponseModel: responseModel,
+		ResponseOutcome:       &responseoutcome.Outcome{ResponseModelCheckAborted: true},
+		Stream:                true,
+		OpenAIWSMode:          true,
+	}
 }

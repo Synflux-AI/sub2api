@@ -145,6 +145,7 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 
 	// 处理成功响应（流式/非流式）
 	var usage *ClaudeUsage
+	var responseModelCheckAbortErr error
 	var firstTokenMs *int
 	var clientDisconnect bool
 
@@ -158,7 +159,11 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 
 		streamRes, err := s.streamUpstreamResponseWithRules(ctx, c, resp, account, startTime, originalModel)
 		if err != nil {
-			return nil, err
+			// 后置校验中途拦截：event:error 已写出，带回已观测到的部分用量照常落库（免收客户费用）。
+			if streamRes == nil || !geminiResponseModelCheckAbortKeepsUsage(err, streamRes.usage) {
+				return nil, err
+			}
+			responseModelCheckAbortErr = err
 		}
 		usage = streamRes.usage
 		firstTokenMs = streamRes.firstTokenMs
@@ -198,7 +203,7 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 		ClientDisconnect:              clientDisconnect,
 		UpstreamHeaders:               resp.Header,
 		Usage:                         *usage,
-	}, nil
+	}, responseModelCheckAbortErr
 }
 
 // streamUpstreamResponse 保留旧的测试入口；生产转发使用带规则上下文的版本。
