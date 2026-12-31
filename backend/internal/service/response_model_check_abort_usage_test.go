@@ -81,6 +81,7 @@ func rmcResponsesStreamTerminalSwap(sentModel string) string {
 
 // ── 1. OpenAI Responses 原生流 / 透传流 / Grok ──
 
+//nolint:staticcheck // 测试辅助函数按「结果、错误、副产物」顺序返回，便于断言
 func runOpenAIResponsesForwardRMC(t *testing.T, extra map[string]any) (*OpenAIForwardResult, error, *httptest.ResponseRecorder, *gin.Context) {
 	t.Helper()
 	c, rec := newResponseModelCheckGinContext(t, "gpt-test", 124)
@@ -126,7 +127,7 @@ func TestOpenAIResponsesForwardPreOutputFailoverHasNoResult(t *testing.T) {
 		Status:      StatusActive, Schedulable: true, RateMultiplier: f64p(1),
 	}
 	result, err := svc.Forward(context.Background(), c, account, []byte(`{"model":"gpt-test","stream":true,"instructions":"test","input":[{"type":"text","text":"hi"}]}`))
-	requireGatewayRMCFailover(t, nil, err)
+	_ = requireGatewayRMCFailover(t, nil, err)
 	require.Nil(t, result)
 	require.NotContains(t, rec.Body.String(), "hello there")
 }
