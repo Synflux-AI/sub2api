@@ -179,6 +179,8 @@ func registerContentModerationRoutes(admin *gin.RouterGroup, h *handler.Handlers
 	{
 		risk.GET("/config", h.Admin.ContentModeration.GetConfig)
 		risk.PUT("/config", h.Admin.ContentModeration.UpdateConfig)
+		risk.GET("/response-model-check", h.Admin.ContentModeration.GetResponseModelCheckConfig)
+		risk.PUT("/response-model-check", h.Admin.ContentModeration.UpdateResponseModelCheckConfig)
 		risk.GET("/accounts/search", h.Admin.ContentModeration.SearchAccounts)
 		risk.POST("/api-keys/test", h.Admin.ContentModeration.TestAPIKeys)
 		risk.GET("/status", h.Admin.ContentModeration.GetStatus)

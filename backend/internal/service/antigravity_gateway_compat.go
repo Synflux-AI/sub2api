@@ -469,8 +469,13 @@ func (s *AntigravityGatewayService) consumeAntigravityCompatResponse(
 		c.Header("x-request-id", requestID)
 	}
 	streamResult, err := s.consumeAntigravityCompatSuccess(ctx, c, account, call, resp)
+	// 后置校验中途拦截：终止错误帧已写出，带回已观测到的部分用量照常落库（免收客户费用）。
+	var responseModelCheckAbortErr error
 	if err != nil {
-		return nil, err
+		if streamResult == nil || !geminiResponseModelCheckAbortKeepsUsage(err, streamResult.usage) {
+			return nil, err
+		}
+		responseModelCheckAbortErr = err
 	}
 	if streamResult.usage == nil {
 		streamResult.usage = &ClaudeUsage{}
@@ -489,7 +494,7 @@ func (s *AntigravityGatewayService) consumeAntigravityCompatResponse(
 		FirstTokenMs:                  streamResult.firstTokenMs,
 		ReasoningEffort:               call.request.reasoningEffort,
 		ClientDisconnect:              streamResult.clientDisconnect,
-	}, nil
+	}, responseModelCheckAbortErr
 }
 
 func (s *AntigravityGatewayService) consumeAntigravityCompatSuccess(

@@ -84,6 +84,9 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 		proxyURL = account.Proxy.URL()
 	}
 
+	// 后置校验以「发给上游的模型」为基准，必须在出站前登记；本路径不改写模型。
+	SetOpsUpstreamModel(c, originalModel)
+
 	// 发送请求
 	account.ApplyCustomHeaders(req)
 	resp, err := timedUpstreamDo(c, s.httpUpstream, req, proxyURL, account.ID, account.Concurrency)
@@ -142,6 +145,7 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 
 	// 处理成功响应（流式/非流式）
 	var usage *ClaudeUsage
+	var responseModelCheckAbortErr error
 	var firstTokenMs *int
 	var clientDisconnect bool
 
@@ -155,7 +159,11 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 
 		streamRes, err := s.streamUpstreamResponseWithRules(ctx, c, resp, account, startTime, originalModel)
 		if err != nil {
-			return nil, err
+			// 后置校验中途拦截：event:error 已写出，带回已观测到的部分用量照常落库（免收客户费用）。
+			if streamRes == nil || !geminiResponseModelCheckAbortKeepsUsage(err, streamRes.usage) {
+				return nil, err
+			}
+			responseModelCheckAbortErr = err
 		}
 		usage = streamRes.usage
 		firstTokenMs = streamRes.firstTokenMs
@@ -169,6 +177,9 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 
 		// 提取 usage
 		upstreamResponseModelObserverFromContext(c).ObserveAnthropic(respBody)
+		if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+			return nil, failoverErr
+		}
 		usage = s.extractClaudeUsage(respBody)
 		MarkClaudeRefusalPayload(c, claudeAccountPlatform(account), respBody, usage)
 
@@ -192,7 +203,7 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 		ClientDisconnect:              clientDisconnect,
 		UpstreamHeaders:               resp.Header,
 		Usage:                         *usage,
-	}, nil
+	}, responseModelCheckAbortErr
 }
 
 // streamUpstreamResponse 保留旧的测试入口；生产转发使用带规则上下文的版本。
@@ -361,7 +372,12 @@ func (s *AntigravityGatewayService) streamUpstreamResponseWithRules(ctx context.
 			}
 			if data, ok := extractAnthropicSSEDataLine(line); ok {
 				payload := []byte(strings.TrimSpace(data))
-				upstreamResponseModelObserverFromContext(c).ObserveAnthropic(payload)
+				observer := upstreamResponseModelObserverFromContext(c)
+				observer.ObserveAnthropic(payload)
+				// 闸门在本行（及挂起的 event: 行）写给客户端之前；只写过 ping 仍可换号。
+				if v := responseModelViolationFromError(responseModelCheckStreamGate(observer)); v != nil {
+					return result(false), handleAntigravityUpstreamResponseModelViolation(c, cw, v, failoverUnsafeOutputForwarded || IsResponseCommitted(c))
+				}
 				eventType := strings.TrimSpace(gjson.GetBytes(payload, "type").String())
 				if eventType == "message_stop" {
 					sawTerminalEvent = true

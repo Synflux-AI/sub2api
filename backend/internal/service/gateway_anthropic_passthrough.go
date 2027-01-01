@@ -76,6 +76,8 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 	if c != nil {
 		c.Set("anthropic_passthrough", true)
 	}
+	// 后置校验以「发给上游的模型」为基准，必须在出站前登记。
+	SetOpsUpstreamModel(c, input.RequestModel)
 	// Pre-filter: strip empty text blocks (including nested in tool_result) to prevent upstream 400.
 	input.Body = StripEmptyTextBlocks(input.Body)
 	// Pre-filter: strip web-search history blocks the upstream cannot accept
@@ -274,6 +276,10 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 					}
 					return nil, err
 				}
+			}
+			// 只写过本机心跳 ping 不算交付；上游 error 帧写出后 ResponseCommitted 已置位。
+			if result, rmcErr, handled := handleAnthropicPassthroughStreamResponseModelViolation(c, resp, streamResult, streamErr, streamState.semanticEventForwarded || IsResponseCommitted(c), input.OriginalModel, input.RequestModel, input.StartTime); handled {
+				return result, rmcErr
 			}
 			if streamErr != nil {
 				if partial := partialStreamUsageResult(c, resp, streamResult, input.OriginalModel, input.RequestModel, input.StartTime, streamErr); partial != nil {
@@ -950,6 +956,9 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthroughWithRu
 		data := strings.TrimSpace(string(event.data))
 		if data != "" {
 			observer.ObserveAnthropic([]byte(data))
+			if err := responseModelCheckStreamGate(observer); err != nil {
+				return nil, err
+			}
 			if anthropicStreamEventIsTerminal(event.eventName, data) {
 				sawTerminalEvent = true
 			}
@@ -1474,6 +1483,9 @@ func (s *GatewayService) handleNonStreamingResponseAnthropicAPIKeyPassthrough(
 		observer = beginUpstreamResponseModelObservation(c)
 	}
 	observer.ObserveAnthropic(body)
+	if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+		return nil, failoverErr
+	}
 
 	if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
 		var raw json.RawMessage

@@ -38,7 +38,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	if s == nil || account == nil {
 		return nil, wrapOpenAIWSFallback("invalid_state", errors.New("service or account is nil"))
 	}
-	responseModelObserver := &upstreamResponseModelObserver{}
+	responseModelObserver := newOpenAIWSResponseModelObserver(c)
 	setOpsOpenAIRequestAttributes(c, extractOpenAIReasoningEffort(reqBody, mappedModel, originalModel), extractOpenAIServiceTier(reqBody))
 
 	wsURL, err := s.buildOpenAIResponsesWSURL(account)
@@ -619,6 +619,22 @@ readLoop:
 			continue
 		}
 		responseModelObserver.ObserveOpenAI(message, eventType)
+		// 后置校验：首 token 前的事件只进缓冲、尚未写给客户端，此时拦截可换号；
+		// 已写出语义事件后只能写 response.failed 中断。
+		if action, failoverErr := openAIWSResponseModelCheck(c, responseModelObserver, wroteDownstream); action != ResponseModelCheckContinue {
+			lease.MarkBroken()
+			if action == ResponseModelCheckFailover {
+				return nil, failoverErr
+			}
+			if reqStream && !clientDisconnected {
+				emitStreamMessage(buildOpenAIWSResponseModelCheckFailedEvent(firstNonEmpty(responseID, eventResponseID), originalModel), true)
+			}
+			// 被拦截事件（模型中途改口时通常是终止事件）未写给客户端，但带着上游已计量的 usage：并入本轮用量。
+			if openAIWSMessageShouldParseUsage(eventType, message) {
+				parseOpenAIWSResponseUsageFromCompletedEvent(message, usage)
+			}
+			return resultWithUsage(), ErrResponseModelCheckAborted
+		}
 		eventCount++
 		if firstEventType == "" {
 			firstEventType = eventType

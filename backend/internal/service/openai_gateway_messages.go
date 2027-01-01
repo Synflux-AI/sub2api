@@ -702,6 +702,10 @@ func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
 	prior.apply(observer)
 	observer.Observe(finalResponse.Model, true)
 	observer.ObserveServiceTier(finalResponse.ServiceTier, true)
+	// 后置校验：整包转换写出前判定。
+	if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+		return nil, failoverErr
+	}
 
 	if strings.TrimSpace(finalResponse.Status) == "failed" {
 		payload := terminalRawPayload
@@ -1152,6 +1156,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 	semanticEventForwarded := false
 	var streamFailoverErr error
 	var streamNonFailoverErr error
+	var modelCheckErr error
 	terminalEventType := ""
 	searchCount := 0
 	streamSearchSeen := make(map[string]struct{})
@@ -1253,6 +1258,20 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			return false
 		}
 		observer.ObserveOpenAI([]byte(payload), event.Type)
+		// 后置校验：判定在本事件转换写出之前；held 里尚未提交的前导事件随换号丢弃。
+		if gateErr := responseModelCheckStreamGate(observer); gateErr != nil {
+			modelCheckErr = resolveOpenAIStreamResponseModelViolation(c, gateErr, openAIStreamClientOutputStarted(c, clientOutputStarted), func(_ int, message string) {
+				held.Reset()
+				if !clientDisconnected && emit(buildAnthropicStreamErrorSSE("api_error", message), true) == nil {
+					c.Writer.Flush()
+				}
+			})
+			if IsResponseModelCheckAborted(modelCheckErr) {
+				// 被拦截事件（模型中途改口时通常是终止事件）未写给客户端，但带着上游已计量的 usage：并入部分用量。
+				s.parseSSEUsageBytesWithType([]byte(payload), event.Type, &usage)
+			}
+			return true
+		}
 		imageCounter.AddSSEData([]byte(payload))
 		s.parseSSEUsageBytesWithType([]byte(payload), event.Type, &usage)
 
@@ -1399,6 +1418,9 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 
 	// finalizeStream sends any remaining Anthropic events and returns the result.
 	finalizeStream := func() (*OpenAIForwardResult, error) {
+		if modelCheckErr != nil {
+			return responseModelCheckReturn(resultWithUsage(), modelCheckErr)
+		}
 		if streamFailoverErr != nil {
 			return resultWithUsage(), streamFailoverErr
 		}

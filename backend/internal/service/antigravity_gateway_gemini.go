@@ -460,13 +460,18 @@ handleSuccess:
 	var usage *ClaudeUsage
 	var firstTokenMs *int
 	var clientDisconnect bool
+	// 后置校验中途拦截：终止错误事件已写出，带回已观测到的部分用量照常落库（免收客户费用）。
+	var responseModelCheckAbortErr error
 
 	if stream {
 		// 客户端要求流式，直接透传
 		streamRes, err := s.handleGeminiStreamingResponse(c, resp, startTime, antigravityStreamRuleOptions{ctx: ctx, account: account, reqModel: mappedModel})
 		if err != nil {
 			logger.LegacyPrintf("service.antigravity_gateway", "%s status=stream_error error=%v", prefix, err)
-			return nil, err
+			if streamRes == nil || !geminiResponseModelCheckAbortKeepsUsage(err, streamRes.usage) {
+				return nil, err
+			}
+			responseModelCheckAbortErr = err
 		}
 		usage = streamRes.usage
 		firstTokenMs = streamRes.firstTokenMs
@@ -488,8 +493,8 @@ handleSuccess:
 
 	// 判断是否为图片生成模型
 	imageCount := 0
-	if isImageGenerationModel(mappedModel) {
-		// Gemini 图片生成 API 每次请求只生成一张图片（API 限制）
+	if isImageGenerationModel(mappedModel) && responseModelCheckAbortErr == nil {
+		// Gemini 图片生成 API 每次请求只生成一张图片（API 限制）；中途拦截时图片未交付，不计。
 		imageCount = 1
 	}
 
@@ -510,7 +515,7 @@ handleSuccess:
 		ImageCount:                    imageCount,
 		ImageSize:                     imageSize,
 		ImageInputSize:                imageInputSize,
-	}, nil
+	}, responseModelCheckAbortErr
 }
 
 // cleanGeminiRequest 清理 Gemini 请求体中的 Schema

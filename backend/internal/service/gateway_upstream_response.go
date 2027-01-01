@@ -974,6 +974,9 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 			// #409 的免收判定依赖它区分「正常结束」与「交付内容前报错」。
 			if bytes.Contains(dataLineBytes, sseModelFieldBytes) {
 				observer.ObserveAnthropic(dataLineBytes)
+				if err := responseModelCheckStreamGate(observer); err != nil {
+					return nil, dataLine, nil, err
+				}
 			} else {
 				observer.outcomeObserver().ObserveAnthropicPayload(dataLineBytes)
 			}
@@ -1004,6 +1007,9 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 
 		eventType, _ := event["type"].(string)
 		observer.ObserveAnthropic([]byte(dataLine))
+		if err := responseModelCheckStreamGate(observer); err != nil {
+			return nil, dataLine, nil, err
+		}
 		MarkClaudeRefusalPayload(c, claudeAccountPlatform(account), dataLineBytes, usage)
 		if eventName == "" {
 			eventName = eventType
@@ -1703,6 +1709,9 @@ func (s *GatewayService) handleNonStreamingResponse(ctx context.Context, resp *h
 		observer = beginUpstreamResponseModelObservation(c)
 	}
 	observer.ObserveAnthropic(body)
+	if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+		return nil, failoverErr
+	}
 
 	// 解析usage
 	var response struct {

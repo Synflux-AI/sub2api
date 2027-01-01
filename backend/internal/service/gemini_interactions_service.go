@@ -339,17 +339,23 @@ func (s *GeminiMessagesCompatService) ForwardInteractions(
 	interactionFailed := false
 	var interactionID string
 	var terminalPayload []byte
+	// 后置校验中途拦截：终止错误事件已写出，带回已观测到的部分用量照常落库（免收客户费用）。
+	var responseModelCheckAbortErr error
 
 	if stream && strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
 		streamRes, err := s.handleInteractionsStreamingResponse(c, resp, startTime, account, requestID)
 		if err != nil {
-			return nil, "", err
+			if streamRes == nil || !geminiResponseModelCheckAbortKeepsUsage(err, streamRes.usage) {
+				return nil, "", err
+			}
+			responseModelCheckAbortErr = err
 		}
 		usage = streamRes.usage
 		firstTokenMs = streamRes.firstTokenMs
 		clientDisconnect = streamRes.clientDisconnect
 		streamFinished = streamRes.finished
-		interactionFailed = streamRes.failed
+		// 中途拦截的交互不可续接：按失败处理，不回传 interaction id，也不按终态推断图片数。
+		interactionFailed = streamRes.failed || responseModelCheckAbortErr != nil
 		interactionID = streamRes.interactionID
 		terminalPayload = streamRes.lastInteractionBody
 	} else {
@@ -395,7 +401,7 @@ func (s *GeminiMessagesCompatService) ForwardInteractions(
 		ImageSize:                     imageSize,
 		ImageInputSize:                imageInputSize,
 		UpstreamPriceMultiplier:       VertexUpstreamPriceMultiplier(account, mappedModel, ""),
-	}, interactionID, nil
+	}, interactionID, responseModelCheckAbortErr
 }
 
 func (s *GeminiMessagesCompatService) handleInteractionsNonStreamingResponse(
@@ -410,6 +416,9 @@ func (s *GeminiMessagesCompatService) handleInteractionsNonStreamingResponse(
 	}
 
 	observeInteractionMetadata(c, respBody)
+	if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+		return nil, nil, false, failoverErr
+	}
 	observeGeminiInteractionImageOutputs(c, respBody)
 
 	failed := false
@@ -481,6 +490,9 @@ func (s *GeminiMessagesCompatService) handleInteractionsStreamingResponse(
 	var bestSignal geminiResponseSignal
 	var lastInteractionBody []byte
 	tracker := newInteractionStreamImageTracker()
+	// 每行原样即时透传、不做缓冲；只有空行、SSE 注释与空 data 心跳不算已交付内容（与原生流口径一致），
+	// 后置校验据此判断能否换号。event: 行一旦写出即视为已开始输出，只能中断。
+	outputForwarded := false
 
 	for {
 		line, err := reader.ReadLineString()
@@ -495,6 +507,10 @@ func (s *GeminiMessagesCompatService) handleInteractionsStreamingResponse(
 						usage = u
 					}
 					observeInteractionMetadata(c, rawBytes)
+					if gateErr := responseModelCheckStreamGate(upstreamResponseModelObserverFromContext(c)); gateErr != nil {
+						return &geminiInteractionsStreamResult{usage: usage, firstTokenMs: firstTokenMs},
+							resolveGeminiStreamResponseModelViolation(c, gateErr, outputForwarded, writeGeminiInteractionsStreamTerminalError)
+					}
 					if count := tracker.Observe(rawBytes); count > 0 {
 						recordObservedGeminiImageCount(c, count)
 					}
@@ -539,6 +555,9 @@ func (s *GeminiMessagesCompatService) handleInteractionsStreamingResponse(
 			}
 			_, _ = io.WriteString(c.Writer, line)
 			flusher.Flush()
+			if !outputForwarded && !isGeminiInteractionsKeepaliveLine(line) {
+				outputForwarded = true
+			}
 		}
 
 		if errors.Is(err, io.EOF) {

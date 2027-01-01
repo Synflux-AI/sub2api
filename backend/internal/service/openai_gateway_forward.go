@@ -1240,6 +1240,16 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			}
 			return wsResult, nil
 		}
+		if IsResponseModelCheckAborted(wsErr) {
+			// 后置校验中途拦截：response.failed 已写出，带回部分用量照常落库（免收客户费用）。
+			if wsResult != nil {
+				wsResult.UpstreamModel = upstreamModel
+				if wsResult.BillingModel == "" {
+					wsResult.BillingModel = billingModel
+				}
+			}
+			return wsResult, wsErr
+		}
 		s.writeOpenAIWSFallbackErrorResponse(c, account, wsErr)
 		return nil, wsErr
 	}
@@ -1572,8 +1582,14 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		imageCount := 0
 		searchCount := 0
 		var imageOutputSizes []string
+		// 后置校验中途拦截：终止事件已写出，带回已观测到的部分用量照常落库（免收客户费用）。
+		var responseModelCheckAbortErr error
 		if reqStream {
 			streamResult, err := s.handleStreamingResponseWithReasoning(ctx, resp, c, account, startTime, originalModel, upstreamModel, reasoningEffortValue)
+			if err != nil && IsResponseModelCheckAborted(err) && streamResult != nil && openAIUsageHasTokens(streamResult.usage) {
+				responseModelCheckAbortErr = err
+				err = nil
+			}
 			if err != nil {
 				// #8933: the upstream stream was reset after the connection was
 				// established but before any byte reached the client. Replay once on
@@ -1707,7 +1723,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			forwardResult.SearchCount = searchCount
 		}
 		stampOpenAIResponsesUpstreamEndpoint(c, forwardResult)
-		return forwardResult, nil
+		return forwardResult, responseModelCheckAbortErr
 	}
 }
 

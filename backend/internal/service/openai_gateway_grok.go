@@ -225,6 +225,8 @@ func (s *OpenAIGatewayService) forwardGrokResponses(
 	searchCount := 0
 	imageCount := 0
 	var imageOutputSizes []string
+	// 后置校验中途拦截：终止事件已写出，带回已观测到的部分用量照常落库（免收客户费用）。
+	var responseModelCheckAbortErr error
 	if upstreamStream {
 		maxLineSize := defaultMaxLineSize
 		if s.cfg != nil && s.cfg.Gateway.MaxLineSize > 0 {
@@ -235,6 +237,10 @@ func (s *OpenAIGatewayService) forwardGrokResponses(
 			resp.Body = newGrokResponsesClientToolStreamBody(resp.Body, clientToolMapping, maxLineSize, s.cfg)
 		}
 		streamResult, err := s.handleStreamingResponse(ctx, resp, c, account, startTime, originalModel, upstreamModel)
+		if err != nil && IsResponseModelCheckAborted(err) && streamResult != nil && openAIUsageHasTokens(streamResult.usage) {
+			responseModelCheckAbortErr = err
+			err = nil
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -288,7 +294,7 @@ func (s *OpenAIGatewayService) forwardGrokResponses(
 		result.ImageCount = imageCount
 		result.ImageOutputSizes = imageOutputSizes
 	}
-	return result, nil
+	return result, responseModelCheckAbortErr
 }
 
 func isGrokInvalidEncryptedContentResponse(statusCode int, body []byte) bool {

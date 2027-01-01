@@ -790,7 +790,9 @@ func (h *GatewayHandler) handleResponsesFailoverExhausted(c *gin.Context, lastEr
 		statusCode = lastErr.StatusCode
 	}
 	status, code, message := statusCode, "server_error", "All available accounts exhausted"
-	if lastErr != nil &&
+	if rmcStatus, rmcMessage, ok := responseModelCheckExhausted(c, lastErr); ok {
+		status, code, message = rmcStatus, "upstream_error", rmcMessage
+	} else if lastErr != nil &&
 		lastErr.ExhaustedAction == service.ErrorHandlingExhaustedActionPassthrough &&
 		lastErr.SafeErrorType != "" && lastErr.SafeErrorMessage != "" {
 		code, message = lastErr.SafeErrorType, lastErr.SafeErrorMessage

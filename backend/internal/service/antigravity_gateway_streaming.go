@@ -283,6 +283,23 @@ func (s *AntigravityGatewayService) handleGeminiStreamingResponse(c *gin.Context
 
 			line := ev.line
 			s.observeAntigravityGeminiSSELine(c, line)
+			// 心跳与空行不计入 failoverUnsafeOutputForwarded，首个 chunk 模型不一致时仍可换号。
+			if gateErr := responseModelCheckStreamGate(upstreamResponseModelObserverFromContext(c)); gateErr != nil {
+				rmcErr := resolveGeminiStreamResponseModelViolation(c, gateErr, failoverUnsafeOutputForwarded, func(_ *gin.Context, _ int, message string) {
+					sendErrorEvent(message)
+				})
+				if IsResponseModelCheckAborted(rmcErr) {
+					// 被拦截 chunk 未写给客户端，但带着上游累计的 usageMetadata：中途拦截时并入部分用量。
+					if data, ok := extractOpenAISSEDataLine(line); ok {
+						if inner, parseErr := s.unwrapV1InternalResponse([]byte(strings.TrimSpace(data))); parseErr == nil && inner != nil {
+							if u := counters.observe(inner); u != nil {
+								usage = u
+							}
+						}
+					}
+				}
+				return &antigravityStreamResult{usage: usage, firstTokenMs: firstTokenMs}, rmcErr
+			}
 			trimmed := strings.TrimRight(line, "\r\n")
 			if strings.HasPrefix(trimmed, "data:") {
 				needsEventSeparator = false
@@ -497,6 +514,9 @@ func (s *AntigravityGatewayService) handleGeminiStreamToNonStreaming(c *gin.Cont
 
 			line := ev.line
 			s.observeAntigravityGeminiSSELine(c, line)
+			if failoverErr := geminiCollectResponseModelCheck(c, upstreamResponseModelObserverFromContext(c)); failoverErr != nil {
+				return nil, failoverErr
+			}
 			trimmed := strings.TrimRight(line, "\r\n")
 
 			if !strings.HasPrefix(trimmed, "data:") {
@@ -938,7 +958,11 @@ func (s *AntigravityGatewayService) collectClaudeStreamResponse(c *gin.Context, 
 			if observed := counters.observeEnvelope([]byte(payload)); observed != nil {
 				cumulativeUsage = observed
 			}
-			upstreamResponseModelObserverFromContext(c).ObserveGemini(inner)
+			observer := upstreamResponseModelObserverFromContext(c)
+			observer.ObserveGemini(inner)
+			if failoverErr := geminiCollectResponseModelCheck(c, observer); failoverErr != nil {
+				return nil, nil, failoverErr
+			}
 
 			var parsed map[string]any
 			if err := json.Unmarshal(inner, &parsed); err != nil {
@@ -1315,6 +1339,21 @@ func streamGeminiSSEAsClaude(c *gin.Context, resp *http.Response, startTime time
 			lastDataAt = time.Now()
 			if hooks.observeLine != nil {
 				hooks.observeLine(ev.line)
+				// 判定在本行转换出的 Claude 事件写出之前；只写过 ping 心跳仍可换号。
+				if gateErr := responseModelCheckStreamGate(upstreamResponseModelObserverFromContext(c)); gateErr != nil {
+					rmcErr := resolveGeminiStreamResponseModelViolation(c, gateErr, failoverUnsafeOutputForwarded, func(_ *gin.Context, _ int, message string) {
+						sendErrorEvent(message)
+					})
+					if IsResponseModelCheckAborted(rmcErr) {
+						// 被拦截 chunk 未写给客户端，但带着上游累计的 usageMetadata：中途拦截时并入部分用量。
+						if data, ok := extractOpenAISSEDataLine(ev.line); ok {
+							if observed := counters.observeEnvelope([]byte(strings.TrimSpace(data))); observed != nil {
+								cumulativeUsage = observed
+							}
+						}
+					}
+					return &antigravityStreamResult{usage: finishUsage(), firstTokenMs: firstTokenMs}, rmcErr
+				}
 			}
 			if data, ok := extractOpenAISSEDataLine(ev.line); ok {
 				payload := []byte(strings.TrimSpace(data))

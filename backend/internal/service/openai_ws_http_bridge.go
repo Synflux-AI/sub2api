@@ -478,7 +478,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	if writeClientMessage == nil {
 		return nil, errors.New("client websocket writer is nil")
 	}
-	responseModelObserver := &upstreamResponseModelObserver{}
+	responseModelObserver := newOpenAIWSResponseModelObserver(c)
 
 	body, err := prepareOpenAIWSHTTPBridgeBody(account, payload)
 	if err != nil {
@@ -885,6 +885,22 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		responseModelObserver.ObserveOpenAI(upstreamMessage, eventType)
 		if responseID == "" && eventResponseID != "" {
 			responseID = eventResponseID
+		}
+		// 后置校验：尚未向客户端写出语义帧（心跳不算、首轮暂存的生命周期帧不算）时换号，
+		// 后续轮次由 ingress 包装为当前轮换号；已写出则写 response.failed 后结束会话。
+		if action, failoverErr := openAIWSResponseModelCheck(c, responseModelObserver, wroteDownstream || clientDisconnected); action != ResponseModelCheckContinue {
+			if action == ResponseModelCheckFailover {
+				return nil, failoverErr
+			}
+			if !clientDisconnected {
+				_ = writeClientMessage(buildOpenAIWSResponseModelCheckFailedEvent(responseID, originalModel))
+			}
+			upstreamTerminalEvent = "response.failed"
+			// 被拦截事件（模型中途改口时通常是终止事件）未写给客户端，但带着上游已计量的 usage：并入本轮用量。
+			if openAIWSMessageShouldParseUsage(eventType, upstreamMessage) {
+				parseOpenAIWSResponseUsageFromCompletedEvent(upstreamMessage, &usage)
+			}
+			return resultWithUsage(), newOpenAIWSResponseModelCheckAbortError()
 		}
 		if eventType != "" {
 			eventCount++

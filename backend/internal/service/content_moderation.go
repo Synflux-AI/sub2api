@@ -517,6 +517,20 @@ type ContentModerationLog struct {
 	UserStatus        string                       `json:"user_status"`
 	QueueDelayMS      *int                         `json:"queue_delay_ms,omitempty"`
 	CreatedAt         time.Time                    `json:"created_at"`
+	// ResponseModelCheck 仅后置校验（action=response_model_mismatch）记录携带。
+	ResponseModelCheck *ContentModerationResponseModelCheck `json:"response_model_check,omitempty"`
+}
+
+// ContentModerationResponseModelCheck 是后置校验命中的结构化明细。
+type ContentModerationResponseModelCheck struct {
+	AccountID     int64  `json:"account_id"`
+	AccountName   string `json:"account_name,omitempty"`
+	SentModel     string `json:"sent_model"`
+	ResponseModel string `json:"response_model"`
+	// Stage 取 observe / pre_output_failover / mid_stream_abort。
+	Stage        string `json:"stage"`
+	BytesWritten int64  `json:"bytes_written"`
+	Alert        bool   `json:"alert"`
 }
 
 type ContentModerationLogFilter struct {
@@ -669,6 +683,7 @@ type ContentModerationService struct {
 	lastCleanupDeletedHit    atomic.Int64
 	lastCleanupDeletedNonHit atomic.Int64
 	runtimeSnapshot          atomic.Pointer[contentModerationRuntimeSnapshot]
+	responseModelCheck       responseModelCheckRuntime
 	runtimeRefreshMu         sync.Mutex
 	runtimeCacheTTL          time.Duration
 	runtimeRefreshRetryAt    atomic.Int64
@@ -756,6 +771,7 @@ func NewContentModerationService(
 		pendingMetricBuckets: make(map[time.Time]ContentModerationMetricBucket),
 		stopCh:               make(chan struct{}),
 	}
+	registerResponseModelCheckProvider(svc)
 	if settingRepo != nil && repo != nil {
 		svc.workers.Add(svc.workerCount + 3)
 		for i := 0; i < svc.workerCount; i++ {

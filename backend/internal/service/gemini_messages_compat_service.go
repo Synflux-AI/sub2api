@@ -1111,6 +1111,8 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 	var firstTokenMs *int
 	clientDisconnect := false
 	streamFinished := false
+	// 后置校验中途拦截：终止错误事件已写出，带回已观测到的部分用量照常落库（免收客户费用）。
+	var responseModelCheckAbortErr error
 	if req.Stream {
 		var streamRes *geminiStreamResult
 		if renderWithAntigravity {
@@ -1119,7 +1121,10 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 			streamRes, err = s.handleStreamingResponse(ctx, c, resp, account, startTime, originalModel, mappedModel)
 		}
 		if err != nil {
-			return nil, err
+			if streamRes == nil || !geminiResponseModelCheckAbortKeepsUsage(err, streamRes.usage) {
+				return nil, err
+			}
+			responseModelCheckAbortErr = err
 		}
 		usage = streamRes.usage
 		firstTokenMs = streamRes.firstTokenMs
@@ -1131,6 +1136,9 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 			collected, usageObj, _, err := collectGeminiSSEObserved(s.cfg, resp.Body, true, upstreamResponseModelObserverFromContext(c).ObserveGemini)
 			if err != nil {
 				return nil, s.writeClaudeError(c, http.StatusBadGateway, "upstream_error", "Failed to read upstream stream")
+			}
+			if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+				return nil, failoverErr
 			}
 			collectedBytes, _ := json.Marshal(collected)
 			observeGeminiImageOutputs(c, collectedBytes)
@@ -1153,7 +1161,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 	imageSize := normalizeOpenAIImageSizeTier(imageInputSize)
 	imageCount := resolveGeminiImageCount(c, originalModel, mappedModel)
 	// 客户端在收到结束分片前断开时只计已送达的图片：Claude 兼容流不向客户端转发图片。
-	if clientDisconnect && !streamFinished {
+	if (clientDisconnect && !streamFinished) || responseModelCheckAbortErr != nil {
 		imageCount = 0
 	}
 
@@ -1176,7 +1184,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 		ImageSize:                     imageSize,
 		ImageInputSize:                imageInputSize,
 		UpstreamPriceMultiplier:       VertexUpstreamPriceMultiplier(account, mappedModel, ""),
-	}, nil
+	}, responseModelCheckAbortErr
 }
 
 func isGeminiSignatureRelatedError(respBody []byte) bool {
@@ -1751,10 +1759,15 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 		observeGrounding = groundingQueries.observe
 	}
 
+	// 后置校验中途拦截：终止错误事件已写出，带回已观测到的部分用量照常落库（免收客户费用）。
+	var responseModelCheckAbortErr error
 	if stream {
 		streamRes, err := s.handleNativeStreamingResponse(ctx, c, resp, account, startTime, isOAuth, mappedModel, requestID, observeGrounding)
 		if err != nil {
-			return nil, err
+			if streamRes == nil || !geminiResponseModelCheckAbortKeepsUsage(err, streamRes.usage) {
+				return nil, err
+			}
+			responseModelCheckAbortErr = err
 		}
 		usage = streamRes.usage
 		firstTokenMs = streamRes.firstTokenMs
@@ -1776,6 +1789,9 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 			})
 			if err != nil {
 				return nil, s.writeGoogleError(c, http.StatusBadGateway, "Failed to read upstream stream")
+			}
+			if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+				return nil, failoverErr
 			}
 			s.finalizeGeminiSSESignal(c, account, false, requestID, best, stats.dataEvents > 0, stats.fallback)
 			b, _ := json.Marshal(collected)
@@ -1799,8 +1815,8 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 	imageInputSize := s.extractImageInputSize(body)
 	imageSize := normalizeOpenAIImageSizeTier(imageInputSize)
 	imageCount := resolveGeminiImageCount(c, originalModel, mappedModel)
-	// 客户端在收到结束分片前断开时只计已送达的图片。
-	if clientDisconnect && !streamFinished {
+	// 客户端在收到结束分片前断开（或后置校验中途拦截）时只计已送达的图片。
+	if (clientDisconnect && !streamFinished) || responseModelCheckAbortErr != nil {
 		imageCount = observedGeminiImageOutputs(c)
 	}
 
@@ -1831,7 +1847,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 		ImageInputSize:                imageInputSize,
 		geminiGroundingQueryCount:     queryCount,
 		UpstreamPriceMultiplier:       VertexUpstreamPriceMultiplier(account, mappedModel, cachedContentLocation),
-	}, nil
+	}, responseModelCheckAbortErr
 }
 
 // checkErrorPolicyInLoop 在重试循环内对上游错误响应检查错误策略，resp 已重建可直接使用。
@@ -2393,6 +2409,9 @@ func (s *GeminiMessagesCompatService) handleNonStreamingResponse(c *gin.Context,
 		observer = beginUpstreamResponseModelObservation(c)
 	}
 	observer.ObserveGemini(unwrappedBody)
+	if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+		return nil, failoverErr
+	}
 	observeGeminiImageOutputs(c, unwrappedBody)
 
 	if renderWithAntigravity {
@@ -2470,6 +2489,14 @@ func (s *GeminiMessagesCompatService) handleStreamingResponseWithAntigravity(
 		},
 	}, geminiVertexResponseOptions)
 	if err != nil {
+		// 后置校验中途拦截：带回已观测到的部分用量，由 Forward 照常落库（免收客户费用）。
+		if geminiResponseModelCheckAbortKeepsUsage(err, usage) {
+			partial := &geminiStreamResult{usage: usage}
+			if streamRes != nil {
+				partial.firstTokenMs = streamRes.firstTokenMs
+			}
+			return partial, err
+		}
 		return nil, err
 	}
 	// 与 handleStreamingResponse 一致：客户端断开前没有可计费输出时按读取失败返回，不记零用量。
@@ -2506,6 +2533,8 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(
 	if !ok {
 		return nil, errors.New("streaming not supported")
 	}
+	// 本函数不写心跳，进入后写出的任何字节（含 thinking 块）都是语义内容，后置校验据此判断能否换号。
+	writerSizeBeforeStream := c.Writer.Size()
 
 	messageID := generateAnthropicMsgID()
 	messageStart := map[string]any{
@@ -2599,6 +2628,17 @@ func (s *GeminiMessagesCompatService) handleStreamingResponse(
 			observer = beginUpstreamResponseModelObservation(c)
 		}
 		observer.ObserveGemini(unwrappedBytes)
+		if gateErr := responseModelCheckStreamGate(observer); gateErr != nil {
+			outputStarted := semanticEventForwarded || c.Writer.Size() != writerSizeBeforeStream
+			rmcErr := resolveGeminiStreamResponseModelViolation(c, gateErr, outputStarted, writeGeminiMessagesStreamTerminalError)
+			if IsResponseModelCheckAborted(rmcErr) {
+				// 被拦截 chunk 未写给客户端，但带着上游累计的 usageMetadata：中途拦截时并入部分用量。
+				if u := counters.observe(unwrappedBytes); u != nil {
+					usage = *u
+				}
+			}
+			return &geminiStreamResult{usage: &usage, firstTokenMs: firstTokenMs}, rmcErr
+		}
 		observeGeminiImageOutputs(c, unwrappedBytes)
 		if statusCode, errorBody, isError := geminiStreamErrorPayload(unwrappedBytes); isError {
 			message := extractUpstreamErrorMessage(errorBody)
@@ -3265,6 +3305,9 @@ func (s *GeminiMessagesCompatService) handleNativeNonStreamingResponse(c *gin.Co
 		observer = beginUpstreamResponseModelObservation(c)
 	}
 	observer.ObserveGemini(respBody)
+	if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+		return nil, failoverErr
+	}
 	if observeGrounding != nil {
 		observeGrounding(respBody)
 	}
@@ -3412,6 +3455,12 @@ func (s *GeminiMessagesCompatService) handleNativeStreamingResponse(
 						observeGrounding(rawBytes)
 					}
 					observer.ObserveGemini(rawBytes)
+					// 空行、注释与 data: "" 心跳照常即时透传，不计入 failoverUnsafeOutputForwarded，
+					// 因此首个 chunk 模型不一致时仍可换号。
+					if gateErr := responseModelCheckStreamGate(observer); gateErr != nil {
+						return &geminiNativeStreamResult{usage: usage, firstTokenMs: firstTokenMs},
+							resolveGeminiStreamResponseModelViolation(c, gateErr, failoverUnsafeOutputForwarded, writeGeminiNativeStreamResponseModelAbort)
+					}
 					observeGeminiImageOutputs(c, rawBytes)
 
 					if gjson.GetBytes(rawBytes, "candidates.0.finishReason").String() != "" {

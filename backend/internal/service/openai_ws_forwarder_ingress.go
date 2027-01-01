@@ -1103,10 +1103,14 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 
 	var rejectedFieldRetryState *openAIResponsesRejectedFieldRetryState
 	sendAndRelay := func(turn int, lease *openAIWSConnLease, payload []byte, payloadBytes int, originalModel string, imageBillingModel string, imageSizeTier string, imageInputSize string, requestedReasoningEffort *string, allowPrevResponseRecovery bool) (*OpenAIForwardResult, error) {
-		responseModelObserver := &upstreamResponseModelObserver{}
 		if lease == nil {
 			return nil, errors.New("upstream websocket lease is nil")
 		}
+		// 后置校验按轮比对：本轮发往上游的模型以载荷为准登记后再 arm。
+		if sentModel := openAIWSPayloadStringFromRaw(payload, "model"); sentModel != "" {
+			SetOpsUpstreamModel(c, sentModel)
+		}
+		responseModelObserver := newOpenAIWSResponseModelObserver(c)
 		turnStart := time.Now()
 		wroteDownstream := false
 		invalidEncryptedTracker := &openAIWSInvalidEncryptedTurnTracker{
@@ -1183,6 +1187,27 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		outboundServiceTier := extractOpenAIServiceTierFromBody(payload)
 		setOpsOpenAIRequestAttributes(c, reasoningEffort, outboundServiceTier)
 		SetOpsResponsesImageRequest(c, imageSizeTier, imageInputSize)
+		buildTurnResult := func(terminalEvent string) *OpenAIForwardResult {
+			return &OpenAIForwardResult{
+				RequestID:                     responseID,
+				Usage:                         usage,
+				Model:                         originalModel,
+				UpstreamModel:                 mappedModel,
+				UpstreamResponseModel:         responseModelObserver.Model(),
+				UpstreamResponseModelConflict: responseModelObserver.Conflict(),
+				ResponseOutcome:               responseModelObserver.ResponseOutcome(),
+				UpstreamResponseServiceTier:   responseModelObserver.ServiceTier(),
+				ServiceTier:                   resolvedOpenAIUpstreamServiceTierFromObserver(responseModelObserver, outboundServiceTier),
+				ReasoningEffort:               reasoningEffort,
+				RequestedReasoningEffort:      requestedReasoningEffort,
+				Stream:                        reqStream,
+				OpenAIWSMode:                  true,
+				UpstreamTerminalEvent:         terminalEvent,
+				ResponseHeaders:               lease.HandshakeHeaders(),
+				Duration:                      time.Since(turnStart),
+				FirstTokenMs:                  firstTokenMs,
+			}
+		}
 		for {
 			upstreamMessage, readErr := lease.ReadMessageWithContextTimeout(ctx, s.openAIWSReadTimeout())
 			if readErr != nil {
@@ -1201,6 +1226,22 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			responseModelObserver.ObserveOpenAI(upstreamMessage, eventType)
 			if responseID == "" && eventResponseID != "" {
 				responseID = eventResponseID
+			}
+			// 后置校验：原生 ingress 只有首轮能换号（后续轮次不保留可迁移的完整会话），
+			// 首轮且尚未写给客户端时换号；否则写本轮 response.failed 后结束会话，保留本轮用量并免单。
+			if action, failoverErr := openAIWSResponseModelCheck(c, responseModelObserver, wroteDownstream || turn > 1); action != ResponseModelCheckContinue {
+				lease.MarkBroken()
+				if action == ResponseModelCheckFailover {
+					return nil, failoverErr
+				}
+				if !clientDisconnected {
+					_ = writeClientMessage(buildOpenAIWSResponseModelCheckFailedEvent(responseID, originalModel))
+				}
+				// 被拦截事件（模型中途改口时通常是终止事件）未写给客户端，但带着上游已计量的 usage：并入本轮用量。
+				if openAIWSMessageShouldParseUsage(eventType, upstreamMessage) {
+					parseOpenAIWSResponseUsageFromCompletedEvent(upstreamMessage, &usage)
+				}
+				return buildTurnResult("response.failed"), wrapOpenAIWSIngressTurnError("response_model_check", newOpenAIWSResponseModelCheckAbortError(), true)
 			}
 			if eventType != "" {
 				eventCount++
@@ -1434,25 +1475,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 					)
 				}
 				imageCount := imageCounter.Count()
-				result := &OpenAIForwardResult{
-					RequestID:                     responseID,
-					Usage:                         usage,
-					Model:                         originalModel,
-					UpstreamModel:                 mappedModel,
-					UpstreamResponseModel:         responseModelObserver.Model(),
-					UpstreamResponseModelConflict: responseModelObserver.Conflict(),
-					ResponseOutcome:               responseModelObserver.ResponseOutcome(),
-					UpstreamResponseServiceTier:   responseModelObserver.ServiceTier(),
-					ServiceTier:                   resolvedOpenAIUpstreamServiceTierFromObserver(responseModelObserver, outboundServiceTier),
-					ReasoningEffort:               reasoningEffort,
-					RequestedReasoningEffort:      requestedReasoningEffort,
-					Stream:                        reqStream,
-					OpenAIWSMode:                  true,
-					UpstreamTerminalEvent:         terminalEvent,
-					ResponseHeaders:               lease.HandshakeHeaders(),
-					Duration:                      time.Since(turnStart),
-					FirstTokenMs:                  firstTokenMs,
-				}
+				result := buildTurnResult(terminalEvent)
 				if isTerminalEvent {
 					replayInput := replayCollector.Items()
 					if account.IsOpenAIOAuthLike() && lease.initializedWithoutWebSearch() {
@@ -2099,7 +2122,8 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				finalErr = unwrapped
 			}
 			if hooks != nil && hooks.AfterTurn != nil {
-				hooks.AfterTurn(turn, nil, finalErr)
+				// 只有后置校验中途拦截会带回本轮部分结果，其余错误 result 恒为 nil。
+				hooks.AfterTurn(turn, result, finalErr)
 			}
 			sessionLease.MarkBroken()
 			return finalErr

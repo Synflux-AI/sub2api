@@ -106,7 +106,8 @@ func newOpenAIWSUnsupportedModelSwitchError(model string) error {
 
 func shouldReportOpenAIWSProxyAccountFailure(err error) bool {
 	return err != nil && !errors.Is(err, errOpenAIWSUnsupportedModelSwitch) &&
-		!errors.Is(err, service.ErrResponsesWSBridgeHistoryLimit) && !service.IsOpenAIWSSessionPreemptedError(err)
+		!errors.Is(err, service.ErrResponsesWSBridgeHistoryLimit) && !service.IsOpenAIWSSessionPreemptedError(err) &&
+		!service.IsResponseModelCheckAborted(err)
 }
 
 // shouldReportOpenAIHTTPAccountFailure excludes deterministic client request
@@ -1479,6 +1480,10 @@ func shouldSkipOpenAIAccountFailureReport(c *gin.Context, err error) bool {
 	if service.IsOpsRequestScopedError(c) || service.HasOpsClientBusinessLimited(c) || openaivideo.IsAccountNeutralError(err) || service.IsReasoningEffortPolicyDenied(err) {
 		return true
 	}
+	// 后置校验中途拦截不计入账号健康：上游返回了不一致模型，按配置拦截，不是账号故障。
+	if service.IsResponseModelCheckAborted(err) {
+		return true
+	}
 	var fastBlocked *service.OpenAIFastBlockedError
 	return errors.As(err, &fastBlocked)
 }
@@ -2231,6 +2236,10 @@ func (h *OpenAIGatewayHandler) anthropicStreamingAwareError(c *gin.Context, stat
 
 // handleAnthropicFailoverExhausted maps upstream failover errors to Anthropic format.
 func (h *OpenAIGatewayHandler) handleAnthropicFailoverExhausted(c *gin.Context, failoverErr *service.UpstreamFailoverError, streamStarted bool) {
+	if status, message, ok := responseModelCheckExhausted(c, failoverErr); ok {
+		h.anthropicStreamingAwareError(c, status, "api_error", message, streamStarted)
+		return
+	}
 	if failoverErr != nil {
 		applyRateLimitRetryAfter(c, failoverErr, h.cfg)
 	}
@@ -4157,8 +4166,10 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 					cyberMarked && !h.cyberPolicyLogOnly(c, apiKey, turnRequestedModel),
 					turnErr,
 				)
+				// 后置校验中途拦截：本轮部分用量照常落库（结束原因带免单标记），不上报调度结果。
+				responseModelCheckAborted := turnErr != nil && service.IsResponseModelCheckAborted(turnErr)
 				if turnErr != nil {
-					if result == nil || result.ImageCount <= 0 {
+					if result == nil || (result.ImageCount <= 0 && !responseModelCheckAborted) {
 						return
 					}
 					// cyber 命中时该 turn 的用量已由 recordCyberPolicyIfMarked(forwardErrored=true)
@@ -4166,11 +4177,13 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 					if service.GetOpsCyberPolicy(c) != nil {
 						return
 					}
-					reqLog.Warn("openai.websocket_partial_error_with_image_result",
-						zap.Int64("account_id", account.ID),
-						zap.Int("image_count", result.ImageCount),
-						zap.Error(turnErr),
-					)
+					if result.ImageCount > 0 {
+						reqLog.Warn("openai.websocket_partial_error_with_image_result",
+							zap.Int64("account_id", account.ID),
+							zap.Int("image_count", result.ImageCount),
+							zap.Error(turnErr),
+						)
+					}
 				}
 				if result == nil {
 					return
@@ -4190,7 +4203,9 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				if scheduleModel == "" {
 					scheduleModel = turnRequestedModel
 				}
-				h.gatewayService.ReportOpenAIAccountScheduleResultWithModel(wsAttemptCtx, account, turnRequestedModel, scheduleModel, openAIForwardSucceededForScheduling(result), result.FirstTokenMs)
+				if !responseModelCheckAborted {
+					h.gatewayService.ReportOpenAIAccountScheduleResultWithModel(wsAttemptCtx, account, turnRequestedModel, scheduleModel, openAIForwardSucceededForScheduling(result), result.FirstTokenMs)
+				}
 				inboundEndpoint := GetInboundEndpoint(c)
 				upstreamEndpoint := resolveOpenAIUpstreamEndpoint(c, account, result)
 				phaseLatency := phaseLatencyFromContext(c)
@@ -4595,6 +4610,10 @@ func (h *OpenAIGatewayHandler) handleConcurrencyError(c *gin.Context, err error,
 func (h *OpenAIGatewayHandler) handleFailoverExhausted(c *gin.Context, failoverErr *service.UpstreamFailoverError, streamStarted bool) {
 	if failoverErr == nil {
 		h.handleFailoverExhaustedSimple(c, http.StatusBadGateway, streamStarted)
+		return
+	}
+	if status, message, ok := responseModelCheckExhausted(c, failoverErr); ok {
+		h.handleStreamingAwareError(c, status, "upstream_error", message, streamStarted)
 		return
 	}
 	if failoverErr.Reason == service.OpenAIRequestFilteredReason {
@@ -5197,6 +5216,12 @@ func openAIWSSameAccountRetryAllowed(account *service.Account, failoverErr *serv
 }
 
 func closeOpenAIWSFailoverExhausted(c *gin.Context, conn *coderws.Conn, failoverErr *service.UpstreamFailoverError) {
+	if status, message, ok := responseModelCheckExhausted(c, failoverErr); ok {
+		// 后置校验耗尽：所有尝试过的账号都返回了不一致模型，按配置的提示关闭。
+		service.MarkOpsStreamFailure(c, "api_error", "response_model_mismatch", message, status)
+		closeOpenAIClientWS(conn, coderws.StatusTryAgainLater, truncateString(message, 120))
+		return
+	}
 	intendedStatus := http.StatusBadGateway
 	errorType := "upstream_error"
 	errorCode := "upstream_ws_failover_exhausted"

@@ -1264,6 +1264,10 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	}
 	imageTracker := newOpenAIWSPassthroughImageTracker()
 	failureAccountSideEffectsApplied := false
+	// 后置校验按轮观测：只在 upstream→client 协程的 BeforeWriteClient 里读写，终止事件后重置。
+	var responseModelCheckObserver *upstreamResponseModelObserver
+	// 后置校验中途拦截时本轮的部分用量：在 BeforeWriteClient 里写入，relay 经 exit 通道退出后读取。
+	var responseModelCheckAbortResult *OpenAIForwardResult
 	relayResult, relayExit := openaiwsv2.RunEntry(openaiwsv2.EntryInput{
 		Ctx:                ctx,
 		ClientConn:         policyClientConn,
@@ -1382,7 +1386,26 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					return nil
 				}
 				imageTracker.Observe(msgType, payload)
-				eventType, _, _ := parseOpenAIWSEventEnvelope(payload)
+				eventType, eventResponseID, _ := parseOpenAIWSEventEnvelope(payload)
+				if rmcErr := s.checkOpenAIWSPassthroughResponseModel(ctx, c, clientConn, &responseModelCheckObserver, eventType, eventResponseID, payload, wroteDownstream || completedTurns.Load() > 0, func() string {
+					requestModel, _ := usageMeta.turnModels("")
+					return requestModel
+				}); rmcErr != nil {
+					if IsResponseModelCheckAborted(rmcErr) {
+						requestModel, upstreamModel := usageMeta.turnModels("")
+						responseModelCheckAbortResult = buildOpenAIWSPassthroughResponseModelAbortResult(
+							payload, eventResponseID, requestModel, upstreamModel,
+							firstValidTrimmedGJSONString(payload, "response.model", "model"),
+						)
+						if responseModelCheckAbortResult != nil {
+							responseModelCheckAbortResult.ServiceTier = usageMeta.serviceTier.Load()
+							responseModelCheckAbortResult.ReasoningEffort = usageMeta.reasoningEffort.Load()
+							responseModelCheckAbortResult.RequestedReasoningEffort = usageMeta.requestedReasoningEffort.Load()
+							responseModelCheckAbortResult.ResponseHeaders = cloneHeader(handshakeHeaders)
+						}
+					}
+					return rmcErr
+				}
 				if eventType == "response.created" {
 					failureAccountSideEffectsApplied = false
 				}
@@ -1584,7 +1607,17 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		if hooks.TurnStarted != nil {
 			hooks.TurnStarted(turnCount+1, time.Now().Add(-result.Duration))
 		}
-		hooks.AfterTurn(turnCount+1, nil, turnErr)
+		// 后置校验中途拦截：本轮 response.failed 已写出，带回部分用量照常落库（免收客户费用）。
+		var abortedTurnResult *OpenAIForwardResult
+		if IsResponseModelCheckAborted(turnErr) && responseModelCheckAbortResult != nil {
+			abortedTurnResult = responseModelCheckAbortResult
+			if turnCount == 0 {
+				// relay 级耗时与首 token 只在首轮等同于本轮口径。
+				abortedTurnResult.Duration = result.Duration
+				abortedTurnResult.FirstTokenMs = result.FirstTokenMs
+			}
+		}
+		hooks.AfterTurn(turnCount+1, abortedTurnResult, turnErr)
 	}
 	return turnErr
 }

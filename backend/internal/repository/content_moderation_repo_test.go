@@ -74,7 +74,7 @@ func TestModerationKeyBanTransaction(t *testing.T) {
 		m.ExpectBegin()
 		m.ExpectQuery("SELECT role,status FROM users").WithArgs(uid).WillReturnRows(sqlmock.NewRows([]string{"role", "status"}).AddRow(tc.role, service.StatusActive))
 		m.ExpectQuery("INSERT INTO content_moderation_logs").WillReturnRows(sqlmock.NewRows([]string{"id", "created_at"}).AddRow(1, time.Now()))
-		m.ExpectQuery(regexp.QuoteMeta("action NOT IN ('hash_block', 'session_block', 'image_safety')")).WithArgs(uid, kid, sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), false).WillReturnRows(sqlmock.NewRows([]string{"id", "name", "total", "burst", "severe", "reason", "at"}).AddRow(kid, "test", 5, 5, 0, "", nil))
+		m.ExpectQuery(regexp.QuoteMeta("action NOT IN ('hash_block', 'session_block', 'image_safety', 'response_model_mismatch')")).WithArgs(uid, kid, sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), false).WillReturnRows(sqlmock.NewRows([]string{"id", "name", "total", "burst", "severe", "reason", "at"}).AddRow(kid, "test", 5, 5, 0, "", nil))
 		m.ExpectQuery("UPDATE api_keys SET status='inactive'").WithArgs(kid, uid, "burst").WillReturnRows(sqlmock.NewRows([]string{"key"}).AddRow("test-key"))
 		if tc.role != service.RoleAdmin && tc.threshold > 0 {
 			m.ExpectQuery("SELECT COUNT.*DISTINCT api_key_id").WithArgs(uid, kid, sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(tc.others))
@@ -116,7 +116,8 @@ func TestContentModerationRepositoryEngineMetaInsert(t *testing.T) {
 	for _, meta := range []*service.ContentModerationEngineMeta{nil, {Engine: "typesafe", Model: "jev-fixed", RulesVersion: "rules-v1", SkippedImages: 1}} {
 		db, mock, err := sqlmock.New()
 		require.NoError(t, err)
-		args := make([]driver.Value, 30)
+		// 30 个原有列（含 session_key）+ 6 个后置校验列（非后置校验记录写 NULL / false）。
+		args := make([]driver.Value, 36)
 		for i := range args {
 			args[i] = sqlmock.AnyArg()
 		}
@@ -127,6 +128,7 @@ func TestContentModerationRepositoryEngineMetaInsert(t *testing.T) {
 		}
 		args[28] = "trace-test"
 		args[29] = "7:session-hash"
+		args[30], args[31], args[32], args[33], args[34], args[35] = nil, nil, nil, nil, nil, false
 		mock.ExpectQuery("INSERT INTO content_moderation_logs").WithArgs(args...).WillReturnRows(sqlmock.NewRows([]string{"id", "created_at"}).AddRow(1, time.Now()))
 		err = NewContentModerationRepository(db).CreateLog(context.Background(), &service.ContentModerationLog{EngineMeta: meta, TraceID: "trace-test", SessionKey: "7:session-hash"})
 		require.NoError(t, err)
@@ -149,14 +151,15 @@ func TestContentModerationRepositoryEngineMetaRead(t *testing.T) {
 			db, mock, err := sqlmock.New()
 			require.NoError(t, err)
 			mock.ExpectQuery("SELECT COUNT").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
-			columns := []string{"id", "request_id", "user_id", "user_email", "api_key_id", "api_key_name", "group_id", "group_name", "endpoint", "provider", "model", "mode", "action", "flagged", "highest_category", "highest_score", "category_scores", "threshold_snapshot", "input_excerpt", "upstream_latency_ms", "error", "violation_count", "auto_banned", "email_sent", "status", "queue_delay_ms", "matched_keyword", "created_at", "engine_meta", "auto_banned_scope", "trace_id", "session_key"}
-			mock.ExpectQuery("SELECT[\\s\\S]*l.engine_meta").WillReturnRows(sqlmock.NewRows(columns).AddRow(1, "req", nil, "", nil, "", nil, "", "/v1/responses", "business", "gpt-model", "observe", "allow", false, "sexual", 0.1, `{"sexual":0.1}`, `{"sexual":0.8}`, "sample", 10, "", 0, false, false, "active", nil, "", time.Now(), tc.meta, "", "trace-test", "7:session-hash"))
+			columns := []string{"id", "request_id", "user_id", "user_email", "api_key_id", "api_key_name", "group_id", "group_name", "endpoint", "provider", "model", "mode", "action", "flagged", "highest_category", "highest_score", "category_scores", "threshold_snapshot", "input_excerpt", "upstream_latency_ms", "error", "violation_count", "auto_banned", "email_sent", "status", "queue_delay_ms", "matched_keyword", "created_at", "engine_meta", "auto_banned_scope", "trace_id", "session_key", "upstream_account_id", "account_name", "upstream_sent_model", "upstream_response_model", "check_stage", "bytes_written", "alert"}
+			mock.ExpectQuery("SELECT[\\s\\S]*l.engine_meta").WillReturnRows(sqlmock.NewRows(columns).AddRow(1, "req", nil, "", nil, "", nil, "", "/v1/responses", "business", "gpt-model", "observe", "allow", false, "sexual", 0.1, `{"sexual":0.1}`, `{"sexual":0.8}`, "sample", 10, "", 0, false, false, "active", nil, "", time.Now(), tc.meta, "", "trace-test", "7:session-hash", nil, "", "", "", "", nil, false))
 			logs, _, err := NewContentModerationRepository(db).ListLogs(context.Background(), service.ContentModerationLogFilter{})
 			require.NoError(t, err)
 			require.Len(t, logs, 1)
 			require.Equal(t, "trace-test", logs[0].TraceID)
 			require.Equal(t, "7:session-hash", logs[0].SessionKey)
 			require.Equal(t, "gpt-model", logs[0].Model)
+			require.Nil(t, logs[0].ResponseModelCheck, "only post-check rows carry the detail")
 			switch tc.name {
 			case "nil":
 				require.Nil(t, logs[0].EngineMeta)
@@ -201,7 +204,7 @@ func TestContentModerationRepositoryCountFlaggedByUserSince_ExcludesHashBlock(t 
 
 	repo := NewContentModerationRepository(db)
 	since := time.Now().Add(-time.Hour)
-	mock.ExpectQuery(regexp.QuoteMeta("AND action NOT IN ('hash_block', 'session_block', 'image_safety')")).
+	mock.ExpectQuery(regexp.QuoteMeta("AND action NOT IN ('hash_block', 'session_block', 'image_safety', 'response_model_mismatch')")).
 		WithArgs(int64(1001), since, false, "").
 		WillReturnRows(sqlmock.NewRows([]string{"count", "seen"}).AddRow(2, false))
 
@@ -258,4 +261,30 @@ func TestContentModerationRepositoryCountFlaggedByUserSince_ExcludesInvalidPromp
 	require.NoError(t, err)
 	require.Zero(t, count)
 	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestContentModerationRepositoryResponseModelCheckRoundTrip(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	repo := NewContentModerationRepository(db)
+	args := make([]driver.Value, 36)
+	for i := range args {
+		args[i] = sqlmock.AnyArg()
+	}
+	args[30], args[31], args[32], args[33], args[34], args[35] = int64(501), "claude-test-opus", "claude-test-haiku", service.ResponseModelCheckStageMidStreamAbort, int64(128), true
+	mock.ExpectQuery("INSERT INTO content_moderation_logs").WithArgs(args...).WillReturnRows(sqlmock.NewRows([]string{"id", "created_at"}).AddRow(1, time.Now()))
+	require.NoError(t, repo.CreateLog(context.Background(), &service.ContentModerationLog{
+		Action: service.ContentModerationActionResponseModelMismatch,
+		ResponseModelCheck: &service.ContentModerationResponseModelCheck{
+			AccountID: 501, SentModel: "claude-test-opus", ResponseModel: "claude-test-haiku",
+			Stage: service.ResponseModelCheckStageMidStreamAbort, BytesWritten: 128, Alert: true,
+		},
+	}))
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestBuildContentModerationLogWhere_ResponseModelMismatchIsOwnCategory(t *testing.T) {
+	where, _ := buildContentModerationLogWhere(service.ContentModerationLogFilter{Result: "response_model_mismatch"})
+	require.Contains(t, strings.Join(where, " AND "), "l.action = 'response_model_mismatch'")
 }

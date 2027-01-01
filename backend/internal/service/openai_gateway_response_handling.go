@@ -658,6 +658,32 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				suppressCurrentEvent = true
 			}
 			observer.ObserveOpenAI(dataBytes, eventType)
+			// 后置校验：判定在本事件写出之前。暂存区/4KB 缓冲里未提交的字节随换号直接丢弃。
+			if gateErr := responseModelCheckStreamGate(observer); gateErr != nil {
+				streamEarlyErr = resolveOpenAIStreamResponseModelViolation(c, gateErr, openAIStreamClientOutputStarted(c, clientOutputStarted), func(_ int, message string) {
+					if clientDisconnected || failureDelivered {
+						return
+					}
+					if err := flushBuffered(); err != nil {
+						clientDisconnected = true
+						return
+					}
+					if _, err := writePendingString(buildOpenAIResponsesModelCheckFailedSSE(responseID, originalModel, createdAtStamper.Value(), openAIBlockedEventSequenceNumber(dataBytes), message)); err != nil {
+						clientDisconnected = true
+						return
+					}
+					if err := flushBuffered(); err != nil {
+						clientDisconnected = true
+						return
+					}
+					failureDelivered = true
+				})
+				if IsResponseModelCheckAborted(streamEarlyErr) {
+					// 被拦截事件（模型中途改口时通常是终止事件）未写给客户端，但带着上游已计量的 usage：并入部分用量。
+					s.parseSSEUsageBytesWithType(dataBytes, eventType, usage)
+				}
+				return
+			}
 			// 初始上游 data 的 type 只解析一次：原始值保持终止事件的精确匹配，规范化值供后续分支复用。
 			if openAIStreamEventIsTerminalWithType(data, eventType) {
 				sawTerminalEvent = true
@@ -2083,6 +2109,10 @@ func (s *OpenAIGatewayService) handleNonStreamingResponseWithOptions(ctx context
 		observeOpenAISSEBody(observer, string(body))
 	} else {
 		observer.ObserveOpenAI(body, strings.TrimSpace(gjson.GetBytes(body, "type").String()))
+	}
+	// 后置校验：整包（含 SSE→JSON）写出前判定。
+	if failoverErr := responseModelCheckBeforeOutput(c); failoverErr != nil {
+		return nil, failoverErr
 	}
 
 	// bodyLooksLikeSSE is a line-level heuristic: real SSE framing requires
