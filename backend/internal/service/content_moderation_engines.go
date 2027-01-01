@@ -41,13 +41,14 @@ type UpdateContentModerationEngineInput struct {
 }
 
 type ContentModerationEngineMeta struct {
-	Engine        string  `json:"engine"`
-	Model         string  `json:"model"`
-	RulesVersion  string  `json:"rules_version"`
-	SkippedImages int     `json:"skipped_images"`
-	InputTokens   int     `json:"input_tokens,omitempty"`
-	OutputTokens  int     `json:"output_tokens,omitempty"`
-	CostUSD       float64 `json:"cost_usd,omitempty"`
+	Engine          string                   `json:"engine"`
+	Model           string                   `json:"model"`
+	RulesVersion    string                   `json:"rules_version"`
+	SkippedImages   int                      `json:"skipped_images"`
+	InputTokens     int                      `json:"input_tokens,omitempty"`
+	OutputTokens    int                      `json:"output_tokens,omitempty"`
+	CostUSD         float64                  `json:"cost_usd,omitempty"`
+	SessionCooldown *SessionCooldownMetadata `json:"session_cooldown,omitempty"`
 }
 
 // moderationAuditCostNanoUSD returns the audit engine cost in nano-USD (1 USD = 1e9 nano-USD).

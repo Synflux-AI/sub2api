@@ -72,8 +72,8 @@ func (h *GatewayHandler) rejectGatewayCyberSessionBlocked(c *gin.Context, apiKey
 	}
 	clientIP := strings.TrimSpace(ip.GetClientIP(c))
 	userAgent := c.GetHeader("User-Agent")
-	key := h.gatewayService.FindCyberSessionBlockedForRequest(requestCtx, apiKey.ID, c, body, clientIP, userAgent)
-	if key == "" {
+	hit := h.gatewayService.FindCyberSessionBlockedForRequest(requestCtx, apiKey.ID, c, body, clientIP, userAgent)
+	if hit == nil || hit.Key == "" {
 		return false
 	}
 	writeCyberSessionBlockedResponse(c, format)
@@ -83,7 +83,8 @@ func (h *GatewayHandler) rejectGatewayCyberSessionBlocked(c *gin.Context, apiKey
 			Model:           model,
 			InboundEndpoint: GetInboundEndpoint(c),
 			CreatedAt:       time.Now(),
-			SessionBlockKey: key,
+			SessionBlockKey: hit.Key,
+			SessionBlockHit: hit,
 			RequestID:       c.Writer.Header().Get("X-Request-Id"),
 			APIKeyID:        apiKey.ID,
 			GroupID:         apiKey.GroupID,
@@ -254,16 +255,6 @@ func (h *GatewayHandler) recordGatewayCyberPolicyIfMarked(
 		CreatedAt:        time.Now(),
 	}
 
-	cyberLogOnly := h.gatewayCyberPolicyLogOnly(requestCtx, c, apiKey, model)
-	if apiKey != nil && !cyberLogOnly {
-		block := buildCyberSessionBlock(apiKey.ID, c, requestBody)
-		if len(block.Keys) > 0 {
-			blockCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-			h.markGatewayCyberSessionBlocked(blockCtx, block)
-			cancel()
-		}
-	}
-
 	cmSvc := h.gatewayContentModerationService()
 	gwSvc := h.gatewayService
 	opsSvc := h.gatewayOpsService()
@@ -283,13 +274,36 @@ func (h *GatewayHandler) recordGatewayCyberPolicyIfMarked(
 	} else {
 		correlationCtx = service.WithClientContentMeta(correlationCtx, contentMeta)
 	}
+	traceID := service.ModerationTraceID(correlationCtx, "", requestID)
+
+	cyberLogOnly := h.gatewayCyberPolicyLogOnly(requestCtx, c, apiKey, model)
+	var sessionKey string
+	if apiKey != nil && !cyberLogOnly {
+		block := buildCyberSessionBlock(apiKey.ID, c, requestBody)
+		if len(block.Keys) > 0 {
+			block.Source = &service.CyberSessionBlockSource{
+				TraceID:    traceID,
+				RequestID:  requestID,
+				Action:     recordAction,
+				Category:   recordCategory,
+				Model:      model,
+				OccurredAt: time.Now().UTC().Format(time.RFC3339Nano),
+				SessionID:  sessionID,
+			}
+			sessionKey = "cyber:" + block.Keys[0]
+			blockCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+			h.markGatewayCyberSessionBlocked(blockCtx, block)
+			cancel()
+		}
+	}
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if cmSvc != nil {
 			cmSvc.RecordCyberPolicyEvent(ctx, service.CyberPolicyRecordInput{
-				TraceID:         service.ModerationTraceID(correlationCtx, "", requestID),
+				TraceID:         traceID,
+				SessionKey:      sessionKey,
 				LogOnly:         cyberLogOnly,
 				RequestID:       requestID,
 				UserID:          userID,

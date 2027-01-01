@@ -558,3 +558,77 @@ func TestOpenAIGatewayHandler_ImageGeneration400SafetyExcludedFromBanCount(t *te
 		require.Len(t, modRepo.snapshot(), 4)
 	})
 }
+
+func TestGatewayHandler_SafeguardSessionTraceability(t *testing.T) {
+	setupOpsErrorLogTestQueue(t, 4)
+	gin.SetMode(gin.TestMode)
+	modRepo := &captureModerationRepo{}
+	cmSvc := service.NewContentModerationService(
+		&staticHandlerSettingRepo{values: map[string]string{service.SettingKeyRiskControlEnabled: "true"}},
+		modRepo, nil, nil, nil, nil, nil, nil,
+	)
+	t.Cleanup(cmSvc.Stop)
+	gwCache := testutil.NewRedisGatewayCache(t)
+	settingSvc := service.NewSettingService(&staticHandlerSettingRepo{values: map[string]string{
+		service.SettingKeyCyberSessionBlockEnabled:    "true",
+		service.SettingKeyCyberSessionBlockTTLSeconds: "60",
+	}}, nil)
+	gwSvc := service.NewGatewayService(
+		nil, nil, nil, nil, nil, nil, nil, gwCache, &config.Config{}, nil, nil, service.NewBillingService(&config.Config{}, nil), nil, nil, nil,
+		nil, nil, nil, nil, nil, nil, settingSvc, nil, nil, nil, nil, nil, nil, nil,
+	)
+	opsSvc := service.NewOpsService(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	h := &GatewayHandler{
+		gatewayService:           gwSvc,
+		settingService:           settingSvc,
+		contentModerationService: cmSvc,
+		openAIHandler:            &OpenAIGatewayHandler{opsService: opsSvc},
+	}
+
+	apiKey := &service.APIKey{ID: 44, UserID: 77, Name: "claude-trace", User: &service.User{ID: 77, Email: "c@example.com"}}
+	account := &service.Account{ID: 9, Platform: service.PlatformAnthropic}
+	body := []byte(`{"model":"claude-opus-4-6","messages":[{"role":"user","content":"probe"}]}`)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(string(body)))
+	req.Header.Set("X-Claude-Code-Session-Id", "sess-claude-trace")
+	req = req.WithContext(context.WithValue(req.Context(), ctxkey.TraceID, "trace-claude-src"))
+	c.Request = req
+	c.Writer.Header().Set("X-Request-Id", "req-claude-src")
+
+	require.True(t, service.MarkClaudeRefusalPayload(
+		c,
+		service.PlatformAnthropic,
+		[]byte(`{"type":"message_delta","delta":{"stop_reason":"refusal","stop_details":{"type":"refusal","category":"cyber","explanation":"blocked"}},"usage":{"output_tokens":1}}`),
+		&service.ClaudeUsage{InputTokens: 10, OutputTokens: 1},
+	))
+	h.recordGatewayCyberPolicyIfMarked(c, apiKey, account, nil, "claude-opus-4-6", false, body, service.PlatformAnthropic, time.Now(), service.ChannelUsageFields{})
+
+	require.Eventually(t, func() bool { return len(modRepo.snapshot()) == 1 }, 2*time.Second, 10*time.Millisecond)
+	expectedKey := service.CyberSessionExplicitBlockKey(apiKey.ID, c, body)
+	log := modRepo.snapshot()[0]
+	require.Equal(t, "cyber:"+expectedKey, log.SessionKey)
+	require.Equal(t, "trace-claude-src", log.TraceID)
+
+	rec := httptest.NewRecorder()
+	c2, _ := gin.CreateTestContext(rec)
+	req2 := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(string(body)))
+	req2.Header.Set("X-Claude-Code-Session-Id", "sess-claude-trace")
+	c2.Request = req2
+	require.True(t, h.rejectGatewayCyberSessionBlocked(c2, apiKey, body, "claude-opus-4-6", cyberBlockFormatAnthropic))
+	require.Equal(t, http.StatusForbidden, rec.Code)
+
+	var foundBlocked bool
+	for len(opsErrorLogQueue) > 0 {
+		job := <-opsErrorLogQueue
+		if job.entry != nil && job.entry.ErrorType == "cyber_policy_session_blocked" {
+			foundBlocked = true
+			require.Contains(t, job.entry.ErrorBody, `"session_block_key":"`+expectedKey+`"`)
+			require.Contains(t, job.entry.ErrorBody, `"match_by":"explicit"`)
+			require.Contains(t, job.entry.ErrorBody, `"source_trace_id":"trace-claude-src"`)
+			require.Contains(t, job.entry.ErrorBody, `"source_action":"claude_safeguard"`)
+			require.Contains(t, job.entry.ErrorBody, `"source_session_id":"sess-claude-trace"`)
+			require.NotContains(t, job.entry.ErrorBody, "[REDACTED]")
+		}
+	}
+	require.True(t, foundBlocked)
+}

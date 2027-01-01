@@ -108,6 +108,7 @@ func TestCyberTranscriptKeysAtRecomputesRecordedLengthsInOrder(t *testing.T) {
 
 type fakeCyberBlockStore struct {
 	blocked  map[string]bool
+	sources  map[string]*CyberSessionBlockSource
 	scopes   map[string]bool
 	lengths  map[int64][]int
 	findKeys [][]string
@@ -119,8 +120,15 @@ func (f *fakeCyberBlockStore) SetCyberSessionBlocked(_ context.Context, block Cy
 	if f.blocked == nil {
 		f.blocked = map[string]bool{}
 	}
+	if f.sources == nil {
+		f.sources = map[string]*CyberSessionBlockSource{}
+	}
 	for _, key := range block.Keys {
 		f.blocked[key] = true
+		if block.Source != nil {
+			cp := *block.Source
+			f.sources[key] = &cp
+		}
 	}
 	if block.ScopeKey != "" {
 		if f.scopes == nil {
@@ -140,14 +148,19 @@ func (f *fakeCyberBlockStore) CyberSessionTranscriptLengths(_ context.Context, a
 	return f.lengths[apiKeyID], nil
 }
 
-func (f *fakeCyberBlockStore) FindCyberSessionBlocked(_ context.Context, keys []string) (string, error) {
+func (f *fakeCyberBlockStore) FindCyberSessionBlocked(_ context.Context, keys []string) (*CyberSessionBlockHit, error) {
 	f.findKeys = append(f.findKeys, keys)
 	for _, key := range keys {
 		if f.blocked[key] {
-			return key, nil
+			hit := &CyberSessionBlockHit{Key: key}
+			if src := f.sources[key]; src != nil {
+				cp := *src
+				hit.Source = &cp
+			}
+			return hit, nil
 		}
 	}
-	return "", nil
+	return nil, nil
 }
 
 // fakeSettingRepo is a minimal SettingRepository stub for unit tests.
@@ -235,7 +248,7 @@ func (c *comboCacheAndStore) SetCyberSessionBlocked(ctx context.Context, block C
 func (c *comboCacheAndStore) CyberSessionTranscriptLengths(ctx context.Context, apiKeyID int64, scopeKey string) ([]int, error) {
 	return c.store.CyberSessionTranscriptLengths(ctx, apiKeyID, scopeKey)
 }
-func (c *comboCacheAndStore) FindCyberSessionBlocked(ctx context.Context, keys []string) (string, error) {
+func (c *comboCacheAndStore) FindCyberSessionBlocked(ctx context.Context, keys []string) (*CyberSessionBlockHit, error) {
 	return c.store.FindCyberSessionBlocked(ctx, keys)
 }
 
@@ -245,11 +258,11 @@ func (c *comboCacheAndStore) FindCyberSessionBlocked(ctx context.Context, keys [
 // empty key, nil service, store missing → always false / no panic.
 func TestFindCyberSessionBlocked_EmptyAndNilService(t *testing.T) {
 	var nilSvc *OpenAIGatewayService
-	require.Empty(t, nilSvc.FindCyberSessionBlockedForRequest(context.Background(), 1, nil, nil, "", ""))
+	require.Nil(t, nilSvc.FindCyberSessionBlockedForRequest(context.Background(), 1, nil, nil, "", ""))
 	require.NotPanics(t, func() { nilSvc.MarkCyberSessionBlocked(context.Background(), CyberSessionBlock{Keys: []string{"k"}}) })
 
 	svc := &OpenAIGatewayService{}
-	require.Empty(t, svc.FindCyberSessionBlockedForRequest(context.Background(), 1, nil, nil, "", ""))
+	require.Nil(t, svc.FindCyberSessionBlockedForRequest(context.Background(), 1, nil, nil, "", ""))
 }
 
 // TestCyberSessionBlock_RoundTrip exercises the type-assertion success path:
@@ -278,11 +291,25 @@ func TestCyberSessionBlock_RoundTrip(t *testing.T) {
 
 	c, body := newCyberBlockTestCtx(map[string]string{"session_id": "sess-roundtrip"}, `{}`)
 	explicitKey := CyberSessionExplicitBlockKey(1, c, body)
-	require.Empty(t, svc.FindCyberSessionBlockedForRequest(ctx, 1, c, body, "203.0.113.1", "client/1.0"))
+	require.Nil(t, svc.FindCyberSessionBlockedForRequest(ctx, 1, c, body, "203.0.113.1", "client/1.0"))
 
-	svc.MarkCyberSessionBlocked(ctx, CyberSessionBlock{APIKeyID: 1, Keys: []string{explicitKey, testKey}})
+	src := &CyberSessionBlockSource{
+		TraceID:    "trace-cyber-1",
+		RequestID:  "req-cyber-1",
+		Action:     ContentModerationActionCyberPolicy,
+		Category:   "cyber_policy",
+		Model:      "gpt-5",
+		OccurredAt: "2026-12-31T10:00:00Z",
+		SessionID:  "sess-roundtrip",
+	}
+	svc.MarkCyberSessionBlocked(ctx, CyberSessionBlock{APIKeyID: 1, Keys: []string{explicitKey, testKey}, Source: src})
 
-	require.Equal(t, explicitKey, svc.FindCyberSessionBlockedForRequest(ctx, 1, c, body, "203.0.113.1", "client/1.0"))
+	hit := svc.FindCyberSessionBlockedForRequest(ctx, 1, c, body, "203.0.113.1", "client/1.0")
+	require.Equal(t, &CyberSessionBlockHit{
+		Key:     explicitKey,
+		MatchBy: CyberSessionBlockMatchByExplicit,
+		Source:  src,
+	}, hit)
 }
 
 func TestFindCyberSessionBlockedForRequestUsesScopeForTranscript(t *testing.T) {
@@ -302,10 +329,15 @@ func TestFindCyberSessionBlockedForRequestUsesScopeForTranscript(t *testing.T) {
 	block := CyberSessionTranscriptBlocks(9, hitBody)[1]
 
 	// Without an active source scope, transcript candidates are never blocks.
-	require.Empty(t, svc.FindCyberSessionBlockedForRequest(ctx, 9, nextCtx, nextBody, clientIP, userAgent))
+	require.Nil(t, svc.FindCyberSessionBlockedForRequest(ctx, 9, nextCtx, nextBody, clientIP, userAgent))
 	scopeKey := CyberSessionScopeKey(9, clientIP, userAgent)
-	svc.MarkCyberSessionBlocked(ctx, CyberSessionBlock{APIKeyID: 9, ScopeKey: scopeKey, Keys: []string{block.Key}, TranscriptLengths: []int{block.Length}})
-	require.Equal(t, block.Key, svc.FindCyberSessionBlockedForRequest(ctx, 9, nextCtx, nextBody, clientIP, "Codex CLI 1.2.4"))
+	src := &CyberSessionBlockSource{TraceID: "trace-transcript-1", Action: ContentModerationActionClaudeSafeguard}
+	svc.MarkCyberSessionBlocked(ctx, CyberSessionBlock{APIKeyID: 9, ScopeKey: scopeKey, Keys: []string{block.Key}, TranscriptLengths: []int{block.Length}, Source: src})
+	require.Equal(t, &CyberSessionBlockHit{
+		Key:     block.Key,
+		MatchBy: CyberSessionBlockMatchByTranscript,
+		Source:  src,
+	}, svc.FindCyberSessionBlockedForRequest(ctx, 9, nextCtx, nextBody, clientIP, "Codex CLI 1.2.4"))
 }
 
 // Issue #8519: once a source scope is active, unrelated sessions with long
@@ -354,13 +386,16 @@ func TestFindCyberSessionBlockedForRequestMatchesLongHistoriesExactly(t *testing
 	for _, items := range []int{256, 257, 1000} {
 		unrelated := history(nil, items, "unrelated")
 		c, _ := newCyberBlockTestCtx(map[string]string{"session_id": "sess-other"}, string(unrelated))
-		require.Empty(t, svc.FindCyberSessionBlockedForRequest(ctx, apiKeyID, c, unrelated, clientIP, userAgent), "items=%d", items)
+		require.Nil(t, svc.FindCyberSessionBlockedForRequest(ctx, apiKeyID, c, unrelated, clientIP, userAgent), "items=%d", items)
 	}
 
 	padded := history(hitPrefix, 1000, "padding")
 	c, _ := newCyberBlockTestCtx(nil, string(padded))
 	// The shorter rewrite-tolerant prefix is checked first (earliest match).
-	require.Equal(t, transcripts[1].Key, svc.FindCyberSessionBlockedForRequest(ctx, apiKeyID, c, padded, clientIP, userAgent))
+	hit := svc.FindCyberSessionBlockedForRequest(ctx, apiKeyID, c, padded, clientIP, userAgent)
+	require.NotNil(t, hit)
+	require.Equal(t, transcripts[1].Key, hit.Key)
+	require.Equal(t, CyberSessionBlockMatchByTranscript, hit.MatchBy)
 	require.Len(t, combo.store.findKeys[len(combo.store.findKeys)-1], len(block.TranscriptLengths),
 		"lookup must only recompute the recorded prefix lengths")
 }

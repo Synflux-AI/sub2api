@@ -197,8 +197,11 @@ func TestOpenAIResponsesWebSocketV2PassthroughCyberMarkIsConsumedAfterTurn(t *te
 	require.True(t, ok)
 	require.Eventually(t, func() bool {
 		matched, findErr := store.FindCyberSessionBlocked(context.Background(), []string{blockKey})
-		return findErr == nil && matched == blockKey
+		return findErr == nil && matched != nil && matched.Key == blockKey && matched.Source != nil && matched.Source.Action == service.ContentModerationActionCyberPolicy
 	}, 3*time.Second, 10*time.Millisecond, "handler AfterTurn must write the cyber session block table")
+	logs := harness.moderationRepo.logSnapshot()
+	require.Len(t, logs, 1)
+	require.Equal(t, "cyber:"+blockKey, logs[0].SessionKey)
 
 	writeCtx, cancelWrite = context.WithTimeout(context.Background(), 3*time.Second)
 	err = harness.clientConn.Write(writeCtx, coderws.MessageText, []byte(`{"type":"response.create","model":"gpt-5.1","prompt_cache_key":"cyber-session-1","input":"follow-up"}`))
@@ -305,7 +308,7 @@ func TestOpenAIResponsesWebSocketV2PassthroughNonCyberTurnAllowsFollowup(t *test
 	require.True(t, ok)
 	matched, findErr := store.FindCyberSessionBlocked(context.Background(), []string{blockKey})
 	require.NoError(t, findErr)
-	require.Empty(t, matched)
+	require.Nil(t, matched)
 
 	require.NoError(t, harness.clientConn.Close(coderws.StatusNormalClosure, "done"))
 	select {

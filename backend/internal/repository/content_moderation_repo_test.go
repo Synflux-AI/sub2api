@@ -21,16 +21,39 @@ func TestModerationSessionCooldownExpires(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, client.Close()) })
 	cache := NewContentModerationHashCache(client)
 	ctx := context.Background()
-	require.NoError(t, cache.StartSessionCooldown(ctx, "a", time.Hour))
+	wantMeta := &service.SessionCooldownMetadata{
+		SessionKey:      "a",
+		MatchBy:         "header",
+		SourceTraceID:   "trace-a",
+		SourceRequestID: "req-a",
+		SourceAction:    "keyword_block",
+		SourceCategory:  "keyword",
+		SourceAt:        "2026-12-31T10:00:00Z",
+		SessionID:       "sess-a",
+	}
+	require.NoError(t, cache.StartSessionCooldown(ctx, "a", time.Hour, wantMeta))
 	server.FastForward(59 * time.Minute)
-	require.NoError(t, cache.StartSessionCooldown(ctx, "a", time.Hour))
-	hit, err := cache.SessionCoolingDown(ctx, "a")
+	require.NoError(t, cache.StartSessionCooldown(ctx, "a", time.Hour, &service.SessionCooldownMetadata{SourceTraceID: "should-not-overwrite"}))
+	hit, gotMeta, err := cache.SessionCoolingDown(ctx, "a")
 	require.NoError(t, err)
 	require.True(t, hit)
+	require.Equal(t, wantMeta, gotMeta)
 	server.FastForward(time.Minute)
-	hit, err = cache.SessionCoolingDown(ctx, "a")
+	hit, gotMeta, err = cache.SessionCoolingDown(ctx, "a")
 	require.NoError(t, err)
 	require.False(t, hit)
+	require.Nil(t, gotMeta)
+
+	// Legacy "1" and malformed JSON must stay hit-with-nil-metadata.
+	for name, raw := range map[string]string{"legacy": "1", "invalid_json": "{broken"} {
+		t.Run(name, func(t *testing.T) {
+			require.NoError(t, server.Set(cooldownPrefix+name, raw))
+			hit, meta, err := cache.SessionCoolingDown(ctx, name)
+			require.NoError(t, err)
+			require.True(t, hit)
+			require.Nil(t, meta)
+		})
+	}
 }
 
 func TestModerationKeyBanTransaction(t *testing.T) {
@@ -81,19 +104,20 @@ func TestModerationKeyBanTransaction(t *testing.T) {
 
 func TestContentModerationUserFilter(t *testing.T) {
 	uid, kid := int64(2), int64(5)
-	clauses, args := buildContentModerationLogWhere(service.ContentModerationLogFilter{UserID: &uid, APIKeyID: &kid, Result: "blocked", TraceID: "trace_%"})
+	clauses, args := buildContentModerationLogWhere(service.ContentModerationLogFilter{UserID: &uid, APIKeyID: &kid, Result: "blocked", TraceID: "trace_%", SessionKey: "7:abc"})
 	require.Contains(t, clauses, "l.user_id = $1")
 	require.Contains(t, clauses, "l.api_key_id = $2")
 	require.Contains(t, clauses, "l.trace_id = $3")
-	require.Equal(t, []any{uid, kid, "trace_%"}, args)
+	require.Contains(t, clauses, "l.session_key = $4")
+	require.Equal(t, []any{uid, kid, "trace_%", "7:abc"}, args)
 }
 
 func TestContentModerationRepositoryEngineMetaInsert(t *testing.T) {
 	for _, meta := range []*service.ContentModerationEngineMeta{nil, {Engine: "typesafe", Model: "jev-fixed", RulesVersion: "rules-v1", SkippedImages: 1}} {
 		db, mock, err := sqlmock.New()
 		require.NoError(t, err)
-		// 29 个原有列 + 6 个后置校验列（非后置校验记录写 NULL / false）。
-		args := make([]driver.Value, 35)
+		// 30 个原有列（含 session_key）+ 6 个后置校验列（非后置校验记录写 NULL / false）。
+		args := make([]driver.Value, 36)
 		for i := range args {
 			args[i] = sqlmock.AnyArg()
 		}
@@ -103,9 +127,10 @@ func TestContentModerationRepositoryEngineMetaInsert(t *testing.T) {
 			args[25] = `{"engine":"typesafe","model":"jev-fixed","rules_version":"rules-v1","skipped_images":1}`
 		}
 		args[28] = "trace-test"
-		args[29], args[30], args[31], args[32], args[33], args[34] = nil, nil, nil, nil, nil, false
+		args[29] = "7:session-hash"
+		args[30], args[31], args[32], args[33], args[34], args[35] = nil, nil, nil, nil, nil, false
 		mock.ExpectQuery("INSERT INTO content_moderation_logs").WithArgs(args...).WillReturnRows(sqlmock.NewRows([]string{"id", "created_at"}).AddRow(1, time.Now()))
-		err = NewContentModerationRepository(db).CreateLog(context.Background(), &service.ContentModerationLog{EngineMeta: meta, TraceID: "trace-test"})
+		err = NewContentModerationRepository(db).CreateLog(context.Background(), &service.ContentModerationLog{EngineMeta: meta, TraceID: "trace-test", SessionKey: "7:session-hash"})
 		require.NoError(t, err)
 		require.NoError(t, mock.ExpectationsWereMet())
 		mock.ExpectClose()
@@ -114,27 +139,43 @@ func TestContentModerationRepositoryEngineMetaInsert(t *testing.T) {
 }
 
 func TestContentModerationRepositoryEngineMetaRead(t *testing.T) {
-	for _, meta := range []any{nil, `{"engine":"typesafe","model":"jev-fixed","rules_version":"rules-v1","skipped_images":1}`} {
-		db, mock, err := sqlmock.New()
-		require.NoError(t, err)
-		mock.ExpectQuery("SELECT COUNT").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
-		columns := []string{"id", "request_id", "user_id", "user_email", "api_key_id", "api_key_name", "group_id", "group_name", "endpoint", "provider", "model", "mode", "action", "flagged", "highest_category", "highest_score", "category_scores", "threshold_snapshot", "input_excerpt", "upstream_latency_ms", "error", "violation_count", "auto_banned", "email_sent", "status", "queue_delay_ms", "matched_keyword", "created_at", "engine_meta", "auto_banned_scope", "trace_id", "upstream_account_id", "account_name", "upstream_sent_model", "upstream_response_model", "check_stage", "bytes_written", "alert"}
-		mock.ExpectQuery("SELECT[\\s\\S]*l.engine_meta").WillReturnRows(sqlmock.NewRows(columns).AddRow(1, "req", nil, "", nil, "", nil, "", "/v1/responses", "business", "gpt-model", "observe", "allow", false, "sexual", 0.1, `{"sexual":0.1}`, `{"sexual":0.8}`, "sample", 10, "", 0, false, false, "active", nil, "", time.Now(), meta, "", "trace-test", nil, "", "", "", "", nil, false))
-		logs, _, err := NewContentModerationRepository(db).ListLogs(context.Background(), service.ContentModerationLogFilter{})
-		require.NoError(t, err)
-		require.Len(t, logs, 1)
-		require.Equal(t, "trace-test", logs[0].TraceID)
-		require.Equal(t, "gpt-model", logs[0].Model)
-		require.Nil(t, logs[0].ResponseModelCheck, "only post-check rows carry the detail")
-		if meta == nil {
-			require.Nil(t, logs[0].EngineMeta)
-		} else {
-			require.Equal(t, "jev-fixed", logs[0].EngineMeta.Model)
-			require.Equal(t, 1, logs[0].EngineMeta.SkippedImages)
-		}
-		require.NoError(t, mock.ExpectationsWereMet())
-		mock.ExpectClose()
-		require.NoError(t, db.Close())
+	for _, tc := range []struct {
+		name string
+		meta any
+	}{
+		{"nil", nil},
+		{"typesafe", `{"engine":"typesafe","model":"jev-fixed","rules_version":"rules-v1","skipped_images":1}`},
+		{"session_cooldown", `{"engine":"","model":"","rules_version":"","skipped_images":0,"session_cooldown":{"session_key":"7:session-hash","match_by":"header","source_trace_id":"trace-src"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			require.NoError(t, err)
+			mock.ExpectQuery("SELECT COUNT").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+			columns := []string{"id", "request_id", "user_id", "user_email", "api_key_id", "api_key_name", "group_id", "group_name", "endpoint", "provider", "model", "mode", "action", "flagged", "highest_category", "highest_score", "category_scores", "threshold_snapshot", "input_excerpt", "upstream_latency_ms", "error", "violation_count", "auto_banned", "email_sent", "status", "queue_delay_ms", "matched_keyword", "created_at", "engine_meta", "auto_banned_scope", "trace_id", "session_key", "upstream_account_id", "account_name", "upstream_sent_model", "upstream_response_model", "check_stage", "bytes_written", "alert"}
+			mock.ExpectQuery("SELECT[\\s\\S]*l.engine_meta").WillReturnRows(sqlmock.NewRows(columns).AddRow(1, "req", nil, "", nil, "", nil, "", "/v1/responses", "business", "gpt-model", "observe", "allow", false, "sexual", 0.1, `{"sexual":0.1}`, `{"sexual":0.8}`, "sample", 10, "", 0, false, false, "active", nil, "", time.Now(), tc.meta, "", "trace-test", "7:session-hash", nil, "", "", "", "", nil, false))
+			logs, _, err := NewContentModerationRepository(db).ListLogs(context.Background(), service.ContentModerationLogFilter{})
+			require.NoError(t, err)
+			require.Len(t, logs, 1)
+			require.Equal(t, "trace-test", logs[0].TraceID)
+			require.Equal(t, "7:session-hash", logs[0].SessionKey)
+			require.Equal(t, "gpt-model", logs[0].Model)
+			require.Nil(t, logs[0].ResponseModelCheck, "only post-check rows carry the detail")
+			switch tc.name {
+			case "nil":
+				require.Nil(t, logs[0].EngineMeta)
+			case "typesafe":
+				require.Equal(t, "jev-fixed", logs[0].EngineMeta.Model)
+				require.Equal(t, 1, logs[0].EngineMeta.SkippedImages)
+				require.Nil(t, logs[0].EngineMeta.SessionCooldown)
+			case "session_cooldown":
+				require.NotNil(t, logs[0].EngineMeta.SessionCooldown)
+				require.Equal(t, "header", logs[0].EngineMeta.SessionCooldown.MatchBy)
+				require.Equal(t, "trace-src", logs[0].EngineMeta.SessionCooldown.SourceTraceID)
+			}
+			require.NoError(t, mock.ExpectationsWereMet())
+			mock.ExpectClose()
+			require.NoError(t, db.Close())
+		})
 	}
 }
 
@@ -227,11 +268,11 @@ func TestContentModerationRepositoryResponseModelCheckRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
 	repo := NewContentModerationRepository(db)
-	args := make([]driver.Value, 35)
+	args := make([]driver.Value, 36)
 	for i := range args {
 		args[i] = sqlmock.AnyArg()
 	}
-	args[29], args[30], args[31], args[32], args[33], args[34] = int64(501), "claude-test-opus", "claude-test-haiku", service.ResponseModelCheckStageMidStreamAbort, int64(128), true
+	args[30], args[31], args[32], args[33], args[34], args[35] = int64(501), "claude-test-opus", "claude-test-haiku", service.ResponseModelCheckStageMidStreamAbort, int64(128), true
 	mock.ExpectQuery("INSERT INTO content_moderation_logs").WithArgs(args...).WillReturnRows(sqlmock.NewRows([]string{"id", "created_at"}).AddRow(1, time.Now()))
 	require.NoError(t, repo.CreateLog(context.Background(), &service.ContentModerationLog{
 		Action: service.ContentModerationActionResponseModelMismatch,

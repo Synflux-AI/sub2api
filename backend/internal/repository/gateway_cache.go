@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -448,6 +449,12 @@ func (c *gatewayCache) SetCyberSessionBlocked(ctx context.Context, block service
 	if len(block.Keys) == 0 {
 		return nil
 	}
+	payload := "1"
+	if block.Source != nil {
+		if raw, err := json.Marshal(block.Source); err == nil {
+			payload = string(raw)
+		}
+	}
 	exactKeys := make([]string, 0, cyberSessionRedisCommandMaxKeys)
 	flush := func() error {
 		if len(exactKeys) == 0 {
@@ -455,7 +462,7 @@ func (c *gatewayCache) SetCyberSessionBlocked(ctx context.Context, block service
 		}
 		pipe := c.rdb.TxPipeline()
 		for _, key := range exactKeys {
-			pipe.Set(ctx, cyberSessionBlockPrefix+key, "1", ttl)
+			pipe.Set(ctx, cyberSessionBlockPrefix+key, payload, ttl)
 		}
 		_, err := pipe.Exec(ctx)
 		exactKeys = exactKeys[:0]
@@ -525,9 +532,9 @@ func (c *gatewayCache) CyberSessionTranscriptLengths(ctx context.Context, apiKey
 
 // FindCyberSessionBlocked checks bounded batches in caller order and stops at
 // the first blocked key, preserving the original earliest-match behavior.
-func (c *gatewayCache) FindCyberSessionBlocked(ctx context.Context, keys []string) (string, error) {
+func (c *gatewayCache) FindCyberSessionBlocked(ctx context.Context, keys []string) (*service.CyberSessionBlockHit, error) {
 	if len(keys) == 0 {
-		return "", nil
+		return nil, nil
 	}
 	for start := 0; start < len(keys); start += cyberSessionRedisCommandMaxKeys {
 		end := start + cyberSessionRedisCommandMaxKeys
@@ -540,15 +547,38 @@ func (c *gatewayCache) FindCyberSessionBlocked(ctx context.Context, keys []strin
 		}
 		values, err := c.rdb.MGet(ctx, redisKeys...).Result()
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		for i, value := range values {
 			if value != nil {
-				return keys[start+i], nil
+				return decodeCyberSessionBlockHit(keys[start+i], value), nil
 			}
 		}
 	}
-	return "", nil
+	return nil, nil
+}
+
+func decodeCyberSessionBlockHit(key string, value any) *service.CyberSessionBlockHit {
+	hit := &service.CyberSessionBlockHit{Key: key}
+	var raw string
+	switch v := value.(type) {
+	case string:
+		raw = v
+	case []byte:
+		raw = string(v)
+	default:
+		return hit
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "1" || !strings.HasPrefix(trimmed, "{") {
+		return hit
+	}
+	var src service.CyberSessionBlockSource
+	if err := json.Unmarshal([]byte(trimmed), &src); err != nil {
+		return hit
+	}
+	hit.Source = &src
+	return hit
 }
 
 var claimLiveControllerScript = redis.NewScript(`
