@@ -113,6 +113,15 @@ func scopedAdminUsageLogResponse(record *service.UsageLog) gin.H {
 	if usage.ContentInitiator != nil {
 		out["content_initiator"] = usage.ContentInitiator
 	}
+	if usage.PromptCacheKeySource != nil {
+		out["prompt_cache_key_source"] = usage.PromptCacheKeySource
+	}
+	if usage.PromptCacheKeyHash != nil {
+		out["prompt_cache_key_hash"] = usage.PromptCacheKeyHash
+	}
+	if usage.PromptCacheRetention != nil {
+		out["prompt_cache_retention"] = usage.PromptCacheRetention
+	}
 	return out
 }
 

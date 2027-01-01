@@ -157,6 +157,14 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		}
 		compatPromptCacheInjected = promptCacheKey != ""
 	}
+	promptCacheKeySource := ""
+	if compatPromptCacheInjected || isOpenAICompatMessagesBridgePromptCacheKey(promptCacheKey) {
+		promptCacheKeySource = PromptCacheKeySourceCompatDerived
+	} else if promptCacheKey != "" {
+		promptCacheKeySource = PromptCacheKeySourceHeaderFallback
+	} else if account.Platform == PlatformGrok {
+		promptCacheKeySource = PromptCacheKeySourceCompatDerived
+	}
 	compatReplayTrimmed := false
 	compatReplayGuardEnabled := shouldAutoInjectPromptCacheKeyForCompat(upstreamModel)
 	compatContinuationEnabled := openAICompatContinuationEnabled(account, upstreamModel)
@@ -628,6 +636,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		if re := responsesRequestReasoningEffort(responsesReq); re != nil {
 			result.ReasoningEffort = re
 		}
+		applyPromptCacheMetaToForwardResult(result, extractPromptCacheMetaFromBody(responsesBody, promptCacheKeySource))
 	}
 
 	// Extract and save Codex usage snapshot from response headers (for OAuth accounts).

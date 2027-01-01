@@ -27,8 +27,8 @@ func TestPrepareUsageLogInsert_AgentIDArgWiring(t *testing.T) {
 	})
 	require.Len(t, prepared.args, len(usageLogInsertArgTypes))
 
-	// 尾序：..., ingress_host, ingress_node, agent_id, content_kind, content_initiator, created_at。
-	agentIdx := len(prepared.args) - 4
+	// 尾序：..., ingress_host, ingress_node, agent_id, content_kind, content_initiator, prompt_cache_key_source, prompt_cache_key_hash, prompt_cache_retention, created_at。
+	agentIdx := len(prepared.args) - 7
 	require.Equal(t, "text", usageLogInsertArgTypes[agentIdx])
 	require.Equal(t, sql.NullString{String: agentID, Valid: true}, prepared.args[agentIdx])
 

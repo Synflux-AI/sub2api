@@ -298,6 +298,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	// #387：缺 prompt_cache_key 时按会话粘性 hash 补 key。放在协议分流之后，只作用于
 	// Responses 上游（透传 / Codex transform / API Key），且早于下方读取 promptCacheKey，
 	// 使注入值与客户端自带 key 走同一套账号作用域改写与会话头逻辑。
+	promptCacheKeySource := classifyInboundOpenAIPromptCacheKeySource(requestView.PromptCacheKey)
 	if injectedBody, injected, injectErr := s.injectOpenAIAutoPromptCacheKey(c, account, body, requestView); injectErr != nil {
 		return nil, fmt.Errorf("inject openai auto prompt_cache_key: %w", injectErr)
 	} else if injected {
@@ -306,6 +307,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		requestView = newOpenAIRequestView(injectedBody)
 		reqModel, reqStream, promptCacheKey = requestView.Model, requestView.Stream, requestView.PromptCacheKey
 		originalModel = reqModel
+		promptCacheKeySource = PromptCacheKeySourceAutoSticky
 	}
 
 	compatMessagesBridge := isOpenAICompatMessagesBridgePromptCacheKey(requestView.PromptCacheKey) ||
@@ -375,6 +377,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			reasoningEffort,
 			reqStream,
 			startTime,
+			promptCacheKeySource,
 		)
 	}
 
@@ -677,6 +680,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		if _, provided := decoded["prompt_cache_key"]; !provided && !compatMessagesBridge && account.IsOpenAIOAuth() {
 			if key := responsesHeaderPromptCacheKey(c, apiKeyID); key != "" {
 				decoded["prompt_cache_key"] = key
+				promptCacheKeySource = PromptCacheKeySourceHeaderFallback
 				markDecodedModified()
 			}
 		}
@@ -1113,6 +1117,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				account,
 				wsReqBody,
 				clientPromptCacheKey,
+				promptCacheKeySource,
 				wsExecutionScope,
 				token,
 				wsDecision,
@@ -1707,6 +1712,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			forwardResult.SearchCount = searchCount
 		}
 		stampOpenAIResponsesUpstreamEndpoint(c, forwardResult)
+		applyPromptCacheMetaToForwardResult(forwardResult, extractPromptCacheMetaFromBody(body, promptCacheKeySource))
 		return forwardResult, nil
 	}
 }

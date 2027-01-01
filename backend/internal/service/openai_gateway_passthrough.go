@@ -136,6 +136,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 	reasoningEffort *string,
 	reqStream bool,
 	startTime time.Time,
+	promptCacheKeySource string,
 ) (*OpenAIForwardResult, error) {
 	requestedModel := reqModel
 	compactModelRewritten := false
@@ -574,6 +575,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		forwardResult.ImageOutputSizes = imageOutputSizes
 		forwardResult.BillingModel = imageBillingModel
 	}
+	applyPromptCacheMetaToForwardResult(forwardResult, extractPromptCacheMetaFromBody(body, promptCacheKeySource))
 	return forwardResult, nil
 }
 

@@ -77,6 +77,7 @@ func (s *OpenAIGatewayService) forwardAsRawChatCompletionsWithStartTime(
 	}
 
 	// 1. Parse minimal fields needed for routing/billing
+	promptCacheKeySource := classifyInboundOpenAIPromptCacheKeySource(extractPromptCacheStringField(body, "prompt_cache_key"))
 	originalModel := gjson.GetBytes(body, "model").String()
 	if originalModel == "" {
 		writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", "model is required")
@@ -305,6 +306,7 @@ func (s *OpenAIGatewayService) forwardAsRawChatCompletionsWithStartTime(
 	if result != nil {
 		addOpenAIUsage(&result.Usage, bridgeUsage)
 		result.UpstreamEndpoint = grokChatRawEndpoint
+		applyPromptCacheMetaToForwardResult(result, extractPromptCacheMetaFromBody(upstreamBody, promptCacheKeySource))
 	}
 	return result, forwardErr
 }

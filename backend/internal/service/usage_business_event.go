@@ -119,6 +119,9 @@ func emitUsageBusinessEvent(ctx context.Context, log *UsageLog) {
 	usageAppendStringPtr(&fields, "agent_id", log.AgentID)
 	usageAppendStringPtr(&fields, "content_kind", log.ContentKind)
 	usageAppendStringPtr(&fields, "content_initiator", log.ContentInitiator)
+	usageAppendStringPtr(&fields, "prompt_cache_key_source", log.PromptCacheKeySource)
+	usageAppendStringPtr(&fields, "prompt_cache_key_hash", log.PromptCacheKeyHash)
+	usageAppendStringPtr(&fields, "prompt_cache_retention", log.PromptCacheRetention)
 
 	// Media
 	appendIf(zap.Int("image_count", log.ImageCount), log.ImageCount != 0)

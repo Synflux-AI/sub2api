@@ -23,6 +23,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	account *Account,
 	reqBody map[string]any,
 	clientPromptCacheKey string,
+	promptCacheKeySource string,
 	executionScope string,
 	token string,
 	decision OpenAIWSProtocolDecision,
@@ -73,6 +74,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	}
 	setOpenAIWSTurnMetadata(payload, turnMetadata)
 	applyStagedCodexFingerprintClientMetadata(c, account, payload)
+	promptCacheMeta := extractPromptCacheMetaFromMap(payload, promptCacheKeySource)
 	previousResponseID := openAIWSPayloadString(payload, "previous_response_id")
 	previousResponseIDKind := ClassifyOpenAIPreviousResponseIDKind(previousResponseID)
 	promptCacheKey := strings.TrimSpace(clientPromptCacheKey)
@@ -437,6 +439,9 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 			Duration:                      time.Since(startTime),
 			FirstTokenMs:                  firstTokenMs,
 			ClientDisconnect:              clientDisconnected,
+			PromptCacheKeySource:          promptCacheMeta.KeySource,
+			PromptCacheKeyHash:            promptCacheMeta.KeyHash,
+			PromptCacheRetention:          promptCacheMeta.Retention,
 		}
 	}
 

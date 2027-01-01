@@ -693,3 +693,50 @@ func TestUsageLogFromService_ExposesContentKindToUserAndAdmin(t *testing.T) {
 	require.NotContains(t, string(emptyJSON), `"content_kind"`)
 	require.NotContains(t, string(emptyJSON), `"content_initiator"`)
 }
+
+func TestUsageLogFromService_ExposesPromptCacheMetaToUserAndAdmin(t *testing.T) {
+	t.Parallel()
+
+	source := service.PromptCacheKeySourceClient
+	hash := "0123456789abcdef"
+	retention := "in_memory"
+	log := &service.UsageLog{
+		RequestID:            "req_prompt_cache_dto",
+		Model:                "gpt-5.4",
+		PromptCacheKeySource: &source,
+		PromptCacheKeyHash:   &hash,
+		PromptCacheRetention: &retention,
+	}
+
+	userDTO := UsageLogFromService(log)
+	require.NotNil(t, userDTO.PromptCacheKeySource)
+	require.Equal(t, source, *userDTO.PromptCacheKeySource)
+	require.NotNil(t, userDTO.PromptCacheKeyHash)
+	require.Equal(t, hash, *userDTO.PromptCacheKeyHash)
+	require.NotNil(t, userDTO.PromptCacheRetention)
+	require.Equal(t, retention, *userDTO.PromptCacheRetention)
+	userJSON, err := json.Marshal(userDTO)
+	require.NoError(t, err)
+	require.Contains(t, string(userJSON), `"prompt_cache_key_source":"client"`)
+	require.Contains(t, string(userJSON), `"prompt_cache_key_hash":"0123456789abcdef"`)
+	require.Contains(t, string(userJSON), `"prompt_cache_retention":"in_memory"`)
+
+	adminDTO := UsageLogFromServiceAdmin(log)
+	require.NotNil(t, adminDTO.PromptCacheKeySource)
+	require.Equal(t, source, *adminDTO.PromptCacheKeySource)
+	require.NotNil(t, adminDTO.PromptCacheKeyHash)
+	require.Equal(t, hash, *adminDTO.PromptCacheKeyHash)
+	require.NotNil(t, adminDTO.PromptCacheRetention)
+	require.Equal(t, retention, *adminDTO.PromptCacheRetention)
+	adminJSON, err := json.Marshal(adminDTO)
+	require.NoError(t, err)
+	require.Contains(t, string(adminJSON), `"prompt_cache_key_source":"client"`)
+	require.Contains(t, string(adminJSON), `"prompt_cache_key_hash":"0123456789abcdef"`)
+	require.Contains(t, string(adminJSON), `"prompt_cache_retention":"in_memory"`)
+
+	emptyJSON, err := json.Marshal(UsageLogFromService(&service.UsageLog{RequestID: "req_empty_prompt_cache", Model: "gpt-5.4"}))
+	require.NoError(t, err)
+	require.NotContains(t, string(emptyJSON), `"prompt_cache_key_source"`)
+	require.NotContains(t, string(emptyJSON), `"prompt_cache_key_hash"`)
+	require.NotContains(t, string(emptyJSON), `"prompt_cache_retention"`)
+}

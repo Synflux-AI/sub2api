@@ -207,6 +207,11 @@ type UsageLog struct {
 	// the request's newly added content without retaining prompts or summaries.
 	ContentKind      *string
 	ContentInitiator *string
+	// PromptCacheKeySource, PromptCacheKeyHash, and PromptCacheRetention record
+	// the effective outgoing prompt cache diagnostics sent upstream. Nil when absent.
+	PromptCacheKeySource *string
+	PromptCacheKeyHash   *string
+	PromptCacheRetention *string
 	// FinishReason 是按固定优先级汇总的标准化结束原因（见 responseoutcome.Reason*），
 	// 仅用于展示与筛选；nil 表示历史行或未采集路径，不能视为 stop。
 	FinishReason *string

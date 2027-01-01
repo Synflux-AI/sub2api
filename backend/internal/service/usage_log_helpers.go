@@ -70,6 +70,18 @@ func usageContentMeta(ctx context.Context) (*string, *string) {
 	return optionalContentKindPtr(meta.Kind), optionalContentInitiatorPtr(meta.Initiator)
 }
 
+func normalizeUsagePromptCacheMetaPtrs(source, hash, retention string) (*string, *string, *string) {
+	normHash := NormalizePromptCacheKeyHash(hash)
+	normSource := ""
+	if normHash != "" {
+		normSource = NormalizePromptCacheKeySource(source)
+	}
+	normRetention := NormalizePromptCacheRetention(retention)
+	return optionalTrimmedStringPtr(normSource),
+		optionalTrimmedStringPtr(normHash),
+		optionalTrimmedStringPtr(normRetention)
+}
+
 func optionalStringValue(value *string) string {
 	if value == nil {
 		return ""

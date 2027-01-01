@@ -56,6 +56,7 @@ func (s *OpenAIGatewayService) forwardGrokResponses(
 		return nil, fmt.Errorf("model %s is an image model and is not available on the Responses endpoint; use /v1/images/generations instead", upstreamModel)
 	}
 	SetOpsUpstreamModel(c, upstreamModel)
+	promptCacheKeySource := classifyGrokResponsesPromptCacheKeySource(c, body, "", PromptCacheKeySourceAutoSticky)
 	patchedBody, clientToolMapping, err := patchGrokResponsesBodyWithClientTools(body, upstreamModel)
 	if err != nil {
 		setOpsUpstreamError(c, http.StatusBadRequest, err.Error(), "")
@@ -288,6 +289,7 @@ func (s *OpenAIGatewayService) forwardGrokResponses(
 		result.ImageCount = imageCount
 		result.ImageOutputSizes = imageOutputSizes
 	}
+	applyPromptCacheMetaToForwardResult(result, extractPromptCacheMetaFromBody(patchedBody, promptCacheKeySource))
 	return result, nil
 }
 

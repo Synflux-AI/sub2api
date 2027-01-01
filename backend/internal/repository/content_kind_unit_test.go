@@ -29,8 +29,8 @@ func TestPrepareUsageLogInsert_ContentMetaArgWiring(t *testing.T) {
 	})
 	require.Len(t, prepared.args, len(usageLogInsertArgTypes))
 
-	// 尾序：..., agent_id, content_kind, content_initiator, created_at。
-	kindIdx, initIdx := len(prepared.args)-3, len(prepared.args)-2
+	// 尾序：..., agent_id, content_kind, content_initiator, prompt_cache_key_source, prompt_cache_key_hash, prompt_cache_retention, created_at。
+	kindIdx, initIdx := len(prepared.args)-6, len(prepared.args)-5
 	require.Equal(t, "text", usageLogInsertArgTypes[kindIdx])
 	require.Equal(t, "text", usageLogInsertArgTypes[initIdx])
 	require.Equal(t, sql.NullString{String: kind, Valid: true}, prepared.args[kindIdx])

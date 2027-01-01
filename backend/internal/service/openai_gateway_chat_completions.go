@@ -216,6 +216,7 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 		return nil, err
 	}
 
+	bodyPromptCacheKey := extractPromptCacheStringField(body, "prompt_cache_key")
 	promptCacheKey = strings.TrimSpace(promptCacheKey)
 	compatPromptCacheInjected := false
 	if promptCacheKey == "" && !isResponsesShape && (account.UsesOpenAICodexProtocol() || account.IsOpenAIApiKey()) && shouldAutoInjectPromptCacheKeyForCompat(upstreamModel) {
@@ -224,6 +225,22 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 		if compatPromptCacheInjected && account.IsOpenAIApiKey() {
 			promptCacheKey = isolateOpenAISessionID(getAPIKeyIDFromContext(c), promptCacheKey)
 			compatPromptCacheTenantIsolated = true
+		}
+	}
+	promptCacheKeySource := ""
+	if isResponsesShape {
+		if bodyPromptCacheKey != "" {
+			promptCacheKeySource = classifyInboundOpenAIPromptCacheKeySource(bodyPromptCacheKey)
+		} else if promptCacheKey != "" {
+			promptCacheKeySource = PromptCacheKeySourceHeaderFallback
+		}
+	} else if compatPromptCacheInjected || compatPromptCacheTenantIsolated || strings.HasPrefix(promptCacheKey, compatPromptCacheKeyPrefix) {
+		promptCacheKeySource = PromptCacheKeySourceCompatDerived
+	} else if promptCacheKey != "" {
+		if bodyPromptCacheKey != "" && promptCacheKey == bodyPromptCacheKey {
+			promptCacheKeySource = classifyInboundOpenAIPromptCacheKeySource(bodyPromptCacheKey)
+		} else {
+			promptCacheKeySource = PromptCacheKeySourceHeaderFallback
 		}
 	}
 
@@ -587,6 +604,7 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 		if re := responsesRequestReasoningEffort(responsesReq); re != nil {
 			result.ReasoningEffort = re
 		}
+		applyPromptCacheMetaToForwardResult(result, extractPromptCacheMetaFromBody(responsesBody, promptCacheKeySource))
 	}
 
 	// Extract and save Codex usage snapshot from response headers (for OAuth accounts).
