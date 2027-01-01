@@ -36,7 +36,7 @@ func TestPrepareUsageLogInsert_ModerationSummaryArgWiring(t *testing.T) {
 
 	// 尾序：..., moderation_status, moderation_highest_score, moderation_highest_category, moderation_input_tokens, moderation_error, ingress_host, ingress_node, agent_id, content_kind, content_initiator, created_at。
 	n := len(prepared.args)
-	statusIdx, scoreIdx, catIdx, tokIdx, errIdx := n-11, n-10, n-9, n-8, n-7
+	statusIdx, scoreIdx, catIdx, tokIdx, errIdx := n-14, n-13, n-12, n-11, n-10
 	require.Equal(t, "text", usageLogInsertArgTypes[statusIdx])
 	require.Equal(t, "double precision", usageLogInsertArgTypes[scoreIdx])
 	require.Equal(t, "text", usageLogInsertArgTypes[catIdx])

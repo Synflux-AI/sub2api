@@ -193,6 +193,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		accountIdentitySourceRaw []byte
 		rawForHash               []byte
 		promptCacheKey           string
+		promptCacheKeySource     string
 		previousResponseID       string
 		originalModel            string
 		imageBillingModel        string
@@ -316,6 +317,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			}
 		}
 		promptCacheKey := strings.TrimSpace(values[2].String())
+		promptCacheKeySource := classifyInboundOpenAIPromptCacheKeySource(extractPromptCacheStringField(trimmed, "prompt_cache_key"))
 		previousResponseID := strings.TrimSpace(values[3].String())
 		previousResponseIDKind := ClassifyOpenAIPreviousResponseIDKind(previousResponseID)
 		if previousResponseID != "" && previousResponseIDKind == OpenAIPreviousResponseIDKindMessageID {
@@ -512,6 +514,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			accountIdentitySourceRaw: accountIdentitySourceRaw,
 			rawForHash:               trimmed,
 			promptCacheKey:           promptCacheKey,
+			promptCacheKeySource:     promptCacheKeySource,
 			previousResponseID:       previousResponseID,
 			originalModel:            originalModel,
 			imageBillingModel:        imageBillingModel,
@@ -832,6 +835,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				currentBridgePayload.imageSizeTier,
 				currentBridgePayload.imageInputSize,
 				grokCacheIdentity,
+				currentBridgePayload.promptCacheKeySource,
 				turn,
 				collector,
 				writeClientMessage,
@@ -1102,7 +1106,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	}
 
 	var rejectedFieldRetryState *openAIResponsesRejectedFieldRetryState
-	sendAndRelay := func(turn int, lease *openAIWSConnLease, payload []byte, payloadBytes int, originalModel string, imageBillingModel string, imageSizeTier string, imageInputSize string, requestedReasoningEffort *string, allowPrevResponseRecovery bool) (*OpenAIForwardResult, error) {
+	sendAndRelay := func(turn int, lease *openAIWSConnLease, payload []byte, payloadBytes int, originalModel string, imageBillingModel string, imageSizeTier string, imageInputSize string, requestedReasoningEffort *string, promptCacheKeySource string, allowPrevResponseRecovery bool) (*OpenAIForwardResult, error) {
 		responseModelObserver := &upstreamResponseModelObserver{}
 		if lease == nil {
 			return nil, errors.New("upstream websocket lease is nil")
@@ -1158,6 +1162,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		turnPreviousResponseID := openAIWSPayloadStringFromRaw(payload, "previous_response_id")
 		turnPreviousResponseIDKind := ClassifyOpenAIPreviousResponseIDKind(turnPreviousResponseID)
 		turnPromptCacheKey := openAIWSPayloadStringFromRaw(payload, "prompt_cache_key")
+		turnPromptCacheMeta := extractPromptCacheMetaFromBody(upstreamPayload, promptCacheKeySource)
 		turnStoreDisabled := s.isOpenAIWSStoreDisabledInRequestRaw(payload, account)
 		eventCount := 0
 		tokenEventCount := 0
@@ -1452,6 +1457,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 					ResponseHeaders:               lease.HandshakeHeaders(),
 					Duration:                      time.Since(turnStart),
 					FirstTokenMs:                  firstTokenMs,
+					PromptCacheKeySource:          turnPromptCacheMeta.KeySource,
+					PromptCacheKeyHash:            turnPromptCacheMeta.KeyHash,
+					PromptCacheRetention:          turnPromptCacheMeta.Retention,
 				}
 				if isTerminalEvent {
 					replayInput := replayCollector.Items()
@@ -1487,6 +1495,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	currentImageInputSize := firstPayload.imageInputSize
 	currentPayloadBytes := firstPayload.payloadBytes
 	currentRequestedReasoningEffort := firstPayload.requestedReasoningEffort
+	currentPromptCacheKeySource := firstPayload.promptCacheKeySource
 	isStrictAffinityTurn := func(payload []byte) bool {
 		if !storeDisabled {
 			return false
@@ -2074,7 +2083,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			currentPreviousResponseID != "" &&
 			currentTurnReplayInputComplete &&
 			!hasCurrentOrReplayFunctionCallOutput(currentPayload)
-		result, relayErr := sendAndRelay(turn, sessionLease, currentPayload, currentPayloadBytes, currentOriginalModel, currentImageBillingModel, currentImageSizeTier, currentImageInputSize, currentRequestedReasoningEffort, allowPrevResponseRecovery)
+		result, relayErr := sendAndRelay(turn, sessionLease, currentPayload, currentPayloadBytes, currentOriginalModel, currentImageBillingModel, currentImageSizeTier, currentImageInputSize, currentRequestedReasoningEffort, currentPromptCacheKeySource, allowPrevResponseRecovery)
 		if relayErr != nil {
 			lastTurnClean = false
 			if isOpenAIWSSessionPreempted(ctx) {
@@ -2246,6 +2255,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		currentImageInputSize = nextPayload.imageInputSize
 		currentPayloadBytes = nextPayload.payloadBytes
 		currentRequestedReasoningEffort = nextPayload.requestedReasoningEffort
+		currentPromptCacheKeySource = nextPayload.promptCacheKeySource
 		rejectedFieldRetryState = newOpenAIResponsesRejectedFieldRetryState(currentPayload)
 		storeDisabled = s.isOpenAIWSStoreDisabledInRequestRaw(currentPayload, account)
 		if !storeDisabled {

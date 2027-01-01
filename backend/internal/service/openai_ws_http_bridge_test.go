@@ -148,7 +148,7 @@ func TestProxyOpenAIWSHTTPBridgeTurn_KeepsOutboundAndObservedServiceTiersSeparat
 
 	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 		context.Background(), c, account, "test-token", payload, len(payload),
-		"gpt-5.5", "", "", "", "", 1,
+		"gpt-5.5", "", "", "", "", "", 1,
 		nil,
 		func([]byte) error { return nil },
 	)
@@ -187,7 +187,7 @@ func TestProxyOpenAIWSHTTPBridgeTurn_NormalizesFastWithoutLosingObservedDefault(
 
 	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 		context.Background(), c, account, "test-token", payload, len(payload),
-		"gpt-5.5", "", "", "", "", 1,
+		"gpt-5.5", "", "", "", "", "", 1,
 		nil,
 		func([]byte) error { return nil },
 	)
@@ -237,7 +237,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnAPIKeyAdaptsClientTools(t *testing.T) {
 
 	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 		context.Background(), c, account, "test-token", payload, len(payload),
-		"gpt-5", "", "", "", "", 2,
+		"gpt-5", "", "", "", "", "", 2,
 		nil,
 		func(message []byte) error {
 			events = append(events, append([]byte(nil), message...))
@@ -308,7 +308,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnAPIKeyRestoresClientToolsInResponseDone(t *t
 
 	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 		context.Background(), c, account, "test-token", payload, len(payload),
-		"gpt-5", "", "", "", "", 1,
+		"gpt-5", "", "", "", "", "", 1,
 		nil,
 		func(message []byte) error {
 			events = append(events, append([]byte(nil), message...))
@@ -373,7 +373,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnGrokPromotesDiscoveryAndRestoresNamespaceSSE
 
 	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 		context.Background(), c, account, "access-token", payload, len(payload),
-		"grok-4.5", "", "", "", "", 1,
+		"grok-4.5", "", "", "", "", "", 1,
 		nil,
 		func(message []byte) error {
 			events = append(events, append([]byte(nil), message...))
@@ -424,7 +424,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnGrokInheritsToolSearchAndPromotesFollowupDis
 	first := []byte(`{"type":"response.create","model":"grok-4.5","stream":true,"tools":[{"type":"tool_search"}],"input":"discover tools"}`)
 	_, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 		context.Background(), c, account, "access-token", first, len(first),
-		"grok-4.5", "", "", "", "grok-ws-cache", 1, nil, func([]byte) error { return nil },
+		"grok-4.5", "", "", "", "grok-ws-cache", "", 1, nil, func([]byte) error { return nil },
 	)
 	require.NoError(t, err)
 
@@ -437,7 +437,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnGrokInheritsToolSearchAndPromotesFollowupDis
 	var events [][]byte
 	_, err = svc.proxyOpenAIWSHTTPBridgeTurn(
 		context.Background(), c, account, "access-token", second, len(second),
-		"grok-4.5", "", "", "", "grok-ws-cache", 2,
+		"grok-4.5", "", "", "", "grok-ws-cache", "", 2,
 		nil,
 		func(message []byte) error {
 			events = append(events, append([]byte(nil), message...))
@@ -858,7 +858,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnTransportErrorFailoverSafety(t *testing.T) {
 
 			result, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 				context.Background(), c, account, "sk-test", payload, len(payload),
-				"gpt-5", "", "", "", "", tt.turn,
+				"gpt-5", "", "", "", "", "", tt.turn,
 				nil,
 				func(message []byte) error {
 					writes = append(writes, append([]byte(nil), message...))
@@ -917,7 +917,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnHTTPStatusFailoverSafety(t *testing.T) {
 
 			result, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 				context.Background(), c, account, "sk-test", payload, len(payload),
-				"gpt-5", "", "", "", "", tt.turn,
+				"gpt-5", "", "", "", "", "", tt.turn,
 				nil,
 				func(message []byte) error {
 					writes = append(writes, append([]byte(nil), message...))
@@ -968,7 +968,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnRetriesRejectedFieldBeforeClientOutput(t *te
 
 	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 		context.Background(), c, account, "sk-test", payload, len(payload),
-		"gpt-5", "", "", "", "", 1,
+		"gpt-5", "", "", "", "", "", 1,
 		nil,
 		func(message []byte) error {
 			writes = append(writes, append([]byte(nil), message...))
@@ -1008,7 +1008,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnSSEErrorFailoverSafety(t *testing.T) {
 
 			result, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 				context.Background(), c, account, "sk-test", payload, len(payload),
-				"gpt-5", "", "", "", "", turn,
+				"gpt-5", "", "", "", "", "", turn,
 				nil,
 				func(message []byte) error {
 					writes = append(writes, append([]byte(nil), message...))
@@ -1048,7 +1048,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnEmbeddedFailureRules(t *testing.T) {
 
 			_, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 				context.Background(), c, account, "sk-test", payload, len(payload),
-				"gpt-5", "", "", "", "", 1, nil,
+				"gpt-5", "", "", "", "", "", 1, nil,
 				func(message []byte) error {
 					writes = append(writes, append([]byte(nil), message...))
 					return nil
@@ -1082,7 +1082,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnDefersBareErrorRuleUntilResponseFailed(t *te
 
 	_, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 		context.Background(), c, account, "sk-test", payload, len(payload),
-		"gpt-5", "", "", "", "", 1, nil,
+		"gpt-5", "", "", "", "", "", 1, nil,
 		func(message []byte) error {
 			writes = append(writes, append([]byte(nil), message...))
 			return nil
@@ -1124,7 +1124,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnSyntheticFailuresPreserveStatusAndWriteSafet
 
 			_, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 				context.Background(), c, account, "sk-test", payload, len(payload),
-				"gpt-5", "", "", "", "", tt.turn, nil,
+				"gpt-5", "", "", "", "", "", tt.turn, nil,
 				func(message []byte) error {
 					writes = append(writes, append([]byte(nil), message...))
 					return nil
@@ -1167,7 +1167,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnGrokFailureAccountSideEffectsOnce(t *testing
 
 			_, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 				context.Background(), c, account, "access-token", payload, len(payload),
-				"grok-4.5", "", "", "", "", 1, nil, func([]byte) error { return nil },
+				"grok-4.5", "", "", "", "", "", 1, nil, func([]byte) error { return nil },
 			)
 
 			var failoverErr *UpstreamFailoverError
@@ -1220,7 +1220,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnRewritesCapacityShedCodeForClient(t *testing
 
 			_, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 				context.Background(), c, account, "sk-test", payload, len(payload),
-				"gpt-5", "", "", "", "", tt.turn,
+				"gpt-5", "", "", "", "", "", tt.turn,
 				nil,
 				func(message []byte) error {
 					writes = append(writes, append([]byte(nil), message...))
@@ -1261,7 +1261,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnBareErrorUsesAuthoritativeFailed(t *testing.
 	payload := []byte(`{"type":"response.create","model":"gpt-5","input":"hi"}`)
 	var writes [][]byte
 
-	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "sk-test", payload, len(payload), "gpt-5", "", "", "", "", 2, nil, func(message []byte) error {
+	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "sk-test", payload, len(payload), "gpt-5", "", "", "", "", "", 2, nil, func(message []byte) error {
 		writes = append(writes, append([]byte(nil), message...))
 		return nil
 	})
@@ -1333,7 +1333,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnMarksCyberPolicyForFailureShapes(t *testing.
 
 			result, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 				context.Background(), c, account, "sk-test", payload, len(payload),
-				"gpt-5", "", "", "", "", 1, nil, func([]byte) error { return nil },
+				"gpt-5", "", "", "", "", "", 1, nil, func([]byte) error { return nil },
 			)
 
 			require.Equal(t, tt.wantResult, result != nil)
@@ -1362,7 +1362,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnBareErrorEOFSynthesizesFailed(t *testing.T) 
 	payload := []byte(`{"type":"response.create","model":"gpt-5","input":"hi"}`)
 	var writes [][]byte
 
-	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "sk-test", payload, len(payload), "gpt-5", "", "", "", "", 2, nil, func(message []byte) error {
+	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "sk-test", payload, len(payload), "gpt-5", "", "", "", "", "", 2, nil, func(message []byte) error {
 		writes = append(writes, append([]byte(nil), message...))
 		return nil
 	})
@@ -1395,7 +1395,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnBareErrorFollowedByCompletedUsesCompleted(t 
 	payload := []byte(`{"type":"response.create","model":"gpt-5","input":"hi"}`)
 	var writes [][]byte
 
-	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "sk-test", payload, len(payload), "gpt-5", "", "", "", "", 2, nil, func(message []byte) error {
+	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "sk-test", payload, len(payload), "gpt-5", "", "", "", "", "", 2, nil, func(message []byte) error {
 		writes = append(writes, append([]byte(nil), message...))
 		return nil
 	})
@@ -1460,7 +1460,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnStagesMetadataAndRelaysKeepaliveBeforeCapaci
 
 	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 		context.Background(), c, account, "sk-test", payload, len(payload),
-		"gpt-5", "", "", "", "", 1,
+		"gpt-5", "", "", "", "", "", 1,
 		nil,
 		func(message []byte) error {
 			writes = append(writes, append([]byte(nil), message...))
@@ -1512,7 +1512,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnDoesNotReplayCapacityAfterSemanticOutput(t *
 
 	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 		context.Background(), c, account, "sk-test", payload, len(payload),
-		"gpt-5", "", "", "", "", 1,
+		"gpt-5", "", "", "", "", "", 1,
 		nil,
 		func(message []byte) error {
 			writes = append(writes, append([]byte(nil), message...))
@@ -1569,7 +1569,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnKeepaliveWriteFailure(t *testing.T) {
 
 			result, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 				context.Background(), c, account, "sk-test", payload, len(payload),
-				"gpt-5", "", "", "", "", 1,
+				"gpt-5", "", "", "", "", "", 1,
 				nil,
 				func(message []byte) error {
 					writes = append(writes, append([]byte(nil), message...))
@@ -1638,7 +1638,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnDisconnectedBeforeOutputDoesNotFailOver(t *t
 
 			result, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 				context.Background(), c, account, "sk-test", payload, len(payload),
-				"gpt-5", "", "", "", "", 1,
+				"gpt-5", "", "", "", "", "", 1,
 				nil,
 				func(message []byte) error {
 					writes = append(writes, append([]byte(nil), message...))
@@ -1706,7 +1706,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnRequiresTerminalEvent(t *testing.T) {
 
 			result, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 				context.Background(), c, account, "sk-test", payload, len(payload),
-				"gpt-5", "", "", "", "", 1,
+				"gpt-5", "", "", "", "", "", 1,
 				nil,
 				func(message []byte) error {
 					writes = append(writes, append([]byte(nil), message...))
@@ -1805,7 +1805,7 @@ func TestOpenAIWSHTTPBridgeRelaysSSEFramesAsWebSocketMessages(t *testing.T) {
 			"",
 			"",
 			"",
-			"",
+			"", "",
 			1,
 			nil,
 			writeClient,
@@ -1891,7 +1891,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnForGrokDefaultsEmptyModelTo45(t *testing.T) 
 
 	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 		context.Background(), c, account, "access-token", payload, len(payload),
-		"", "", "", "", "", 1,
+		"", "", "", "", "", "", 1,
 		nil,
 		func(message []byte) error {
 			events = append(events, append([]byte(nil), message...))
@@ -1952,7 +1952,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnPromotesCodexAdditionalToolsForMixedCache(t 
 
 	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 		context.Background(), c, account, "access-token", payload, len(payload),
-		"grok", "", "", "", "isolated-ws-cache-id", 1,
+		"grok", "", "", "", "isolated-ws-cache-id", "", 1,
 		nil,
 		func(message []byte) error {
 			events = append(events, append([]byte(nil), message...))
@@ -2616,7 +2616,7 @@ func TestProxyOpenAIWSHTTPBridgeTurn_StagesCodexFingerprint(t *testing.T) {
 		payload := []byte(`{"type":"response.create","model":"gpt-5.5","store":false,"input":"hi"}`)
 		_, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 			context.Background(), c, account, "test-token", payload, len(payload),
-			"gpt-5.5", "", "", "", "", 1,
+			"gpt-5.5", "", "", "", "", "", 1,
 			nil,
 			func([]byte) error { return nil },
 		)
@@ -2662,7 +2662,7 @@ func TestProxyOpenAIWSHTTPBridgeTurn_InvalidEncryptedLineage(t *testing.T) {
 		c.Set(openAIWSIngressSessionHashContextKey, sessionHash)
 		_, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 			context.Background(), c, account, "test-token", payload, len(payload),
-			"gpt-6.3-astra", "", "", "", "", 1,
+			"gpt-6.3-astra", "", "", "", "", "", 1,
 			nil,
 			func([]byte) error { return nil },
 		)

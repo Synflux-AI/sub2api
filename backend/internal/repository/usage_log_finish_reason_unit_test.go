@@ -60,8 +60,8 @@ func TestPrepareUsageLogInsert_FinishReasonArgWiring(t *testing.T) {
 	require.Len(t, prepared.args, len(usageLogInsertArgTypes))
 
 	// 尾序：..., image_response_format, finish_reason, response_outcome, native_compaction_v2, cache_creation_30m_tokens, cache_creation_12h_tokens, image_quality, image_reference_count, image_mode, billing_waived_reason, moderation_*, ingress_host, ingress_node, agent_id, content_kind, content_initiator, created_at。
-	finishIdx := len(prepared.args) - 20
-	outcomeIdx := len(prepared.args) - 19
+	finishIdx := len(prepared.args) - 23
+	outcomeIdx := len(prepared.args) - 22
 	require.Equal(t, "text", usageLogInsertArgTypes[finishIdx])
 	require.Equal(t, "jsonb", usageLogInsertArgTypes[outcomeIdx])
 	require.Equal(t, sql.NullString{String: "refusal", Valid: true}, prepared.args[finishIdx])

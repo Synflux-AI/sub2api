@@ -90,3 +90,27 @@ func TestScopedAdminUsageListEmptyRemainsArray(t *testing.T) {
 	require.Equal(t, 200, w.Code)
 	require.Contains(t, w.Body.String(), `"items":[]`)
 }
+
+func TestScopedAdminUsageLogResponse_PromptCacheMeta(t *testing.T) {
+	source := service.PromptCacheKeySourceCompatDerived
+	hash := "fedcba9876543210"
+	retention := "24h"
+	out := scopedAdminUsageLogResponse(&service.UsageLog{
+		RequestID:            "req-scoped-cache",
+		Model:                "gpt-5.4",
+		PromptCacheKeySource: &source,
+		PromptCacheKeyHash:   &hash,
+		PromptCacheRetention: &retention,
+	})
+	require.Equal(t, &source, out["prompt_cache_key_source"])
+	require.Equal(t, &hash, out["prompt_cache_key_hash"])
+	require.Equal(t, &retention, out["prompt_cache_retention"])
+
+	empty := scopedAdminUsageLogResponse(&service.UsageLog{
+		RequestID: "req-scoped-no-cache",
+		Model:     "gpt-5.4",
+	})
+	require.NotContains(t, empty, "prompt_cache_key_source")
+	require.NotContains(t, empty, "prompt_cache_key_hash")
+	require.NotContains(t, empty, "prompt_cache_retention")
+}

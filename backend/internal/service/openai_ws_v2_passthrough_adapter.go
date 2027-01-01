@@ -200,6 +200,7 @@ type openAIWSPassthroughUsageMeta struct {
 	requestedReasoningEffort atomic.Pointer[string]
 	requestModel             atomic.Pointer[string]
 	upstreamModel            atomic.Pointer[string]
+	promptCacheMeta          atomic.Pointer[PromptCacheMeta]
 
 	// 仅在 client->upstream filter goroutine 中读写；Load 侧通过上方原子指针同步。
 	sessionRequestModel string
@@ -213,6 +214,24 @@ func newOpenAIWSPassthroughUsageMeta(initialRequestModel string, firstFrame []by
 		meta.sessionRequestModel = openAIWSPassthroughRequestModelForFrame(firstFrame)
 	}
 	return meta
+}
+
+func (m *openAIWSPassthroughUsageMeta) storePromptCacheMeta(payload []byte, keySource string) {
+	if m == nil {
+		return
+	}
+	meta := extractPromptCacheMetaFromBody(payload, keySource)
+	m.promptCacheMeta.Store(&meta)
+}
+
+func (m *openAIWSPassthroughUsageMeta) promptCacheMetaValue() PromptCacheMeta {
+	if m == nil {
+		return PromptCacheMeta{}
+	}
+	if meta := m.promptCacheMeta.Load(); meta != nil {
+		return *meta
+	}
+	return PromptCacheMeta{}
 }
 
 func (m *openAIWSPassthroughUsageMeta) initFromFirstFrame(policyOutput []byte, mappedModel string) {
@@ -775,6 +794,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	requestModel := strings.TrimSpace(gjson.GetBytes(firstClientMessage, "model").String())
 	requestPreviousResponseID := strings.TrimSpace(gjson.GetBytes(firstClientMessage, "previous_response_id").String())
 	promptCacheKey := strings.TrimSpace(gjson.GetBytes(firstClientMessage, "prompt_cache_key").String())
+	firstPromptCacheKeySource := classifyInboundOpenAIPromptCacheKeySource(extractPromptCacheStringField(firstClientMessage, "prompt_cache_key"))
 	logOpenAIWSV2Passthrough(
 		"relay_start account_id=%d model=%s previous_response_id=%s first_message_type=%s first_message_bytes=%d",
 		account.ID,
@@ -882,6 +902,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	// goroutine）和 OnTurnComplete / final result（runUpstreamToClient
 	// goroutine）之间同步当前 turn 的 usage metadata。
 	usageMeta.initFromFirstFrame(firstClientMessage, capturedSessionModel)
+	usageMeta.storePromptCacheMeta(firstClientMessage, firstPromptCacheKeySource)
 	usageMeta.captureRequestedReasoningEffort(originalFirstClientMessage, capturedSessionModel, initialRequestModel)
 	_, initialUpstreamModel := usageMeta.turnModels(initialRequestModel)
 	SetOpsUpstreamModel(c, initialUpstreamModel)
@@ -1068,6 +1089,10 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			}
 			eventType := strings.TrimSpace(gjson.GetBytes(payload, "type").String())
 			isResponseCreate := eventType == "response.create"
+			turnPromptCacheKeySource := ""
+			if isResponseCreate {
+				turnPromptCacheKeySource = classifyInboundOpenAIPromptCacheKeySource(extractPromptCacheStringField(payload, "prompt_cache_key"))
+			}
 			responseCreateAt := time.Time{}
 			acceptedTurn := false
 			if isResponseCreate {
@@ -1206,6 +1231,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			if policyErr == nil && blocked == nil && isResponseCreate {
 				usageMeta.captureRequestedReasoningEffort(originalResponseCreate, model, requestModelForThisFrame)
 				usageMeta.updateFromResponseCreate(out, model, requestModelForThisFrame)
+				usageMeta.storePromptCacheMeta(out, turnPromptCacheKeySource)
 				_, actualModel := usageMeta.turnModels(requestModelForThisFrame)
 				SetOpsUpstreamModel(c, actualModel)
 				beginOpsUpstreamAttempt(c, account.ID)
@@ -1330,6 +1356,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					ImageCount:                    turnImageCount,
 					ImageOutputSizes:              turnImageSizes,
 				}
+				applyPromptCacheMetaToForwardResult(turnResult, usageMeta.promptCacheMetaValue())
 				logOpenAIWSV2Passthrough(
 					"relay_turn_completed account_id=%d turn=%d request_id=%s terminal_event=%s turn_requested_model=%s turn_upstream_model=%s duration_ms=%d first_token_ms=%d input_tokens=%d output_tokens=%d cache_read_tokens=%d",
 					account.ID,
@@ -1491,6 +1518,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		ImageCount:                    finalImageCount,
 		ImageOutputSizes:              finalImageSizes,
 	}
+	applyPromptCacheMetaToForwardResult(result, usageMeta.promptCacheMetaValue())
 
 	turnCount := int(completedTurns.Load())
 	if relayExit == nil {

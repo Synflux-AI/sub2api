@@ -130,7 +130,7 @@ func TestPrepareUsageLogInsert_UpstreamRequestIDArgWiring(t *testing.T) {
 	require.Len(t, prepared.args, len(usageLogInsertArgTypes))
 
 	// 本仓库尾序：upstream_request_id, session_id, trace_id, image_response_format, finish_reason, response_outcome, native_compaction_v2, cache_creation_30m_tokens, cache_creation_12h_tokens, image_quality, image_reference_count, image_mode, billing_waived_reason, moderation_status, moderation_highest_score, moderation_highest_category, moderation_input_tokens, moderation_error, ingress_host, ingress_node, agent_id, content_kind, content_initiator, created_at。
-	idx := len(prepared.args) - 24
+	idx := len(prepared.args) - 27
 	arg, ok := prepared.args[idx].(sql.NullString)
 	require.True(t, ok, "upstream_request_id arg should be sql.NullString, got %T", prepared.args[idx])
 	require.True(t, arg.Valid)
@@ -154,7 +154,7 @@ func TestPrepareUsageLogInsert_ImageReferenceCountAndModeArgWiring(t *testing.T)
 	})
 	require.Len(t, prepared.args, len(usageLogInsertArgTypes))
 	// 尾序：..., image_quality, image_reference_count, image_mode, billing_waived_reason, moderation_*, ingress_host, ingress_node, agent_id, content_kind, content_initiator, created_at。
-	refIdx, modeIdx := len(prepared.args)-14, len(prepared.args)-13
+	refIdx, modeIdx := len(prepared.args)-17, len(prepared.args)-16
 	require.Equal(t, "integer", usageLogInsertArgTypes[refIdx])
 	require.Equal(t, "text", usageLogInsertArgTypes[modeIdx])
 	require.Equal(t, sql.NullInt64{Int64: 3, Valid: true}, prepared.args[refIdx])
@@ -174,11 +174,11 @@ func TestPrepareUsageLogInsert_BillingWaivedReasonArgWiring(t *testing.T) {
 	})
 	require.Len(t, prepared.args, len(usageLogInsertArgTypes))
 	// 尾序：..., image_mode, billing_waived_reason, moderation_status, moderation_highest_score, moderation_highest_category, moderation_input_tokens, moderation_error, ingress_host, ingress_node, agent_id, content_kind, content_initiator, created_at。
-	idx := len(prepared.args) - 12
+	idx := len(prepared.args) - 15
 	require.Equal(t, "text", usageLogInsertArgTypes[idx])
 	require.Equal(t, sql.NullString{String: reason, Valid: true}, prepared.args[idx])
 
 	absent := prepareUsageLogInsert(&service.UsageLog{UserID: 1, APIKeyID: 2, RequestID: "client:billed", Model: "m", CreatedAt: time.Now().UTC()})
 	require.Equal(t, sql.NullString{}, absent.args[idx])
-	require.Contains(t, usageLogSelectColumns, "image_mode, billing_waived_reason, moderation_status, moderation_highest_score, moderation_highest_category, moderation_input_tokens, moderation_error, ingress_host, ingress_node, agent_id, content_kind, content_initiator, created_at")
+	require.Contains(t, usageLogSelectColumns, "image_mode, billing_waived_reason, moderation_status, moderation_highest_score, moderation_highest_category, moderation_input_tokens, moderation_error, ingress_host, ingress_node, agent_id, content_kind, content_initiator, prompt_cache_key_source, prompt_cache_key_hash, prompt_cache_retention, created_at")
 }

@@ -930,6 +930,7 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 		lastResponseID      string
 		lastServiceTier     *string
 		lastReasoningEffort *string
+		lastPromptCacheMeta PromptCacheMeta
 		consumedUsage       OpenAIUsage
 		turnUsages          []OpenAIUsage
 		fastBlockedErr      *OpenAIFastBlockedError
@@ -965,6 +966,9 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 			OpenAIWSMode:                  false,
 			Duration:                      time.Since(startTime),
 			ClientDisconnect:              clientDisconnect,
+			PromptCacheKeySource:          lastPromptCacheMeta.KeySource,
+			PromptCacheKeyHash:            lastPromptCacheMeta.KeyHash,
+			PromptCacheRetention:          lastPromptCacheMeta.Retention,
 		}
 		stampOpenAIResponsesUpstreamEndpoint(c, res)
 		return res
@@ -1002,7 +1006,7 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 			}
 			defer func() { _ = workingLease.SetTransformBytes(0) }()
 		}
-		preparedBody, promptCacheKey, serviceTier, reasoningEffort, prepErr := s.prepareOpenAIVideoTurnPayload(
+		preparedBody, promptCacheKey, promptCacheMeta, serviceTier, reasoningEffort, prepErr := s.prepareOpenAIVideoTurnPayload(
 			ctx, c, account, turnBody, forwardInputModel, billingModel, upstreamModel, isCodexCLI,
 		)
 		if prepErr != nil {
@@ -1023,6 +1027,7 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 		if len(turnUsages) == 0 {
 			lastServiceTier = serviceTier
 			lastReasoningEffort = reasoningEffort
+			lastPromptCacheMeta = promptCacheMeta
 		}
 
 		turnView := newOpenAIRequestView(preparedBody)
@@ -1372,31 +1377,31 @@ func (s *OpenAIGatewayService) prepareOpenAIVideoTurnPayload(
 	billingModel string,
 	upstreamModel string,
 	isCodexCLI bool,
-) ([]byte, string, *string, *string, error) {
+) ([]byte, string, PromptCacheMeta, *string, *string, error) {
 	working := turnBody
 	if upstreamModel != "" && strings.TrimSpace(gjson.GetBytes(working, "model").String()) != upstreamModel {
 		patched, err := sjson.SetBytes(working, "model", upstreamModel)
 		if err != nil {
-			return nil, "", nil, nil, fmt.Errorf("set video turn model: %w", err)
+			return nil, "", PromptCacheMeta{}, nil, nil, fmt.Errorf("set video turn model: %w", err)
 		}
 		working = patched
 	}
 
 	normalizedGPT63, err := normalizeGPT63ResponsesRequest(working, upstreamModel)
 	if err != nil {
-		return nil, "", nil, nil, err
+		return nil, "", PromptCacheMeta{}, nil, nil, err
 	}
 	working = normalizedGPT63
 
 	filteredNone, err := filterOpenAIResponsesNoneReasoningEffortForAccount(account, working)
 	if err != nil {
-		return nil, "", nil, nil, err
+		return nil, "", PromptCacheMeta{}, nil, nil, err
 	}
 	working = filteredNone
 
 	normalizedReasoningMode, changedReasoningMode, err := normalizeOpenAIResponsesReasoningMode(working, upstreamModel)
 	if err != nil {
-		return nil, "", nil, nil, err
+		return nil, "", PromptCacheMeta{}, nil, nil, err
 	}
 	if changedReasoningMode {
 		working = normalizedReasoningMode
@@ -1404,7 +1409,7 @@ func (s *OpenAIGatewayService) prepareOpenAIVideoTurnPayload(
 
 	var decoded map[string]any
 	if err := decodeOpenAIJSONUseNumber(working, &decoded); err != nil {
-		return nil, "", nil, nil, fmt.Errorf("decode video turn payload: %w", err)
+		return nil, "", PromptCacheMeta{}, nil, nil, fmt.Errorf("decode video turn payload: %w", err)
 	}
 
 	if reasoning, ok := decoded["reasoning"].(map[string]any); ok {
@@ -1428,11 +1433,12 @@ func (s *OpenAIGatewayService) prepareOpenAIVideoTurnPayload(
 		ResponsesLite:                       false,
 	})
 	if codexResult.Error != nil {
-		return nil, "", nil, nil, codexResult.Error
+		return nil, "", PromptCacheMeta{}, nil, nil, codexResult.Error
 	}
 	ensureOpenAIVideoReasoningInclude(decoded)
 
 	clientPromptCacheKey, _ := decoded["prompt_cache_key"].(string)
+	promptCacheKeySource := classifyInboundOpenAIPromptCacheKeySource(clientPromptCacheKey)
 	_ = applyCodexClientMetadata(decoded, account)
 	_ = applyCodexAccountIdentityClientMetadataMap(
 		decoded,
@@ -1477,7 +1483,7 @@ func (s *OpenAIGatewayService) prepareOpenAIVideoTurnPayload(
 				if msg == "" {
 					msg = fmt.Sprintf("openai service_tier=%s is not allowed for model %s", normTier, finalModel)
 				}
-				return nil, "", nil, nil, &OpenAIFastBlockedError{Message: msg}
+				return nil, "", PromptCacheMeta{}, nil, nil, &OpenAIFastBlockedError{Message: msg}
 			case BetaPolicyActionFilter:
 				delete(decoded, "service_tier")
 			case OpenAIFastPolicyActionForcePriority:
@@ -1496,10 +1502,10 @@ func (s *OpenAIGatewayService) prepareOpenAIVideoTurnPayload(
 
 	preparedBody, err := marshalOpenAIUpstreamJSON(decoded)
 	if err != nil {
-		return nil, "", nil, nil, fmt.Errorf("serialize video turn payload: %w", err)
+		return nil, "", PromptCacheMeta{}, nil, nil, fmt.Errorf("serialize video turn payload: %w", err)
 	}
 	if cappedBody, changed, policyErr := enforceOpenAIGPT63PersistentCeilingFromContext(ctx, account, finalModel, preparedBody); policyErr != nil {
-		return nil, "", nil, nil, policyErr
+		return nil, "", PromptCacheMeta{}, nil, nil, policyErr
 	} else if changed {
 		preparedBody = cappedBody
 	}
@@ -1516,7 +1522,8 @@ func (s *OpenAIGatewayService) prepareOpenAIVideoTurnPayload(
 	view := newOpenAIRequestView(preparedBody)
 	serviceTier := normalizeOpenAIServiceTier(view.ServiceTier)
 	reasoningEffort := extractOpenAIReasoningEffortFromView(view, finalModel, billingModel, originalModel)
-	return preparedBody, promptCacheKey, serviceTier, reasoningEffort, nil
+	promptCacheMeta := extractPromptCacheMetaFromBody(preparedBody, promptCacheKeySource)
+	return preparedBody, promptCacheKey, promptCacheMeta, serviceTier, reasoningEffort, nil
 }
 
 func (s *OpenAIGatewayService) doOpenAIVideoDirectHTTP(

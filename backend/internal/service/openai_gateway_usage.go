@@ -49,6 +49,11 @@ type OpenAIRecordUsageInput struct {
 	// Responses handler from stream=true + compaction_trigger. It never stores
 	// the request payload and does not replace the transport request type.
 	NativeCompactionV2 bool
+	// PromptCacheKeySource, PromptCacheKeyHash, and PromptCacheRetention are
+	// optional overrides for the effective outgoing prompt cache diagnostics.
+	PromptCacheKeySource string
+	PromptCacheKeyHash   string
+	PromptCacheRetention string
 	ChannelUsageFields
 	PhaseLatency // 分阶段耗时（由 handler 在请求 ctx 内从 gin.Context 读出）
 }
@@ -648,6 +653,11 @@ fixedCostResolved:
 	usageLog.SessionID = optionalSanitizedSessionIDPtr(input.SessionID)
 	usageLog.AgentID = usageAgentID(ctx)
 	usageLog.ContentKind, usageLog.ContentInitiator = usageContentMeta(ctx)
+	usageLog.PromptCacheKeySource, usageLog.PromptCacheKeyHash, usageLog.PromptCacheRetention = normalizeUsagePromptCacheMetaPtrs(
+		firstNonEmpty(input.PromptCacheKeySource, result.PromptCacheKeySource),
+		firstNonEmpty(input.PromptCacheKeyHash, result.PromptCacheKeyHash),
+		firstNonEmpty(input.PromptCacheRetention, result.PromptCacheRetention),
+	)
 	usageLog.BillingWaivedReason = optionalTrimmedStringPtr(waivedReason)
 
 	if apiKey.GroupID != nil {

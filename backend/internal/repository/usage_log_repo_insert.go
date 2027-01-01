@@ -109,6 +109,9 @@ var usageLogInsertArgTypes = [...]string{
 	"text",             // agent_id
 	"text",             // content_kind
 	"text",             // content_initiator
+	"text",             // prompt_cache_key_source
+	"text",             // prompt_cache_key_hash
+	"text",             // prompt_cache_retention
 	"timestamptz",      // created_at
 }
 
@@ -334,6 +337,9 @@ func (r *usageLogRepository) createSingle(ctx context.Context, sqlq sqlExecutor,
 			agent_id,
 			content_kind,
 			content_initiator,
+			prompt_cache_key_source,
+			prompt_cache_key_hash,
+			prompt_cache_retention,
 			created_at
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8, $9,
@@ -341,7 +347,7 @@ func (r *usageLogRepository) createSingle(ctx context.Context, sqlq sqlExecutor,
 			$12, $13, $14, $15,
 			$16, $17, $18, $19,
 			$20, $21, $22, $23, $24, $25,
-			$26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65, $66, $67, $68, $69, $70, $71, $72, $73, $74, $75, $76, $77, $78, $79, $80, $81, $82, $83, $84, $85, $86
+			$26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65, $66, $67, $68, $69, $70, $71, $72, $73, $74, $75, $76, $77, $78, $79, $80, $81, $82, $83, $84, $85, $86, $87, $88, $89
 		)
 		ON CONFLICT (request_id, api_key_id) DO NOTHING
 		RETURNING id, created_at
@@ -818,6 +824,9 @@ func buildUsageLogBatchInsertQuery(keys []string, preparedByKey map[string]usage
 			agent_id,
 			content_kind,
 			content_initiator,
+			prompt_cache_key_source,
+			prompt_cache_key_hash,
+			prompt_cache_retention,
 			created_at
 		) AS (VALUES `)
 
@@ -937,6 +946,9 @@ func buildUsageLogBatchInsertQuery(keys []string, preparedByKey map[string]usage
 				agent_id,
 				content_kind,
 				content_initiator,
+				prompt_cache_key_source,
+				prompt_cache_key_hash,
+				prompt_cache_retention,
 				created_at
 			)
 			SELECT
@@ -1025,6 +1037,9 @@ func buildUsageLogBatchInsertQuery(keys []string, preparedByKey map[string]usage
 				agent_id,
 				content_kind,
 				content_initiator,
+				prompt_cache_key_source,
+				prompt_cache_key_hash,
+				prompt_cache_retention,
 				created_at
 			FROM input
 			ON CONFLICT (request_id, api_key_id) DO NOTHING
@@ -1153,6 +1168,9 @@ func buildUsageLogBestEffortInsertQuery(preparedList []usageLogInsertPrepared) (
 			agent_id,
 			content_kind,
 			content_initiator,
+			prompt_cache_key_source,
+			prompt_cache_key_hash,
+			prompt_cache_retention,
 			created_at
 		) AS (VALUES `)
 
@@ -1267,6 +1285,9 @@ func buildUsageLogBestEffortInsertQuery(preparedList []usageLogInsertPrepared) (
 			agent_id,
 			content_kind,
 			content_initiator,
+			prompt_cache_key_source,
+			prompt_cache_key_hash,
+			prompt_cache_retention,
 			created_at
 		)
 		SELECT
@@ -1355,6 +1376,9 @@ func buildUsageLogBestEffortInsertQuery(preparedList []usageLogInsertPrepared) (
 			agent_id,
 			content_kind,
 			content_initiator,
+			prompt_cache_key_source,
+			prompt_cache_key_hash,
+			prompt_cache_retention,
 			created_at
 		FROM input
 		ON CONFLICT (request_id, api_key_id) DO NOTHING
@@ -1451,6 +1475,9 @@ func execUsageLogInsertNoResult(ctx context.Context, sqlq sqlExecutor, prepared 
 			agent_id,
 			content_kind,
 			content_initiator,
+			prompt_cache_key_source,
+			prompt_cache_key_hash,
+			prompt_cache_retention,
 			created_at
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8, $9,
@@ -1458,7 +1485,7 @@ func execUsageLogInsertNoResult(ctx context.Context, sqlq sqlExecutor, prepared 
 			$12, $13, $14, $15,
 			$16, $17, $18, $19,
 			$20, $21, $22, $23, $24, $25,
-			$26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65, $66, $67, $68, $69, $70, $71, $72, $73, $74, $75, $76, $77, $78, $79, $80, $81, $82, $83, $84, $85, $86
+			$26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65, $66, $67, $68, $69, $70, $71, $72, $73, $74, $75, $76, $77, $78, $79, $80, $81, $82, $83, $84, $85, $86, $87, $88, $89
 		)
 		ON CONFLICT (request_id, api_key_id) DO NOTHING
 	`, prepared.args...)
@@ -1524,6 +1551,9 @@ func prepareUsageLogInsert(log *service.UsageLog) usageLogInsertPrepared {
 	agentID := nullString(log.AgentID)
 	contentKind := nullString(log.ContentKind)
 	contentInitiator := nullString(log.ContentInitiator)
+	promptCacheKeySource := nullString(log.PromptCacheKeySource)
+	promptCacheKeyHash := nullString(log.PromptCacheKeyHash)
+	promptCacheRetention := nullString(log.PromptCacheRetention)
 	requestedModel := strings.TrimSpace(log.RequestedModel)
 	if requestedModel == "" {
 		requestedModel = strings.TrimSpace(log.Model)
@@ -1628,6 +1658,9 @@ func prepareUsageLogInsert(log *service.UsageLog) usageLogInsertPrepared {
 			agentID,                    // agent_id
 			contentKind,                // content_kind
 			contentInitiator,           // content_initiator
+			promptCacheKeySource,       // prompt_cache_key_source
+			promptCacheKeyHash,         // prompt_cache_key_hash
+			promptCacheRetention,       // prompt_cache_retention
 			createdAt,
 		},
 	}

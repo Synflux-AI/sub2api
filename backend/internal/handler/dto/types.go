@@ -785,6 +785,11 @@ type UsageLog struct {
 	// the request's newly added content. Omitted when absent.
 	ContentKind      *string `json:"content_kind,omitempty"`
 	ContentInitiator *string `json:"content_initiator,omitempty"`
+	// PromptCacheKeySource, PromptCacheKeyHash, and PromptCacheRetention record
+	// the effective outgoing prompt cache diagnostics sent upstream. Omitted when absent.
+	PromptCacheKeySource *string `json:"prompt_cache_key_source,omitempty"`
+	PromptCacheKeyHash   *string `json:"prompt_cache_key_hash,omitempty"`
+	PromptCacheRetention *string `json:"prompt_cache_retention,omitempty"`
 
 	// Cache TTL Override 标记
 	CacheTTLOverridden bool `json:"cache_ttl_overridden"`

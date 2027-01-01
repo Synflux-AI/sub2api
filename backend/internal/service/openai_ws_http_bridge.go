@@ -462,6 +462,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	imageSizeTier string,
 	imageInputSize string,
 	grokCacheIdentity string,
+	promptCacheKeySource string,
 	turn int,
 	replayCollector *openAIWSToolCallReplayCollector,
 	writeClientMessage func([]byte) error,
@@ -579,7 +580,14 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		}
 		return upstreamReq, nil
 	}
+	effectivePromptCacheKeySource := promptCacheKeySource
+	if effectivePromptCacheKeySource == "" {
+		effectivePromptCacheKeySource = classifyInboundOpenAIPromptCacheKeySource(extractPromptCacheStringField(body, "prompt_cache_key"))
+	}
 	if account.Platform == PlatformGrok {
+		if promptCacheKeySource == "" {
+			effectivePromptCacheKeySource = classifyGrokResponsesPromptCacheKeySource(c, payload, "", PromptCacheKeySourceAutoSticky)
+		}
 		upstreamModel := resolveGrokWSUpstreamModel(account, body, originalModel)
 		body, err = patchGrokResponsesBody(body, upstreamModel)
 		if err != nil {
@@ -795,6 +803,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			result.ImageOutputSizes = imageCounter.Sizes()
 			result.BillingModel = imageBillingModel
 		}
+		applyPromptCacheMetaToForwardResult(result, extractPromptCacheMetaFromBody(body, effectivePromptCacheKeySource))
 		return result
 	}
 

@@ -29,9 +29,9 @@ func TestPrepareUsageLogInsert_IngressSourceArgWiring(t *testing.T) {
 	})
 	require.Len(t, prepared.args, len(usageLogInsertArgTypes))
 
-	// 尾序：..., moderation_error, ingress_host, ingress_node, agent_id, content_kind, content_initiator, created_at。
+	// 尾序：..., moderation_error, ingress_host, ingress_node, agent_id, content_kind, content_initiator, prompt_cache_key_source, prompt_cache_key_hash, prompt_cache_retention, created_at。
 	n := len(prepared.args)
-	hostIdx, nodeIdx := n-6, n-5
+	hostIdx, nodeIdx := n-9, n-8
 	require.Equal(t, "text", usageLogInsertArgTypes[hostIdx])
 	require.Equal(t, "text", usageLogInsertArgTypes[nodeIdx])
 	require.Equal(t, sql.NullString{String: host, Valid: true}, prepared.args[hostIdx])

@@ -560,6 +560,7 @@ func (s *OpenAIGatewayService) forwardOpenAIAPIKeyVideoRead(
 	}
 
 	reqView := newOpenAIRequestView(rewrittenBody)
+	promptCacheMeta := extractPromptCacheMetaFromBody(rewrittenBody, classifyInboundOpenAIPromptCacheKeySource(promptCacheKey))
 	syncOpenAIResponsesInstructionsEchoRaw(c, reqView.HasInstructions, reqView.InstructionsRaw)
 
 	var (
@@ -657,6 +658,9 @@ func (s *OpenAIGatewayService) forwardOpenAIAPIKeyVideoRead(
 			OpenAIWSMode:                  false,
 			Duration:                      time.Since(startTime),
 			ClientDisconnect:              clientDisconnect,
+			PromptCacheKeySource:          promptCacheMeta.KeySource,
+			PromptCacheKeyHash:            promptCacheMeta.KeyHash,
+			PromptCacheRetention:          promptCacheMeta.Retention,
 		}
 		stampOpenAIResponsesUpstreamEndpoint(c, res)
 		return res

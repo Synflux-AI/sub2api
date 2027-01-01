@@ -280,6 +280,11 @@ type OpenAIForwardResult struct {
 	// UpstreamEndpoint is the actual upstream API path used for this request.
 	// It avoids guessing when one downstream protocol can use multiple upstream endpoints.
 	UpstreamEndpoint string
+	// PromptCacheKeySource, PromptCacheKeyHash, and PromptCacheRetention capture
+	// the effective outgoing prompt cache diagnostics actually sent upstream.
+	PromptCacheKeySource string
+	PromptCacheKeyHash   string
+	PromptCacheRetention string
 	// ServiceTier is the final tier sent upstream after policy rewriting.
 	// The upstream response declaration remains separate above and is reconciled
 	// at usage-recording time, where the credential protocol is available.
