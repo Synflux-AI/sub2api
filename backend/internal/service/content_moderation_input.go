@@ -654,17 +654,17 @@ func stripInlineSystemReminderBlocks(text string) string {
 	for {
 		openIdx := strings.Index(remaining, inlineSystemReminderOpen)
 		if openIdx < 0 {
-			out.WriteString(remaining)
+			_, _ = out.WriteString(remaining)
 			break
 		}
 		afterOpen := remaining[openIdx+len(inlineSystemReminderOpen):]
 		closeRel := strings.Index(afterOpen, inlineSystemReminderClose)
 		if closeRel < 0 {
-			out.WriteString(remaining)
+			_, _ = out.WriteString(remaining)
 			break
 		}
-		out.WriteString(remaining[:openIdx])
-		out.WriteByte(' ')
+		_, _ = out.WriteString(remaining[:openIdx])
+		_ = out.WriteByte(' ')
 		remaining = afterOpen[closeRel+len(inlineSystemReminderClose):]
 	}
 	return strings.TrimSpace(out.String())
