@@ -625,7 +625,101 @@ func (collector moderationTextCollector) addModerationText(parts *[]string, text
 	if collector.filterReminders && strings.Contains(text, "<system-reminder>") {
 		return
 	}
+	if collector.filterReminders {
+		text = stripInlineSystemReminderBlocks(text)
+		if text == "" {
+			return
+		}
+	}
 	*parts = append(*parts, text)
+}
+
+const (
+	inlineSystemReminderOpen  = "<system_reminder>"
+	inlineSystemReminderClose = "</system_reminder>"
+	moderationUserQueryOpen   = "<user_query>"
+	moderationUserQueryClose  = "</user_query>"
+	moderationTruncateSep     = " ... "
+)
+
+// stripInlineSystemReminderBlocks removes paired <system_reminder>...</system_reminder>
+// spans while preserving surrounding user text. Unclosed tags are left intact to
+// prevent bypassing moderation by omitting a closing tag.
+func stripInlineSystemReminderBlocks(text string) string {
+	if !strings.Contains(text, inlineSystemReminderOpen) {
+		return text
+	}
+	var out strings.Builder
+	remaining := text
+	for {
+		openIdx := strings.Index(remaining, inlineSystemReminderOpen)
+		if openIdx < 0 {
+			out.WriteString(remaining)
+			break
+		}
+		afterOpen := remaining[openIdx+len(inlineSystemReminderOpen):]
+		closeRel := strings.Index(afterOpen, inlineSystemReminderClose)
+		if closeRel < 0 {
+			out.WriteString(remaining)
+			break
+		}
+		out.WriteString(remaining[:openIdx])
+		out.WriteByte(' ')
+		remaining = afterOpen[closeRel+len(inlineSystemReminderClose):]
+	}
+	return strings.TrimSpace(out.String())
+}
+
+// trimModerationInputRunes keeps the text within max runes while prioritizing the
+// latest paired <user_query>...</user_query> block (or falling back to head+tail)
+// so leading boilerplate does not push the active user prompt past the limit.
+func trimModerationInputRunes(text string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	runes := []rune(text)
+	if len(runes) <= max {
+		return text
+	}
+	if openIdx := strings.LastIndex(text, moderationUserQueryOpen); openIdx >= 0 {
+		afterOpen := text[openIdx+len(moderationUserQueryOpen):]
+		if closeRel := strings.Index(afterOpen, moderationUserQueryClose); closeRel >= 0 {
+			closeEnd := openIdx + len(moderationUserQueryOpen) + closeRel + len(moderationUserQueryClose)
+			queryBlock := strings.TrimSpace(text[openIdx:closeEnd])
+			queryRunes := []rune(queryBlock)
+			if len(queryRunes) >= max {
+				return trimHeadTailRunes(queryRunes, max)
+			}
+			prefix := strings.TrimSpace(text[:openIdx])
+			sepRunes := len([]rune(moderationTruncateSep))
+			prefixBudget := max - len(queryRunes) - sepRunes
+			if prefix != "" && prefixBudget > 0 {
+				prefixRunes := []rune(prefix)
+				if len(prefixRunes) > prefixBudget {
+					prefix = string(prefixRunes[:prefixBudget])
+				}
+				return prefix + moderationTruncateSep + queryBlock
+			}
+			return queryBlock
+		}
+	}
+	return trimHeadTailRunes(runes, max)
+}
+
+func trimHeadTailRunes(runes []rune, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	if len(runes) <= max {
+		return string(runes)
+	}
+	sepRunes := len([]rune(moderationTruncateSep))
+	if max <= sepRunes*2 {
+		return string(runes[:max])
+	}
+	headLen := (max - sepRunes) / 2
+	tailLen := max - sepRunes - headLen
+	return string(runes[:headLen]) + moderationTruncateSep + string(runes[len(runes)-tailLen:])
 }
 
 func normalizeContentModerationText(text string) string {

@@ -20,7 +20,61 @@ const (
 	sessionCooldownMatchByMetadataUserID     = "metadata_user_id"
 	sessionCooldownMatchByPromptCacheUserTxt = "prompt_cache_user_text"
 	sessionCooldownMatchByFirstUserText      = "first_user_text"
+
+	sessionCooldownHighConfidenceScore  = 0.97
+	sessionCooldownSevereMinScore       = 0.95
+	sessionCooldownSevereThresholdDelta = 0.05
 )
+
+var sessionCooldownSevereCategories = map[string]struct{}{
+	"sexual/minors":          {},
+	"illicit/violent":        {},
+	"self-harm/instructions": {},
+	"violence/graphic":       {},
+}
+
+func shouldStartPreBlockSessionCooldown(cfg *ContentModerationConfig, decision *ContentModerationDecision) bool {
+	if decision == nil || !decision.Blocked {
+		return false
+	}
+	switch decision.Action {
+	case ContentModerationActionKeywordBlock, ContentModerationActionHashBlock:
+		return true
+	case ContentModerationActionBlock:
+		if len(decision.CategoryScores) == 0 {
+			return decision.HighestScore >= sessionCooldownHighConfidenceScore
+		}
+		var thresholds map[string]float64
+		if cfg != nil {
+			thresholds = cfg.Thresholds
+		}
+		for _, category := range contentModerationCategoryOrder {
+			score, ok := decision.CategoryScores[category]
+			if !ok {
+				continue
+			}
+			threshold := thresholds[category]
+			if score < threshold {
+				continue
+			}
+			if score >= sessionCooldownHighConfidenceScore {
+				return true
+			}
+			if _, severe := sessionCooldownSevereCategories[category]; severe {
+				minScore := threshold + sessionCooldownSevereThresholdDelta - 1e-9
+				if minScore < sessionCooldownSevereMinScore {
+					minScore = sessionCooldownSevereMinScore
+				}
+				if score >= minScore {
+					return true
+				}
+			}
+		}
+		return false
+	default:
+		return false
+	}
+}
 
 type SessionCooldownMetadata struct {
 	SessionKey      string `json:"session_key,omitempty"`

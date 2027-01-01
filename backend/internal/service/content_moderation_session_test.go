@@ -428,3 +428,87 @@ func TestModerationSessionPreBlockTraceabilityAndLegacyHit(t *testing.T) {
 		require.Equal(t, "trace-upstream-1", cache.cooldownMeta[sessionKey].SourceTraceID)
 	})
 }
+
+func TestModerationSessionPreBlockTiering(t *testing.T) {
+	ctx := context.Background()
+
+	runCase := func(t *testing.T, scores map[string]float64, thresholds map[string]float64, expectCooldown bool) {
+		t.Helper()
+		first := true
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			respScores := scores
+			respFlagged := true
+			if !first {
+				respScores = map[string]float64{"sexual": 0.01}
+				respFlagged = false
+			}
+			first = false
+			_ = json.NewEncoder(w).Encode(moderationAPIResponse{
+				Model: "omni-moderation-latest",
+				Results: []moderationAPIResult{{
+					Flagged:        respFlagged,
+					CategoryScores: respScores,
+				}},
+			})
+		}))
+		defer server.Close()
+
+		cfg := defaultContentModerationConfig()
+		cfg.Enabled = true
+		cfg.SessionCooldownEnabled = true
+		cfg.Mode = ContentModerationModePreBlock
+		cfg.KeywordBlockingMode = ContentModerationKeywordModeAPIOnly
+		cfg.BaseURL = server.URL
+		cfg.APIKeys = []string{"test-key"}
+		if thresholds != nil {
+			cfg.Thresholds = thresholds
+		}
+		svc, cache, _ := sessionTestService(t, cfg, "true", "")
+		svc.httpClient = server.Client()
+
+		body := []byte(`{"messages":[{"role":"user","content":"turn-one"}]}`)
+		d, err := svc.Check(ctx, ContentModerationCheckInput{
+			APIKeyID:        1,
+			UserID:          2,
+			ClientSessionID: "sess-tier",
+			Protocol:        ContentModerationProtocolAnthropicMessages,
+			Body:            body,
+		})
+		require.NoError(t, err)
+		require.True(t, d.Blocked)
+		require.Equal(t, ContentModerationActionBlock, d.Action)
+
+		expectedKey := moderationSessionKey(1, "sess-tier", body)
+		nextDecision, err := svc.Check(ctx, ContentModerationCheckInput{
+			APIKeyID:        1,
+			UserID:          2,
+			ClientSessionID: "sess-tier",
+			Protocol:        ContentModerationProtocolAnthropicMessages,
+			Body:            []byte(`{"messages":[{"role":"user","content":"turn-two-clean"}]}`),
+		})
+		require.NoError(t, err)
+		if expectCooldown {
+			require.NotZero(t, cache.cooldowns[expectedKey])
+			require.True(t, nextDecision.Blocked)
+			require.Equal(t, ContentModerationActionSessionBlock, nextDecision.Action)
+		} else {
+			require.Zero(t, cache.cooldowns[expectedKey])
+			require.True(t, nextDecision.Allowed)
+		}
+	}
+
+	t.Run("borderline sexual does not start cooldown", func(t *testing.T) {
+		runCase(t, map[string]float64{"sexual": 0.94}, map[string]float64{"sexual": 0.94}, false)
+	})
+	t.Run("high confidence sexual starts cooldown", func(t *testing.T) {
+		runCase(t, map[string]float64{"sexual": 0.98}, map[string]float64{"sexual": 0.88}, true)
+	})
+	t.Run("borderline severe does not start cooldown", func(t *testing.T) {
+		runCase(t, map[string]float64{"sexual/minors": 0.92}, map[string]float64{"sexual/minors": 0.92}, false)
+	})
+	t.Run("severe with margin starts cooldown", func(t *testing.T) {
+		runCase(t, map[string]float64{"sexual/minors": 0.95}, map[string]float64{"sexual/minors": 0.90}, true)
+		runCase(t, map[string]float64{"self-harm/instructions": 0.96}, map[string]float64{"self-harm/instructions": 0.90}, true)
+	})
+}

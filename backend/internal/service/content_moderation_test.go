@@ -2270,3 +2270,50 @@ func TestModerationTraceFallback(t *testing.T) {
 	ctx = context.WithValue(ctx, ctxkey.TraceID, strings.Repeat("a", 65))
 	require.Equal(t, "request", ModerationTraceID(ctx, "", ""))
 }
+
+func TestEvaluateModerationScores_PrefersTriggeredCategory(t *testing.T) {
+	t.Run("prefers triggered category over higher non-triggered score", func(t *testing.T) {
+		scores := map[string]float64{
+			"illicit/violent":        0.82,
+			"self-harm/instructions": 0.79,
+		}
+		thresholds := map[string]float64{
+			"illicit/violent":        0.95,
+			"self-harm/instructions": 0.65,
+		}
+		flagged, category, score := evaluateModerationScores(scores, thresholds)
+		require.True(t, flagged)
+		require.Equal(t, "self-harm/instructions", category)
+		require.Equal(t, 0.79, score)
+	})
+
+	t.Run("picks highest score among multiple triggered categories", func(t *testing.T) {
+		scores := map[string]float64{
+			"sexual":        0.96,
+			"sexual/minors": 0.93,
+		}
+		thresholds := map[string]float64{
+			"sexual":        0.94,
+			"sexual/minors": 0.92,
+		}
+		flagged, category, score := evaluateModerationScores(scores, thresholds)
+		require.True(t, flagged)
+		require.Equal(t, "sexual", category)
+		require.Equal(t, 0.96, score)
+	})
+
+	t.Run("returns highest raw category when none triggered", func(t *testing.T) {
+		scores := map[string]float64{
+			"sexual":                 0.40,
+			"self-harm/instructions": 0.62,
+		}
+		thresholds := map[string]float64{
+			"sexual":                 0.88,
+			"self-harm/instructions": 0.85,
+		}
+		flagged, category, score := evaluateModerationScores(scores, thresholds)
+		require.False(t, flagged)
+		require.Equal(t, "self-harm/instructions", category)
+		require.Equal(t, 0.62, score)
+	})
+}
