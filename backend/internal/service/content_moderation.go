@@ -428,7 +428,7 @@ func (in *ContentModerationInput) Normalize() {
 	if in == nil {
 		return
 	}
-	in.Text = trimRunes(normalizeContentModerationText(in.Text), maxModerationInputRunes)
+	in.Text = trimModerationInputRunes(normalizeContentModerationText(in.Text), maxModerationInputRunes)
 	in.Images = normalizeModerationImages(in.Images)
 }
 
@@ -1183,7 +1183,7 @@ func (s *ContentModerationService) Check(ctx context.Context, input ContentModer
 				return hit, nil
 			}
 			defer func() {
-				if decision != nil && decision.Blocked && cfg.Mode == ContentModerationModePreBlock {
+				if cfg.Mode == ContentModerationModePreBlock && shouldStartPreBlockSessionCooldown(cfg, decision) {
 					s.startSessionCooldown(ctx, cfg, sessionMatch.Key, &SessionCooldownMetadata{
 						SessionKey:      sessionMatch.Key,
 						MatchBy:         sessionMatch.MatchBy,
@@ -2616,7 +2616,7 @@ func (s *ContentModerationService) buildLog(input ContentModerationCheckInput, c
 		HighestScore:      highestScore,
 		CategoryScores:    cloneFloatMap(scores),
 		ThresholdSnapshot: cloneFloatMap(cfg.Thresholds),
-		InputExcerpt:      trimRunes(redactContentModerationSecrets(text), excerptLimit),
+		InputExcerpt:      trimModerationInputRunes(redactContentModerationSecrets(text), excerptLimit),
 		UpstreamLatencyMS: latency,
 		QueueDelayMS:      queueDelay,
 		Error:             errText,
@@ -3451,6 +3451,8 @@ func evaluateModerationScores(scores map[string]float64, thresholds map[string]f
 	flagged := false
 	highestCategory := ""
 	highestScore := 0.0
+	triggeredCategory := ""
+	triggeredScore := 0.0
 	for _, category := range contentModerationCategoryOrder {
 		score, ok := scores[category]
 		if !ok {
@@ -3462,7 +3464,14 @@ func evaluateModerationScores(scores map[string]float64, thresholds map[string]f
 		}
 		if score >= thresholds[category] {
 			flagged = true
+			if score > triggeredScore || triggeredCategory == "" {
+				triggeredScore = score
+				triggeredCategory = category
+			}
 		}
+	}
+	if flagged {
+		return true, triggeredCategory, triggeredScore
 	}
 	for category, score := range scores {
 		if score > highestScore || highestCategory == "" {
@@ -3470,7 +3479,7 @@ func evaluateModerationScores(scores map[string]float64, thresholds map[string]f
 			highestCategory = category
 		}
 	}
-	return flagged, highestCategory, highestScore
+	return false, highestCategory, highestScore
 }
 
 func mergeContentModerationThresholds(base map[string]float64, override map[string]float64) map[string]float64 {

@@ -226,3 +226,55 @@ func TestExtractContentModerationKeywordText_LongReminder(t *testing.T) {
 	require.Contains(t, extractContentModerationKeywordText(ContentModerationProtocolAnthropicMessages, body), "今晚打老虎")
 	require.Equal(t, "今晚打老虎", ExtractContentModerationText(ContentModerationProtocolAnthropicMessages, body))
 }
+
+func TestExtractContentModerationInput_InlineSystemReminderAndTruncation(t *testing.T) {
+	t.Run("paired inline reminder stripped while keeping user query and keyword text", func(t *testing.T) {
+		body := reminderTestBody(t, ContentModerationProtocolGemini, []string{
+			"<user_query>actual prompt</user_query> <system_reminder>harness note</system_reminder>",
+		})
+		require.Equal(t, "<user_query>actual prompt</user_query>", ExtractContentModerationText(ContentModerationProtocolGemini, body))
+		require.Contains(t, extractContentModerationKeywordText(ContentModerationProtocolGemini, body), "harness note")
+	})
+
+	t.Run("pure inline reminder yields empty semantic text", func(t *testing.T) {
+		body := reminderTestBody(t, ContentModerationProtocolGemini, []string{
+			"<system_reminder>only harness note</system_reminder>",
+		})
+		require.Empty(t, ExtractContentModerationText(ContentModerationProtocolGemini, body))
+		require.Contains(t, extractContentModerationKeywordText(ContentModerationProtocolGemini, body), "only harness note")
+	})
+
+	t.Run("unclosed inline reminder is preserved to prevent bypass", func(t *testing.T) {
+		body := reminderTestBody(t, ContentModerationProtocolGemini, []string{
+			"<system_reminder>unclosed payload",
+		})
+		require.Equal(t, "<system_reminder>unclosed payload", ExtractContentModerationText(ContentModerationProtocolGemini, body))
+	})
+
+	t.Run("system one does not strip inline reminder", func(t *testing.T) {
+		body := []byte(`{"state":"<system_reminder>hidden</system_reminder>","questions":{"q":{"type":"noul","instructions":"check"}}}`)
+		got := ExtractContentModerationText(ContentModerationProtocolTypeSafeSystemOne, body)
+		require.Contains(t, got, "<system_reminder>hidden</system_reminder>")
+	})
+
+	t.Run("long input preserves trailing user_query within rune limit", func(t *testing.T) {
+		in := ContentModerationInput{
+			Text: strings.Repeat("a", maxModerationInputRunes+500) + " <user_query>target tail</user_query>",
+		}
+		in.Normalize()
+		require.LessOrEqual(t, len([]rune(in.Text)), maxModerationInputRunes)
+		require.Contains(t, in.Text, "<user_query>target tail</user_query>")
+		require.Contains(t, in.Text, " ... ")
+	})
+
+	t.Run("long input without user_query preserves head and tail", func(t *testing.T) {
+		in := ContentModerationInput{
+			Text: "HEAD_MARKER " + strings.Repeat("b", maxModerationInputRunes+500) + " TAIL_MARKER",
+		}
+		in.Normalize()
+		require.LessOrEqual(t, len([]rune(in.Text)), maxModerationInputRunes)
+		require.Contains(t, in.Text, "HEAD_MARKER")
+		require.Contains(t, in.Text, "TAIL_MARKER")
+		require.Contains(t, in.Text, " ... ")
+	})
+}
