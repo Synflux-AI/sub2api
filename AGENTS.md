@@ -30,7 +30,7 @@
 - GitHub Actions owns CI, security scans, and image publication. Release only from a protected version tag on a commit reachable from `origin/release` that passed required checks.
 - Find the latest synced three-part tag with `git tag --merged origin/release --sort=-v:refname`. Reuse the exact upstream `vX.Y.Z` tag for each sync. For project-only releases, append an incrementing fourth segment starting at `.1` until the next sync.
 - Publish only the immutable Linux `amd64` image to the project's GHCR repository unless explicitly requested otherwise. Never publish production artifacts manually.
-- Deploy only through the manual Jenkins gate using a published immutable version or digest. Verify rollout health. Never rerun CI, rebuild, republish, deploy from source or `latest`, or trigger deployment automatically on pushes or tags.
+- Deploy only through the manual deployment workflow using a published immutable version or digest. Verify rollout health. Never rerun CI, rebuild, republish, deploy from source or `latest`, or trigger deployment automatically on pushes or tags.
 
 ## Documentation
 
